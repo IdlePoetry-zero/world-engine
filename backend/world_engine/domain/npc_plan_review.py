@@ -30,6 +30,11 @@ _MAX_RUNS = 1_000_000
 NPC_FAILURE_REVIEW_POLICY = "npc_failure_review_v1"
 NPC_GOAL_FOLLOWUP_REVIEW_POLICY = "npc_goal_followup_review_v1"
 NPC_STANDING_REVIEW_POLICY = "npc_standing_reviews_v1"
+NPC_RECURRENT_ARRIVAL_REVIEW_POLICY = "npc_recurrent_arrival_reviews_v1"
+NPC_GOAL_CHOICE_IGNITION_POLICY = "npc_goal_choice_ignition_v1"
+NPC_SOCIAL_REQUEST_REVIEW_NAMESPACE = "npc.social_request_response_review.v1"
+NPC_NO_SAME_PLAN_RETRY_POLICY = "npc_no_same_plan_retry_v1"
+NPC_RECORD_PREFLIGHT_FAILURE_POLICY = "npc_record_preflight_failures_v1"
 NPC_MODEL_UNAVAILABLE_REASON = "npc_model_unavailable"
 # These completed model calls did not produce an acceptable plan review. They
 # are recorded as model-sourced deferrals and rearmed through the same bounded,
@@ -60,7 +65,8 @@ NpcPlanningRejection = Literal[
     "npc_plan_semantic_unavailable",
 ]
 NPC_PLANNING_REJECTIONS = frozenset(get_args(NpcPlanningRejection))
-NpcPlanningPolicyReason = Literal["npc_model_unavailable"]
+NpcPlanningPolicyReason = Literal["npc_model_unavailable", "npc_review_no_known_goal"]
+NPC_PLANNING_POLICY_REASONS = frozenset(get_args(NpcPlanningPolicyReason))
 
 
 def npc_plan_review_schedule_id(namespace_id: UUID, actor_id: UUID) -> UUID:
@@ -68,6 +74,131 @@ def npc_plan_review_schedule_id(namespace_id: UUID, actor_id: UUID) -> UUID:
     if not isinstance(namespace_id, UUID) or not isinstance(actor_id, UUID):
         raise ValueError("NPC plan review schedule IDs require UUID namespace and actor IDs")
     return uuid5(namespace_id, f"npc.goal_review.v1:{actor_id}")
+
+
+def npc_social_request_review_schedule_id(namespace_id: UUID, actor_id: UUID) -> UUID:
+    """Return a stable per-actor wake ID kept separate from standing plan reviews."""
+    if not isinstance(namespace_id, UUID) or not isinstance(actor_id, UUID):
+        raise ValueError("social response schedule IDs require UUID namespace and actor IDs")
+    return uuid5(namespace_id, f"{NPC_SOCIAL_REQUEST_REVIEW_NAMESPACE}:{actor_id}")
+
+
+def schedule_npc_social_request_response(
+    state: WorldState, namespace_id: UUID, request,
+) -> ScheduledEventRecord | None:
+    """Queue one bounded, deduplicated planner wake for an actor's next private response.
+
+    A per-actor queue coalesces simultaneous contacts into one wake. The
+    earliest due, currently actionable request owns that wake; completing or
+    revising it will enqueue the next pending request deterministically.
+    """
+    if (request.response_owner_id is None or request.status not in {"pending", "countered", "deferred"}
+            or request.response_owner_id == state.player_id or request.due_tick < state.current_tick):
+        return None
+    from .social_requests import social_response_opportunity_tick
+
+    due_tick = request.response_opportunity_tick
+    if due_tick is None:
+        due_tick = social_response_opportunity_tick(state, request.response_owner_id, state.current_tick)
+    if due_tick > request.due_tick or due_tick > _MAX_TICK:
+        return None
+    actor = state.entities.get(request.response_owner_id)
+    if actor is None or actor.kind not in _CHARACTER_KINDS or actor.status != "active":
+        return None
+    schedule_id = npc_social_request_review_schedule_id(namespace_id, actor.id)
+    payload = {
+        "actor_id": str(actor.id), "social_request_id": str(request.request_id),
+        "social_request_revision": request.revision,
+    }
+    existing = next((row for row in state.scheduled_events if row.id == schedule_id), None)
+    if existing is None:
+        return ScheduledEventRecord(
+            id=schedule_id, due_tick=due_tick, phase=NPC_PLAN_REVIEW_PHASE,
+            handler_id=NPC_PLAN_REVIEW_HANDLER_ID, handler_version=NPC_PLAN_REVIEW_HANDLER_VERSION,
+            payload=payload,
+        )
+    if existing.status == "queued":
+        old_id = existing.payload.get("social_request_id")
+        old_request = next((row for row in state.social_requests if str(row.request_id) == old_id), None)
+        if (old_request is not None
+                and old_request.revision == existing.payload.get("social_request_revision")
+                and old_request.response_owner_id == actor.id
+                and old_request.status in {"pending", "countered", "deferred"}
+                and old_request.due_tick >= state.current_tick):
+            validate_npc_plan_review_schedule(state, existing, namespace_id)
+            old_due = existing.due_tick
+            if old_request.request_id == request.request_id and old_request.revision == request.revision:
+                return None if (old_due == due_tick and existing.payload == payload) else existing.model_copy(update={
+                    "revision": existing.revision + 1, "due_tick": due_tick, "payload": payload,
+                })
+            if old_due <= due_tick:
+                return None
+    completed_runs = existing.completed_runs if existing is not None else 0
+    max_runs = completed_runs + 1
+    return ScheduledEventRecord(
+        id=schedule_id,
+        revision=getattr(existing, "revision", 0) + 1 if hasattr(existing, "revision") else 1,
+        due_tick=due_tick, phase=NPC_PLAN_REVIEW_PHASE,
+        handler_id=NPC_PLAN_REVIEW_HANDLER_ID, handler_version=NPC_PLAN_REVIEW_HANDLER_VERSION,
+        status="queued", repeat_ticks=1 if max_runs > 1 else None,
+        max_runs=max_runs, completed_runs=completed_runs, payload=payload,
+    )
+
+
+def reconcile_npc_social_request_reviews(state: WorldState, namespace_id: UUID) -> list[ScheduledEventRecord]:
+    """Keep one earliest, current response review queued per NPC, without waking in a loop."""
+    schedules = list(state.scheduled_events)
+    relevant_actors = {
+        actor_id for actor_id in (
+            *(row.response_owner_id for row in state.social_requests),
+            *(UUID(str(row.payload["actor_id"])) for row in schedules
+              if row.handler_id == NPC_PLAN_REVIEW_HANDLER_ID
+              and isinstance(row.payload, dict) and "social_request_id" in row.payload
+              and row.payload.get("actor_id") is not None),
+        ) if isinstance(actor_id, UUID) and actor_id != state.player_id
+    }
+    for actor_id in sorted(relevant_actors, key=str):
+        candidates = [
+            row for row in state.social_requests
+            if row.response_owner_id == actor_id and row.status in {"pending", "countered", "deferred"}
+            and row.due_tick >= state.current_tick
+        ]
+        ranked = []
+        for request in candidates:
+            response_tick = request.response_opportunity_tick
+            if response_tick is None:
+                from .social_requests import social_response_opportunity_tick
+                response_tick = social_response_opportunity_tick(state, actor_id, state.current_tick)
+            if response_tick <= request.due_tick:
+                ranked.append((response_tick, request.due_tick, str(request.request_id), request))
+        selected = min(ranked, default=None)
+        schedule_id = npc_social_request_review_schedule_id(namespace_id, actor_id)
+        index = next((i for i, row in enumerate(schedules) if row.id == schedule_id), None)
+        existing = schedules[index] if index is not None else None
+        if selected is None:
+            if existing is not None and existing.status == "queued":
+                schedules[index] = existing.model_copy(update={
+                    "revision": existing.revision + 1, "status": "cancelled",
+                })
+            continue
+        _, _, _, request = selected
+        revised = schedule_npc_social_request_response(state, namespace_id, request)
+        if revised is None:
+            continue
+        if (existing is not None and existing.status == "completed"
+                and str(existing.payload.get("social_request_id")) != str(request.request_id)):
+            from .social_requests import social_response_opportunity_tick
+
+            cooldown_tick = state.current_tick + max(1, state.calendar.day_seconds // 24)
+            if cooldown_tick <= request.due_tick:
+                cooldown_tick = social_response_opportunity_tick(state, actor_id, cooldown_tick)
+                if cooldown_tick <= request.due_tick:
+                    revised = revised.model_copy(update={"due_tick": max(revised.due_tick, cooldown_tick)})
+        if index is None:
+            schedules.append(revised)
+        else:
+            schedules[index] = revised
+    return schedules
 
 
 def npc_plan_review_request_id(
@@ -123,6 +254,7 @@ def build_npc_plan_review_schedule(
     repeat_ticks: int | None = None,
     max_runs: int = 1,
     excluded_actor_ids: Iterable[UUID] = (),
+    allow_goal_less: bool = False,
 ) -> ScheduledEventRecord:
     """Build the sole registered review schedule after current eligibility checks.
 
@@ -140,10 +272,26 @@ def build_npc_plan_review_schedule(
         or actor_id in excluded
     ):
         raise InvalidEvent("NPC plan review requires an active, uncontrolled, non-player person.")
-    if not _has_active_owned_goal(state, actor_id):
+    if type(allow_goal_less) is not bool:
+        raise InvalidEvent("NPC plan review allow_goal_less must be boolean.")
+    if not _has_active_owned_goal(state, actor_id) and not (
+        allow_goal_less is True and state.metadata.get(NPC_GOAL_CHOICE_IGNITION_POLICY) is True
+    ):
         raise InvalidEvent("NPC plan review requires at least one active goal owned by the actor.")
     if type(due_tick) is not int or not state.current_tick <= due_tick <= _MAX_TICK:
         raise InvalidEvent("NPC plan review due_tick must be at or after the current tick.")
+    raw_availability = actor.components.get("decision_availability")
+    if raw_availability is not None:
+        from .components import DecisionAvailabilityComponent
+        from .decision_availability import next_decision_available_tick
+
+        try:
+            availability = DecisionAvailabilityComponent.model_validate(raw_availability)
+            due_tick = next_decision_available_tick(availability, due_tick, state.calendar.day_seconds)
+        except (TypeError, ValueError) as exc:
+            raise InvalidEvent("NPC plan review decision availability is invalid.") from exc
+        if due_tick > _MAX_TICK:
+            raise InvalidEvent("NPC plan review availability exceeds the signed world-clock range.")
     if type(max_runs) is not int or not 1 <= max_runs <= _MAX_RUNS:
         raise InvalidEvent("NPC plan review max_runs must be a bounded positive integer.")
     if repeat_ticks is not None and (
@@ -152,6 +300,8 @@ def build_npc_plan_review_schedule(
         raise InvalidEvent("NPC plan review repeat_ticks must be a bounded positive integer.")
     if max_runs > 1 and repeat_ticks is None:
         raise InvalidEvent("A recurring NPC plan review requires repeat_ticks.")
+    if raw_availability is not None and repeat_ticks is not None and repeat_ticks % state.calendar.day_seconds:
+        raise InvalidEvent("Recurring reviews with daily decision windows require a whole-day cadence.")
     if repeat_ticks is not None and due_tick + repeat_ticks * (max_runs - 1) > _MAX_TICK:
         raise InvalidEvent("NPC plan review repeats exceed the signed world-clock range.")
     try:
@@ -163,10 +313,47 @@ def build_npc_plan_review_schedule(
             handler_version=NPC_PLAN_REVIEW_HANDLER_VERSION,
             repeat_ticks=repeat_ticks,
             max_runs=max_runs,
-            payload={"actor_id": str(actor_id)},
+            payload={"actor_id": str(actor_id), **({"allow_goal_less": True} if allow_goal_less else {})},
         )
     except Exception as exc:
         raise InvalidEvent("NPC plan review schedule configuration is invalid.") from exc
+
+
+def build_npc_recurrent_arrival_review_schedule(
+    state: WorldState,
+    namespace_id: UUID,
+    actor_id: UUID,
+    due_tick: int,
+) -> ScheduledEventRecord:
+    """Enroll an arriving person in the opted-in, finite NPC review cadence.
+
+    Worlds without the explicit arrival-review policy retain the historical
+    one-shot arrival schedule. Social worlds use the existing two-week review
+    cadence; other worlds use the existing ninety-day cadence. The finite cap
+    is trimmed near the signed clock limit so a late arrival remains valid.
+    """
+    if state.metadata.get(NPC_RECURRENT_ARRIVAL_REVIEW_POLICY) is not True:
+        return build_npc_plan_review_schedule(
+            state, namespace_id, actor_id, due_tick,
+            allow_goal_less=state.metadata.get(NPC_GOAL_CHOICE_IGNITION_POLICY) is True,
+        )
+
+    social = state.metadata.get("social_world_v1") is True
+    interval = state.calendar.day_seconds * (14 if social else 90)
+    max_runs = 20_000 if social else 241
+    available_runs = 1 + (_MAX_TICK - due_tick) // interval
+    max_runs = min(max_runs, available_runs)
+    if max_runs <= 1:
+        return build_npc_plan_review_schedule(
+            state, namespace_id, actor_id, due_tick,
+            allow_goal_less=state.metadata.get(NPC_GOAL_CHOICE_IGNITION_POLICY) is True,
+        )
+    return build_npc_plan_review_schedule(
+        state, namespace_id, actor_id, due_tick,
+        repeat_ticks=interval,
+        max_runs=max_runs,
+        allow_goal_less=state.metadata.get(NPC_GOAL_CHOICE_IGNITION_POLICY) is True,
+    )
 
 
 def validate_npc_plan_review_schedule(
@@ -185,25 +372,53 @@ def validate_npc_plan_review_schedule(
         if not isinstance(namespace_id, UUID):
             raise ValueError("schedule namespace must be a UUID")
         parsed = ScheduledEventRecord.model_validate(schedule.model_dump(mode="python"))
+        social_response = set(parsed.payload) == {
+            "actor_id", "social_request_id", "social_request_revision",
+        }
+        legacy_shape = set(parsed.payload) in ({"actor_id"}, {"actor_id", "allow_goal_less"})
         if (
             parsed.handler_id != NPC_PLAN_REVIEW_HANDLER_ID
             or parsed.handler_version != NPC_PLAN_REVIEW_HANDLER_VERSION
             or parsed.phase != NPC_PLAN_REVIEW_PHASE
-            or set(parsed.payload) != {"actor_id"}
+            or not (legacy_shape or social_response)
+            or legacy_shape and parsed.payload.get("allow_goal_less", False) is not True
+            and "allow_goal_less" in parsed.payload
+            or "allow_goal_less" in parsed.payload
+            and state.metadata.get(NPC_GOAL_CHOICE_IGNITION_POLICY) is not True
         ):
             raise ValueError("unregistered NPC goal-review schedule shape")
         actor_id = UUID(str(parsed.payload["actor_id"]))
         actor = state.entities.get(actor_id)
         if actor is None or actor.kind not in _CHARACTER_KINDS:
             raise ValueError("review actor is missing or is not a person")
-        if parsed.id != npc_plan_review_schedule_id(namespace_id, actor_id):
-            raise ValueError("review schedule ID is not stable for this namespace and actor")
-        if require_eligible and (
-            actor.status != "active"
-            or actor_id == state.player_id
-            or not _has_active_owned_goal(state, actor_id)
-        ):
-            raise ValueError("review actor has no current eligibility")
+        if social_response:
+            if parsed.id != npc_social_request_review_schedule_id(namespace_id, actor_id):
+                raise ValueError("social response schedule ID is not stable for this world and actor")
+            request_id = UUID(str(parsed.payload["social_request_id"]))
+            expected_revision = parsed.payload["social_request_revision"]
+            if type(expected_revision) is not int or expected_revision < 1:
+                raise ValueError("social response schedule requires a positive request revision")
+            request = next((row for row in state.social_requests if row.request_id == request_id), None)
+            if (request is None or request.revision != expected_revision
+                    or request.response_owner_id != actor_id
+                    or request.status not in {"pending", "countered", "deferred"}
+                    or request.due_tick < parsed.due_tick
+                    or request.response_opportunity_tick is not None
+                    and parsed.due_tick < request.response_opportunity_tick):
+                raise ValueError("social response schedule no longer matches its current private request")
+            if require_eligible and (actor.status != "active" or actor_id == state.player_id):
+                raise ValueError("social response actor has no current eligibility")
+        else:
+            if parsed.id != npc_plan_review_schedule_id(namespace_id, actor_id):
+                raise ValueError("review schedule ID is not stable for this namespace and actor")
+            if require_eligible and (
+                actor.status != "active"
+                or actor_id == state.player_id
+                or not _has_active_owned_goal(state, actor_id)
+                and not (parsed.payload.get("allow_goal_less") is True
+                         and state.metadata.get(NPC_GOAL_CHOICE_IGNITION_POLICY) is True)
+            ):
+                raise ValueError("review actor has no current eligibility")
         return actor_id
     except InvalidEvent:
         raise
@@ -250,6 +465,16 @@ def build_npc_failure_review(state: WorldState, world_id: UUID, plan: NpcPlan) -
     ):
         return None
     old = _exhausted_npc_review(state, world_id, plan.actor_id)
+    schedule_id = npc_plan_review_schedule_id(world_id, plan.actor_id)
+    queued = next((row for row in state.scheduled_events if row.id == schedule_id and row.status == "queued"), None)
+    if queued is not None:
+        validate_npc_plan_review_schedule(state, queued, world_id)
+        if state.metadata.get(NPC_NO_SAME_PLAN_RETRY_POLICY) is True:
+            cooldown = max(120, state.calendar.day_seconds)
+            due_tick = min(queued.due_tick, max(plan.next_review_tick, state.current_tick + cooldown))
+            if due_tick < queued.due_tick:
+                return queued.model_copy(update={"due_tick": due_tick, "revision": queued.revision + 1})
+        return None
     if old is None:
         return None
     due_tick = plan.next_review_tick

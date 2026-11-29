@@ -20,14 +20,21 @@ import world_engine.application.npc_planning as npc_planning
 from world_engine.application.simulation_jobs import SimulationJobs
 from world_engine.domain.components import GoalCondition, GoalRecord, PlaceComponent, PlaceRoute
 from world_engine.domain.models import AccessScope, NewWorld, WorldEntity, WorldState
-from world_engine.domain.npc_goal_completion import NPC_STEP_GOAL_COMPLETION_POLICY
+from world_engine.domain.npc_goal_completion import (
+    NPC_GOAL_CHOICE_IGNITION_POLICY,
+    NPC_STEP_GOAL_COMPLETION_POLICY,
+    npc_goal_conditions_met,
+)
 from world_engine.domain.npc_plan_review import (
     NPC_GOAL_FOLLOWUP_REVIEW_POLICY,
     NPC_MODEL_UNAVAILABLE_REASON,
     build_npc_plan_review_schedule,
 )
+from world_engine.domain.npc_social_response import build_npc_social_response_goals
 from world_engine.domain.npc_plans import NPC_SHARED_TRAINING_POLICY, NpcPlan, NpcPlanStep
-from world_engine.domain.reducers import state_hash
+from world_engine.domain.reducers import apply_event, state_hash
+from world_engine.rules.contracts import RuleContext, SpeakIntent
+from world_engine.rules.engine import RuleEngine
 from world_engine.simulation.contracts import DecisionRequest, DecisionResponse, WorldAdvancePlan
 from world_engine.simulation.npc_capabilities import capability_id_for_action
 from world_engine.storage.database import Database
@@ -145,6 +152,29 @@ async def test_leased_npc_planning_records_job_and_decision_trace_scope(pending_
 
 
 @pytest.mark.asyncio
+async def test_unavailable_known_goals_commit_a_policy_deferral(pending_review_job, monkeypatch):
+    from world_engine.application import npc_planning
+
+    context = pending_review_job
+    monkeypatch.setattr(npc_planning, "_pursuable_goals", lambda *args, **kwargs: [])
+
+    class UnexpectedModel:
+        async def generate(self, _scope, _request):
+            pytest.fail("The world must not pay for a plan when the actor has no known candidate goal.")
+
+    result = await model_decisions.invoke_npc_planning(
+        UnexpectedModel(), context.repository, context.scope, context.lease, context.job, context.decision,
+    )
+    receipt = context.jobs.advance(context.scope, context.lease, model_decision=result)
+    review, = receipt.events
+    assert review.reason == "npc_review_no_known_goal"
+    assert review.source == "policy" and review.outcome == "defer" and review.model_call_id is None
+    view = context.repository.read_world(context.scope, context.lease.world_id, context.lease.branch_id)
+    replay = context.repository.replay(context.scope, context.lease.world_id, context.lease.branch_id, from_genesis=True)
+    assert replay.state_hash == view.state_hash
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("error_code", [ProviderErrorCode.NETWORK, ProviderErrorCode.AUTHENTICATION])
 async def test_unavailable_npc_planner_records_policy_defer_and_bounded_retry(pending_review_job, error_code):
     context = pending_review_job
@@ -177,6 +207,199 @@ async def test_unavailable_npc_planner_records_policy_defer_and_bounded_retry(pe
     assert context.repository.replay(
         context.scope, context.lease.world_id, context.lease.branch_id, from_genesis=True,
     ).state_hash == view.state_hash
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("response_kind", ["answer", "defer_question"])
+async def test_leased_goal_less_social_review_can_answer_or_defer_one_visible_question(
+    tmp_path, response_kind,
+):
+    scope = AccessScope(tenant_id=uuid4(), user_id=uuid4())
+    database = Database(f"sqlite:///{(tmp_path / f'npc-social-{response_kind}.sqlite').as_posix()}")
+    database.create_schema()
+    repository = WorldRepository(database)
+    world_id, player_id, responder_id, asker_id, place_id = (uuid4() for _ in range(5))
+    state = WorldState(
+        player_id=player_id,
+        metadata={NPC_GOAL_CHOICE_IGNITION_POLICY: True},
+        entities={
+            player_id: WorldEntity(id=player_id, kind="character", name="Traveler"),
+            responder_id: WorldEntity(id=responder_id, kind="character", name="Rin", location_id=place_id),
+            asker_id: WorldEntity(id=asker_id, kind="character", name="Mika", location_id=place_id),
+            place_id: WorldEntity(id=place_id, kind="place", name="Workshop", components={
+                "place": PlaceComponent(place_type="building").model_dump(mode="json"),
+            }),
+        },
+    )
+    standing_review = build_npc_plan_review_schedule(
+        state, world_id, responder_id, 3_600, allow_goal_less=True,
+    )
+    state = state.model_copy(update={"scheduled_events": [standing_review]})
+    result = RuleEngine().evaluate(
+        state,
+        SpeakIntent(
+            target_ids=[responder_id],
+            utterance="What might help with this sore shoulder?",
+            dialogue_action="question",
+        ),
+        RuleContext(
+            world_id=world_id, branch_id=uuid4(), command_id=uuid4(),
+            actor_id=asker_id, ruleset_version="npc-social-review-test.v1",
+        ),
+    )
+    assert result.outcome.status == "succeeded", result.outcome
+    for event in result.events:
+        state = apply_event(state, event)
+    question = next(row for row in state.social_requests if row.dialogue_kind == "question")
+    question_memory = next(row for row in state.knowledge if row.id == question.question_memory_id)
+    assert not state.goals
+    assert not state.npc_plans
+    assert question_memory.holder_id == responder_id
+    prior_mode = "reply_to_memory_id" if response_kind == "answer" else "dialogue_question_memory_id"
+    prior_response_goal = next(
+        goal for goal in build_npc_social_response_goals(
+            state, responder_id, question.request_id, question.revision,
+        )
+        if goal.conditions[0].argument_key == prior_mode
+    )
+    # Model a review re-entering the same request revision after an earlier
+    # accepted choice persisted its deterministic response objective.
+    state = state.model_copy(update={"goals": [prior_response_goal]})
+    social_schedule, = [
+        row for row in state.scheduled_events
+        if row.payload.get("social_request_id") == str(question.request_id)
+    ]
+    assert social_schedule.due_tick == state.current_tick
+
+    created = repository.create_world(scope, NewWorld(
+        world_id=world_id, title="Social response planner", ruleset_version="npc-social-review-test.v1", state=state,
+    ))
+    jobs = SimulationJobs(repository)
+    job = jobs.enqueue_world_advance(
+        scope, world_id, created.branch.branch_id,
+        WorldAdvancePlan(started_tick=state.current_tick, target_tick=state.current_tick + 1),
+        idempotency_key=f"npc-social-response-{response_kind}", speed="balanced", depth="standard",
+        expected_state_version=0,
+    )
+    lease = repository.claim_job("npc-social-response-test-worker", lease_seconds=120)
+    assert lease is not None and lease.job_id == job.job_id
+    boundary = jobs.advance(scope, lease)
+    decision_request, = boundary.decision_requests
+    assert decision_request.kind == "npc.plan_review"
+
+    class RespondingModel:
+        def __init__(self):
+            self.model_calls = 0
+
+        async def generate(self, _scope, request):
+            if request.role_task is RoleTask.MEMORY_SUMMARY:
+                return SimpleNamespace(
+                    normalized_output={"outlook": "reconsider"},
+                    call_trace=SimpleNamespace(request_id=f"social-reflection-{response_kind}"),
+                )
+            if request.role_task is RoleTask.NPC_PLAN_REVIEW:
+                return SimpleNamespace(normalized_output={"verdict": "approve"})
+            assert request.role_task is RoleTask.NPC_DECISION
+            self.model_calls += 1
+            prompt = json.loads(request.messages[1].content)
+            review = prompt["known_view"]["targeted_social_response"]
+            assert review["request_id"] == str(question.request_id)
+            assert review["revision"] == question.revision
+            assert review["dialogue_kind"] == "question"
+            assert review["counterpart_id"] == str(asker_id)
+            assert review["reply_anchor_memory_id"] == str(question.question_memory_id)
+            assert review["incoming_message"] == question_memory.claim
+            assert len(prompt["active_goals"]) == 2
+            active_goal_ids = [goal["id"] for goal in prompt["active_goals"]]
+            assert len(active_goal_ids) == len(set(active_goal_ids))
+            assert all(
+                goal["conditions"][0]["capability_id"] == capability_id_for_action("speak")
+                for goal in prompt["active_goals"]
+            )
+            assert all("not agreement" in goal["description"] for goal in prompt["active_goals"])
+            choices = review["response_goal_choices"]
+            mode = "reply_to_memory_id" if response_kind == "answer" else "dialogue_question_memory_id"
+            goal_id = next(choice["goal_id"] for choice in choices if choice["mode"] == mode)
+            arguments = {
+                "target_ids": [str(asker_id)],
+                "utterance": "I would ask someone nearby to examine it." if response_kind == "answer"
+                else "I need a little time; I will answer tomorrow.",
+            }
+            if response_kind == "answer":
+                arguments["reply_to_memory_id"] = str(question.question_memory_id)
+            else:
+                arguments.update({
+                    "dialogue_action": "defer_question",
+                    "dialogue_question_memory_id": str(question.question_memory_id),
+                    "dialogue_defer_until_tick": prompt["known_view"]["dialogue_clock"]["one_day_later"],
+                })
+            return SimpleNamespace(normalized_output={
+                "kind": "plan", "goal_ids": [goal_id], "steps":[{
+                    "capability_id": capability_id_for_action("speak"), "arguments": arguments,
+                }], "reason": "Respond to the exact private question.",
+            }, call_trace=SimpleNamespace(request_id=f"social-response-{response_kind}"))
+
+    model = RespondingModel()
+    response = await runtime._invoke_worker_model_decision(
+        model, repository, scope, lease, repository.read_job(scope, lease.job_id), decision_request,
+    )
+    assert response.npc_planning_status == "ready", response.npc_planning_rejection
+    assert model.model_calls == 1
+    if response_kind == "answer":
+        assert response.npc_plan.steps[0].arguments.get("reply_to_memory_id") == str(question.question_memory_id)
+    else:
+        assert response.npc_plan.steps[0].arguments.get("dialogue_question_memory_id") == str(question.question_memory_id)
+    completion = jobs.advance(scope, lease, model_decision=response)
+    for _ in range(12):
+        saved_job = repository.read_job(scope, lease.job_id)
+        if saved_job.status.value == "succeeded":
+            break
+        if completion.decision_requests:
+            reflection_request, = completion.decision_requests
+            assert reflection_request.kind == "npc.reflection"
+            assert await runtime._invoke_worker_model_decision(
+                model, repository, scope, lease, saved_job, reflection_request,
+            ) is None
+        completion = jobs.advance(scope, lease)
+    view = repository.read_world(scope, world_id, created.branch.branch_id)
+    replay = repository.replay(scope, world_id, created.branch.branch_id, from_genesis=True)
+    assert replay.state_hash == view.state_hash
+    assert view.state.goals
+    response_goal, = view.state.goals
+    assert response_goal.conditions[0].capability_id == capability_id_for_action("speak")
+    assert response_goal.conditions[0].target_id == asker_id
+    assert response_goal.conditions[0].argument_value == str(question.question_memory_id)
+    assert "not agreement" in response_goal.description
+    assert response_goal.status == "succeeded", (
+        view.state.current_tick,
+        [(plan.status, plan.next_review_tick, plan.current_step, plan.steps[0].arguments) for plan in view.state.npc_plans],
+        response_goal.conditions[0],
+        npc_goal_conditions_met(view.state, response_goal),
+        completion.events,
+    )
+    updated_request = next(row for row in view.state.social_requests if row.request_id == question.request_id)
+    if response_kind == "answer":
+        assert updated_request.status == "answered"
+        assert updated_request.response_owner_id is None
+        queued_social = [row for row in view.state.scheduled_events if row.status == "queued"
+                         and row.payload.get("social_request_id") == str(question.request_id)]
+        assert queued_social == []
+    else:
+        assert updated_request.status == "deferred"
+        assert updated_request.response_owner_id == responder_id
+        assert updated_request.goal_id is None
+        queued_social = [row for row in view.state.scheduled_events if row.status == "queued"
+                         and row.payload.get("social_request_id") == str(question.request_id)]
+        queued, = queued_social
+        assert queued.due_tick == updated_request.deferred_until_tick
+        assert queued.due_tick > view.state.current_tick
+    standing_after = next(row for row in view.state.scheduled_events if row.id == standing_review.id)
+    assert standing_after == standing_review
+    assert any(
+        event.type == "core.npc_plan_created.v1"
+        for event in repository.list_events(scope, world_id, created.branch.branch_id).events
+    )
+    database.dispose()
 
 
 @pytest.mark.asyncio

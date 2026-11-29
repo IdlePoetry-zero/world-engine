@@ -16,6 +16,7 @@ from .adjudication import (
 )
 from .ambient_events import AMBIENT_EVENT_RESOLVED, AmbientEventResolvedEvent
 from .social_contact_settlement import SOCIAL_CONTACT_SETTLED, SocialContactSettledEvent
+from .social_request_events import SOCIAL_REQUEST_CHANGED_EVENT_TYPE, SocialRequestChangedEvent
 from .combat_truce import COMBAT_TRUCE_CHANGED_EVENT_TYPE, CombatTruceChangedEvent
 from .components import HistoricalEvidenceArtifact
 from .investigation import entity_visible_to_actor
@@ -198,6 +199,7 @@ EVENT_TYPES: dict[str, type] = {
     ORGANIZATION_STRATEGY_REVIEW_EVENT_TYPE: OrganizationStrategyReviewResolvedEvent,
     AMBIENT_EVENT_RESOLVED: AmbientEventResolvedEvent,
     SOCIAL_CONTACT_SETTLED: SocialContactSettledEvent,
+    SOCIAL_REQUEST_CHANGED_EVENT_TYPE: SocialRequestChangedEvent,
     SAFE_CONDUCT_CHANGED_EVENT_TYPE: SafeConductChangedEvent,
     "core.organization_member_resigned.v1": OrganizationMemberResignedEvent,
     "core.production_quota_renewed.v1": ProductionQuotaRenewedEvent,

@@ -113,6 +113,7 @@ from world_engine.domain.components import (
     MarketComponent,
     NeedValue,
     NeedsComponent,
+    NeedPressureComponent,
     HistoricalEvidenceArtifact,
     PlaceComponent,
     PlaceRoute,
@@ -455,6 +456,23 @@ class RuleEngine:
                     "authorized_actor_id": str(review.authorized_actor_id) if review.authorized_actor_id else None,
                     "selected_goal_id": review.selected_goal_id,
                     "transfer_quantity": str(review.transfer.quantity) if review.transfer is not None else None,
+                    "office_id": review.office_appointment.office_id if review.office_appointment is not None else None,
+                    "work_posting_id": (
+                        str(review.work_posting_change.posting_id)
+                        if review.work_posting_change is not None else None
+                    ),
+                    "work_posting_status": (
+                        review.work_posting_change.resulting_status
+                        if review.work_posting_change is not None else None
+                    ),
+                    "service_resource_id": (
+                        review.service_provision.resource_id
+                        if review.service_provision is not None else None
+                    ),
+                    "service_quantity": (
+                        str(review.service_provision.quantity)
+                        if review.service_provision is not None else None
+                    ),
                 },
                 events=[event],
             )
@@ -587,6 +605,8 @@ class RuleEngine:
                 needs,
                 from_tick=state.current_tick,
                 day_seconds=state.calendar.day_seconds,
+                pressure=(NeedPressureComponent.model_validate(entity.components["need_pressure"])
+                          if entity.components.get("need_pressure") is not None else None),
             )
             if boundary is None or boundary > state.current_tick:
                 continue
@@ -602,11 +622,15 @@ class RuleEngine:
             population_revision = None
             if terminal:
                 population_revision = self._population_revision(state, entity)
+            pressure = (NeedPressureComponent.model_validate(entity.components["need_pressure"])
+                        if entity.components.get("need_pressure") is not None else None)
             subjects.append(
                 BackgroundDeprivationSubject(
                     entity_id=entity.id,
                     boundary_tick=boundary,
                     expected_needs_revision=needs.revision,
+                    expected_need_pressure_version=pressure.version if pressure is not None else None,
+                    expected_need_pressure_revision=pressure.revision if pressure is not None else None,
                     expected_health_revision=health.revision if health is not None else None,
                     expected_population_revision=population_revision,
                     expected_damage=consequence.damage,
@@ -1639,6 +1663,8 @@ class RuleEngine:
                 needs,
                 from_tick=state.current_tick,
                 day_seconds=state.calendar.day_seconds,
+                pressure=(NeedPressureComponent.model_validate(entity.components["need_pressure"])
+                          if entity.components.get("need_pressure") is not None else None),
             )
             if boundary is not None:
                 boundaries.append(boundary)
@@ -5318,6 +5344,8 @@ class RuleEngine:
             )
             try:
                 projected = apply_event(state, time_event)
+            except MemoryError:
+                raise
             except Exception as exc:
                 raise RuleInvariantError(f"Rule-generated time event failed validation: {exc}") from exc
             result_events.append(time_event)
@@ -5329,6 +5357,8 @@ class RuleEngine:
             if background_event is not None:
                 try:
                     projected = apply_event(projected, background_event)
+                except MemoryError:
+                    raise
                 except Exception as exc:
                     raise RuleInvariantError(f"Rule-generated background-needs batch failed validation: {exc}") from exc
                 result_events.append(background_event)
@@ -5357,6 +5387,8 @@ class RuleEngine:
                         event = event.model_copy(update={"expected_population_revision": population_revision})
             try:
                 projected = apply_event(projected, event)
+            except MemoryError:
+                raise
             except Exception as exc:
                 raise RuleInvariantError(f"Rule-generated event batch failed validation at {event.type}: {exc}") from exc
             normalized_batch.append(event)
@@ -5418,12 +5450,19 @@ class RuleEngine:
                 raise RuleInvariantError("An active character has an invalid registered needs component.") from exc
             if needs is None:
                 continue
+            pressure = (NeedPressureComponent.model_validate(entity.components["need_pressure"])
+                        if entity.components.get("need_pressure") is not None else None)
             choice = choices.get(entity.id, BackgroundAgentChoice(entity_id=entity.id, action="continue"))
             fields: dict[str, object] = {
                 "entity_id": entity.id,
                 "expected_revision": needs.revision,
                 "action": choice.action,
             }
+            if pressure is not None:
+                fields.update({
+                    "expected_need_pressure_version": pressure.version,
+                    "expected_need_pressure_revision": pressure.revision,
+                })
             if choice.action in {"eat", "drink"}:
                 need_name = "food" if choice.action == "eat" else "water"
                 if choice.resource_id is None or choice.quantity is None:
@@ -5534,6 +5573,8 @@ class RuleEngine:
                 inventory = InventoryComponent.model_validate(raw_inventory) if raw_inventory is not None else None
                 raw_routine = entity.components.get("daily_routine")
                 routine = DailyRoutineComponent.model_validate(raw_routine) if raw_routine is not None else None
+                pressure_raw = entity.components.get("need_pressure")
+                pressure = NeedPressureComponent.model_validate(pressure_raw) if pressure_raw is not None else None
             except Exception as exc:
                 raise RuleInvariantError("An active character has an invalid needs, inventory or daily_routine component.") from exc
             advanced = advance_background_routine(
@@ -5542,6 +5583,7 @@ class RuleEngine:
                 resources=state.resources,
                 metadata=state.metadata,
                 routine=None if entity.id in occupied else routine,
+                pressure=pressure,
                 location_id=entity.location_id,
                 from_tick=state.current_tick,
                 to_tick=planning_end_tick,
@@ -5586,6 +5628,8 @@ class RuleEngine:
                 BackgroundRoutineAgentExpectation(
                     entity_id=entity.id,
                     expected_needs_revision=needs.revision,
+                    expected_need_pressure_version=pressure.version if pressure is not None else None,
+                    expected_need_pressure_revision=pressure.revision if pressure is not None else None,
                     expected_inventory_revision=inventory.revision if inventory is not None else None,
                     expected_routine_revision=routine.revision if routine is not None else None,
                     expected_location_id=entity.location_id,

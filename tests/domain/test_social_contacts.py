@@ -3,6 +3,7 @@ from uuid import uuid4
 import pytest
 
 from world_engine.domain.components import RelationRecord
+from world_engine.domain.family_kinship import KinshipLink
 from world_engine.domain.models import WorldEntity, WorldState
 from world_engine.domain.occupations import (
     OccupationSource,
@@ -11,7 +12,9 @@ from world_engine.domain.occupations import (
     occupation_assignment_id,
 )
 from world_engine.domain.social_contacts import (
+    CoLocationProof,
     EstablishedRelationProof,
+    KinshipProof,
     SharedDutyProof,
     SharedInstitutionProof,
     SocialContactOpportunity,
@@ -169,6 +172,40 @@ def test_no_tie_no_contact_and_no_future_or_stale_calendar_slot():
     assert plan_social_contact_candidates(state, stable_seed="world-seed") == ()
     with pytest.raises(ValueError, match="current world tick"):
         plan_social_contact_candidates(state, stable_seed="world-seed", slot_tick=state.current_tick + 1)
+
+
+def test_extended_contact_policy_uses_current_colocation_and_direct_family_paths():
+    state, _region_id, square_id, (a_id, b_id) = _base_state(
+        extra_people=(("Aki", uuid4(), "active"), ("Bo", uuid4(), "active")),
+    )
+    entities = {
+        **state.entities,
+        a_id: state.entities[a_id].model_copy(update={"location_id": square_id}),
+        b_id: state.entities[b_id].model_copy(update={"location_id": square_id}),
+    }
+    linked = KinshipLink(
+        link_id=uuid4(), parent_id=a_id, child_id=b_id, relationship="adoptive", created_tick=0,
+        source={"kind": "genesis", "reference_id": "harbor-family"},
+    )
+    state = WorldState.model_validate(state.model_dump(mode="python") | {
+        "entities": entities,
+        "metadata": {"social_contact_personality_v2": True},
+        "kinship_links": [linked],
+    })
+
+    family, = plan_social_contact_candidates(state, stable_seed="family-seed")
+
+    assert family.participant_ids == tuple(sorted((a_id, b_id), key=str))
+    assert family.location_id == square_id
+    assert isinstance(family.proof, KinshipProof)
+    assert family.proof.link_id == linked.link_id
+
+    unrelated_state = WorldState.model_validate(state.model_dump(mode="python") | {"kinship_links": []})
+    co_located, = plan_social_contact_candidates(unrelated_state, stable_seed="family-seed")
+    assert isinstance(co_located.proof, CoLocationProof)
+
+    legacy_state = WorldState.model_validate(unrelated_state.model_dump(mode="python") | {"metadata": {}})
+    assert plan_social_contact_candidates(legacy_state, stable_seed="family-seed") == ()
 
 
 def test_player_and_unlocated_people_are_never_contact_candidates():

@@ -17,11 +17,14 @@ from pydantic_core import to_jsonable_python
 
 from .ambient_events import AmbientEventRecord, AmbientEventResolvedEvent
 from .social_contact_settlement import SocialContactSettledEvent
+from .social_request_events import SocialRequestChangedEvent
+from .social_requests import SocialRequestRecord, require_social_request_state
 from .components import (
     COMPONENT_REGISTRY,
     COMPONENT_NAME,
     CombatEncounterComponent,
     DailyRoutineComponent,
+    DecisionAvailabilityComponent,
     RoutineMobilityComponent,
     GovernanceComponent,
     GoalCondition,
@@ -34,6 +37,7 @@ from .components import (
     LifeComponent,
     MarketComponent,
     NeedsComponent,
+    NeedPressureComponent,
     PersonalityComponent,
     PlaceComponent,
     PopulationComponent,
@@ -342,6 +346,7 @@ class WorldState(ContractModel):
         exclude_if=lambda entries: not entries,
     )
     relationship_promises: list[RelationshipPromise] = Field(default_factory=list)
+    social_requests: list[SocialRequestRecord] = Field(default_factory=list, exclude_if=lambda records: not records)
     relationship_invitations: list[RelationshipInvitation] = Field(default_factory=list, exclude_if=lambda records: not records)
     private_gifts: list[PrivateGiftOffer] = Field(default_factory=list, exclude_if=lambda records: not records)
     combat_truce_offers: list[CombatTruceOffer] = Field(default_factory=list, exclude_if=lambda records: not records)
@@ -414,6 +419,7 @@ class WorldState(ContractModel):
                 (PublicAccusationCorrection, self.public_accusation_corrections),
                 (AccusationRepairOffer, self.accusation_repair_offers),
                 (RelationshipPromise, self.relationship_promises),
+                (SocialRequestRecord, self.social_requests),
                 (NpcMeetingAttendanceDecision, self.npc_meeting_attendance_decisions),
                 (InstitutionalCreditContract, self.institutional_credit_contracts),
                 (WorldBookEntry, self.world_book_entries),
@@ -549,6 +555,59 @@ class WorldState(ContractModel):
                     raise ValueError(f"relationship disclosure knowledge {record.id} references a missing source partnership")
                 if self.entities[receipt.location_id].kind not in {"place", "location"}:
                     raise ValueError(f"relationship disclosure knowledge {record.id} references a non-location")
+        social_request_ids: set[UUID] = set()
+        open_social_request_pairs: set[frozenset[UUID]] = set()
+        for request in self.social_requests:
+            if request.request_id in social_request_ids or request.updated_tick > self.current_tick:
+                raise ValueError("Social requests require unique IDs and committed times.")
+            participants = (request.requester_id, request.recipient_id)
+            if any(
+                self.entities.get(actor_id) is None
+                or self.entities[actor_id].kind not in {"character", "person"}
+                for actor_id in participants
+            ):
+                raise ValueError("A social request must refer to registered characters.")
+            try:
+                require_social_request_state(self, request)
+            except Exception as exc:
+                raise ValueError("A social request must cite a pair-private committed speech memory.") from exc
+            if request.status in {"accepted", "fulfilled", "failed"}:
+                goal = next((row for row in self.goals if row.id == request.goal_id), None)
+                if goal is None or goal.owner_id != request.recipient_id or goal.counterpart_id != request.requester_id:
+                    raise ValueError("An accepted request must have its recipient's linked follow-through goal.")
+                if request.status == "fulfilled" and goal.status != "succeeded":
+                    raise ValueError("A fulfilled social request requires a succeeded follow-through goal.")
+                if request.status == "failed" and goal.status not in {"failed", "abandoned"}:
+                    raise ValueError("A failed social request requires a failed or abandoned goal.")
+                if request.status == "accepted" and goal.status in {"succeeded", "failed", "abandoned"}:
+                    raise ValueError("A terminal request goal cannot remain accepted.")
+            if request.status in {"pending", "countered"} and request.due_tick >= self.current_tick:
+                pair = frozenset(participants)
+                if pair in open_social_request_pairs:
+                    raise ValueError("A pair may have only one unresolved social request.")
+                open_social_request_pairs.add(pair)
+            if request.task is not None and request.task.kind == "visit_location":
+                place = self.entities.get(request.task.place_id)
+                if place is None or place.kind not in {"place", "location"}:
+                    raise ValueError("A social visit request must name a registered place.")
+            elif request.task is not None and request.task.kind == "inspect_and_report":
+                requester_topic = knowledge_by_id.get(request.task.topic_record_id)
+                recipient_topic = knowledge_by_id.get(request.task.recipient_topic_record_id)
+                if (requester_topic is None or requester_topic.holder_id != request.requester_id
+                        or requester_topic.kind != "observation" or requester_topic.subject_id is None
+                        or requester_topic.source_event_id is None or recipient_topic is None
+                        or recipient_topic.holder_id != request.recipient_id or recipient_topic.kind != "observation"
+                        or recipient_topic.subject_id != requester_topic.subject_id
+                        or recipient_topic.source_event_id != requester_topic.source_event_id):
+                    raise ValueError("An inspection request must reference a topic known by both participants.")
+            elif request.task is not None and request.task.kind == "practice_skill":
+                try:
+                    from .components import SkillsComponent
+
+                    SkillsComponent.model_validate(self.entities[request.recipient_id].components.get("skills"))
+                except Exception as exc:
+                    raise ValueError("A practice request must reference the recipient's skill record.") from exc
+            social_request_ids.add(request.request_id)
         if historical_evidence_ids & knowledge_ids:
             raise ValueError("historical evidence IDs must not collide with knowledge record IDs")
         case_file_ids: set[UUID] = set()
@@ -1191,6 +1250,7 @@ type DomainEvent = Annotated[
     | OrganizationStrategyReviewResolvedEvent
     | AmbientEventResolvedEvent
     | SocialContactSettledEvent
+    | SocialRequestChangedEvent
     | SafeConductChangedEvent
     | OrganizationMemberResignedEvent
     | ProductionQuotaRenewedEvent
@@ -1509,6 +1569,18 @@ def _validate_entity_components(
 
     for entity_id, entity in entities.items():
         components = entity.components
+        needs = _component_as(entity, "needs", NeedsComponent)
+        need_pressure = _component_as(entity, "need_pressure", NeedPressureComponent)
+        if need_pressure is not None:
+            if needs is None:
+                raise ValueError(f"entity {entity_id} need_pressure requires an explicit needs component")
+            missing_needs = set(need_pressure.rates_per_day) - {
+                name for name in ("food", "water", "rest") if getattr(needs, name) is not None
+            }
+            if missing_needs:
+                raise ValueError(
+                    f"entity {entity_id} need_pressure cannot register absent need(s): {', '.join(sorted(missing_needs))}"
+                )
         combat_encounter = _component_as(entity, "combat_encounter", CombatEncounterComponent)
         if combat_encounter is not None:
             require_character(combat_encounter.opponent_id, f"combat encounter {entity_id} opponent_id")
@@ -1521,6 +1593,11 @@ def _validate_entity_components(
                 require_place(window.place_id, f"daily routine window {window.window_id} place_id")
                 if entities[window.place_id].status in {"dead", "retired"}:
                     raise ValueError(f"daily routine window {window.window_id} cannot reference a retired place")
+        decision_availability = _component_as(entity, "decision_availability", DecisionAvailabilityComponent)
+        if decision_availability is not None:
+            for window in decision_availability.windows:
+                if window.start_second + window.duration_seconds > day_seconds:
+                    raise ValueError("decision availability windows must fit within one calendar day")
         mobility = _component_as(entity, "routine_mobility", RoutineMobilityComponent)
         if mobility is not None:
             windows = {window.window_id: window for window in routine.windows} if routine is not None else {}

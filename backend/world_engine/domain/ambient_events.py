@@ -71,6 +71,9 @@ class AmbientEventRecord(BaseModel):
     proposal: AmbientEventProposal
 
 
+AmbientDeferralReason = Literal["model_abstained", "repeated_proposal", "live_eligibility_changed"]
+
+
 class AmbientEventResolvedEvent(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -83,6 +86,7 @@ class AmbientEventResolvedEvent(BaseModel):
     checked_tick: StrictInt
     roll: StrictInt = Field(ge=0, lt=10_000)
     outcome: Literal["missed", "cooldown", "capacity", "empty_scope", "deferred", "unavailable", "accepted"]
+    deferral_reason: AmbientDeferralReason | None = Field(default=None, exclude_if=lambda value: value is None)
     model_call_id: str | None = Field(default=None, min_length=1, max_length=128, pattern=r"^[a-zA-Z0-9_.:-]+$")
     proposal: AmbientEventProposal | None = None
     visibility: dict[str, Literal["author_only"]] = Field(default_factory=lambda: {"policy": "author_only"})
@@ -93,6 +97,8 @@ class AmbientEventResolvedEvent(BaseModel):
             raise ValueError("The event ID must bind this scheduled occurrence and branch")
         if self.visibility != {"policy": "author_only"}:
             raise ValueError("Raw ambient event receipts are author-only")
+        if self.deferral_reason is not None and self.outcome != "deferred":
+            raise ValueError("Only deferred opportunities may carry a deferral reason.")
         if self.outcome == "accepted" and (self.proposal is None or self.model_call_id is None):
             raise ValueError("An accepted proposal requires a valid model call receipt")
         if self.outcome != "accepted" and self.proposal is not None:

@@ -5,10 +5,21 @@ from uuid import UUID
 from world_engine.application.world_packs import WorldPackManifest, write_world_pack
 from world_engine.domain.ambient_events import AMBIENT_FOLLOWUP_POLICY, AmbientEventPolicy, build_ambient_event_schedule
 from world_engine.domain.challenges import ChallengeDefinition
-from world_engine.domain.components import GoalRecord, KnowledgeRecord, PlaceComponent, ProvenanceReference, RelationRecord
+from world_engine.domain.components import (
+    GoalRecord, KnowledgeRecord, PlaceComponent, ProvenanceReference, RelationRecord, SkillValue, SkillsComponent,
+)
 from world_engine.domain.models import ResourceAccount, StoryArrival, WorldEntity, WorldState
-from world_engine.domain.npc_plan_review import NPC_GOAL_FOLLOWUP_REVIEW_POLICY, build_npc_plan_review_schedule
-from world_engine.domain.npc_plans import NPC_SHARED_EXPLORATION_POLICY
+from world_engine.domain.npc_plan_review import (
+    NPC_GOAL_FOLLOWUP_REVIEW_POLICY,
+    NPC_GOAL_CHOICE_IGNITION_POLICY,
+    NPC_FAILURE_REVIEW_POLICY,
+    NPC_NO_SAME_PLAN_RETRY_POLICY,
+    NPC_RECORD_PREFLIGHT_FAILURE_POLICY,
+    NPC_RECURRENT_ARRIVAL_REVIEW_POLICY,
+    build_npc_plan_review_schedule,
+    build_npc_recurrent_arrival_review_schedule,
+)
+from world_engine.domain.npc_plans import NPC_SHARED_EXPLORATION_POLICY, NPC_SHARED_TRAINING_POLICY
 from world_engine.domain.social_contact_settlement import build_social_contact_schedules
 from world_engine.domain.story_nodes import StoryFollowup, StoryNode
 from world_engine.domain.travel_journeys import COMPACT_ROUTINE_JOURNEY_POLICY
@@ -30,13 +41,21 @@ from .gensokyo_reference import (
 from .gensokyo_world_lore import LORE_ENTRIES, LORE_SOURCES
 from .gensokyo_world_map import connect_world_map, register_passage
 from .gensokyo_village_life import RESOURCE_LABELS, add_local_economy
-from .strategy_examples import reserve_strategy
+from .organization_practices import (
+    install_versioned_organization_practices,
+    install_versioned_organization_strategies,
+)
+from .strategy_examples import mission_reserve_strategy, reserve_strategy
 
 
 PACK_ID = "author.gensokyo-world"
 PACK_VERSION = "1.5.0"
 SOCIAL_PACK_VERSION = "1.6.0"
-CAUSAL_PACK_VERSION = "1.7.0"
+LEGACY_CAUSAL_PACK_VERSION = "1.7.0"
+PREVIOUS_CAUSAL_PACK_VERSION = "1.8.0"
+CAUSAL_PACK_VERSION = "1.9.0"
+GENSOKYO_RECURRENT_REVIEW_VERSION = "1.9.0"
+_GENSOKYO_RECURRENT_REVIEW_VERSIONS = {PREVIOUS_CAUSAL_PACK_VERSION, GENSOKYO_RECURRENT_REVIEW_VERSION}
 PACK_TITLE = "东方幻想乡·异变年代"
 
 _AMBIENT_PRESETS = (
@@ -120,6 +139,16 @@ _STANDING_RELATIONSHIP_GOALS = {
     "megumu": ("chimata", "与千亦商议市场如何继续开设"),
     "chimata": ("megumu", "与饭纲丸龙澄清下次市场的供货条件"),
 }
+_RECURRENT_ROLE_PRACTICE = {
+    "mystia": (
+        "gensokyo.singing", "练习夜间歌唱",
+        "人物设定记载她只在夜间出没，且歌声能扰乱判断。可安排两小时歌唱练习，记录实际练习时长。",
+    ),
+    "yuuka": (
+        "gensokyo.flower_care", "练习花卉照料",
+        "人物设定记载她喜爱四季花朵，并会随花期前往花开的地方。可安排两小时花卉照料练习，记录实际练习时长。",
+    ),
+}
 
 
 def _chapter_continuations(
@@ -132,6 +161,7 @@ def _chapter_continuations(
     atlas_work: dict[UUID, int],
     future_documents: dict[int, list[UUID]],
     player_id: UUID,
+    *, meaningful_goals: bool = False,
 ) -> tuple[list[StoryFollowup], list[StoryArrival], list[ChallengeDefinition]]:
     followups = []
     arrivals = []
@@ -144,7 +174,10 @@ def _chapter_continuations(
             continue
         trigger = _id(f"world:continuation:{chapter.key}:{next_key}")
         active_atlas = {ident: item for ident, item in entities.items() if atlas_work.get(ident, 6) <= work}
-        pending = _stage_cast_wave(work, trigger, cast_entries, availability, active_atlas, known_entities)
+        pending = _stage_cast_wave(
+            work, trigger, cast_entries, availability, active_atlas, known_entities,
+            meaningful_goals=meaningful_goals,
+        )
         opens = [ident for ident, available in atlas_work.items() if available == work]
         evidence = history[next_key]
         followups.append(StoryFollowup(
@@ -224,13 +257,16 @@ def _stage_cast_wave(
     availability: dict[str, int],
     entities: dict[UUID, WorldEntity],
     known_entities: dict[UUID, WorldEntity],
+    *, meaningful_goals: bool = False,
 ) -> list[StoryArrival]:
     pending = []
     for index, (key, reference) in enumerate(cast_entries.items()):
         if availability.get(key, 6) != work:
             continue
         facts, traits = _cast_reference(reference, work)
-        pending.append((key, *_make_actor(key, facts, traits, entities, index, work)))
+        pending.append((key, *_make_actor(
+            key, facts, traits, entities, index, work, meaningful_goals=meaningful_goals,
+        )))
     known_entities.update((actor.id, actor) for _, actor, _, _ in pending)
     relations, _ = _seed_relationships(known_entities, work)
     by_arriving_actor: dict[UUID, list[RelationRecord]] = {actor.id: [] for _, actor, _, _ in pending}
@@ -238,14 +274,16 @@ def _stage_cast_wave(
         owner = relation.from_id if relation.from_id in by_arriving_actor else relation.to_id
         if owner in by_arriving_actor:
             by_arriving_actor[owner].append(relation)
-    return [
-        StoryArrival(
-            trigger_id=trigger, actor=actor, goals=(goal, *_standing_goals(key, known_entities)),
+    arrivals = []
+    for index, (key, actor, goal, held) in enumerate(pending):
+        practice_goal = _gensokyo_practice_goal(actor, meaningful_goals=meaningful_goals)
+        arrivals.append(StoryArrival(
+            trigger_id=trigger, actor=actor,
+            goals=(goal, *_standing_goals(key, known_entities), *((practice_goal,) if practice_goal else ())),
             relations=tuple(by_arriving_actor[actor.id]),
             knowledge=held, review_delay_ticks=_HOUR + index * 900,
-        )
-        for index, (key, actor, goal, held) in enumerate(pending)
-    ]
+        ))
+    return arrivals
 
 
 def actor_id(key: str) -> UUID:
@@ -417,27 +455,32 @@ def _attach_organizations(entities: dict[UUID, WorldEntity], entries: list[World
         })
 
 
-def _install_local_strategies(state: WorldState, *, causal_world: bool = False) -> WorldState:
+def _install_local_strategies(
+    state: WorldState,
+    *,
+    causal_world: bool = False,
+    pack_version: str | None = None,
+) -> WorldState:
     # These author-supplied operating policies use the existing organizations.
     # The resource allocation describes the simulation's opening inventory.
     policies = (
-        ("scarlet-household", "sakuya", 12, "维持馆务、照护和来客接待，并逐步准备后续活动所需物资。"),
-        ("moriya-faith", "sanae", 10, "维持神社日常和山上访客接待，并为后续活动预留物资。"),
+        ("scarlet-household", "sakuya", 12, "维持馆务、照护和来客接待，并逐步准备后续活动所需物资。", "household care"),
+        ("moriya-faith", "sanae", 10, "维持神社日常和山上访客接待，并为后续活动预留物资。", "visitor hospitality"),
     )
     if causal_world:
         policies += (
-            ("prismriver-ensemble", "lunasa", 8, "协调演出准备与成员安排，照看共用器材。"),
-            ("mountain-tengu", "aya", 10, "维持山路联络和日常巡查，按人员与物资情况筹备对外来往。"),
-            ("mountain-kappa", "nitori", 9, "保障维修与共同研究所需的工具和物料。"),
-            ("myouren-community", "byakuren", 9, "维持寺院公共事务、来客接待与供物储备。"),
-            ("eagle-ravi", "ringo", 8, "保留值勤补给，协调成员相互联络。"),
-            ("kiketsu", "yachie", 10, "维持组内补给与联系，按实际成员能力安排后续事务。"),
-            ("keiga", "saki", 10, "维持日常补给与组员活动所需的安排。"),
-            ("mining-operation", "megumu", 10, "保障现有矿务的联络、工具及基础物资。"),
+            ("prismriver-ensemble", "lunasa", 8, "协调演出准备与成员安排，照看共用器材。", "performing arts"),
+            ("mountain-tengu", "aya", 10, "维持山路联络和日常巡查，按人员与物资情况筹备对外来往。", "road watch and communications"),
+            ("mountain-kappa", "nitori", 9, "保障维修与共同研究所需的工具和物料。", "equipment repair"),
+            ("myouren-community", "byakuren", 9, "维持寺院公共事务、来客接待与供物储备。", "community welfare"),
+            ("eagle-ravi", "ringo", 8, "保留值勤补给，协调成员相互联络。", "watch and readiness"),
+            ("kiketsu", "yachie", 10, "维持组内补给与联系，按实际成员能力安排后续事务。", "group logistics"),
+            ("keiga", "saki", 10, "维持日常补给与组员活动所需的安排。", "community provisioning"),
+            ("mining-operation", "megumu", 10, "保障现有矿务的联络、工具及基础物资。", "mine maintenance"),
         )
     resource_id = "gensokyo.care_supply"
     issuer_id = _id(f"world:stock:issue:{resource_id}")
-    for index, (key, officer, amount, mission) in enumerate(policies):
+    for index, (key, officer, amount, mission, role) in enumerate(policies):
         organization_id = _id(f"organization:{key}")
         organization = state.entities.get(organization_id)
         officer_id = actor_id(officer)
@@ -451,10 +494,23 @@ def _install_local_strategies(state: WorldState, *, causal_world: bool = False) 
             issuer_id: issuer.model_copy(update={"balance": issuer.balance - amount}),
             stock_id: ResourceAccount(owner_id=organization_id, resource_id=resource_id, balance=amount),
         }})
-        state = reserve_strategy(
-            state, organization_id, stock_id, mission=mission, officer_id=officer_id,
-            first_review_days=2 + index if causal_world else 2, allow_current_leader=causal_world,
-        )
+        if causal_world and pack_version in _GENSOKYO_RECURRENT_REVIEW_VERSIONS:
+            state = mission_reserve_strategy(
+                state,
+                organization_id,
+                stock_id,
+                mission=mission,
+                role=role,
+                focus_account_id=stock_id,
+                officer_id=officer_id,
+                first_review_days=2 + index,
+                allow_current_leader=True,
+            )
+        else:
+            state = reserve_strategy(
+                state, organization_id, stock_id, mission=mission, officer_id=officer_id,
+                first_review_days=2 + index if causal_world else 2, allow_current_leader=causal_world,
+            )
     return state
 
 
@@ -503,6 +559,7 @@ def _seed_relationships(entities: dict[UUID, WorldEntity], work: int) -> tuple[l
 
 def _make_actor(
     key: str, facts: WorldBookEntry, traits: list[str], entities: dict[UUID, WorldEntity], index: int, work: int,
+    *, meaningful_goals: bool = False,
 ) -> tuple[WorldEntity, GoalRecord, tuple[KnowledgeRecord, ...]]:
     home_key, errand_key, task = HABITATS[key]
     home = _id(f"place:{home_key}")
@@ -527,7 +584,10 @@ def _make_actor(
                 grants.append(permit)
 
     role = actor_id(key)
-    routines = _routines(key, home, errand, entities, index, grants)
+    routines = _routines(
+        key, home, errand, entities, index, grants,
+        decision_availability_enabled=meaningful_goals,
+    )
     actor = WorldEntity(
         id=role, kind="character", name=facts.title, location_id=home,
         components={
@@ -539,12 +599,28 @@ def _make_actor(
         },
     )
     target = errand if errand != home else None
+    substantive_condition = _gensokyo_substantive_goal_condition(key, role, target) if meaningful_goals else None
+    conditions = []
+    if target is not None and (not meaningful_goals or substantive_condition is not None):
+        conditions.append({"kind": "reach_location", "subject_id": role, "target_id": target})
+    if substantive_condition is not None:
+        conditions.append(substantive_condition)
+    description = (
+        f"当前地点是{entities[home].name}。"
+        + (f"如条件允许，前往{entities[target].name}处理这件事。" if target else "在当地寻找合适的处理机会。")
+    )
+    if meaningful_goals:
+        description += (
+            "抵达只是开始；目标还需实际行动证据。"
+            if substantive_condition is not None
+            else "目前没有足够明确的结果判据；行动和可验证的进展会保留记录，但不会自动结案。"
+        )
     goal = GoalRecord(
         id=_id(f"world:goal:{key}"), owner_id=role, title=task,
-        description=f"当前地点是{entities[home].name}。"
-                    + (f"如条件允许，前往{entities[target].name}处理这件事。" if target else "在当地寻找合适的处理机会。"),
-        auto_complete=target is not None,
-        conditions=[{"kind": "reach_location", "subject_id": role, "target_id": target}] if target else [],
+        description=description,
+        priority=50 if not meaningful_goals or substantive_condition is not None else 28,
+        auto_complete=(target is not None) if not meaningful_goals else substantive_condition is not None,
+        conditions=conditions,
     )
     knowledge = [KnowledgeRecord(
         id=_id(f"world:knowledge:{key}:self"), holder_id=role, subject_id=role, claim=facts.content,
@@ -565,8 +641,42 @@ def _make_actor(
     return actor, goal, tuple(knowledge)
 
 
+def _gensokyo_substantive_goal_condition(key: str, owner_id: UUID, target: UUID | None) -> dict | None:
+    if key == "reimu":
+        if target is None:
+            return None
+        return {
+            "kind": "npc_action_completed", "subject_id": owner_id,
+            "target_id": target, "capability_id": "world.action.explore.v1",
+            "argument_key": "focus", "argument_value": "核对人里异状最先出现的地点和时辰",
+        }
+    if key == "nitori" and target is not None:
+        return {
+            "kind": "npc_action_completed", "subject_id": owner_id,
+            "target_id": target, "capability_id": "world.action.explore.v1",
+            "argument_key": "focus", "argument_value": "实测山溪水位升降和水轮供水稳定性",
+        }
+    return None
+
+
+def _gensokyo_practice_goal(actor: WorldEntity, *, meaningful_goals: bool) -> GoalRecord | None:
+    if not meaningful_goals or actor.id != actor_id("marisa"):
+        return None
+    return GoalRecord(
+        id=_id("world:goal:marisa:magic-practice"), owner_id=actor.id,
+        title="安排一段魔力导引练习",
+        description="请香霖堂辨认旧器物的计划仍需按实际交流处理；此目标只记录魔力练习本身。",
+        priority=46, auto_complete=True,
+        conditions=[{
+            "kind": "skill_practice_minimum", "subject_id": actor.id,
+            "skill_id": "gensokyo.magic", "quantity": str(2 * _HOUR),
+        }],
+    )
+
+
 def _routines(
     key: str, home: UUID, errand: UUID | None, entities: dict[UUID, WorldEntity], index: int, grants: list[str],
+    *, decision_availability_enabled: bool = False,
 ) -> dict:
     night_active = key in _NIGHT_ACTIVE
     rest = str(_id(f"world:routine:{key}:rest"))
@@ -575,6 +685,14 @@ def _routines(
         "duration_seconds": 5 * _HOUR, "activity": "rest", "place_id": str(home),
     }]
     result = {"daily_routine": {"windows": windows}}
+    if night_active and decision_availability_enabled:
+        result["decision_availability"] = {
+            "version": "decision_availability.v1",
+            "windows": [
+                {"start_second": 0, "duration_seconds": 6 * _HOUR},
+                {"start_second": 18 * _HOUR, "duration_seconds": 6 * _HOUR},
+            ],
+        }
     if errand is None or errand == home:
         return result
 
@@ -618,10 +736,131 @@ def _standing_goals(key: str, entities: dict[UUID, WorldEntity]) -> tuple[GoalRe
     ),)
 
 
+def _recurrent_role_goal(
+    key: str,
+    actor: WorldEntity,
+    known_counterpart_ids: set[UUID],
+    *, meaningful_goals: bool = False,
+) -> tuple[WorldEntity, GoalRecord] | None:
+    if key == "minoriko":
+        sister_id = actor_id("shizuha")
+        if sister_id not in known_counterpart_ids:
+            return None
+        conditions = ([{
+            "kind": "npc_action_completed", "subject_id": actor.id,
+            "target_id": sister_id, "capability_id": "world.action.speak.v1",
+            "argument_key": "utterance", "argument_value": "交流本季花期和收获",
+        }] if meaningful_goals else [{
+            "kind": "relationship_dimension_minimum", "subject_id": actor.id,
+            "target_id": sister_id, "dimension": "familiarity", "threshold": "13",
+        }])
+        return actor, GoalRecord(
+            id=_id("world:role-goal:minoriko:autumn-sister"), owner_id=actor.id,
+            title="与秋静叶交流本季的收获",
+            description=(
+                "秋静叶是姐姐，两人共同掌管秋天。可以向她交流本季花期和收成情况；"
+                + ("只有穰子本人实际与姐姐交流，目标才算完成。" if meaningful_goals
+                   else "只有穰子本人对姐姐的熟悉度记录达到 13，目标才算完成。")
+            ),
+            counterpart_id=sister_id, priority=44,
+            conditions=conditions,
+        )
+
+    practice = _RECURRENT_ROLE_PRACTICE.get(key)
+    if practice is None:
+        return None
+    skill_id, title, description = practice
+    skills = SkillsComponent.model_validate(actor.components.get("skills", {}))
+    if skill_id not in skills.skills:
+        values = dict(skills.skills)
+        values[skill_id] = SkillValue(level=10)
+        skills = SkillsComponent(skills=values)
+        actor = actor.model_copy(update={
+            "components": actor.components | {"skills": skills.model_dump(mode="json")},
+        })
+    return actor, GoalRecord(
+        id=_id(f"world:role-goal:{key}:practice"), owner_id=actor.id,
+        title=title, description=description, priority=44, auto_complete=True,
+        conditions=[{
+            "kind": "skill_practice_minimum", "subject_id": actor.id,
+            "skill_id": skill_id, "quantity": str(2 * _HOUR),
+        }],
+    )
+
+
+def _add_recurrent_role_goals(
+    entities: dict[UUID, WorldEntity],
+    goals: list[GoalRecord],
+    relations: list[RelationRecord],
+    arrivals: list[StoryArrival],
+    *, meaningful_goals: bool = False,
+) -> tuple[dict[UUID, WorldEntity], list[GoalRecord], list[StoryArrival]]:
+    entities = dict(entities)
+    goals = list(goals)
+    active_by_id = {actor_id(key): key for key in _RECURRENT_ROLE_PRACTICE} | {
+        actor_id("minoriko"): "minoriko",
+    }
+    relation_rows = {ident: [] for ident in active_by_id}
+    for relation in relations:
+        if relation.from_id in relation_rows:
+            relation_rows[relation.from_id].append(relation.to_id)
+        if relation.to_id in relation_rows:
+            relation_rows[relation.to_id].append(relation.from_id)
+
+    for ident, key in active_by_id.items():
+        actor = entities.get(ident)
+        if actor is None:
+            continue
+        objective = _recurrent_role_goal(key, actor, set(relation_rows[ident]), meaningful_goals=meaningful_goals)
+        if objective is None:
+            continue
+        actor, goal = objective
+        entities[ident] = actor
+        goals.append(goal)
+
+    updated_arrivals = []
+    for arrival in arrivals:
+        key = active_by_id.get(arrival.actor.id)
+        if key is None:
+            updated_arrivals.append(arrival)
+            continue
+        counterparts = {
+            relation.to_id if relation.from_id == arrival.actor.id else relation.from_id
+            for relation in arrival.relations
+        } & entities.keys()
+        objective = _recurrent_role_goal(key, arrival.actor, counterparts, meaningful_goals=meaningful_goals)
+        if objective is None:
+            updated_arrivals.append(arrival)
+            continue
+        actor, goal = objective
+        updated_arrivals.append(arrival.model_copy(update={
+            "actor": actor, "goals": (*arrival.goals, goal),
+        }))
+    return entities, goals, updated_arrivals
+
+
+def _opening_pack_version(
+    *, social_world: bool, causal_world: bool, requested: str | None,
+) -> str:
+    default = CAUSAL_PACK_VERSION if causal_world else SOCIAL_PACK_VERSION if social_world else PACK_VERSION
+    allowed = {default}
+    if causal_world:
+        allowed.add(LEGACY_CAUSAL_PACK_VERSION)
+        allowed.add(PREVIOUS_CAUSAL_PACK_VERSION)
+    if requested is not None and requested not in allowed:
+        raise ValueError("The requested Gensokyo pack version does not match its opening mode.")
+    return requested or default
+
+
 def build_opening(chapter: Chapter, *, social_world: bool = False, causal_world: bool = False,
-                  ambient_overrides: dict[str, dict[str, int]] | None = None) -> dict:
+                  ambient_overrides: dict[str, dict[str, int]] | None = None,
+                  pack_version: str | None = None) -> dict:
     social_world = social_world or causal_world
-    pack_version = CAUSAL_PACK_VERSION if causal_world else SOCIAL_PACK_VERSION if social_world else PACK_VERSION
+    pack_version = _opening_pack_version(
+        social_world=social_world, causal_world=causal_world, requested=pack_version,
+    )
+    recurrent_reviews = causal_world and pack_version in _GENSOKYO_RECURRENT_REVIEW_VERSIONS
+    meaningful_goals = causal_world and pack_version == CAUSAL_PACK_VERSION
     references = build_reference_entries()
     history = {
         entry.source_key: entry for entry in references if entry.source_key in HISTORY_WORKS
@@ -665,9 +904,13 @@ def build_opening(chapter: Chapter, *, social_world: bool = False, causal_world:
         cast_documents.append(facts)
         if available_from > chapter.work:
             continue
-        actor, goal, held = _make_actor(key, facts, traits, active_atlas, index, chapter.work)
+        actor, goal, held = _make_actor(
+            key, facts, traits, active_atlas, index, chapter.work, meaningful_goals=meaningful_goals,
+        )
         entities[actor.id] = actor
         goals.append(goal)
+        if practice_goal := _gensokyo_practice_goal(actor, meaningful_goals=meaningful_goals):
+            goals.append(practice_goal)
         knowledge.extend(held)
     for key in cast_entries:
         if actor_id(key) in entities:
@@ -684,7 +927,12 @@ def build_opening(chapter: Chapter, *, social_world: bool = False, causal_world:
     incident, followups = incident_nodes(chapter, history[chapter.key], player.id, actor_id(chapter.contact))
     continuation, arrivals, later_reports = _chapter_continuations(
         chapter, incident.id, history, cast_entries, availability, entities, atlas_work, future_documents, player.id,
+        meaningful_goals=meaningful_goals,
     )
+    if recurrent_reviews:
+        entities, goals, arrivals = _add_recurrent_role_goals(
+            entities, goals, relations, arrivals, meaningful_goals=meaningful_goals,
+        )
     challenges, contests = local_play(entities, actor_id("reimu"), actor_id("marisa"))
     access_challenges, permit_reactions = register_passage(player.id, entities)
     challenges.extend(access_challenges)
@@ -719,22 +967,46 @@ def build_opening(chapter: Chapter, *, social_world: bool = False, causal_world:
             **({
                 AMBIENT_FOLLOWUP_POLICY: True, NPC_SHARED_EXPLORATION_POLICY: True, NPC_GOAL_FOLLOWUP_REVIEW_POLICY: True,
             } if causal_world else {}),
+            **({NPC_RECURRENT_ARRIVAL_REVIEW_POLICY: True} if recurrent_reviews else {}),
+            **({NPC_SHARED_TRAINING_POLICY: True} if recurrent_reviews else {}),
+            **({
+                NPC_GOAL_CHOICE_IGNITION_POLICY: True,
+                NPC_FAILURE_REVIEW_POLICY: True,
+                NPC_NO_SAME_PLAN_RETRY_POLICY: True,
+                NPC_RECORD_PREFLIGHT_FAILURE_POLICY: True,
+                "social_contact_personality_v2": True,
+            } if meaningful_goals else {}),
         },
     )
-    standing_actor_ids = {actor_id(key) for key in _STANDING_RELATIONSHIP_GOALS}
-    reviews = [
-        build_npc_plan_review_schedule(
-            state, _id(f"world:reviews:{chapter.key}"), actor, _HOUR + index * 900,
-            **({"repeat_ticks": state.calendar.day_seconds * (14 if social_world else 90),
-                "max_runs": 20_000 if social_world else 241}
-               if actor in standing_actor_ids else {}),
+    if meaningful_goals:
+        state = install_versioned_organization_practices(
+            state, pack_version=pack_version, pack_id=PACK_ID,
         )
-        for index, actor in enumerate(dict.fromkeys(goal.owner_id for goal in goals))
-    ]
+    standing_actor_ids = {actor_id(key) for key in _STANDING_RELATIONSHIP_GOALS}
+    review_namespace = _id(f"world:reviews:{chapter.key}")
+    reviews = []
+    for index, actor in enumerate(dict.fromkeys(goal.owner_id for goal in goals)):
+        due_tick = state.current_tick + _HOUR + index * 900
+        if recurrent_reviews:
+            schedule = build_npc_recurrent_arrival_review_schedule(
+                state, review_namespace, actor, due_tick,
+            )
+        else:
+            schedule = build_npc_plan_review_schedule(
+                state, review_namespace, actor, due_tick,
+                **({"repeat_ticks": state.calendar.day_seconds * (14 if social_world else 90),
+                    "max_runs": 20_000 if social_world else 241}
+                   if actor in standing_actor_ids else {}),
+            )
+        reviews.append(schedule)
     state = WorldState.model_validate(state.model_dump(mode="python") | {
         "scheduled_events": [incident, *reviews],
     })
-    state = _install_local_strategies(state, causal_world=causal_world)
+    state = _install_local_strategies(state, causal_world=causal_world, pack_version=pack_version)
+    if meaningful_goals:
+        state = install_versioned_organization_strategies(
+            state, pack_version=pack_version, pack_id=PACK_ID,
+        )
     if social_world:
         scheduled = list(build_social_contact_schedules(state, _id(f"world:social-contacts:{chapter.key}")))
         presets = _AMBIENT_PRESETS
@@ -769,7 +1041,12 @@ def build_opening(chapter: Chapter, *, social_world: bool = False, causal_world:
 
 
 def build_archive(*, social_world: bool = False, causal_world: bool = False,
-                  ambient_overrides: dict[str, dict[str, int]] | None = None) -> bytes:
+                  ambient_overrides: dict[str, dict[str, int]] | None = None,
+                  pack_version: str | None = None) -> bytes:
+    social_world = social_world or causal_world
+    pack_version = _opening_pack_version(
+        social_world=social_world, causal_world=causal_world, requested=pack_version,
+    )
     if ambient_overrides is not None:
         allowed_keys = {"check_every_days", "chance_basis_points", "cooldown_days", "concurrent_limit"}
         supported = {key for _, key, *_ in _AMBIENT_PRESETS}
@@ -783,11 +1060,14 @@ def build_archive(*, social_world: bool = False, causal_world: bool = False,
     return write_world_pack(
         manifest=WorldPackManifest(
             pack_id=PACK_ID,
-            version=CAUSAL_PACK_VERSION if causal_world else SOCIAL_PACK_VERSION if social_world else PACK_VERSION,
+            version=pack_version,
             title=PACK_TITLE,
         ),
         template={"story_openings": [
-            build_opening(chapter, social_world=social_world, causal_world=causal_world, ambient_overrides=ambient_overrides)
+            build_opening(
+                chapter, social_world=social_world, causal_world=causal_world,
+                ambient_overrides=ambient_overrides, pack_version=pack_version,
+            )
             for chapter in CHAPTERS
         ]},
     )

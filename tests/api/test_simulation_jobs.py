@@ -310,10 +310,14 @@ def test_interrupted_itinerary_preserves_arrivals_and_accepts_a_new_route(tmp_pa
         assert repo.replay(scope, world_id, branch_id).state_hash == final.state_hash
 
 
-def test_worker_records_planner_failure_without_advancing_world(tmp_path):
+@pytest.mark.parametrize(("error", "status", "result"), [
+    (RuntimeError("fixture failure"), "failed", {"error": "SIMULATION_WINDOW_FAILED"}),
+    (MemoryError("fixture failure"), "paused", {"reason_code": "insufficient_memory"}),
+])
+def test_worker_records_planner_failure_without_advancing_world(tmp_path, error, status, result):
     class FailingPlanner:
         def plan_window(self, state, plan, context):
-            raise RuntimeError("fixture failure")
+            raise error
 
     database = Database(f"sqlite:///{(tmp_path / 'worker.db').as_posix()}")
     database.create_schema()
@@ -329,12 +333,15 @@ def test_worker_records_planner_failure_without_advancing_world(tmp_path):
             actor_id=actor, started_tick=0, target_tick=60, activity="rest",
         ), idempotency_key="fail", speed="balanced", depth="deep")
         lease = repo.claim_job("worker")
-        with pytest.raises(RuntimeError, match="fixture failure"):
+        if status == "failed":
+            with pytest.raises(type(error), match="fixture failure"):
+                jobs.advance(scope, lease)
+        else:
             jobs.advance(scope, lease)
         after = repo.read_job(scope, job.job_id)
-        assert after.status.value == "failed"
+        assert after.status.value == status
         assert after.committed_through_tick == 0
-        assert after.result == {"error": "SIMULATION_WINDOW_FAILED"}
+        assert after.result == result
         assert repo.read_world(scope, job.world_id, job.branch_id).last_seq == 0
     finally:
         database.dispose()

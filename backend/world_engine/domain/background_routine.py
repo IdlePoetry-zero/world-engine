@@ -9,16 +9,16 @@ from uuid import UUID
 from .components import (
     DailyRoutineComponent,
     InventoryComponent,
+    NeedPressureComponent,
     NeedValue,
     NeedsComponent,
     ResourceName,
 )
 from .inventory import FifoInventoryCursor, FifoLotAllocation
 from .models import ResourceAccount
-from .needs import DEPRIVATION_NEED_RATES_PER_DAY, PASSIVE_NEED_RATES_PER_DAY, resource_matches_need
+from .needs import deprivation_rates_per_day, need_rates_per_day, resource_matches_need
 
 _CARE_ORDER = ("water", "food")
-_NEED_RATE = {"food": 18, "water": 30}
 _ROUTINE_MAX_DAYS = 30
 _UNIT_QUANTITY = Decimal("1")
 _UNIT_RESTORATION = 10
@@ -72,6 +72,7 @@ def advance_background_routine(
     resources: dict[UUID, ResourceAccount],
     metadata: dict[str, object],
     routine: DailyRoutineComponent | None,
+    pressure: NeedPressureComponent | None = None,
     location_id: UUID | None,
     from_tick: int,
     to_tick: int,
@@ -105,6 +106,8 @@ def advance_background_routine(
         "food": _resource_for_need("food", inventory, metadata),
         "water": _resource_for_need("water", inventory, metadata),
     }
+    rates = need_rates_per_day(pressure)
+    deprivation_rates = deprivation_rates_per_day(pressure)
     for need_name in _CARE_ORDER:
         need_value = working_needs.get(need_name)
         resource_id = care_resources[need_name]
@@ -120,11 +123,15 @@ def advance_background_routine(
         window for window in (routine.windows if routine is not None else ())
         if window.activity == "rest" and location_id == window.place_id
     )
+    pressure_windows = tuple(
+        window for window in (routine.windows if routine is not None else ())
+        if window.activity != "rest" and window.rest_strain_per_day > 0 and location_id == window.place_id
+    )
     now = from_tick
     boundary_at_end: int | None = None
     while now < to_tick:
         next_tick = to_tick
-        for boundary in _next_rest_boundaries(rest_windows, now, to_tick, day_seconds):
+        for boundary in _next_rest_boundaries((*rest_windows, *pressure_windows), now, to_tick, day_seconds):
             next_tick = min(next_tick, boundary)
         for need_name in _CARE_ORDER:
             if not care_enabled.get(need_name, False):
@@ -141,6 +148,7 @@ def advance_background_routine(
                 threshold=threshold,
                 from_tick=now,
                 day_seconds=day_seconds,
+                rate_per_day=rates[need_name],
             )
             next_tick = min(next_tick, care_tick)
 
@@ -148,6 +156,7 @@ def advance_background_routine(
             working_needs,
             from_tick=now,
             day_seconds=day_seconds,
+            rates=deprivation_rates,
         )
         if deprivation_boundary is not None and deprivation_boundary <= next_tick:
             if deprivation_boundary < to_tick:
@@ -171,6 +180,13 @@ def advance_background_routine(
                 to_tick=next_tick,
                 day_seconds=day_seconds,
                 resting=_resting_at(rest_windows, now, day_seconds),
+                rest_recovery_per_day=pressure.rest_recovery_per_day if pressure is not None else 36,
+                rates=rates,
+                rest_strain_per_day=sum(
+                    window.rest_strain_per_day
+                    for window in pressure_windows
+                    if _window_active(window, now, day_seconds)
+                ),
             )
         now = next_tick
         if now >= to_tick:
@@ -334,11 +350,16 @@ def _advance_need_progress(
     to_tick: int,
     day_seconds: int,
     resting: bool,
+    rest_recovery_per_day: int,
+    rates: dict[str, int],
+    rest_strain_per_day: int,
 ) -> None:
     duration = to_tick - from_tick
-    rates = PASSIVE_NEED_RATES_PER_DAY
     for name, current in needs.items():
-        rate = -36 if name == "rest" and resting else rates[name]
+        rate = rates[name]
+        if name == "rest":
+            rate = -rest_recovery_per_day if resting else rate
+            rate += rest_strain_per_day
         base_value = current.value
         base_remainder = current.decay_remainder
         numerator = rate * duration + base_remainder
@@ -346,17 +367,19 @@ def _advance_need_progress(
         remainder = numerator - change * day_seconds
         value = max(0, min(100, base_value - change))
         marker = current.last_critical_damage_tick
-        if name in DEPRIVATION_NEED_RATES_PER_DAY:
+        if name in {"food", "water"}:
             if value < current.critical_below:
                 if base_value < current.critical_below:
                     if marker is None:
                         marker = from_tick
+                elif rates[name] <= 0:
+                    marker = from_tick
                 else:
                     marker = _critical_crossing_tick(
                         base_value,
                         base_remainder,
                         critical_below=current.critical_below,
-                        rate_per_day=DEPRIVATION_NEED_RATES_PER_DAY[name],
+                        rate_per_day=rates[name],
                         from_tick=from_tick,
                         day_seconds=day_seconds,
                     )
@@ -368,12 +391,12 @@ def _advance_need_progress(
 
 
 def _next_deprivation_boundary(
-    needs: dict[str, _NeedProgress], *, from_tick: int, day_seconds: int
+    needs: dict[str, _NeedProgress], *, from_tick: int, day_seconds: int, rates: dict[str, int],
 ) -> int | None:
     boundaries: list[int] = []
-    for name, rate in DEPRIVATION_NEED_RATES_PER_DAY.items():
+    for name, rate in rates.items():
         current = needs.get(name)
-        if current is None:
+        if current is None or rate <= 0:
             continue
         if current.value < current.critical_below:
             critical_since = current.last_critical_damage_tick
@@ -426,10 +449,13 @@ def _next_need_threshold_tick(
     threshold: int,
     from_tick: int,
     day_seconds: int,
+    rate_per_day: int,
 ) -> int:
     if value <= threshold:
         return from_tick
-    rate = _NEED_RATE[need_name]
+    rate = rate_per_day
+    if rate <= 0:
+        return 2**63 - 1
     numerator = (value - threshold) * day_seconds - decay_remainder
     if numerator <= 0:
         return from_tick
@@ -440,6 +466,11 @@ def _next_need_threshold_tick(
 def _resting_at(windows: tuple[object, ...], tick: int, day_seconds: int) -> bool:
     phase = tick % day_seconds
     return any(window.start_second <= phase < window.start_second + window.duration_seconds for window in windows)
+
+
+def _window_active(window: object, tick: int, day_seconds: int) -> bool:
+    phase = tick % day_seconds
+    return window.start_second <= phase < window.start_second + window.duration_seconds
 
 
 def _next_rest_boundaries(

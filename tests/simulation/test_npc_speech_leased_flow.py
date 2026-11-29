@@ -238,6 +238,19 @@ def test_sqlite_leased_npc_speech_is_private_zero_time_and_takeover_blocks_follo
         }
         assert not any(isinstance(event, TimeAdvancedEvent) for event in first_execution.events)
         after_first_speech = repository.read_world(scope, world_id, branch_id)
+        from world_engine.application.npc_conversation_context import conversation_history
+
+        old_memory = first_speech.record
+        next_month = 30 * after_first_speech.state.calendar.day_seconds
+        shared = conversation_history([old_memory], recipient.id, next_month, after_first_speech.state.calendar.day_seconds)
+        assert len(shared) == 1
+        assert shared[0]["days_since_last_exchange"] == 30
+        assert shared[0]["counterpart_id"] == str(speaker.id)
+        assert not conversation_history([old_memory], uuid4(), next_month, after_first_speech.state.calendar.day_seconds)
+        reply = old_memory.model_copy(update={"speech_reply_to": old_memory.id})
+        assert repository.prior_speech_event_ids(
+            scope, world_id, branch_id, after_first_speech.state, [reply],
+        ) == [first_speech.event_id]
         first_completed_plan, = [
             item for item in after_first_speech.state.npc_plans
             if item.plan_id == first_plan.plan_id

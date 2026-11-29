@@ -10,7 +10,7 @@ from uuid import UUID, uuid5
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from .ambient_events import ambient_world_seed
-from .components import RelationRecord, ScheduledEventRecord, SignedRelationValue, VisibilityScope
+from .components import PersonalityComponent, RelationRecord, ScheduledEventRecord, SignedRelationValue, VisibilityScope
 from .relationship_policy import settle_relationship_change
 from .social_contacts import SocialContactOpportunity, plan_social_contact_candidates
 
@@ -19,7 +19,9 @@ if TYPE_CHECKING:
 
 
 SOCIAL_CONTACT_HANDLER = "world.social_contact"
-SOCIAL_CONTACT_VERSION = "1.0.0"
+SOCIAL_CONTACT_LEGACY_VERSION = "1.0.0"
+SOCIAL_CONTACT_VERSION = "1.1.0"
+SOCIAL_CONTACT_PERSONALITY_POLICY = "social_contact_personality_v2"
 SOCIAL_CONTACT_SETTLED = "core.social_contact_settled.v1"
 
 
@@ -52,6 +54,7 @@ class SocialContactSettledEvent(BaseModel):
     checked_actor_control_ids: tuple[UUID, ...] = Field(max_length=10_000)
     choices: tuple[SocialContactChoice, ...] = Field(max_length=64)
     relationship_effects: tuple[SocialContactRelationEffect, ...] = Field(default=(), max_length=128)
+    policy_version: Literal["social_contact_v1", "social_contact_personality_v2"] = "social_contact_v1"
     visibility: dict[str, Literal["author_only"]] = Field(default_factory=lambda: {"policy": "author_only"})
 
 
@@ -59,6 +62,11 @@ def build_social_contact_schedules(state: WorldState, namespace: UUID) -> tuple[
     day = state.calendar.day_seconds
     origin = state.current_tick - state.current_tick % day
     slots = sorted({day // 2, day * 4 // 5})
+    handler_version = (
+        SOCIAL_CONTACT_VERSION
+        if state.metadata.get(SOCIAL_CONTACT_PERSONALITY_POLICY) is True
+        else SOCIAL_CONTACT_LEGACY_VERSION
+    )
     schedules = []
     for slot in slots:
         first_tick = origin + slot
@@ -67,7 +75,7 @@ def build_social_contact_schedules(state: WorldState, namespace: UUID) -> tuple[
         schedules.append(ScheduledEventRecord(
             id=uuid5(namespace, f"{SOCIAL_CONTACT_HANDLER}:{slot}"), due_tick=first_tick,
             phase="resolution", priority=-20, handler_id=SOCIAL_CONTACT_HANDLER,
-            handler_version=SOCIAL_CONTACT_VERSION, repeat_ticks=day, max_runs=1_000_000,
+            handler_version=handler_version, repeat_ticks=day, max_runs=1_000_000,
         ))
     return tuple(schedules)
 
@@ -84,18 +92,30 @@ def _settle_contact_slot(
     state: WorldState, schedule: ScheduledEventRecord, world_id: UUID, branch_id: UUID,
     controlled: frozenset[UUID],
 ) -> tuple[SocialContactSettledEvent, list[RelationRecord] | None]:
+    valid_versions = {SOCIAL_CONTACT_LEGACY_VERSION, SOCIAL_CONTACT_VERSION}
     if (state.metadata.get("social_world_v1") is not True
-        or (schedule.handler_id, schedule.handler_version, schedule.status, schedule.due_tick, schedule.repeat_ticks)
-        != (SOCIAL_CONTACT_HANDLER, SOCIAL_CONTACT_VERSION, "queued", state.current_tick, state.calendar.day_seconds)):
+        or schedule.handler_id != SOCIAL_CONTACT_HANDLER or schedule.handler_version not in valid_versions
+        or (schedule.status, schedule.due_tick, schedule.repeat_ticks)
+        != ("queued", state.current_tick, state.calendar.day_seconds)):
         raise ValueError("Social contact requires its registered, due calendar slot")
+    personality_sensitive = (
+        schedule.handler_version == SOCIAL_CONTACT_VERSION
+        and state.metadata.get(SOCIAL_CONTACT_PERSONALITY_POLICY) is True
+    )
+    if schedule.handler_version == SOCIAL_CONTACT_VERSION and not personality_sensitive:
+        raise ValueError("The personality-sensitive social contact schedule requires its world policy flag")
     world_seed = ambient_world_seed(state, world_id)
     seed = sha256(f"{world_seed}:{branch_id}:{schedule.id}:{schedule.completed_runs}".encode()).hexdigest()
-    candidates = plan_social_contact_candidates(state, stable_seed=seed, controlled_actor_ids=controlled)
+    candidates = plan_social_contact_candidates(
+        state, stable_seed=seed, controlled_actor_ids=controlled,
+        include_family_and_colocation=personality_sensitive,
+    )
     choices = []
     for candidate in candidates:
-        pair = ":".join(map(str, candidate.participant_ids))
-        draw = sha256(f"{seed}:{candidate.location_id}:{pair}".encode("ascii")).digest()[0]
-        outcome = "kept_to_self" if draw < 56 else "acknowledged" if draw < 143 else "exchanged_words"
+        outcome = _social_contact_outcome(
+            state, candidate, seed,
+            personality_sensitive=personality_sensitive,
+        )
         choices.append(SocialContactChoice(opportunity=candidate, outcome=outcome))
     event_id = uuid5(schedule.id, f"{branch_id}:{schedule.completed_runs}")
     effects, relations = _settle_contact_relations(state, world_id, event_id, choices)
@@ -103,6 +123,10 @@ def _settle_contact_slot(
         event_id=event_id, world_id=world_id, branch_id=branch_id,
         schedule_id=schedule.id, occurrence=schedule.completed_runs, checked_tick=state.current_tick,
         checked_actor_control_ids=tuple(sorted(controlled, key=str)), choices=tuple(choices), relationship_effects=effects,
+        policy_version=(
+            SOCIAL_CONTACT_PERSONALITY_POLICY
+            if personality_sensitive else "social_contact_v1"
+        ),
     )
     return event, relations
 
@@ -128,6 +152,66 @@ def resolve_social_contact_state(state: WorldState, event: SocialContactSettledE
     if relations is not None:
         updates["relations"] = relations
     return updates
+
+
+def _social_contact_outcome(
+    state: WorldState,
+    candidate: SocialContactOpportunity,
+    seed: str,
+    *,
+    personality_sensitive: bool,
+) -> Literal["kept_to_self", "acknowledged", "exchanged_words"]:
+    pair = ":".join(map(str, candidate.participant_ids))
+    digest = sha256(f"{seed}:{candidate.location_id}:{pair}".encode("ascii")).digest()
+    if not personality_sensitive:
+        draw = digest[0]
+        return "kept_to_self" if draw < 56 else "acknowledged" if draw < 143 else "exchanged_words"
+
+    draw = int.from_bytes(digest[:2], "big") % 10_000
+    profiles = []
+    for participant_id in candidate.participant_ids:
+        try:
+            profiles.append(PersonalityComponent.model_validate(
+                state.entities[participant_id].components.get("personality"),
+            ))
+        except (KeyError, TypeError, ValueError):
+            profiles.append(PersonalityComponent())
+    mean = lambda field: sum((getattr(profile, field) for profile in profiles), Decimal(0)) / Decimal(len(profiles))
+    extroversion = mean("extraversion")
+    agreeableness = mean("agreeableness")
+    openness = mean("openness")
+    conscientiousness = mean("conscientiousness")
+    neuroticism = mean("neuroticism")
+    familiarity = max((
+        relation.dimensions.get("familiarity", Decimal(0))
+        for relation in state.relations
+        if (relation.from_id, relation.to_id) in {
+            (candidate.participant_ids[0], candidate.participant_ids[1]),
+            (candidate.participant_ids[1], candidate.participant_ids[0]),
+        }
+    ), default=Decimal(0))
+    familiarity_factor = min(Decimal(1), max(Decimal(0), familiarity / Decimal(20)))
+    exchange_probability = _bounded_probability(
+        Decimal("0.12") + Decimal("0.40") * extroversion + Decimal("0.18") * agreeableness
+        + Decimal("0.12") * openness - Decimal("0.16") * neuroticism
+        + Decimal("0.14") * familiarity_factor,
+        Decimal("0.03"), Decimal("0.82"),
+    )
+    acknowledgement_probability = _bounded_probability(
+        Decimal("0.20") + Decimal("0.08") * agreeableness
+        + Decimal("0.08") * conscientiousness - Decimal("0.06") * neuroticism
+        + Decimal("0.06") * familiarity_factor,
+        Decimal("0.08"), Decimal("0.48"),
+    )
+    exchange_cutoff = int(exchange_probability * 10_000)
+    acknowledgement_cutoff = min(9_999, exchange_cutoff + int(acknowledgement_probability * 10_000))
+    return "exchanged_words" if draw < exchange_cutoff else (
+        "acknowledged" if draw < acknowledgement_cutoff else "kept_to_self"
+    )
+
+
+def _bounded_probability(value: Decimal, lower: Decimal, upper: Decimal) -> Decimal:
+    return min(upper, max(lower, value))
 
 
 def _settle_contact_relations(

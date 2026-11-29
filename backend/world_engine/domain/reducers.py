@@ -11,10 +11,14 @@ from typing import Protocol, cast
 from uuid import UUID, uuid5
 
 from pydantic import TypeAdapter
-from pydantic_core import to_jsonable_python
+from pydantic_core import to_json, to_jsonable_python
 
 from .ambient_events import AmbientEventResolvedEvent, resolve_ambient_event_state
 from .social_contact_settlement import SocialContactSettledEvent, resolve_social_contact_state
+from .social_request_events import SocialRequestChangedEvent
+from .social_requests import (
+    build_social_request_goal, plan_social_request_transition, settle_social_request_for_goal,
+)
 from .social_affection import partnership_affection_update, private_gift_affection_update
 from .errors import InsufficientResources, InvalidEvent
 from .challenges import ChallengeResolvedEvent, challenge_note, settle_challenge
@@ -183,6 +187,7 @@ from .components import (
     PopulationAgeCohort,
     HistoricalEvidenceArtifact,
     NeedsComponent,
+    NeedPressureComponent,
     ProgressionComponent,
     SkillsComponent,
     ProductionComponent,
@@ -527,6 +532,70 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
             updates = resolve_social_contact_state(state, event)
         except ValueError as exc:
             raise InvalidEvent(str(exc)) from exc
+        return _validated_state(state, updates)
+    if isinstance(event, SocialRequestChangedEvent):
+        try:
+            expected = plan_social_request_transition(
+                state,
+                operation=event.operation,
+                request_id=event.resulting_request.request_id,
+                actor_id=event.actor_id,
+                memory_id=event.memory_id,
+                request_task=event.request_task,
+                due_tick=event.due_tick,
+                deferred_until_tick=event.deferred_until_tick,
+                response_to_memory_id=event.response_to_memory_id,
+                expected_revision=event.expected_revision,
+                question_memory_id=(
+                    event.resulting_request.question_memory_id
+                    if event.operation in {"answer_question", "defer_question"} else None
+                ),
+                protocol_version=event.protocol_version,
+            )
+            if expected != event.resulting_request:
+                raise InvalidEvent("Social request result does not match its explicit private response.")
+            requests = list(state.social_requests)
+            existing_index = next((index for index, row in enumerate(requests)
+                                   if row.request_id == expected.request_id), None)
+            if event.operation in {"propose", "question"}:
+                if existing_index is not None:
+                    raise InvalidEvent("Social request ID already exists.")
+                requests.append(expected)
+            else:
+                if existing_index is None:
+                    raise InvalidEvent("Social request response refers to a missing request.")
+                requests[existing_index] = expected
+            updates: dict[str, object] = {"social_requests": requests}
+            scheduled_rows = list(state.scheduled_events)
+            if event.operation == "accept":
+                goal = build_social_request_goal(state, expected)
+                if any(row.id == goal.id for row in state.goals):
+                    raise InvalidEvent("Accepted social request goal ID already exists.")
+                updates["goals"] = [*state.goals, goal]
+                from .npc_plan_review import schedule_npc_commitment_review
+
+                scheduling_state = state.model_copy(update={"goals": [*state.goals, goal]})
+                scheduled = schedule_npc_commitment_review(
+                    scheduling_state, event.world_id, goal.owner_id, goal.deadline,
+                )
+                if scheduled is not None:
+                    index = next((i for i, row in enumerate(scheduled_rows) if row.id == scheduled.id), None)
+                    if index is None:
+                        scheduled_rows.append(scheduled)
+                    else:
+                        scheduled_rows[index] = scheduled
+            if event.protocol_version == "social_request.v2":
+                from .npc_plan_review import reconcile_npc_social_request_reviews
+                scheduling_state = state.model_copy(update={
+                    "social_requests": requests, "scheduled_events": scheduled_rows,
+                })
+                scheduled_rows = reconcile_npc_social_request_reviews(scheduling_state, event.world_id)
+            if scheduled_rows != state.scheduled_events:
+                updates["scheduled_events"] = scheduled_rows
+        except InvalidEvent:
+            raise
+        except (TypeError, ValueError) as exc:
+            raise InvalidEvent("Social request transition could not be recomputed from current state.") from exc
         return _validated_state(state, updates)
     if isinstance(event, SafeConductChangedEvent):
         return _validated_state(state, {"safe_conduct_treaties": apply_safe_conduct(state, event)})
@@ -1681,7 +1750,17 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
                 "revision": goal.revision + 1,
             }
         )
-        return _validated_state(state, {"goals": goals})
+        updates: dict[str, object] = {"goals": goals}
+        if status in {"succeeded", "failed", "abandoned"} and any(
+            row.goal_id == goal.id and row.status == "accepted" for row in state.social_requests
+        ):
+            requests, relations = settle_social_request_for_goal(
+                state, goal, event_id=event.event_id, goal_status=status,
+            )
+            updates["social_requests"] = requests
+            if relations is not None:
+                updates["relations"] = relations
+        return _validated_state(state, updates)
 
     if isinstance(event, InvestigationCaseOpenedEvent):
         case_file = event.case_file
@@ -2282,14 +2361,20 @@ def _apply_background_needs_advanced(state: WorldState, event: BackgroundNeedsAd
     for entity, action in zip(background_agents, event.expected_agents, strict=True):
         try:
             needs = NeedsComponent.model_validate(entity.components.get("needs"))
+            pressure_raw = entity.components.get("need_pressure")
+            pressure = NeedPressureComponent.model_validate(pressure_raw) if pressure_raw is not None else None
         except Exception as exc:
             raise InvalidEvent("Background character has an invalid registered needs component.") from exc
         if needs.revision != action.expected_revision:
             raise InvalidEvent("Background needs expected_revision does not match stored state.")
+        if (action.expected_need_pressure_version != (pressure.version if pressure is not None else None)
+                or action.expected_need_pressure_revision != (pressure.revision if pressure is not None else None)):
+            raise InvalidEvent("Background need pressure profile compare-and-swap data is stale.")
         boundary = next_deprivation_damage_tick(
             needs,
             from_tick=event.from_tick,
             day_seconds=state.calendar.day_seconds,
+            pressure=pressure,
         )
         if boundary is not None and (boundary <= event.from_tick or boundary < event.to_tick):
             raise InvalidEvent("Background needs event cannot cross an unresolved NPC deprivation boundary.")
@@ -2369,6 +2454,7 @@ def _apply_background_needs_advanced(state: WorldState, event: BackgroundNeedsAd
             day_seconds=state.calendar.day_seconds,
             action=action.action,
             restore=restore,
+            pressure=pressure,
         )
         components = {**entity.components}
         if advance.changed:
@@ -2429,10 +2515,14 @@ def _apply_background_routine_advanced(state: WorldState, event: BackgroundRouti
             inventory = InventoryComponent.model_validate(inventory_raw) if inventory_raw is not None else None
             routine_raw = entity.components.get("daily_routine")
             routine = DailyRoutineComponent.model_validate(routine_raw) if routine_raw is not None else None
+            pressure_raw = entity.components.get("need_pressure")
+            pressure = NeedPressureComponent.model_validate(pressure_raw) if pressure_raw is not None else None
         except Exception as exc:
             raise InvalidEvent("Background routine character has invalid typed needs, inventory or daily routine.") from exc
         if (
             expected.expected_needs_revision != needs.revision
+            or expected.expected_need_pressure_version != (pressure.version if pressure is not None else None)
+            or expected.expected_need_pressure_revision != (pressure.revision if pressure is not None else None)
             or expected.expected_inventory_revision != (inventory.revision if inventory is not None else None)
             or expected.expected_routine_revision != (routine.revision if routine is not None else None)
             or expected.expected_location_id != entity.location_id
@@ -2446,6 +2536,7 @@ def _apply_background_routine_advanced(state: WorldState, event: BackgroundRouti
                 resources=state.resources,
                 metadata=state.metadata,
                 routine=None if entity.id in occupied else routine,
+                pressure=pressure,
                 location_id=entity.location_id,
                 from_tick=event.from_tick,
                 to_tick=event.to_tick,
@@ -2522,7 +2613,7 @@ def _apply_background_deprivation(state: WorldState, event: BackgroundDeprivatio
     if not event.include_actor and (actor is None or actor.kind not in {"character", "person"}):
         raise InvalidEvent("Deprivation batch must identify an existing acting character.")
 
-    due_agents: list[tuple[WorldEntity, NeedsComponent, int]] = []
+    due_agents: list[tuple[WorldEntity, NeedsComponent, NeedPressureComponent | None, int]] = []
     for entity in state.entities.values():
         if (
             not event.include_actor and entity.id == event.actor_id
@@ -2533,17 +2624,20 @@ def _apply_background_deprivation(state: WorldState, event: BackgroundDeprivatio
             continue
         try:
             needs = NeedsComponent.model_validate(entity.components.get("needs"))
+            pressure_raw = entity.components.get("need_pressure")
+            pressure = NeedPressureComponent.model_validate(pressure_raw) if pressure_raw is not None else None
         except Exception as exc:
             raise InvalidEvent("Background character has an invalid registered needs component.") from exc
         boundary = next_deprivation_damage_tick(
             needs,
             from_tick=state.current_tick,
             day_seconds=state.calendar.day_seconds,
+            pressure=pressure,
         )
         if boundary is not None and boundary <= state.current_tick:
-            due_agents.append((entity, needs, boundary))
+            due_agents.append((entity, needs, pressure, boundary))
     due_agents.sort(key=lambda item: str(item[0].id))
-    if [entity.id for entity, _, _ in due_agents] != [subject.entity_id for subject in event.subjects]:
+    if [entity.id for entity, _, _, _ in due_agents] != [subject.entity_id for subject in event.subjects]:
         raise InvalidEvent(
             "Deprivation batch must include every due active nonacting subject exactly once, "
             "or the included focal subject when requested."
@@ -2551,8 +2645,13 @@ def _apply_background_deprivation(state: WorldState, event: BackgroundDeprivatio
 
     entities = dict(state.entities)
     departures: dict[UUID, tuple[PopulationComponent, int]] = {}
-    for (entity, needs, boundary), subject in zip(due_agents, event.subjects, strict=True):
-        if subject.boundary_tick != boundary or subject.expected_needs_revision != needs.revision:
+    for (entity, needs, pressure, boundary), subject in zip(due_agents, event.subjects, strict=True):
+        if (
+            subject.boundary_tick != boundary
+            or subject.expected_needs_revision != needs.revision
+            or subject.expected_need_pressure_version != (pressure.version if pressure is not None else None)
+            or subject.expected_need_pressure_revision != (pressure.revision if pressure is not None else None)
+        ):
             raise InvalidEvent("Deprivation boundary or needs revision is stale.")
         consequence = resolve_due_deprivation(
             needs,
@@ -2892,6 +2991,229 @@ def _apply_organization_strategy_review(
         resources[receipt.from_account_id] = source.model_copy(update={"balance": receipt.source_balance_after})
         resources[receipt.to_account_id] = target.model_copy(update={"balance": receipt.target_balance_after})
         updates["resources"] = resources
+
+        # If this held resource is represented by inventory lots, move those
+        # lots with the account balance so an internal reserve transfer does
+        # not leave the source overstocked in the physical inventory view.
+        owner = state.entities.get(strategy.organization_id)
+        if owner is not None:
+            inventory = InventoryComponent.model_validate(owner.components.get("inventory", {}))
+            source_lots = [
+                lot for lot in inventory.lots
+                if lot.account_id == receipt.from_account_id and lot.resource_id == receipt.resource_id
+            ]
+            if source_lots:
+                try:
+                    allocations = allocate_fifo_lots(
+                        inventory,
+                        resource_id=receipt.resource_id,
+                        quantity=receipt.quantity,
+                        at_tick=state.current_tick,
+                        account_id=receipt.from_account_id,
+                    )
+                    reduced = reduce_fifo_inventory(inventory, allocations)
+                except ValueError as exc:
+                    raise InvalidEvent("Organization reserve transfer lacks unexpired source inventory lots.") from exc
+                transfer_lot_id = uuid5(
+                    event.schedule_id,
+                    f"reserve-transfer-lot.v1:{event.review.review_index}:{receipt.to_account_id}",
+                )
+                if any(lot.lot_id == transfer_lot_id for lot in reduced.lots):
+                    raise InvalidEvent("Organization reserve transfer inventory lot ID is already in use.")
+                moved_lot = InventoryLot(
+                    lot_id=transfer_lot_id,
+                    account_id=receipt.to_account_id,
+                    resource_id=receipt.resource_id,
+                    quantity=receipt.quantity,
+                    origin_event_id=event.event_id,
+                )
+                updated_inventory = reduced.model_copy(update={"lots": [*reduced.lots, moved_lot]})
+                entities = dict(state.entities)
+                entities[owner.id] = owner.model_copy(update={
+                    "components": {**owner.components, "inventory": updated_inventory.model_dump(mode="json")},
+                })
+                updates["entities"] = entities
+
+    service_receipt = event.review.service_provision
+    if service_receipt is not None:
+        organization = state.entities.get(strategy.organization_id)
+        recipient = state.entities.get(service_receipt.recipient_id)
+        source = state.resources.get(service_receipt.from_account_id)
+        target = state.resources.get(service_receipt.to_account_id)
+        if (
+            organization is None
+            or recipient is None
+            or recipient.kind not in {"character", "person"}
+            or recipient.status != "active"
+            or source is None
+            or target is None
+            or source.owner_id != organization.id
+            or target.owner_id != recipient.id
+            or source.account_type != "holder"
+            or target.account_type != "holder"
+            or source.resource_id != service_receipt.resource_id
+            or target.resource_id != service_receipt.resource_id
+            or source.balance != service_receipt.source_balance_before
+            or target.balance != service_receipt.recipient_balance_before
+            or service_receipt.recipient_need_value >= service_receipt.recipient_need_critical_below
+        ):
+            raise InvalidEvent("Organization service provision accounts or live need no longer match its receipt.")
+        try:
+            organization_inventory = InventoryComponent.model_validate(organization.components.get("inventory", {}))
+            recipient_inventory = InventoryComponent.model_validate(recipient.components.get("inventory"))
+            needs = NeedsComponent.model_validate(recipient.components.get("needs"))
+        except Exception as exc:
+            raise InvalidEvent("Organization service provision requires current typed stock, inventory and needs.") from exc
+        need = getattr(needs, service_receipt.need_name)
+        if need is None or need.value != service_receipt.recipient_need_value or need.critical_below != service_receipt.recipient_need_critical_below:
+            raise InvalidEvent("Organization service provision no longer matches the recipient's registered need.")
+        source_inventory_quantity = sum(
+            (lot.quantity for lot in organization_inventory.lots
+             if lot.account_id == service_receipt.from_account_id
+             and lot.resource_id == service_receipt.resource_id
+             and (lot.expiry_tick is None or lot.expiry_tick > state.current_tick)),
+            Decimal("0"),
+        )
+        recipient_inventory_quantity = sum(
+            (lot.quantity for lot in recipient_inventory.lots
+             if lot.account_id == service_receipt.to_account_id
+             and lot.resource_id == service_receipt.resource_id
+             and (lot.expiry_tick is None or lot.expiry_tick > state.current_tick)),
+            Decimal("0"),
+        )
+        if (
+            source_inventory_quantity != service_receipt.source_inventory_quantity_before
+            or source_inventory_quantity < service_receipt.quantity
+            or recipient_inventory_quantity != service_receipt.recipient_inventory_quantity_before
+            or service_receipt.recipient_inventory_lot_id in {lot.lot_id for lot in recipient_inventory.lots}
+        ):
+            raise InvalidEvent("Organization service provision stock changed or its deterministic lot is unavailable.")
+        try:
+            source_allocations = allocate_fifo_lots(
+                organization_inventory,
+                resource_id=service_receipt.resource_id,
+                quantity=service_receipt.quantity,
+                at_tick=state.current_tick,
+                account_id=service_receipt.from_account_id,
+            )
+            reduced_organization_inventory = reduce_fifo_inventory(organization_inventory, source_allocations)
+        except ValueError as exc:
+            raise InvalidEvent("Organization service provision lacks unexpired source stock lots.") from exc
+        delivered_lot = InventoryLot(
+            lot_id=service_receipt.recipient_inventory_lot_id,
+            account_id=service_receipt.to_account_id,
+            resource_id=service_receipt.resource_id,
+            quantity=service_receipt.quantity,
+            origin_event_id=event.event_id,
+        )
+        updated_recipient_inventory = recipient_inventory.model_copy(update={
+            "lots": [*recipient_inventory.lots, delivered_lot],
+            "revision": recipient_inventory.revision + 1,
+        })
+        entities = dict(state.entities)
+        entities[organization.id] = organization.model_copy(update={
+            "components": {
+                **organization.components,
+                "inventory": reduced_organization_inventory.model_dump(mode="json"),
+            },
+        })
+        entities[recipient.id] = recipient.model_copy(update={
+            "components": {
+                **recipient.components,
+                "inventory": updated_recipient_inventory.model_dump(mode="json"),
+            },
+        })
+        resources = dict(state.resources)
+        resources[service_receipt.from_account_id] = source.model_copy(update={
+            "balance": service_receipt.source_balance_after,
+        })
+        resources[service_receipt.to_account_id] = target.model_copy(update={
+            "balance": service_receipt.recipient_balance_after,
+        })
+        updates["entities"] = entities
+        updates["resources"] = resources
+
+    office_receipt = event.review.office_appointment
+    if office_receipt is not None:
+        organization = state.entities.get(strategy.organization_id)
+        if organization is None:
+            raise InvalidEvent("Organization office appointment requires its current organization record.")
+        try:
+            governance = GovernanceComponent.model_validate(organization.components.get("governance"))
+        except (TypeError, ValueError) as exc:
+            raise InvalidEvent("Organization office appointment requires valid current governance.") from exc
+        if (
+            event.review.governance_revision != governance.revision
+            or strategy.charter_clause_id not in governance.charter_clause_ids
+            or strategy.authority_tag not in governance.authority_tags
+        ):
+            raise InvalidEvent("Organization office appointment lost its charter or governance revision.")
+        office_index = next(
+            (index for index, row in enumerate(governance.offices) if row.office_id == office_receipt.office_id),
+            None,
+        )
+        if office_index is None:
+            raise InvalidEvent("Organization office appointment target no longer exists.")
+        office = governance.offices[office_index]
+        member = state.entities.get(office_receipt.member_id)
+        if (
+            office.holder_id is not None
+            or office_receipt.previous_holder_id is not None
+            or office_receipt.required_office_authority_tag not in office.authority
+            or office_receipt.required_office_authority_tag not in governance.authority_tags
+            or office_receipt.member_id not in governance.members
+            or member is None
+            or member.kind not in {"character", "person"}
+            or member.status != "active"
+        ):
+            raise InvalidEvent("Organization office appointment no longer matches the authorized vacancy or member.")
+        if governance.revision >= 2**63 - 1 or office.revision >= 2**63 - 1:
+            raise InvalidEvent("Organization office appointment cannot advance an exhausted governance revision.")
+        offices = list(governance.offices)
+        offices[office_index] = office.model_copy(update={
+            "holder_id": office_receipt.member_id,
+            "revision": office.revision + 1,
+        })
+        revised_governance = governance.model_copy(update={
+            "offices": offices,
+            "revision": governance.revision + 1,
+        })
+        entities = dict(state.entities)
+        entities[organization.id] = organization.model_copy(update={
+            "components": {
+                **organization.components,
+                "governance": revised_governance.model_dump(mode="json"),
+            },
+        })
+        updates["entities"] = entities
+
+    posting_receipt = event.review.work_posting_change
+    if posting_receipt is not None:
+        posting_index = next(
+            (index for index, row in enumerate(state.work_postings)
+             if row.posting_id == posting_receipt.posting_id),
+            None,
+        )
+        if posting_index is None:
+            raise InvalidEvent("Organization work posting action requires its current registered posting.")
+        posting = state.work_postings[posting_index]
+        if (
+            posting.employer_id != strategy.organization_id
+            or posting.status != posting_receipt.previous_status
+            or posting.revision != posting_receipt.previous_revision
+            or posting_receipt.resulting_status == posting_receipt.previous_status
+            or posting_receipt.resulting_revision != posting.revision + 1
+            or state.current_tick < posting.valid_from_tick
+            or (posting.valid_until_tick is not None and state.current_tick >= posting.valid_until_tick)
+            or posting.revision >= 2**63 - 1
+        ):
+            raise InvalidEvent("Organization work posting action no longer matches its employer, status, or revision.")
+        postings = list(state.work_postings)
+        postings[posting_index] = posting.model_copy(update={
+            "status": posting_receipt.resulting_status,
+            "revision": posting_receipt.resulting_revision,
+        })
+        updates["work_postings"] = postings
 
     repeat_ticks = schedule.repeat_ticks
     if repeat_ticks is None:
@@ -3421,7 +3743,7 @@ def _story_resolution_updates(
     if arrival_knowledge:
         updates["knowledge"] = [*state.knowledge, *event.delivered_knowledge, *arrival_knowledge]
     if event.arrival_world_id is not None:
-        from .npc_plan_review import build_npc_plan_review_schedule
+        from .npc_plan_review import build_npc_recurrent_arrival_review_schedule
 
         staged = state.model_copy(update=updates)
         for arrival in arrivals:
@@ -3432,7 +3754,9 @@ def _story_resolution_updates(
                 goal.owner_id == arrival.actor.id and goal.status == "active"
                 and (goal.deadline is None or goal.deadline >= due_tick) for goal in goals
             ):
-                schedules.append(build_npc_plan_review_schedule(staged, event.arrival_world_id, arrival.actor.id, due_tick))
+                schedules.append(build_npc_recurrent_arrival_review_schedule(
+                    staged, event.arrival_world_id, arrival.actor.id, due_tick,
+                ))
     return updates
 
 
@@ -3556,6 +3880,12 @@ def ledger_postings(event: DomainEvent) -> tuple[LedgerPosting, ...]:
         postings = (
             LedgerPosting(transfer.from_account_id, transfer.resource_id, transfer.quantity.copy_negate()),
             LedgerPosting(transfer.to_account_id, transfer.resource_id, transfer.quantity),
+        )
+    elif isinstance(event, OrganizationStrategyReviewResolvedEvent) and event.review.service_provision is not None:
+        provision = event.review.service_provision
+        postings = (
+            LedgerPosting(provision.from_account_id, provision.resource_id, provision.quantity.copy_negate()),
+            LedgerPosting(provision.to_account_id, provision.resource_id, provision.quantity),
         )
     elif isinstance(event, StoryMilestoneResolvedEvent) and event.transfer is not None:
         transfer = event.transfer
@@ -5073,13 +5403,16 @@ def _validated_state(state: WorldState, updates: dict[str, object]) -> WorldStat
         ]
     payload = _merge_serialized_state_updates(state, payload, serialized_updates)
     try:
-        serialized_payload = json.dumps(
-            payload,
-            ensure_ascii=False,
-            allow_nan=False,
-            separators=(",", ":"),
-        )
+        # This intermediate JSON is validated immediately and never hashed or
+        # persisted. Keep the strict non-finite check even for open components.
+        serialized_payload = to_json(payload, inf_nan_mode="constants")
+        if b"NaN" in serialized_payload or b"Infinity" in serialized_payload:
+            # A quoted name may contain these strings; the strict encoder
+            # distinguishes that case from an actual non-finite number.
+            serialized_payload = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
         return WorldState.model_validate_json(serialized_payload)
+    except MemoryError:
+        raise
     except Exception as exc:
         raise InvalidEvent(str(exc)) from exc
 

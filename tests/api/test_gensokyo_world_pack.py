@@ -1,8 +1,9 @@
 """Verify the playable package uses the same import path as other worlds."""
 
+from hashlib import sha256
 from decimal import Decimal
 from pathlib import Path
-from uuid import UUID
+from uuid import UUID, uuid4, uuid5
 
 from fastapi.testclient import TestClient
 import pytest
@@ -14,13 +15,27 @@ from world_engine.application.world_packs import load_world_pack, write_world_pa
 from world_engine.content.gensokyo_cast_habitats import HABITATS
 from world_engine.content.gensokyo_reference import _id
 from world_engine.content.gensokyo_mist_reports import RUMOR_ID, report_id
-from world_engine.content.gensokyo_world import CHAPTERS, actor_id, build_archive, build_opening, world_source_index
+from world_engine.content.gensokyo_world import (
+    CAUSAL_PACK_VERSION,
+    CHAPTERS,
+    LEGACY_CAUSAL_PACK_VERSION,
+    PREVIOUS_CAUSAL_PACK_VERSION,
+    _STANDING_RELATIONSHIP_GOALS,
+    actor_id,
+    build_archive,
+    build_opening,
+    world_source_index,
+)
 from world_engine.domain.components import PlaceRoute
 from world_engine.domain.challenges import open_challenges, settle_challenge
 from world_engine.domain.errors import InvalidEvent
 from world_engine.domain.models import JobStatus, WorldState
-from world_engine.rules.engine import route_access_reason
+from world_engine.domain.npc_plans import NpcPlanStep
+from world_engine.domain.npc_plans import NPC_SHARED_TRAINING_POLICY
+from world_engine.rules.contracts import RuleContext
+from world_engine.rules.engine import RULES_VERSION, route_access_reason
 from world_engine.runtime import build_application, local_identity
+from world_engine.simulation.npc_capabilities import build_default_npc_capability_registry, preflight_npc_plan_step
 from world_engine.simulation.npc_routine_schedule import next_npc_routine_tick, npc_routine_candidate
 
 
@@ -179,8 +194,139 @@ def test_gensokyo_cast_and_access_across_imported_openings(tmp_path):
     assert accessible == cast
 
 
+def test_causal_19_adds_evidence_goals_and_preserves_18_and_17_builder_semantics():
+    current = WorldState.model_validate(build_opening(CHAPTERS[0], causal_world=True)["scenario"])
+    previous = WorldState.model_validate(build_opening(
+        CHAPTERS[0], causal_world=True, pack_version=PREVIOUS_CAUSAL_PACK_VERSION,
+    )["scenario"])
+    old = WorldState.model_validate(build_opening(
+        CHAPTERS[0], causal_world=True, pack_version=LEGACY_CAUSAL_PACK_VERSION,
+    )["scenario"])
+    day = current.calendar.day_seconds
+    current_reviews = [row for row in current.scheduled_events if row.handler_id == "npc.goal_review"]
+    old_reviews = [row for row in old.scheduled_events if row.handler_id == "npc.goal_review"]
+
+    assert current.metadata["pack_version"] == CAUSAL_PACK_VERSION == "1.9.0"
+    assert current.metadata["npc_recurrent_arrival_reviews_v1"] is True
+    assert current.metadata["npc_goal_choice_ignition_v1"] is True
+    assert current.metadata["social_contact_personality_v2"] is True
+    assert len(current_reviews) == len({goal.owner_id for goal in current.goals})
+    assert len({row.due_tick for row in current_reviews}) == len(current_reviews)
+    assert all(row.repeat_ticks == 14 * day and row.max_runs == 20_000 for row in current_reviews)
+
+    assert previous.metadata["pack_version"] == PREVIOUS_CAUSAL_PACK_VERSION
+    assert previous.metadata["npc_recurrent_arrival_reviews_v1"] is True
+    assert previous.metadata.get("npc_goal_choice_ignition_v1") is None
+    assert previous.metadata.get("social_contact_personality_v2") is None
+    assert sha256(build_archive(
+        causal_world=True, pack_version=PREVIOUS_CAUSAL_PACK_VERSION,
+    )).hexdigest() == "609ef867058a9131eacfe30837cfaafa3306374b45dfcea20ce8b0d15db65cc1"
+    old_standing_ids = {actor_id(key) for key in _STANDING_RELATIONSHIP_GOALS}
+    assert old.metadata["pack_version"] == LEGACY_CAUSAL_PACK_VERSION
+    assert old.metadata.get("npc_recurrent_arrival_reviews_v1") is None
+    assert old.metadata.get(NPC_SHARED_TRAINING_POLICY) is None
+    assert {UUID(row.payload["actor_id"]) for row in old_reviews if row.repeat_ticks is not None} == (
+        {goal.owner_id for goal in old.goals} & old_standing_ids
+    )
+
+    arrivals = {arrival.actor.id: arrival for arrival in current.story_arrivals}
+    mystia, yuuka, minoriko = (actor_id(key) for key in ("mystia", "yuuka", "minoriko"))
+    mystia_arrival, yuuka_arrival, minoriko_arrival = (arrivals[ident] for ident in (mystia, yuuka, minoriko))
+    assert current.metadata[NPC_SHARED_TRAINING_POLICY] is True
+
+    main_goals = {goal.owner_id: goal for goal in current.goals if goal.id == _id("world:goal:reimu")
+                  or goal.id == _id("world:goal:marisa")}
+    reimu_goal = main_goals[actor_id("reimu")]
+    assert {condition.kind for condition in reimu_goal.conditions} == {"reach_location", "npc_action_completed"}
+    reimu_action = next(condition for condition in reimu_goal.conditions if condition.kind == "npc_action_completed")
+    assert reimu_action.capability_id == "world.action.explore.v1"
+    assert reimu_action.argument_key == "focus"
+    assert reimu_action.argument_value == "核对人里异状最先出现的地点和时辰"
+    marisa_goal = main_goals[actor_id("marisa")]
+    assert not marisa_goal.auto_complete and not marisa_goal.conditions
+    mountain = WorldState.model_validate(build_opening(CHAPTERS[3], causal_world=True)["scenario"])
+    nitori_goal = next(goal for goal in mountain.goals if goal.id == _id("world:goal:nitori"))
+    nitori_action = next(condition for condition in nitori_goal.conditions if condition.kind == "npc_action_completed")
+    assert nitori_action.capability_id == "world.action.explore.v1"
+    assert nitori_action.argument_value == "实测山溪水位升降和水轮供水稳定性"
+    assert all(
+        not goal.auto_complete or bool(goal.conditions)
+        for goal in current.goals
+    )
+    assert all(
+        "reach_location" not in {condition.kind for condition in goal.conditions}
+        or "npc_action_completed" in {condition.kind for condition in goal.conditions}
+        for goal in current.goals
+    )
+    for arrival in current.story_arrivals:
+        for goal in arrival.goals:
+            kinds = {condition.kind for condition in goal.conditions}
+            assert not goal.auto_complete or bool(kinds)
+            assert "reach_location" not in kinds or "npc_action_completed" in kinds
+
+    mystia_goal, = [goal for goal in mystia_arrival.goals if goal.id == _id("world:role-goal:mystia:practice")]
+    assert mystia_goal.auto_complete is True
+    assert mystia_goal.conditions[0].kind == "skill_practice_minimum"
+    assert mystia_goal.conditions[0].quantity == 2 * 3600
+    mystia_skill = mystia_goal.conditions[0].skill_id
+    assert mystia_skill in mystia_arrival.actor.components["skills"]["skills"]
+
+    yuuka_goal, = [goal for goal in yuuka_arrival.goals if goal.id == _id("world:role-goal:yuuka:practice")]
+    assert yuuka_goal.conditions[0].kind == "skill_practice_minimum"
+    assert yuuka_goal.conditions[0].skill_id in yuuka_arrival.actor.components["skills"]["skills"]
+
+    assert not any(goal.id == _id("world:role-goal:minoriko:autumn-sister")
+                   for goal in minoriko_arrival.goals)
+
+    minoriko_goal, = [goal for goal in mountain.goals
+                      if goal.id == _id("world:role-goal:minoriko:autumn-sister")]
+    assert minoriko_goal.counterpart_id == actor_id("shizuha")
+    assert minoriko_goal.conditions[0].kind == "npc_action_completed"
+    assert minoriko_goal.conditions[0].argument_key == "utterance"
+    assert minoriko_goal.conditions[0].argument_value == "交流本季花期和收获"
+    assert actor_id("shizuha") in {
+        relation.to_id if relation.from_id == minoriko else relation.from_id
+        for relation in mountain.relations
+        if relation.from_id == minoriko or relation.to_id == minoriko
+    }
+    world_id, command_id = uuid4(), uuid4()
+    train = preflight_npc_plan_step(
+        mountain, mystia,
+        NpcPlanStep(
+            capability_id="world.action.train.v1",
+            arguments={"skill_id": mystia_skill, "duration_ticks": 2 * 3600},
+        ),
+        RuleContext(
+            world_id=world_id, branch_id=uuid5(world_id, "branch"), command_id=command_id,
+            actor_id=mystia, ruleset_version=RULES_VERSION,
+        ),
+        registry=build_default_npc_capability_registry(),
+    )
+    assert train.status == "interval_required" and train.required_ticks == 2 * 3600
+
+    previous_opening = WorldState.model_validate(build_opening(
+        CHAPTERS[0], causal_world=True, pack_version=PREVIOUS_CAUSAL_PACK_VERSION,
+    )["scenario"])
+    previous_reimu = next(goal for goal in previous_opening.goals if goal.id == _id("world:goal:reimu"))
+    previous_marisa = next(goal for goal in previous_opening.goals if goal.id == _id("world:goal:marisa"))
+    assert previous_reimu.conditions == [
+        next(condition for condition in previous_reimu.conditions if condition.kind == "reach_location")
+    ]
+    assert previous_reimu.auto_complete is True
+    assert previous_marisa.auto_complete is True
+
+    old_arrivals = {arrival.actor.id: arrival for arrival in old.story_arrivals}
+    assert all(
+        not any(goal.id in {
+            _id("world:role-goal:mystia:practice"), _id("world:role-goal:yuuka:practice"),
+            _id("world:role-goal:minoriko:autumn-sister"),
+        } for goal in old_arrivals[ident].goals)
+        for ident in (mystia, yuuka, minoriko)
+    )
+
+
 def test_red_mist_save_opens_the_full_timeline_with_private_knowledge(tmp_path):
-    source = load_world_pack(build_archive())
+    source = load_world_pack(build_archive(causal_world=True))
     opening = source.template["story_openings"][0]
     scenario = opening["scenario"]
     trigger = next(row for row in scenario["story_followups"] if row["node"]["title"] == "迟来的春天")
@@ -281,6 +427,10 @@ def test_red_mist_save_opens_the_full_timeline_with_private_knowledge(tmp_path):
         assert established.source_event_id is not None and established.provenance[0].kind == "pack"
         assert any(row.handler_id == "npc.goal_review" and row.payload["actor_id"] == str(yukari)
                    for row in after.state.scheduled_events)
+        yukari_review = next(row for row in after.state.scheduled_events
+                             if row.handler_id == "npc.goal_review" and row.payload["actor_id"] == str(yukari))
+        assert yukari_review.repeat_ticks == 14 * after.state.calendar.day_seconds
+        assert yukari_review.max_runs == 20_000
         assert repository.replay(scope, world_id, branch_id, from_genesis=True).state_hash == after.state_hash
 
 

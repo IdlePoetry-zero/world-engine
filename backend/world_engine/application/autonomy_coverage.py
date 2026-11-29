@@ -18,7 +18,7 @@ from collections.abc import Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 import json
 from typing import Any, Literal
-from uuid import UUID
+from uuid import UUID, uuid5
 
 
 _PEOPLE = frozenset({"character", "person"})
@@ -411,6 +411,11 @@ def aggregate_autonomy_coverage(
                     _record_exploration_result(
                         subject, exploration_result, event_tick, start_tick, period_ticks,
                     )
+                if event_type == "core.npc_plan_revised.v1":
+                    plan = _mapping_value(payload.get("plan")) or {}
+                    failure = plan.get("last_failure")
+                    if plan.get("status") == "blocked" and isinstance(failure, str):
+                        _record_reason(subject, failure.partition(":")[0], event_tick, start_tick, period_ticks)
         elif event_type == _ORG_REVIEW:
             review = _mapping_value(payload.get("review")) or {}
             organization = subjects.get(_uuid_text(review.get("organization_id")))
@@ -458,8 +463,9 @@ def aggregate_autonomy_coverage(
             speaker = subjects.get(speaker_id)
             if speaker is not None and speaker.eligible:
                 _record(speaker, "topic_inspection_report_count", event_tick, start_tick, period_ticks)
-                _record(speaker, "opportunity_count", event_tick, start_tick, period_ticks)
-                _record(speaker, "action_count", event_tick, start_tick, period_ticks)
+                if not _private_speech_actor_id(payload):
+                    _record(speaker, "opportunity_count", event_tick, start_tick, period_ticks)
+                    _record(speaker, "action_count", event_tick, start_tick, period_ticks)
 
         if event_type == _AMBIENT:
             _record_ambient_check(
@@ -888,7 +894,9 @@ def _record_generic_event(
         is_effect = bool(effect_ids) or bool(causation_ids)
     else:
         effect_ids = related_ids | set(action_ids)
-        is_effect = event_type in _EFFECT_TYPES or bool(causation_ids)
+        is_effect = event_type in _EFFECT_TYPES or bool(causation_ids) or (
+            event_type == "core.npc_plan_revised.v1" and is_action
+        )
     if is_effect:
         for subject_id in effect_ids:
             subject = subjects.get(subject_id)
@@ -911,6 +919,11 @@ def _is_action(event_type: str, payload: Mapping[str, Any]) -> bool:
     if event_type == "core.travel_journey_changed.v1":
         journey = _mapping_value(payload.get("journey")) or {}
         return journey.get("operation", payload.get("operation")) == "depart"
+    if event_type == "core.npc_plan_revised.v1":
+        return (payload.get("training_result") == "training_completed"
+                or payload.get("production_result") == "production_completed")
+    if event_type == _KNOWLEDGE_ACQUIRED:
+        return bool(_private_speech_actor_id(payload))
     return event_type in _ACTION_TYPES
 
 
@@ -923,6 +936,14 @@ def _action_actor_ids(event_type: str, row: Mapping[str, Any], payload: Mapping[
         attendance = _mapping_value(payload.get("attendance")) or {}
         attendee = _uuid_text(attendance.get("actor_id"))
         return {attendee} if attendee else set()
+    if event_type == _KNOWLEDGE_ACQUIRED:
+        speaker_id = _private_speech_actor_id(payload)
+        if speaker_id:
+            return {speaker_id}
+    if event_type == "core.market_trade_executed.v1":
+        buyer_id = _uuid_text(payload.get("buyer_id"))
+        if buyer_id:
+            return {buyer_id}
     actor_id = _uuid_text(payload.get("actor_id"))
     if not actor_id:
         actor_id = _uuid_text(row.get("actor_id"))
@@ -933,6 +954,27 @@ def _action_actor_ids(event_type: str, row: Mapping[str, Any], payload: Mapping[
         if authorized:
             result.add(authorized)
     return result
+
+
+def _private_speech_actor_id(payload: Mapping[str, Any]) -> str:
+    record = _mapping_value(payload.get("record")) or {}
+    speaker = _uuid_text(record.get("owner_id"))
+    recipient = _uuid_text(record.get("holder_id"))
+    visibility = _mapping_value(record.get("visibility")) or {}
+    if (record.get("kind") != "memory" or not speaker or not recipient or speaker == recipient
+            or _uuid_text(record.get("subject_id")) != speaker or visibility.get("policy") != "subject_ids"
+            or set(_strings(visibility.get("subject_ids"))) != {speaker, recipient}):
+        return ""
+    event_id = _uuid_text(payload.get("event_id"))
+    if not event_id or _uuid_text(record.get("id")) != str(uuid5(UUID(event_id), "private-memory")):
+        return ""
+    for value in _sequence(record.get("provenance")):
+        source = _mapping_value(value) or {}
+        command_id = _uuid_text(source.get("reference_id"))
+        if source.get("kind") == "observation" and command_id:
+            if str(uuid5(UUID(command_id), f"speech.v1:{speaker}:{recipient}")) == event_id:
+                return speaker
+    return ""
 
 
 def _related_subject_ids(
@@ -1246,6 +1288,8 @@ def _event_parts(raw_event: object) -> tuple[Mapping[str, Any], Mapping[str, Any
     if payload is None:
         # Typed domain events expose their payload fields directly.
         payload = row
+    elif row.get("event_id") is not None:
+        payload = {**payload, "event_id": row["event_id"]}
     tick_value = row.get("tick")
     if tick_value is None:
         tick_value = next((payload.get(key) for key in (
@@ -1379,7 +1423,7 @@ def _as_mapping(value: object) -> Mapping[str, Any] | None:
     if value is None:
         return None
     fields = (
-        "event_type", "type", "tick", "payload_json", "payload", "actor_id",
+        "event_type", "type", "tick", "payload_json", "payload", "actor_id", "event_id",
         "causation_json", "causation_ids", "is_committed", "committed",
         "sequence", "commit_boundary", "visibility_json", "visibility",
     )

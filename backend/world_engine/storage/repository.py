@@ -195,6 +195,8 @@ from .validated_state_cache import (
 
 MAX_EVENTS_PER_COMMAND = 10_000
 MAX_EVENT_PAGE = 500
+MAX_AMBIENT_EVENT_HISTORY = 32
+MAX_AMBIENT_EVENT_HISTORY_SCAN = 512
 # These event types are unconditionally rejected by the player projection when
 # their stored visibility is exactly author_only. Keep this small allowlist in
 # sync with application.visibility.project_event: other author-only event types
@@ -851,6 +853,85 @@ class WorldRepository:
             next_cursor = events[-1].sequence if events else after_seq
             return EventPage(branch_id=branch_id, events=events, next_cursor=next_cursor, has_more=has_more)
 
+    def list_ambient_event_history(
+        self,
+        scope: AccessScope,
+        world_id: UUID,
+        branch_id: UUID,
+        schedule_id: UUID,
+        *,
+        through_seq: int,
+        limit: int = 8,
+    ) -> list[EventRecord]:
+        """Read a bounded, branch-visible history of accepted ambient proposals.
+
+        Ambient receipts remain author-only and may live in a compressed event
+        payload sidecar, so filter by the indexed event type and branch
+        sequence first, then decode and validate receipts before matching the
+        schedule ID. At most ``MAX_AMBIENT_EVENT_HISTORY_SCAN`` ambient receipts
+        are inspected across the branch lineage.
+        """
+        if not isinstance(schedule_id, UUID):
+            raise ValueError("schedule_id must be a UUID")
+        if not isinstance(through_seq, int) or isinstance(through_seq, bool) or through_seq < 0:
+            raise ValueError("through_seq must be a nonnegative integer")
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= MAX_AMBIENT_EVENT_HISTORY:
+            raise ValueError(f"limit must be between 1 and {MAX_AMBIENT_EVENT_HISTORY}")
+        with self._transaction() as session:
+            _, role = self._require_membership(session, scope, world_id)
+            if role not in AUTHOR_ROLES:
+                raise AccessDenied("Ambient proposal history is available only to world authors.")
+            branch = self._get_branch(
+                session, world_id, branch_id, defer_state_json=True, defer_initial_state_json=True,
+            )
+            if not branch.fork_seq <= through_seq <= branch.head_seq:
+                raise ValueError("through_seq must be within the branch's committed history")
+
+            found: list[EventRecord] = []
+            remaining_scan = MAX_AMBIENT_EVENT_HISTORY_SCAN
+            for source_branch_id, cutoff in self._branch_chain(
+                session, branch, through_seq, include_ancestors=True, defer_state_json=True,
+            ):
+                if remaining_scan <= 0 or len(found) >= limit:
+                    break
+                rows = session.scalars(
+                    select(EventRow).where(
+                        EventRow.world_id == world_id,
+                        EventRow.branch_id == source_branch_id,
+                        EventRow.sequence <= cutoff,
+                        EventRow.event_type == "core.ambient_event_resolved.v1",
+                    ).order_by(EventRow.sequence.desc()).limit(remaining_scan)
+                ).all()
+                remaining_scan -= len(rows)
+                for row in rows:
+                    record = self._event_record(row)
+                    try:
+                        event = parse_event({
+                            "type": record.type,
+                            "event_id": str(record.event_id),
+                            "visibility": record.visibility,
+                            **record.payload,
+                        })
+                    except (InvalidEvent, ValueError, TypeError) as exc:
+                        raise Conflict(f"Stored event {record.event_id} is invalid.") from exc
+                    if not isinstance(event, AmbientEventResolvedEvent):
+                        raise Conflict(f"Stored ambient event {record.event_id} has an unexpected type.")
+                    if (
+                        event.world_id != world_id or event.branch_id != row.branch_id
+                        or event.event_id != row.event_id or event.checked_tick != row.tick
+                    ):
+                        raise Conflict(f"Stored ambient event {record.event_id} does not match its event row.")
+                    if (
+                        event.schedule_id == schedule_id and event.outcome == "accepted"
+                        and event.proposal is not None
+                    ):
+                        found.append(record)
+                        if len(found) >= limit:
+                            break
+            # The query traverses child branches before their ancestors and
+            # each segment newest-first. Keep that order for prompt builders.
+            return found
+
     def list_player_history_events(
         self,
         scope: AccessScope,
@@ -1319,6 +1400,43 @@ class WorldRepository:
                 )
             ).all())
 
+    def prior_speech_event_ids(self, scope, world_id, branch_id, state, replies):
+        """Resolve private parent memories to committed speech in this branch's visible ancestry."""
+        parents = {record.speech_reply_to for record in replies if record.speech_reply_to is not None}
+        if not parents:
+            return []
+        candidates = {}
+        for memory in state.knowledge:
+            if memory.id not in parents or memory.owner_id is None or memory.holder_id is None:
+                continue
+            for source in memory.provenance:
+                if source.kind != "observation" or source.reference_id is None:
+                    continue
+                try:
+                    source_command = UUID(source.reference_id)
+                except ValueError:
+                    continue
+                event_id = uuid5(source_command, f"speech.v1:{memory.owner_id}:{memory.holder_id}")
+                if uuid5(event_id, "private-memory") == memory.id:
+                    candidates[event_id] = str(memory.id)
+        if not candidates:
+            return []
+        with self._transaction() as session:
+            _, role = self._require_membership(session, scope, world_id)
+            if role != MembershipRole.OWNER:
+                return []
+            branch = self._get_branch(session, world_id, branch_id, defer_state_json=True, defer_initial_state_json=True)
+            found = []
+            for source_id, cutoff in self._branch_chain(session, branch, branch.head_seq, True, defer_state_json=True):
+                rows = session.execute(select(EventRow.event_id, EventRow.payload_json).where(
+                    EventRow.world_id == world_id, EventRow.branch_id == source_id, EventRow.sequence <= cutoff,
+                    EventRow.event_id.in_(candidates), EventRow.event_type == "core.knowledge_acquired.v1",
+                ))
+                for event_id, payload in rows:
+                    if payload.get("record", {}).get("id") == candidates[event_id]:
+                        found.append(event_id)
+            return sorted(found, key=str)
+
     def find_journey_resolution_events(self, scope, world_id, branch_id, journey_ids):
         """Read actual arrival/interruption receipts within this branch's ancestry."""
         requested = set(journey_ids)
@@ -1330,7 +1448,9 @@ class WorldRepository:
             _, role = self._require_membership(session, scope, world_id)
             if role not in {MembershipRole.OWNER, MembershipRole.EDITOR}:
                 raise AccessDenied("Only an owner or editor can inspect NPC journey evidence.")
-            branch = self._get_branch(session, world_id, branch_id)
+            branch = self._get_branch(
+                session, world_id, branch_id, defer_state_json=True, defer_initial_state_json=True,
+            )
             return self._find_journey_resolution_events_in_session(session, world_id, branch, requested)
 
     def record_model_decision(self, lease, response, expected_state_version):
@@ -1815,7 +1935,7 @@ class WorldRepository:
         remaining = {str(item) for item in requested}
         found = {}
         cutoff = branch.head_seq if through_seq is None else through_seq
-        for source_id, source_cutoff in self._branch_chain(session, branch, cutoff, True):
+        for source_id, source_cutoff in self._branch_chain(session, branch, cutoff, True, defer_state_json=True):
             rows = session.execute(
                 select(EventRow, EventPayloadRow)
                 .outerjoin(EventPayloadRow, EventPayloadRow.event_id == EventRow.event_id)

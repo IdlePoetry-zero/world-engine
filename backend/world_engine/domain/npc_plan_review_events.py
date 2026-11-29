@@ -16,6 +16,7 @@ from .npc_plan_review import (
     NPC_PLAN_REVIEW_PHASE,
     NPC_MODEL_UNAVAILABLE_REASON,
     NPC_MODEL_OUTPUT_DEFER_REASONS,
+    NPC_GOAL_CHOICE_IGNITION_POLICY,
     build_npc_plan_review_schedule,
     build_npc_provider_unavailable_review,
     npc_plan_review_schedule_id,
@@ -149,6 +150,7 @@ class NpcPlanReviewResolvedEvent(NpcPlanReviewEventModel):
     promise_choice: PromiseReviewChoice | None = Field(default=None, exclude_if=lambda value: value is None)
     model_call_id: Annotated[StrictStr, Field(min_length=1, max_length=128)] | None = None
     reason: Annotated[StrictStr, Field(min_length=1, max_length=80, pattern=_REASON_PATTERN)]
+    decision_note: Annotated[StrictStr, Field(min_length=1, max_length=1200)] | None = None
     visibility: dict[str, str] = Field(default_factory=lambda: dict(_AUTHOR_ONLY))
 
     def require_author_visibility(self) -> None:
@@ -194,6 +196,8 @@ class NpcPlanReviewResolvedEvent(NpcPlanReviewEventModel):
             self.source != "policy" or self.outcome != "defer"
         ):
             raise ValueError("Model unavailability must be recorded as a policy-sourced defer")
+        if self.decision_note is not None and self.outcome != "defer":
+            raise ValueError("An NPC decision note is valid only for a deferred choice.")
         if self.reason in NPC_MODEL_OUTPUT_DEFER_REASONS and self.outcome == "defer" and (
             self.source != "model" or self.model_call_id is None
         ):
@@ -286,7 +290,7 @@ def apply_npc_plan_review_resolved(
             or schedule.handler_id != NPC_PLAN_REVIEW_HANDLER_ID
             or schedule.handler_version != NPC_PLAN_REVIEW_HANDLER_VERSION
             or actor_id != parsed.actor_id
-            or schedule.payload != {"actor_id": str(parsed.actor_id)}
+            or schedule.payload.get("actor_id") != str(parsed.actor_id)
         ):
             raise InvalidEvent("NPC plan review does not match the exact queued scheduled occurrence.")
         actor = state.entities.get(parsed.actor_id)
@@ -296,7 +300,20 @@ def apply_npc_plan_review_resolved(
         actor_eligible = (
             actor.status == "active"
             and parsed.actor_id != state.player_id
-            and _actor_has_current_goal(state, parsed.actor_id)
+            and (
+                _actor_has_current_goal(state, parsed.actor_id)
+                or schedule.payload.get("allow_goal_less") is True
+                and state.metadata.get(NPC_GOAL_CHOICE_IGNITION_POLICY) is True
+                or "social_request_id" in schedule.payload
+                and any(
+                    row.request_id == UUID(str(schedule.payload.get("social_request_id")))
+                    and row.revision == schedule.payload.get("social_request_revision")
+                    and row.response_owner_id == parsed.actor_id
+                    and row.status in {"pending", "countered", "deferred"}
+                    and row.due_tick >= state.current_tick
+                    for row in state.social_requests
+                )
+            )
         )
         if parsed.outcome == "skipped":
             if parsed.plan_id is not None or parsed.source != "policy":
@@ -323,13 +340,44 @@ def apply_npc_plan_review_resolved(
             visibility=dict(_AUTHOR_ONLY),
         )
         updated = _apply_scheduled_event_completion(state, completion, npc_review_validated=True)
+        social_request_id = schedule.payload.get("social_request_id")
+        if social_request_id is not None and parsed.outcome != "ready":
+            request = next((row for row in updated.social_requests
+                            if str(row.request_id) == str(social_request_id)), None)
+            if (request is not None and request.response_owner_id == parsed.actor_id
+                    and request.revision == schedule.payload.get("social_request_revision")
+                    and request.status in {"pending", "countered", "deferred"}
+                    and parsed.reason != "npc_review_actor_user_controlled"):
+                from .models import WorldState as RuntimeWorldState
+
+                reason = "recipient_unavailable" if parsed.outcome == "skipped" else "no_response_decision"
+                unavailable = request.model_copy(update={
+                    "status": "unable_to_reply", "updated_tick": state.current_tick,
+                    "response_owner_id": None, "response_opportunity_tick": None,
+                    "deferred_until_tick": None, "unavailable_reason": reason,
+                    "revision": request.revision + 1,
+                })
+                requests = [unavailable if row.request_id == request.request_id else row
+                            for row in updated.social_requests]
+                intermediate = RuntimeWorldState.model_validate(
+                    updated.model_dump(mode="python") | {"social_requests": requests},
+                )
+                from .npc_plan_review import reconcile_npc_social_request_reviews
+
+                scheduled_events = reconcile_npc_social_request_reviews(intermediate, parsed.world_id)
+                updated = RuntimeWorldState.model_validate(
+                    intermediate.model_dump(mode="python") | {"scheduled_events": scheduled_events},
+                )
         if parsed.promise_choice is not None:
             from .npc_commitments import record_return_review
 
             updated = record_return_review(updated, parsed.actor_id, parsed.promise_choice, parsed.event_id)
         if (
+            social_request_id is None
+            and (
             parsed.reason == NPC_MODEL_UNAVAILABLE_REASON
             or parsed.outcome == "defer" and parsed.reason in NPC_MODEL_OUTPUT_DEFER_REASONS
+            )
         ):
             retry = build_npc_provider_unavailable_review(updated, parsed.world_id, parsed.actor_id)
             if retry is not None:

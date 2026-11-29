@@ -1114,6 +1114,9 @@ def _validated_transition(
                     goal for goal in projected.goals
                     if goal.id in event.plan.goal_ids and goal.status == "active"
                     and npc_goal_fulfillment_enabled(state, goal, plan_completed=event.plan.status == "completed")
+                    # Exclude goals already satisfied in the pre-action state.
+                    # ``projected`` may already include the trade, training, or
+                    # other rule events that this consumed step is meant to prove.
                     and (not npc_goal_conditions_met(state, goal) or (
                         arrived_at is not None and any(
                             condition.kind == "reach_location" and condition.target_id == arrived_at
@@ -1121,9 +1124,14 @@ def _validated_transition(
                         )
                     ))
                 ]
-                fulfilled = frozenset(goal.id for goal in candidates if npc_goal_conditions_met(projected, goal))
+                fulfilled = frozenset(
+                    goal.id for goal in candidates
+                    if npc_goal_conditions_met(projected, goal, plan_override=event.plan)
+                )
                 if fulfilled and state.metadata.get(NPC_GOAL_DEPENDENCY_COMPLETION_POLICY) is True:
-                    fulfilled = npc_goal_fulfillment_closure(projected, candidates, fulfilled)
+                    fulfilled = npc_goal_fulfillment_closure(
+                        projected, candidates, fulfilled, plan_override=event.plan,
+                    )
                 if fulfilled:
                     event = event.model_copy(update={"fulfilled_goal_ids": tuple(sorted(fulfilled, key=str))})
                     proposed_events[index] = event

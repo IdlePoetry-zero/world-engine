@@ -1,0 +1,425 @@
+from __future__ import annotations
+
+from uuid import uuid4
+
+from world_engine.domain.components import (
+    DailyRoutineComponent,
+    DailyRoutineWindow,
+    GoalCondition,
+    GoalRecord,
+    HealthComponent,
+    InjuryRecord,
+    KnowledgeRecord,
+    MarketComponent,
+    MarketOffer,
+    PlaceComponent,
+    SkillValue,
+    SkillsComponent,
+    TreasuryComponent,
+)
+from world_engine.domain.models import ResourceAccount, WorldEntity, WorldState
+from world_engine.domain.npc_goal_completion import (
+    NPC_GOAL_CHOICE_IGNITION_POLICY,
+    build_npc_goal_ignition_candidates,
+    npc_goal_conditions_met,
+)
+from world_engine.domain.npc_plans import NpcPlan, NpcPlanStep
+from world_engine.domain.occupation_events import OccupationAppointedEvent
+from world_engine.domain.occupations import OccupationSkillRequirement, WorkPosting
+from world_engine.domain.reducers import apply_event
+from world_engine.domain.work_shift import WorkShiftTerms
+from world_engine.domain.npc_personal_initiative import (
+    NPC_PERSONAL_INITIATIVE_COOLDOWN_DAYS,
+    NPC_PERSONAL_INITIATIVE_POLICY,
+    npc_personal_initiative_goal,
+    npc_personal_initiative_goals,
+    npc_work_application_goal,
+)
+from world_engine.rules.contracts import RuleContext
+from world_engine.simulation.npc_capabilities import capability_id_for_action, preflight_npc_plan_step
+
+
+def _state(*, with_market: bool = True, with_topics: bool = True) -> tuple[WorldState, dict[str, UUID]]:
+    place_id, actor_id, counterpart_id = uuid4(), uuid4(), uuid4()
+    cash_id, stock_id, listing_id = uuid4(), uuid4(), uuid4()
+    source_id = uuid4()
+    place_components = {"place": PlaceComponent(place_type="building").model_dump(mode="json")}
+    resources = {}
+    if with_market:
+        offer = MarketOffer(
+            listing_id=listing_id,
+            resource_id="item.bread",
+            stock_account_id=stock_id,
+            seller_id=counterpart_id,
+            unit_price_minor=10,
+            minimum_quantity="1",
+        )
+        place_components["market"] = MarketComponent(
+            currency_resource_id="currency.coin", offers=[offer],
+        ).model_dump(mode="json")
+        resources = {
+            cash_id: ResourceAccount(
+                resource_id="currency.coin", owner_id=actor_id, balance="1000",
+            ),
+            stock_id: ResourceAccount(
+                resource_id="item.bread", owner_id=counterpart_id, balance="5",
+            ),
+        }
+    entities = {
+        place_id: WorldEntity(
+            id=place_id, kind="place", name="Workshop Market", components=place_components,
+        ),
+        actor_id: WorldEntity(
+            id=actor_id, kind="character", name="Rin", location_id=place_id,
+            components={"skills": SkillsComponent(
+                skills={"skill.craft": SkillValue()},
+            ).model_dump(mode="json")},
+        ),
+        counterpart_id: WorldEntity(
+            id=counterpart_id, kind="character", name="Mika", location_id=place_id,
+        ),
+    }
+    knowledge = []
+    if with_topics:
+        knowledge = [
+            KnowledgeRecord(
+                id=uuid4(), holder_id=person_id, subject_id=place_id,
+                claim="The workshop shutters were found open after the storm.",
+                received_tick=0, kind="observation", source_event_id=source_id,
+                visibility={"policy": "subject_ids", "subject_ids": [str(person_id)]},
+            )
+            for person_id in (actor_id, counterpart_id)
+        ]
+    state = WorldState(
+        current_tick=100,
+        entities=entities,
+        resources=resources,
+        knowledge=knowledge,
+        metadata={
+            NPC_PERSONAL_INITIATIVE_POLICY: True,
+            "npc_shared_trade_v1": with_market,
+        },
+    )
+    return state, {
+        "place": place_id, "actor": actor_id, "counterpart": counterpart_id,
+        "listing": listing_id, "source": source_id,
+    }
+
+
+def _state_with_local_paid_posting() -> tuple[WorldState, dict[str, UUID]]:
+    state, ids = _state(with_market=False, with_topics=False)
+    actor = state.entities[ids["actor"]]
+    counterpart = state.entities[ids["counterpart"]]
+    place_id = ids["place"]
+    place = state.entities[place_id]
+    employer_id, posting_id = uuid4(), uuid4()
+    employer_account_id = uuid4()
+    actor_account_id, counterpart_account_id = uuid4(), uuid4()
+    window = DailyRoutineComponent(windows=[DailyRoutineWindow(
+        window_id=uuid4(), start_second=8 * 3600, duration_seconds=4 * 3600,
+        activity="work", place_id=place_id,
+    )]).model_dump(mode="json")
+    skills = SkillsComponent(skills={"skill.craft": SkillValue(level=5)}).model_dump(mode="json")
+    actor = actor.model_copy(update={"components": {**actor.components, "daily_routine": window, "skills": skills}})
+    counterpart = counterpart.model_copy(update={"components": {**counterpart.components, "daily_routine": window, "skills": skills}})
+    employer = WorldEntity(
+        id=employer_id, kind="organization", name="Local Workshop Cooperative", location_id=place_id,
+        components={"treasury": TreasuryComponent(accounts={"currency.coin": employer_account_id}).model_dump(mode="json")},
+    )
+    posting = WorkPosting(
+        posting_id=posting_id, employer_id=employer_id, location_id=place_id,
+        title="Workshop assistant", required_skill=OccupationSkillRequirement(
+            skill_id="skill.craft", minimum_level=5,
+        ), slots=1, valid_from_tick=state.current_tick,
+    )
+    resources = {
+        employer_account_id: ResourceAccount(
+            resource_id="currency.coin", owner_id=employer_id, account_type="holder", balance="100",
+        ),
+        actor_account_id: ResourceAccount(
+            resource_id="currency.coin", owner_id=actor.id, account_type="holder", balance="1",
+        ),
+        counterpart_account_id: ResourceAccount(
+            resource_id="currency.coin", owner_id=counterpart.id, account_type="holder", balance="100",
+        ),
+    }
+    metadata = {
+        **state.metadata,
+        "work_shift_terms": [WorkShiftTerms(
+            posting_id=posting_id, duration_seconds=3600, resource_id="currency.coin", wage="10",
+        ).model_dump(mode="json")],
+    }
+    updated = state.model_copy(update={
+        "entities": {**state.entities, actor.id: actor, counterpart.id: counterpart, employer.id: employer,
+                     place.id: place},
+        "resources": resources,
+        "work_postings": [posting],
+        "metadata": metadata,
+    })
+    return WorldState.model_validate(updated.model_dump(mode="python")), {
+        **ids, "employer": employer_id, "posting": posting_id,
+    }
+
+
+def test_no_goal_actors_get_a_small_deterministic_set_of_real_opportunities():
+    state, ids = _state()
+
+    goals = npc_personal_initiative_goals(state, ids["actor"], limit=8)
+    repeated = npc_personal_initiative_goals(state, ids["actor"], limit=8)
+    default_goals = npc_personal_initiative_goals(state, ids["actor"])
+
+    assert 3 <= len(goals) <= 4
+    assert len(default_goals) == 3
+    assert goals == repeated
+    assert all(goal.auto_complete for goal in goals)
+    assert all(goal.created_tick == state.current_tick for goal in goals)
+    conditions = [condition for goal in goals for condition in goal.conditions]
+    assert {condition.kind for condition in conditions} >= {
+        "discuss_known_topic", "inspect_known_topic", "skill_practice_minimum", "npc_action_completed",
+    }
+    trade, = [condition for condition in conditions if condition.capability_id == "world.action.trade.v1"]
+    assert trade.argument_key == "listing_id"
+    assert trade.argument_value == str(ids["listing"])
+
+    chosen = goals[0]
+    assert npc_personal_initiative_goal(state, ids["actor"], chosen.id) == chosen
+    assert npc_personal_initiative_goal(state, ids["actor"], uuid4()) is None
+
+
+def test_local_job_application_is_a_single_eligible_choice_and_uses_the_occupation_rule():
+    state, ids = _state_with_local_paid_posting()
+    actor, counterpart = ids["actor"], ids["counterpart"]
+    posting_id = ids["posting"]
+
+    actor_goals = npc_personal_initiative_goals(state, actor, limit=8)
+    actor_application, = [goal for goal in actor_goals if any(
+        condition.capability_id == "world.action.take_job.v1" for condition in goal.conditions
+    )]
+    counterpart_goals = npc_personal_initiative_goals(state, counterpart, limit=8)
+    assert not any(any(
+        condition.capability_id == "world.action.take_job.v1" for condition in goal.conditions
+    ) for goal in counterpart_goals)
+    repeated, = [goal for goal in npc_personal_initiative_goals(state, actor, limit=8) if goal.id == actor_application.id]
+    assert repeated == actor_application
+    condition, = actor_application.conditions
+    assert condition.kind == "npc_action_completed"
+    assert condition.argument_key == "posting_id"
+    assert condition.argument_value == str(posting_id)
+
+    step = NpcPlanStep(
+        capability_id=capability_id_for_action("take_job"),
+        arguments={"posting_id": str(posting_id)},
+    )
+    context = RuleContext(
+        world_id=uuid4(), branch_id=uuid4(), command_id=uuid4(), actor_id=actor,
+        ruleset_version="1.0.0",
+    )
+    before_selection = preflight_npc_plan_step(state, actor, step, context)
+    assert before_selection.status == "rejected"
+    assert before_selection.resolution.outcome.code == "npc_reference_not_known"
+    assert state.work_assignments == []
+
+    selected_state = state.model_copy(update={"goals": [*state.goals, actor_application]})
+    proposal = preflight_npc_plan_step(selected_state, actor, step, context)
+    assert proposal.status == "instant"
+    assert len(proposal.proposed_events) == 1
+    appointment = proposal.proposed_events[0]
+    assert isinstance(appointment, OccupationAppointedEvent)
+    assert appointment.actor_id == actor
+    assert appointment.posting_id == posting_id
+    assert state.work_assignments == []
+
+    appointed = apply_event(selected_state, appointment)
+    assert len(appointed.work_assignments) == 1
+    assert appointed.work_assignments[0].actor_id == actor
+    assert appointed.work_assignments[0].posting_id == posting_id
+
+
+def test_job_application_choice_requires_a_real_matching_routine_and_funded_terms():
+    state, ids = _state_with_local_paid_posting()
+    actor = state.entities[ids["actor"]]
+    without_routine = actor.model_copy(update={
+        "components": {key: value for key, value in actor.components.items() if key != "daily_routine"},
+    })
+    entities = {**state.entities, actor.id: without_routine}
+    no_routine = state.model_copy(update={"entities": entities})
+    assert not any(
+        condition.capability_id == "world.action.take_job.v1"
+        for goal in npc_personal_initiative_goals(no_routine, actor.id, limit=8)
+        for condition in goal.conditions
+    )
+
+    no_terms_metadata = {key: value for key, value in state.metadata.items() if key != "work_shift_terms"}
+    no_terms = state.model_copy(update={"metadata": no_terms_metadata})
+    assert not any(
+        condition.capability_id == "world.action.take_job.v1"
+        for goal in npc_personal_initiative_goals(no_terms, actor.id, limit=8)
+        for condition in goal.conditions
+    )
+
+
+def test_opted_in_standing_review_can_offer_one_job_to_selected_person_with_an_existing_goal():
+    state, ids = _state_with_local_paid_posting()
+    state = state.model_copy(update={
+        "metadata": {**state.metadata, NPC_GOAL_CHOICE_IGNITION_POLICY: True},
+    })
+    actor, peer = ids["actor"], ids["counterpart"]
+    existing = GoalRecord(
+        id=uuid4(), owner_id=actor, title="An existing personal plan",
+        created_tick=state.current_tick, updated_tick=state.current_tick,
+    )
+    state = state.model_copy(update={"goals": [existing]})
+
+    application = npc_work_application_goal(state, actor)
+    assert application is not None
+    offered = build_npc_goal_ignition_candidates(state, actor, allow_goal_less=True)
+    peer_offers = build_npc_goal_ignition_candidates(state, peer, allow_goal_less=True)
+    assert offered[0] == application
+    assert any(goal.id == existing.id for goal in state.goals)
+    assert not any(
+        condition.capability_id == "world.action.take_job.v1"
+        for goal in peer_offers for condition in goal.conditions
+    )
+    assert build_npc_goal_ignition_candidates(state, actor, allow_goal_less=False) == ()
+
+
+def test_injury_or_other_live_goal_takes_precedence_and_terminal_candidates_do_not_repeat():
+    state, ids = _state()
+    candidates = npc_personal_initiative_goals(state, ids["actor"], limit=8)
+    assert candidates
+
+    live_goal = GoalRecord(
+        id=uuid4(), owner_id=ids["actor"], title="A current obligation", priority=80,
+        created_tick=state.current_tick, updated_tick=state.current_tick,
+    )
+    active_state = state.model_copy(update={"goals": [live_goal]})
+    assert npc_personal_initiative_goals(active_state, ids["actor"], limit=8) == ()
+
+    stale_tick = state.current_tick + 31 * state.calendar.day_seconds
+    stale_goal = live_goal.model_copy(update={
+        "deadline": state.current_tick + 100 * state.calendar.day_seconds,
+    })
+    stale_state = state.model_copy(update={"current_tick": stale_tick, "goals": [stale_goal]})
+    assert npc_personal_initiative_goals(stale_state, ids["actor"], limit=8)
+
+    terminal = [goal.model_copy(update={
+        "status": "succeeded", "evidence_refs": [uuid4()], "progress": 100,
+    }) for goal in candidates]
+    completed_state = state.model_copy(update={"goals": terminal})
+    assert npc_personal_initiative_goals(completed_state, ids["actor"], limit=8) == ()
+
+    no_policy = state.model_copy(update={"metadata": {}})
+    assert npc_personal_initiative_goals(no_policy, ids["actor"], limit=8) == ()
+
+    actor = state.entities[ids["actor"]]
+    minor_deficit = actor.model_copy(update={
+        "components": {**actor.components, "health": HealthComponent(current=92, maximum=100).model_dump(mode="json")},
+    })
+    minor_deficit_state = state.model_copy(update={"entities": {**state.entities, minor_deficit.id: minor_deficit}})
+    assert npc_personal_initiative_goals(minor_deficit_state, ids["actor"], limit=8)
+
+    severe_deficit = actor.model_copy(update={
+        "components": {**actor.components, "health": HealthComponent(current=50, maximum=100).model_dump(mode="json")},
+    })
+    severe_deficit_state = state.model_copy(update={"entities": {**state.entities, severe_deficit.id: severe_deficit}})
+    assert npc_personal_initiative_goals(severe_deficit_state, ids["actor"], limit=8) == ()
+
+    explicit_injury = actor.model_copy(update={
+        "components": {**actor.components, "health": HealthComponent(
+            current=92, maximum=100, injuries=[InjuryRecord(
+                injury_id=uuid4(), injury_type="bruise", severity=2, started_tick=state.current_tick,
+            )],
+        ).model_dump(mode="json")},
+    })
+    explicit_injury_state = state.model_copy(update={"entities": {**state.entities, explicit_injury.id: explicit_injury}})
+    assert npc_personal_initiative_goals(explicit_injury_state, ids["actor"], limit=8) == ()
+
+
+def test_report_candidate_is_specific_and_prior_report_suppresses_repeats():
+    state, ids = _state(with_market=False)
+    topic = next(record for record in state.knowledge if record.holder_id == ids["actor"])
+    inspection = KnowledgeRecord(
+        id=uuid4(), owner_id=ids["actor"], subject_id=ids["place"],
+        claim="The earlier inspection found the shutters open.", source_refs=[topic.id],
+        received_tick=state.current_tick, kind="observation", topic_inspection="discovered",
+        visibility={"policy": "subject_ids", "subject_ids": [str(ids["actor"])]},
+    )
+    inspected = state.model_copy(update={"knowledge": [*state.knowledge, inspection]})
+    goals = npc_personal_initiative_goals(inspected, ids["actor"], limit=8)
+    report, = [goal for goal in goals if goal.conditions[0].kind == "report_topic_inspection"]
+    assert report.counterpart_id == ids["counterpart"]
+    assert report.conditions == [GoalCondition(
+        kind="report_topic_inspection", subject_id=ids["actor"],
+        target_id=ids["counterpart"], evidence_id=topic.id,
+    )]
+
+    prior_report = KnowledgeRecord(
+        id=uuid4(), owner_id=ids["actor"], holder_id=ids["counterpart"],
+        subject_id=ids["actor"], claim="I checked the shutters and they were open.",
+        source_refs=[inspection.id, topic.id], received_tick=state.current_tick,
+        kind="memory", visibility={"policy": "subject_ids", "subject_ids": [
+            str(ids["actor"]), str(ids["counterpart"]),
+        ]},
+    )
+    reported = inspected.model_copy(update={"knowledge": [*inspected.knowledge, prior_report]})
+    reported_goals = npc_personal_initiative_goals(reported, ids["actor"], limit=8)
+    assert not any(goal.conditions[0].kind in {"report_topic_inspection", "discuss_known_topic"}
+                   for goal in reported_goals)
+
+
+def test_skill_practice_requires_cooldown_before_a_new_candidate_period():
+    state, ids = _state(with_market=False, with_topics=False)
+    current = npc_personal_initiative_goals(state, ids["actor"], limit=8)
+    practice, = [goal for goal in current if goal.conditions[0].kind == "skill_practice_minimum"]
+    actor = state.entities[ids["actor"]]
+    skills = SkillsComponent.model_validate(actor.components["skills"])
+    updated_skill = skills.skills["skill.craft"].model_copy(update={"last_practiced_tick": state.current_tick})
+    updated_skills = skills.model_copy(update={"skills": {"skill.craft": updated_skill}})
+    entities = dict(state.entities)
+    entities[actor.id] = actor.model_copy(update={
+        "components": {**actor.components, "skills": updated_skills.model_dump(mode="json")},
+    })
+    recently_practiced = state.model_copy(update={"entities": entities})
+    assert not any(goal.conditions[0].kind == "skill_practice_minimum"
+                   for goal in npc_personal_initiative_goals(recently_practiced, ids["actor"], limit=8))
+
+    after_cooldown = recently_practiced.model_copy(update={
+        "current_tick": state.current_tick + NPC_PERSONAL_INITIATIVE_COOLDOWN_DAYS * state.calendar.day_seconds,
+    })
+    next_goals = npc_personal_initiative_goals(after_cooldown, ids["actor"], limit=8)
+    next_practice, = [goal for goal in next_goals if goal.conditions[0].kind == "skill_practice_minimum"]
+    assert next_practice.id != practice.id
+
+
+def test_listing_opportunity_requires_the_exact_consumed_trade_step():
+    state, ids = _state(with_topics=False)
+    goal, = [item for item in npc_personal_initiative_goals(state, ids["actor"], limit=8)
+             if item.conditions[0].capability_id == "world.action.trade.v1"]
+    plan_id = uuid4()
+    step = NpcPlanStep(
+        capability_id="world.action.trade.v1",
+        arguments={"listing_id": str(ids["listing"]), "quantity": "1"},
+    )
+    plan = NpcPlan(
+        plan_id=plan_id, actor_id=ids["actor"], goal_ids=[goal.id], revision=1,
+        status="ready", created_tick=state.current_tick, updated_tick=state.current_tick,
+        next_review_tick=state.current_tick, steps=[step], current_step=0,
+        attempts=0, reason="Consider the current local listing.",
+    )
+    planned = state.model_copy(update={"npc_plans": [plan]})
+    assert not npc_goal_conditions_met(planned, goal)
+
+    wrong_step = step.model_copy(update={"arguments": {
+        "listing_id": str(uuid4()), "quantity": "1",
+    }})
+    wrong_plan = plan.model_copy(update={
+        "status": "completed", "next_review_tick": None, "current_step": 1,
+        "steps": [wrong_step], "evidence_refs": [uuid4()],
+    })
+    assert not npc_goal_conditions_met(planned, goal, plan_override=wrong_plan)
+
+    completed = plan.model_copy(update={
+        "status": "completed", "next_review_tick": None, "current_step": 1,
+        "evidence_refs": [uuid4()],
+    })
+    assert npc_goal_conditions_met(planned, goal, plan_override=completed)

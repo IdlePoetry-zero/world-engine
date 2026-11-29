@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from uuid import UUID
+from uuid import UUID, uuid5
 
 from pydantic import BaseModel
 
@@ -29,6 +29,37 @@ def _row(event_type: str, tick: int, payload: dict, *, actor_id: str = "0", caus
 
 def _subject(report, ident: str):
     return next(row for row in report.author_detail["subjects"] if row["subject_id"] == _id(ident))
+
+
+def test_autonomous_actions_credit_the_buyer_speaker_and_completed_timed_plan():
+    buyer, speaker, producer, player = "1", "2", "3", "4"
+    genesis = {
+        "current_tick": 0, "player_id": _id(player),
+        "entities": {_id(person): _entity(person, "person") for person in (buyer, speaker, producer, player)},
+    }
+    command = UUID(int=5)
+    speech = uuid5(command, f"speech.v1:{_id(speaker)}:{_id(buyer)}")
+    events = [
+        _row("core.market_trade_executed.v1", 1, {"buyer_id": _id(buyer)}, actor_id=player),
+        _row("core.npc_plan_revised.v1", 2, {
+            "actor_id": _id(producer), "production_result": "production_completed",
+        }, actor_id=player),
+        _row("core.knowledge_acquired.v1", 3, {
+            "record": {
+                "id": str(uuid5(speech, "private-memory")),
+                "kind": "memory", "owner_id": _id(speaker), "holder_id": _id(buyer), "subject_id": _id(speaker),
+                "provenance": [{"kind": "observation", "reference_id": str(command)}],
+                "visibility": {"policy": "subject_ids", "subject_ids": [_id(speaker), _id(buyer)]},
+            },
+        }, actor_id=player) | {"event_id": str(speech)},
+        _row("core.npc_plan_revised.v1", 4, {
+            "actor_id": _id(producer), "production_result": "npc_production_insufficient_input",
+            "plan": {"status": "blocked", "last_failure": "npc_production_insufficient_input: no stock"},
+        }, actor_id=player),
+    ]
+    report = aggregate_autonomy_coverage(genesis, events)
+    assert [_subject(report, person)["action_count"] for person in (buyer, speaker, producer)] == [1, 1, 1]
+    assert _subject(report, producer)["recorded_non_action_reasons"] == ["npc_production_insufficient_input"]
 
 
 def test_coverage_uses_genesis_birth_exit_and_current_state_bounds_without_pii():

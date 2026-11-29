@@ -27,6 +27,7 @@ from world_engine.domain.models import DomainEvent, ContractModel
 from world_engine.domain.market_pricing import MAX_PRICE_MINOR
 from world_engine.domain.relationship_invitations import InvitationMeeting
 from world_engine.domain.relationship_partnerships import PartnershipTerms
+from world_engine.domain.social_requests import DialogueRequestTask
 
 
 class IntentModel(ContractModel):
@@ -64,9 +65,39 @@ class SpeakIntent(IntentModel):
         json_schema_extra={"uniqueItems": True},
     )
     utterance: str = Field(min_length=1, max_length=1200)
+    channel: Literal["remote"] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="Use a registered private remote address for one known contact; omit for local speech.",
+    )
     reply_to_memory_id: UUID | None = Field(
         default=None, exclude_if=lambda value: value is None,
         description="A known private utterance from the named recipient. A first reciprocal reply increases familiarity.",
+    )
+    dialogue_action: Literal[
+        "request", "question", "accept", "counter", "defer", "refuse", "defer_question",
+    ] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="An explicit private request transition. It never infers agreement from words alone.",
+    )
+    dialogue_request_id: UUID | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="The pair-private request ID shown in the actor's own social_requests projection.",
+    )
+    dialogue_task: DialogueRequestTask | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="Typed terms for a new private request. The recipient decides whether to accept.",
+    )
+    dialogue_due_tick: StrictInt | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="A future world tick by which the requested action should be completed; counter may revise it.",
+    )
+    dialogue_defer_until_tick: StrictInt | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="A future world tick when the responsible participant will revisit the answer.",
+    )
+    dialogue_question_memory_id: UUID | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="The original private question memory ID, used to defer a question without creating a task commitment.",
     )
     topic_record_id: UUID | None = Field(
         default=None, exclude_if=lambda value: value is None,
@@ -75,10 +106,50 @@ class SpeakIntent(IntentModel):
 
     @model_validator(mode="after")
     def recipients_are_unique(self) -> SpeakIntent:
+        if self.channel == "remote" and len(self.target_ids) != 1:
+            raise ValueError("A remote private message has exactly one addressee.")
         if len(self.target_ids) != len(set(self.target_ids)):
             raise ValueError("speech recipients must be unique")
         if (self.reply_to_memory_id is not None or self.topic_record_id is not None) and len(self.target_ids) != 1:
             raise ValueError("a private reply or topic must name exactly one recipient")
+        extras = (
+            self.dialogue_request_id, self.dialogue_task, self.dialogue_due_tick,
+            self.dialogue_defer_until_tick, self.dialogue_question_memory_id,
+        )
+        if self.dialogue_action is None:
+            if any(value is not None for value in extras):
+                raise ValueError("dialogue request fields require an explicit dialogue_action")
+        elif self.dialogue_action == "request":
+            if (len(self.target_ids) != 1 or self.reply_to_memory_id is not None or self.topic_record_id is not None
+                    or self.dialogue_request_id is not None or self.dialogue_task is None
+                    or self.dialogue_due_tick is None or self.dialogue_defer_until_tick is not None):
+                raise ValueError("a private request needs one recipient, typed task terms, and a deadline")
+        elif self.dialogue_action == "question":
+            if (len(self.target_ids) != 1 or self.reply_to_memory_id is not None or self.topic_record_id is not None
+                    or self.dialogue_request_id is not None or self.dialogue_task is not None
+                    or self.dialogue_due_tick is not None or self.dialogue_defer_until_tick is not None
+                    or self.dialogue_question_memory_id is not None):
+                raise ValueError("a private question needs one recipient and cannot carry task terms or a commitment")
+        elif self.dialogue_action == "defer_question":
+            if (len(self.target_ids) != 1 or self.reply_to_memory_id is not None or self.topic_record_id is not None
+                    or self.dialogue_request_id is not None or self.dialogue_task is not None
+                    or self.dialogue_due_tick is not None or self.dialogue_defer_until_tick is None
+                    or self.dialogue_question_memory_id is None):
+                raise ValueError(
+                    "a question deferral needs one recipient, the original question memory ID, and a revisit tick"
+                )
+        else:
+            if (len(self.target_ids) != 1 or self.reply_to_memory_id is None or self.topic_record_id is not None
+                    or self.dialogue_request_id is None or self.dialogue_task is not None):
+                raise ValueError("a private request response needs one recipient, its request, and the latest reply memory")
+            if self.dialogue_action == "counter":
+                if self.dialogue_due_tick is None or self.dialogue_defer_until_tick is not None:
+                    raise ValueError("a request counter must provide one revised deadline")
+            elif self.dialogue_action == "defer":
+                if self.dialogue_due_tick is not None or self.dialogue_defer_until_tick is None:
+                    raise ValueError("a request deferral must provide one revisit time")
+            elif self.dialogue_due_tick is not None or self.dialogue_defer_until_tick is not None:
+                raise ValueError("acceptance and refusal cannot change request terms")
         return self
 
 

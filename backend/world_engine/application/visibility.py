@@ -532,6 +532,7 @@ def project_player_state(state: dict[str, Any], actor_id: str) -> dict[str, Any]
         "market_offers": _local_market_offers(entities, actor_id, location, observed_entities, tick),
         "own_shipments": _participant_shipments(entities, actor_id, actor),
         "own_promises": _participant_promises(state, actor_id),
+        "social_requests": _participant_social_requests(state, actor_id),
         "own_combat_truces": [
             own for value in state.get("combat_truce_offers", [])
             if (own := _combat_truce_for_actor(value, actor_id)) is not None
@@ -626,6 +627,16 @@ def project_player_state(state: dict[str, Any], actor_id: str) -> dict[str, Any]
                                   "summary": outcome["summary"], "resolved_tick": record["resolved_tick"]})
         if chronicle:
             result["story_milestones"] = chronicle[-24:]
+    from world_engine.domain.remote_contact import registered_addresses
+
+    addresses = registered_addresses(state.get("metadata") or {}, actor_id)
+    if addresses:
+        result["own_remote_contacts"] = [
+            {"actor_id": str(person_id), "name": person.get("name"),
+             "channel": state["metadata"]["remote_contact_channel"]}
+            for person_id in sorted(addresses, key=str)
+            if (person := state["entities"].get(str(person_id))) and person.get("kind") in {"person", "character"}
+        ]
     if state.get("kinship_links"):
         inspection = inspect_kinship(state["kinship_links"], UUID(actor_id), at_tick=tick)
         if inspection.parents or inspection.children or inspection.siblings:
@@ -894,6 +905,46 @@ def _participant_promises(state: dict[str, Any], actor_id: str) -> list[dict[str
                 projected["can_return_late"] = role == "promisor" and not late_returned
         promises.append(projected)
     return promises
+
+
+def _participant_social_requests(state: dict[str, Any], actor_id: str) -> list[dict[str, Any]]:
+    """Expose only pair-private request data and actor-local topic references."""
+    requests: list[dict[str, Any]] = []
+    accepted_at = {goal["id"]: goal["created_tick"] for goal in state.get("goals", []) if "created_tick" in goal}
+    for raw in state.get("social_requests", []):
+        if not isinstance(raw, dict) or actor_id not in {raw.get("requester_id"), raw.get("recipient_id")}:
+            continue
+        task = raw.get("task") if isinstance(raw.get("task"), dict) else {}
+        actor_is_recipient = raw.get("recipient_id") == actor_id
+        if raw.get("dialogue_kind") == "question" and raw.get("task") is None:
+            task_view = None
+        elif task.get("kind") == "inspect_and_report":
+            task_view = {
+                "kind": "inspect_and_report",
+                "topic_record_id": task.get(
+                    "recipient_topic_record_id" if actor_is_recipient else "topic_record_id",
+                ),
+            }
+        elif task.get("kind") == "visit_location":
+            task_view = {"kind": "visit_location", "place_id": task.get("place_id")}
+        elif task.get("kind") == "practice_skill":
+            task_view = {
+                "kind": "practice_skill", "skill_id": task.get("skill_id"),
+                "practice_ticks": task.get("practice_ticks"),
+            }
+        else:
+            continue
+        requests.append({
+            key: deepcopy(raw[key]) for key in (
+                "request_id", "requester_id", "recipient_id", "status", "proposed_tick", "updated_tick",
+                "due_tick", "response_owner_id", "deferred_until_tick", "latest_memory_id", "revision", "goal_id",
+                "dialogue_kind", "question_memory_id", "response_anchor_memory_id",
+            ) if key in raw
+        } | {"task": task_view, "role": "recipient" if actor_is_recipient else "requester"})
+        if not actor_is_recipient and raw.get("requester_saw_outcome") is False:
+            requests[-1].update(status="accepted", updated_tick=accepted_at.get(raw.get("goal_id"), raw["proposed_tick"]))
+    requests.sort(key=lambda row: (-int(row.get("updated_tick", 0)), row["request_id"]))
+    return requests[:32]
 
 
 def _validated_promise_trust_receipts(state: dict[str, Any]):

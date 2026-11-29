@@ -12,6 +12,7 @@ from world_engine.domain.gameplay_events import (
     RelationDimensionChangedEvent,
     RelationEstablishedEvent,
 )
+from world_engine.domain.remote_contact import remote_contacts
 from world_engine.domain.investigation import entity_visible_to_actor
 from world_engine.domain.models import WorldEntity, WorldState
 from world_engine.domain.relationship_policy import (
@@ -19,6 +20,13 @@ from world_engine.domain.relationship_policy import (
     RelationshipCurveResult,
     settle_relationship_change,
 )
+from world_engine.domain.errors import InvalidEvent
+from world_engine.domain.social_request_events import (
+    SocialRequestChangedEvent,
+    social_request_event_id,
+    social_request_visibility,
+)
+from world_engine.domain.social_requests import plan_social_request_transition
 
 from .contracts import RuleContext, SpeakIntent
 
@@ -71,7 +79,7 @@ def build_private_speech_events(
     speaker: WorldEntity,
     intent: SpeakIntent,
     context: RuleContext,
-) -> tuple[KnowledgeAcquiredEvent | RelationEstablishedEvent | RelationDimensionChangedEvent, ...]:
+) -> tuple[KnowledgeAcquiredEvent | RelationEstablishedEvent | RelationDimensionChangedEvent | SocialRequestChangedEvent, ...]:
     """Create one pair-private memory for each recipient, with stable IDs.
 
     Unprompted speech just records an utterance. An explicit reply to a real
@@ -91,6 +99,7 @@ def build_private_speech_events(
     ):
         raise SpeechActionError("speech_scene_unavailable", "Speech needs an active, visible shared scene.")
 
+    addresses = remote_contacts(state, speaker.id) if intent.channel == "remote" else set()
     targets: list[WorldEntity] = []
     for target_id in intent.target_ids:
         target = state.entities.get(target_id)
@@ -99,9 +108,10 @@ def build_private_speech_events(
             or target.id == speaker.id
             or target.kind not in {"character", "person"}
             or target.status != "active"
-            or target.location_id != speaker.location_id
-            or not entity_visible_to_actor(state, speaker.id, target.id)
-            or not entity_visible_to_actor(state, target.id, speaker.id)
+            or (intent.channel == "remote" and target_id not in addresses)
+            or (intent.channel is None and (target.location_id != speaker.location_id
+                or not entity_visible_to_actor(state, speaker.id, target.id)
+                or not entity_visible_to_actor(state, target.id, speaker.id)))
         ):
             # Keep unknown, hidden, and out-of-scene references indistinguishable.
             raise SpeechActionError(
@@ -114,10 +124,27 @@ def build_private_speech_events(
     if reply_to is not None:
         parent = next((item for item in state.knowledge if item.id == reply_to), None)
         answered = {item.speech_reply_to for item in state.knowledge if item.speech_reply_to is not None}
-        if not private_reply_available(
+        deferred_request_anchor = any(
+            request.dialogue_kind == "request" and request.response_owner_id == speaker.id
+            and request.response_anchor_memory_id == reply_to and request.status == "deferred"
+            and request.deferred_until_tick is not None and request.deferred_until_tick <= state.current_tick
+            and request.due_tick >= state.current_tick
+            for request in state.social_requests
+        )
+        if not (deferred_request_anchor or private_reply_available(
             parent, speaker_id=speaker.id, recipient_id=targets[0].id, tick=state.current_tick, answered=answered,
-        ):
+        )):
             raise SpeechActionError("speech_reply_unavailable", "That private utterance is unavailable for a first reply.")
+        if intent.dialogue_action is None and any(
+            request.dialogue_kind == "request"
+            and (request.response_anchor_memory_id or request.latest_memory_id) == reply_to
+            and request.status in {"pending", "countered", "deferred"}
+            for request in state.social_requests
+        ):
+            raise SpeechActionError(
+                "social_request_response_required",
+                "This private request needs an explicit accept, counter, defer, or refuse decision.",
+            )
     topic_id = intent.topic_record_id
     source_refs = []
     if topic_id is not None:
@@ -125,13 +152,49 @@ def build_private_speech_events(
         if not source_refs:
             raise SpeechActionError("speech_topic_unavailable", "That topic is unavailable for this private exchange.")
 
-    events: list[KnowledgeAcquiredEvent | RelationEstablishedEvent | RelationDimensionChangedEvent] = []
+    social_request_id: UUID | None = None
+    social_request_revision = 0
+    if intent.dialogue_action == "request":
+        if intent.dialogue_task is None or intent.dialogue_due_tick is None:
+            raise SpeechActionError("social_request_invalid", "A private request needs typed terms and a deadline.")
+        social_request_id = uuid5(context.command_id, f"social_request.v1:{speaker.id}:{targets[0].id}")
+    elif intent.dialogue_action == "question":
+        # The exact memory created below is the durable anchor for a no-task question.
+        target_id = targets[0].id
+        event_id = uuid5(context.command_id, f"speech.v1:{speaker.id}:{target_id}")
+        social_request_id = uuid5(uuid5(event_id, "private-memory"), "social-question.v1")
+    elif intent.dialogue_action == "defer_question":
+        if intent.dialogue_question_memory_id is None:
+            raise SpeechActionError("social_question_unavailable", "A question deferral needs its original memory anchor.")
+        request = next((row for row in state.social_requests
+                        if row.dialogue_kind == "question" and row.question_memory_id == intent.dialogue_question_memory_id), None)
+        if (request is None or request.response_owner_id != speaker.id
+                or request.status not in {"pending", "deferred"}):
+            raise SpeechActionError("social_question_unavailable", "That question is unavailable for deferral.")
+        social_request_id = request.request_id
+        social_request_revision = request.revision
+    elif intent.dialogue_action is not None:
+        request = next((row for row in state.social_requests if row.request_id == intent.dialogue_request_id), None)
+        if (
+            request is None or (request.response_anchor_memory_id or request.latest_memory_id) != intent.reply_to_memory_id
+            or request.response_owner_id != speaker.id
+            or {request.requester_id, request.recipient_id} != {speaker.id, targets[0].id}
+        ):
+            raise SpeechActionError("social_request_unavailable", "That private request is unavailable for this response.")
+        social_request_id = request.request_id
+        social_request_revision = request.revision
+
+    events: list[KnowledgeAcquiredEvent | RelationEstablishedEvent | RelationDimensionChangedEvent | SocialRequestChangedEvent] = []
     for target in sorted(targets, key=lambda item: str(item.id)):
         audience = sorted((str(speaker.id), str(target.id)))
         event_id = uuid5(context.command_id, f"speech.v1:{speaker.id}:{target.id}")
         record_id = uuid5(event_id, "private-memory")
         speaker_name = speaker.name or "A person"
         target_name = target.name or "another person"
+        speech_act = {
+            "question": "question",
+            "defer_question": "question_deferral",
+        }.get(intent.dialogue_action)
         record = KnowledgeRecord(
             id=record_id,
             owner_id=speaker.id,
@@ -143,11 +206,16 @@ def build_private_speech_events(
             source_refs=source_refs,
             fact=None,
             assessment=None,
-            speech_reply_to=reply_to,
+            # A formal deferral leaves the original request unanswered. Its
+            # request receipt carries the deferral; writing reply_to here would
+            # make that one-use memory anchor look consumed on the later answer.
+            speech_reply_to=None if intent.dialogue_action == "defer" else reply_to,
+            speech_act=speech_act,
             provenance=[ProvenanceReference(
                 kind="observation",
                 reference_id=str(context.command_id),
-                notes="A private utterance memory; the words are not a verified world fact.",
+                notes=(f"Private message via {state.metadata['remote_contact_channel']}; delivery does not imply a reply."
+                       if intent.channel == "remote" else "A private utterance memory; the words are not a verified world fact."),
             )],
             visibility={"policy": "subject_ids", "subject_ids": audience},
         )
@@ -156,7 +224,74 @@ def build_private_speech_events(
             record=record,
             visibility={"policy": "subject_ids", "subject_ids": audience},
         ))
+        answerable_question = None
+        if reply_to is not None and intent.dialogue_action is None:
+            answerable_question = next((row for row in state.social_requests
+                if row.dialogue_kind == "question" and row.question_memory_id == reply_to
+                and row.response_owner_id == speaker.id and row.status in {"pending", "deferred"}
+                and (row.deferred_until_tick is None or row.deferred_until_tick <= state.current_tick)), None)
+        if intent.dialogue_action is not None or answerable_question is not None:
+            planning_state = state.model_copy(update={"knowledge": [*state.knowledge, record]})
+            operation = "propose" if intent.dialogue_action == "request" else (
+                "question" if intent.dialogue_action == "question" else
+                "answer_question" if answerable_question is not None else
+                "defer_question" if intent.dialogue_action == "defer_question" else intent.dialogue_action
+            )
+            transition_request_id = answerable_question.request_id if answerable_question is not None else social_request_id
+            transition_revision = answerable_question.revision if answerable_question is not None else social_request_revision
+            response_to_memory_id = (
+                intent.dialogue_question_memory_id if operation == "defer_question" else reply_to
+            )
+            try:
+                resulting_request = plan_social_request_transition(
+                    planning_state,
+                    operation=operation,
+                    request_id=transition_request_id,
+                    actor_id=speaker.id,
+                    memory_id=record.id,
+                    request_task=intent.dialogue_task,
+                    due_tick=intent.dialogue_due_tick,
+                    deferred_until_tick=intent.dialogue_defer_until_tick,
+                    response_to_memory_id=(response_to_memory_id if operation not in {"propose", "question"} else None),
+                    expected_revision=transition_revision,
+                    question_memory_id=(
+                        answerable_question.question_memory_id if answerable_question is not None
+                        else intent.dialogue_question_memory_id if operation == "defer_question"
+                        else None
+                    ),
+                )
+            except (InvalidEvent, TypeError, ValueError) as exc:
+                raise SpeechActionError("social_request_unavailable", "That private request cannot be recorded safely.") from exc
+            request_event = SocialRequestChangedEvent(
+                event_id=social_request_event_id(
+                    context.command_id, context.ruleset_version, operation,
+                    resulting_request.request_id, transition_revision,
+                ),
+                world_id=context.world_id,
+                branch_id=context.branch_id,
+                command_id=context.command_id,
+                ruleset_version=context.ruleset_version,
+                operation=operation,
+                actor_id=speaker.id,
+                expected_revision=transition_revision,
+                resulting_request=resulting_request,
+                memory_id=record.id,
+                response_to_memory_id=(response_to_memory_id if operation not in {"propose", "question"} else None),
+                protocol_version="social_request.v2",
+                request_task=intent.dialogue_task if operation == "propose" else None,
+                # A question's due_tick is only its decision window on the
+                # social record, never a promised task deadline on the event.
+                due_tick=intent.dialogue_due_tick if operation in {"propose", "counter"} else None,
+                deferred_until_tick=intent.dialogue_defer_until_tick if operation in {"defer", "defer_question"} else None,
+                visibility=social_request_visibility(resulting_request),
+            )
+            events.append(request_event)
         if reply_to is not None:
+            # Structured requests and their decisions are not relationship
+            # score opportunities. Their consequence is the explicit task and
+            # follow-through goal, avoiding a repeatable private-score loop.
+            if intent.dialogue_action is not None:
+                continue
             if state.metadata.get(SOCIAL_WORLD_POLICY_ID) is True:
                 events.extend(build_social_familiarity_events(state, record, context.world_id))
             else:

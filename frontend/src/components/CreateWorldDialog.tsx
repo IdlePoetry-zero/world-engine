@@ -27,6 +27,8 @@ const packVersionDescriptions: Record<string, string> = {
   '2.13.0': '机构自治与储备策略',
   '2.14.0': '自主社会与地区事件',
   '2.15.0': '自主目标、机构评估与议题后续',
+  '2.16.0': '人物差异、机构职责与议题延续',
+  '2.17.0': '目标凭据、共同事项与机构行动',
 }
 
 function packVersionLabel(version: string, defaultVersion: string) {

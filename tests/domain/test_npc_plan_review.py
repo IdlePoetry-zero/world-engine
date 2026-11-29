@@ -18,6 +18,7 @@ from world_engine.domain.npc_plan_review import (
     build_npc_failure_review,
     build_npc_plan_review_schedule,
     build_npc_provider_unavailable_review,
+    build_npc_recurrent_arrival_review_schedule,
     npc_plan_review_request_id,
     npc_plan_review_schedule_id,
     queued_npc_plan_reviews,
@@ -194,6 +195,46 @@ def test_provider_unavailability_rearms_one_due_review_with_bounded_cadence():
     assert apply_event(state, event) == result
     with pytest.raises(InvalidEvent):
         apply_npc_plan_review_resolved(result, event)
+
+
+def test_model_defer_keeps_the_next_authored_opportunity():
+    world_id, actor_id, _, base_state = _world(tick=100)
+    interval = 14 * base_state.calendar.day_seconds
+    schedule = _schedule(base_state, world_id, actor_id, repeat_ticks=interval, max_runs=3)
+    state = _state_with_schedule(base_state, schedule)
+    event = _event(
+        world_id, actor_id, schedule, outcome="defer", source="model",
+        model_call_id="defer-call", reason="npc_planning_defer",
+    )
+
+    result = apply_npc_plan_review_resolved(state, event)
+
+    next_review, = result.scheduled_events
+    assert next_review.status == "queued"
+    assert next_review.completed_runs == 1 and next_review.max_runs == 3
+    assert next_review.due_tick == schedule.due_tick + interval
+
+
+def test_arrival_review_recurrence_is_opt_in_bounded_and_clock_safe():
+    world_id, actor_id, _, state = _world(tick=100)
+    due_tick = state.current_tick + 600
+
+    legacy = build_npc_recurrent_arrival_review_schedule(state, world_id, actor_id, due_tick)
+    assert legacy.repeat_ticks is None and legacy.max_runs == 1
+
+    social = state.model_copy(update={
+        "metadata": {"npc_recurrent_arrival_reviews_v1": True, "social_world_v1": True},
+    })
+    recurrent = build_npc_recurrent_arrival_review_schedule(social, world_id, actor_id, due_tick)
+    assert recurrent.due_tick == due_tick
+    assert recurrent.repeat_ticks == 14 * state.calendar.day_seconds
+    assert recurrent.max_runs == 20_000
+
+    near_limit = build_npc_recurrent_arrival_review_schedule(
+        social, world_id, actor_id, 2**63 - 2,
+    )
+    assert near_limit.due_tick == 2**63 - 2
+    assert near_limit.repeat_ticks is None and near_limit.max_runs == 1
 
 
 @pytest.mark.parametrize("reason", sorted(NPC_MODEL_OUTPUT_DEFER_REASONS))

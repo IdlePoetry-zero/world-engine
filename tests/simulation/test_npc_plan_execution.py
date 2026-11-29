@@ -28,6 +28,7 @@ from world_engine.domain.models import (
 )
 from world_engine.domain.npc_plan_events import npc_plan_event_id
 from world_engine.domain.npc_goal_completion import NPC_GOAL_COMPLETION_POLICY
+from world_engine.domain.npc_plan_review import NPC_NO_SAME_PLAN_RETRY_POLICY
 from world_engine.domain.npc_plans import ActiveNpcExecution, NpcPlan, NpcPlanStep
 from world_engine.domain.reducers import apply_event, state_hash
 from world_engine.domain.travel_journey_events import TravelJourneyChangedEvent
@@ -622,6 +623,31 @@ def test_rejected_trade_blocks_with_positive_backoff_and_never_repeats_resource_
     assert retry_early.events == ()
     assert retry_early.next_due_tick == first.next_due_tick
     assert blocked_state.resources == before_resources
+
+
+def test_versioned_blocked_plan_waits_for_review_instead_of_retrying_the_same_step():
+    draft = ContentCatalog().build_world("modern_city", "NPC no retry storm", "Player", seed=18)
+    state, actor_id, listing_id = _blocked_trade_state()
+    state, plan_id = _create_plan(
+        state, draft, actor_id,
+        _step("trade", {"listing_id": str(listing_id), "quantity": "1"}),
+        due_tick=120,
+    )
+    blocked = next(plan for plan in state.npc_plans if plan.plan_id == plan_id).model_copy(update={
+        "status": "blocked", "last_failure": "npc_trade_insufficient_stock: insufficient stock",
+        "attempts": 1,
+    })
+    state = state.model_copy(update={"npc_plans": [blocked]})
+
+    legacy_due = SimulationEngine()._next_external_boundary(
+        state, 120, actor_id=actor_id,
+    )
+    assert legacy_due is not None and legacy_due[1] == "npc_plan_due"
+
+    versioned = state.model_copy(update={"metadata": {NPC_NO_SAME_PLAN_RETRY_POLICY: True}})
+    assert SimulationEngine()._next_external_boundary(
+        versioned, 120, actor_id=actor_id,
+    ) is None
 
 
 def test_interval_action_is_reported_without_committing_rule_events_or_time(catalog_world):

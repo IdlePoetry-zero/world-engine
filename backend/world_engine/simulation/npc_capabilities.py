@@ -18,6 +18,7 @@ from uuid import UUID
 from pydantic import BaseModel, ValidationError
 
 from world_engine.domain.components import MarketComponent, PlaceComponent, ProductionComponent, SkillsComponent
+from world_engine.domain.remote_contact import remote_contacts
 from world_engine.domain.investigation import entity_visible_to_actor
 from world_engine.domain.models import DomainEvent, WorldEntity, WorldState
 from world_engine.domain.npc_plans import (
@@ -41,6 +42,7 @@ from world_engine.rules.contracts import (
     RuleOutcome,
     RuleResolution,
     SpeakIntent,
+    TakeJobIntent,
     TradeIntent,
     TrainIntent,
 )
@@ -168,6 +170,7 @@ def build_default_npc_capability_registry() -> NpcCapabilityRegistry:
     registry.register(capability_id_for_action("train"), TrainIntent, reference_validator=_validate_train_reference)
     registry.register(capability_id_for_action("trade"), TradeIntent, reference_validator=_validate_trade_reference)
     registry.register(capability_id_for_action("produce"), ProduceIntent, reference_validator=_validate_produce_reference)
+    registry.register(capability_id_for_action("take_job"), TakeJobIntent, reference_validator=_validate_take_job_reference)
     registry.register(capability_id_for_action("speak"), SpeakIntent, reference_validator=_validate_speak_reference)
     registry.register(
         capability_id_for_action("record_return_promise"),
@@ -410,6 +413,10 @@ def _validate_speak_reference(
     state: WorldState, actor: WorldEntity, action: IntentModel,
 ) -> tuple[str, str] | None:
     assert isinstance(action, SpeakIntent)
+    if action.channel == "remote":
+        if set(action.target_ids) <= remote_contacts(state, actor.id):
+            return None
+        return "npc_reference_not_known", "This private address is unavailable."
     for target_id in action.target_ids:
         target = state.entities.get(target_id)
         if (
@@ -502,6 +509,62 @@ def _validate_produce_reference(
         return "npc_reference_not_known", "Production must refer to a recipe in the visible producer's record."
     if not any(recipe.recipe_id == action.recipe_id for recipe in production.recipes):
         return "npc_reference_not_known", "Production must refer to a recipe in the visible producer's record."
+    return None
+
+
+def _validate_take_job_reference(
+    state: WorldState, actor: WorldEntity, action: IntentModel,
+) -> tuple[str, str] | None:
+    """Limit applications to an actor's selected, visible, currently eligible posting."""
+    assert isinstance(action, TakeJobIntent)
+    postings = [row for row in state.work_postings if row.posting_id == action.posting_id]
+    if len(postings) != 1:
+        return "npc_reference_not_known", "The job application must name one available local posting."
+    posting = postings[0]
+    employer = state.entities.get(posting.employer_id)
+    workplace = state.entities.get(posting.location_id)
+    if (
+        workplace is None
+        or workplace.kind not in _PLACE_KINDS
+        or actor.location_id != workplace.id
+        or not entity_visible_to_actor(state, actor.id, workplace.id)
+        or employer is None
+        or employer.status != "active"
+        or employer.components.get("hidden") is True
+        and not entity_visible_to_actor(state, actor.id, employer.id)
+    ):
+        return "npc_reference_not_known", "The job application must name a posting at the actor's current visible workplace."
+    has_selected_application_goal = any(
+        goal.owner_id == actor.id
+        and goal.status == "active"
+        and goal.created_tick <= state.current_tick
+        and (goal.deadline is None or goal.deadline >= state.current_tick)
+        and any(
+            condition.kind == "npc_action_completed"
+            and condition.subject_id == actor.id
+            and condition.capability_id == "world.action.take_job.v1"
+            and condition.argument_key == "posting_id"
+            and condition.argument_value == str(posting.posting_id)
+            for condition in goal.conditions
+        )
+        for goal in state.goals
+    )
+    if not has_selected_application_goal:
+        return "npc_reference_not_known", "The actor has not selected this local application opportunity."
+    from world_engine.domain.errors import InvalidEvent
+    from world_engine.domain.occupation_settlement import plan_occupation_change
+
+    try:
+        plan_occupation_change(
+            state,
+            actor_id=actor.id,
+            event_id=UUID(int=0),
+            subject_id=posting.posting_id,
+            expected_revision=posting.revision,
+            resign=False,
+        )
+    except (InvalidEvent, TypeError, ValueError):
+        return "npc_reference_not_known", "The local posting is no longer eligible for this application."
     return None
 
 

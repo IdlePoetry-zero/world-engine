@@ -150,6 +150,22 @@ def test_preflight_only_accepts_known_same_scene_targets_and_keeps_player_contro
     assert far.status == "rejected"
     assert far.resolution.outcome.code == "npc_reference_not_known"
     assert far.proposed_events == ()
+    remote_message = _step({"target_ids": [str(far_target.id)], "channel": "remote", "utterance": "Checking in."})
+    unavailable = preflight_npc_plan_step(co_located, actor.id, remote_message, _context(actor.id))
+    assert unavailable.status == "rejected"
+    directory = co_located.model_copy(update={"metadata": {**co_located.metadata,
+        "remote_contact_channel": "telephone", "remote_contact_pairs": [[str(actor.id), str(far_target.id)]],
+    }})
+    delivered = preflight_npc_plan_step(directory, actor.id, remote_message, _context(actor.id))
+    assert delivered.status == "instant"
+    from world_engine.application.visibility import project_player_state
+    personal = project_player_state(directory.model_dump(mode="json"), str(actor.id))
+    assert personal["own_remote_contacts"] == [{"actor_id": str(far_target.id), "name": far_target.name, "channel": "telephone"}]
+    message, = delivered.proposed_events
+    assert message.record.holder_id == far_target.id
+    assert "telephone" in message.record.provenance[0].notes
+    assert set(message.visibility["subject_ids"]) == {str(actor.id), str(far_target.id)}
+
 
 
 def test_reciprocal_speech_requires_an_unanswered_memory_held_by_the_replying_actor():

@@ -17,11 +17,12 @@ from pydantic import Field
 from world_engine.domain.errors import InvalidEvent
 from world_engine.domain.events import parse_event
 from world_engine.domain.json_types import JsonObject
+from world_engine.domain.gameplay_events import GoalCreatedEvent
 from world_engine.domain.leadership_ballot_events import LeadershipBallotChangedEvent
 from world_engine.domain.models import DomainEvent, WorldState
 from world_engine.domain.npc_plan_events import NpcPlanCreatedEvent, NpcPlanRevisedEvent
 from world_engine.domain.npc_plan_review import (
-    NPC_MODEL_UNAVAILABLE_REASON,
+    NPC_PLANNING_POLICY_REASONS,
     NPC_PLANNING_REJECTIONS,
     npc_plan_review_request_id,
     validate_npc_plan_review_schedule,
@@ -115,7 +116,7 @@ def _validate_review_batch(
     if len(review_events) != 1:
         raise InvalidEvent("A simulation window can resolve exactly one NPC plan review.")
     review = review_events[0]
-    if any(not isinstance(event, (NpcPlanReviewResolvedEvent, NpcPlanCreatedEvent, NpcPlanRevisedEvent)) for event in events):
+    if any(not isinstance(event, (NpcPlanReviewResolvedEvent, NpcPlanCreatedEvent, NpcPlanRevisedEvent, GoalCreatedEvent)) for event in events):
         raise InvalidEvent("An NPC plan review batch cannot include unrelated rule or time events.")
     if (
         (review.world_id, review.branch_id, review.command_id, review.ruleset_version)
@@ -184,6 +185,9 @@ def _validate_review_batch(
             raise InvalidEvent("The engine did not select this exact NPC review for a decision.")
 
         created = [event for event in events if isinstance(event, NpcPlanCreatedEvent)]
+        generated_goals = [event.goal for event in events if isinstance(event, GoalCreatedEvent)]
+        if len(generated_goals) > 3 or any(goal.owner_id != actor_id for goal in generated_goals):
+            raise InvalidEvent("An NPC review can introduce at most three actor-owned generated goals.")
         if review.outcome == "ready":
             if len(created) != 1 or created[0].plan.plan_id != review.plan_id:
                 raise InvalidEvent("A ready NPC review must include its single exact created plan.")
@@ -204,10 +208,11 @@ def _validate_review_batch(
                 npc_planning_status=review.outcome,
                 npc_planning_rejection=review.reason if review.reason in NPC_PLANNING_REJECTIONS else None,
                 npc_planning_policy_reason=(
-                    NPC_MODEL_UNAVAILABLE_REASON
-                    if review.reason == NPC_MODEL_UNAVAILABLE_REASON else None
+                    review.reason
+                    if review.reason in NPC_PLANNING_POLICY_REASONS else None
                 ),
                 npc_plan=proposed_plan,
+                npc_planning_defer_reason=review.decision_note,
                 promise_choice=review.promise_choice,
                 npc_plan_state_hash=state_hash(state),
                 npc_model_call_id=review.model_call_id,
@@ -263,6 +268,7 @@ def _response_matches_review(supplied: DecisionResponse, rebuilt: DecisionRespon
             "npc_planning_policy_reason",
             "promise_choice",
             "npc_plan",
+            "npc_planning_defer_reason",
             "npc_plan_state_hash",
             "npc_model_call_id",
         )

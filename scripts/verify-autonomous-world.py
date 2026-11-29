@@ -41,6 +41,9 @@ def main():
     parser.add_argument("--builtin-version", default="2.13.0", help="Catalog version for a built-in background.")
     parser.add_argument("--fork", action="store_true", help="Create a branch at the unmodified opening before advancing.")
     parser.add_argument("--resume", type=Path, help="Resume the current segment from its isolated evidence directory.")
+    parser.add_argument("--quiet-segments", type=int, default=3, help="Divide quiet waits into up to 24 durable job segments.")
+    parser.add_argument("--checkpoint-exit", action="store_true", help="Exit with status 75 between successful segments for a fresh worker.")
+    parser.add_argument("--pin-engine-source", action="store_true", help="Refuse to mix engine sources when resuming this run.")
     parser.add_argument("--from-genesis", action="store_true", help="Verify the entire terminal ledger, including all earlier checkpoints.")
     parser.add_argument("--provider-unavailable", action="store_true", help="Exercise the native deferral policy without any model responses.")
     parser.add_argument("--cloud", action="store_true", help="Use the official DeepSeek connection exclusively.")
@@ -48,7 +51,9 @@ def main():
     args = parser.parse_args()
     if not re.fullmatch(r"[a-z][a-z0-9_-]{0,79}", args.opening):
         parser.error("Use a registered built-in background or story opening identifier.")
-    chunk_count = {"quiet": 3, "intervention": 2}.get(args.mode, 1)
+    if not 1 <= args.quiet_segments <= 24 or (args.mode != "quiet" and args.quiet_segments != 3):
+        parser.error("--quiet-segments must be between 1 and 24 and applies only to quiet mode.")
+    chunk_count = {"quiet": args.quiet_segments, "intervention": 2}.get(args.mode, 1)
     if args.timeout < 1 or args.duration < chunk_count:
         parser.error("Choose a positive timeout and duration for every requested segment.")
     if args.mode == "intervention" and not args.cloud:
@@ -64,7 +69,7 @@ def main():
         result = {"scope": "isolated official API, built-in worker, controlled data-driven planning responses; no model service",
                   "opening": args.opening, "mode": args.mode, "duration": args.duration, "database": str(data),
                   "provider_unavailable": args.provider_unavailable, "cloud": args.cloud,
-                  "response_observations_complete": True}
+                  "response_observations_complete": True, "segment_count": chunk_count}
     else:
         data = args.resume.resolve()
         if data.parent != evidence.resolve() or not data.name.startswith("controlled-"):
@@ -74,6 +79,11 @@ def main():
             parser.error("Use the opening, mode, and duration from the original run.")
         if "active_job" not in result:
             parser.error("The previous run did not submit a durable job.")
+        default_segments = {"quiet": 3, "intervention": 2}.get(args.mode, 1)
+        if result.get("segment_count", default_segments) != chunk_count:
+            parser.error("Use the same segment count as the original run.")
+        if args.pin_engine_source and result.get("engine_sources_sha256") != _engine_source_digest():
+            parser.error("The isolated run is pinned to a different engine source fingerprint.")
         if (result.get("provider_unavailable", False), result.get("cloud", False)) != (
             args.provider_unavailable, args.cloud,
         ):
@@ -83,6 +93,8 @@ def main():
         result["scope"] = "isolated official API and built-in worker with injected model unavailability; no model service"
     elif args.cloud:
         result["scope"] = "isolated official API and built-in worker with actual DeepSeek responses; no local model"
+    if args.checkpoint_exit:
+        print(f"Evidence directory: {data.resolve()}", flush=True)
     output = data / "evidence.json"
     origin = "http://127.0.0.1:39872"
     app = build_application(data_directory=data, port=39872, compact_ledger=True)
@@ -103,6 +115,7 @@ def main():
         })
     decisions = Counter(result.get("controlled_responses", {}))
     timings = _measure_storage_phases() if args.measure_storage else None
+    previous_timings = result.get("storage_timings", {})
 
     async def generate(_self, _scope, request):
         data = json.loads(request.messages[-1].content)
@@ -162,6 +175,12 @@ def main():
         ModelOperations.generate = generate
 
     def record(**fields):
+        if timings is not None:
+            combined = {key: dict(values) for key, values in previous_timings.items()}
+            for key, current in timings().items():
+                previous = previous_timings.get(key, {})
+                combined[key] = {metric: value + previous.get(metric, 0) for metric, value in current.items()}
+            fields["storage_timings"] = combined
         result.update(fields)
         pending = output.with_suffix(".tmp")
         pending.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
@@ -184,7 +203,11 @@ def main():
                 or active["status"] not in {"running", "queued", "paused", "succeeded"}
             ):
                 parser.error("The evidence does not describe a resumable sequence of verified segments.")
-            if active["status"] == "paused":
+            if active["status"] == "succeeded":
+                result["jobs"].append(active)
+                first_segment += 1
+                resumed_job_id = None
+            elif active["status"] == "paused":
                 record(target_reached=False, replay_status="pending", replay_equal=None,
                        resumed_pauses=[*result.get("resumed_pauses", []), {
                     "reason_code": active.get("reason_code"), "tick": active["committed_through_tick"],
@@ -270,8 +293,16 @@ def main():
                 # run instead of comparing a moving snapshot to a moving replay.
                 record(poll_timeout=True)
                 raise SystemExit(124)
+            if args.checkpoint_exit and job["status"] == "paused" and job.get("reason_code") == "insufficient_memory":
+                record(checkpoint_exit=True)
+                print(f"Memory checkpoint at segment {i + 1}/{chunk_count}: {data}", flush=True)
+                raise SystemExit(75)
             if job["status"] != "succeeded":
                 break
+            if args.checkpoint_exit and i + 1 < chunk_count:
+                record(checkpoint_exit=True)
+                print(f"Completed segment {i + 1}/{chunk_count}: {data}", flush=True)
+                raise SystemExit(75)
         state = repository.read_world(scope, UUID(world_id), UUID(branch_id))
         target = int(result["start"]) + args.duration
         target_reached = (state.state.current_tick == target
@@ -279,7 +310,7 @@ def main():
         record(last_tick=state.state.current_tick, final_hash=state.state_hash, last_seq=state.last_seq,
                actor_status=state.state.entities[UUID(actor_id)].status,
                calendar=state.state.calendar.model_dump(mode="json"), target_reached=target_reached,
-               poll_timeout=False, replay_status="pending", replay_from_genesis=args.from_genesis)
+               checkpoint_exit=False, poll_timeout=False, replay_status="pending", replay_from_genesis=args.from_genesis)
         cursor = int(result["genesis_sequence"])
         event_counts = Counter()
         period_counts = {}
@@ -459,7 +490,7 @@ def main():
             json.dumps(coverage.author_detail, ensure_ascii=False, indent=2), encoding="utf-8",
         )
         if timings is not None:
-            record(storage_timings=timings())
+            record()
         replay_start = perf_counter()
         replay = repository.replay(scope, UUID(world_id), UUID(branch_id), from_genesis=args.from_genesis)
         record(replay_equal=replay.state_hash == state.state_hash, replay_status="checked", replay_seconds=perf_counter() - replay_start)

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from types import SimpleNamespace
 from uuid import UUID, uuid4, uuid5
 
 import pytest
@@ -9,17 +10,23 @@ from world_engine.content import ContentCatalog
 from world_engine.domain.components import (
     GoalRecord,
     GovernanceComponent,
+    HealthComponent,
+    InjuryRecord,
     OfficeRecord,
     PlaceComponent,
     ScheduledEventRecord,
+    SkillValue,
     SkillsComponent,
 )
 from world_engine.domain.errors import InvalidEvent
 from world_engine.domain.leadership_ballot_state import validate_leadership_ballot_batch
 from world_engine.domain.leadership_ballots import open_leadership_ballot
 from world_engine.domain.models import WorldEntity, WorldState
+from world_engine.domain.gameplay_events import GoalCreatedEvent
 from world_engine.domain.npc_plan_events import NpcPlanCreatedEvent, npc_plan_event_id
 from world_engine.domain.npc_plan_review import (
+    NPC_GOAL_CHOICE_IGNITION_POLICY,
+    NPC_RECORD_PREFLIGHT_FAILURE_POLICY,
     build_npc_plan_review_schedule,
     npc_plan_review_request_id,
 )
@@ -27,6 +34,7 @@ from world_engine.domain.npc_plan_review_events import (
     NpcPlanReviewResolvedEvent,
     npc_plan_review_event_id,
 )
+from world_engine.domain.npc_goal_completion import build_npc_goal_ignition_candidates
 from world_engine.domain.npc_plans import NpcPlan, NpcPlanStep
 from world_engine.domain.relationship_invitation_state import validate_relationship_invitation_batch
 from world_engine.domain.reducers import apply_event, state_hash
@@ -86,6 +94,73 @@ def _context(draft, *, actor_id: UUID | None = None, state_version: int = 12, ex
 
 def _simulation_plan(actor_id: UUID, tick: int) -> LongActionPlan:
     return LongActionPlan(actor_id=actor_id, started_tick=tick, target_tick=tick, activity="wait")
+
+
+def _goal_less_review_state(*, injured: bool = False):
+    world_id, branch_id, actor_id, player_id = uuid4(), uuid4(), uuid4(), uuid4()
+    actor_components = {"skills": SkillsComponent(skills={
+        "core.craft": SkillValue(level="1"),
+    }).model_dump(mode="json")}
+    if injured:
+        actor_components["health"] = HealthComponent(
+            current=95, maximum=100,
+            injuries=[InjuryRecord(
+                injury_id=uuid4(), injury_type="sprain", severity=2, started_tick=5,
+            )],
+        ).model_dump(mode="json")
+    actor = WorldEntity(id=actor_id, kind="character", name="Ari", components=actor_components)
+    player = WorldEntity(id=player_id, kind="character", name="Traveler")
+    state = WorldState(
+        current_tick=100,
+        entities={actor_id: actor, player_id: player},
+        player_id=player_id,
+        metadata={
+            NPC_GOAL_CHOICE_IGNITION_POLICY: True,
+            NPC_RECORD_PREFLIGHT_FAILURE_POLICY: True,
+        },
+    )
+    schedule = build_npc_plan_review_schedule(
+        state, world_id, actor_id, state.current_tick, allow_goal_less=True,
+    )
+    state = state.model_copy(update={"scheduled_events": [schedule]})
+    draft = SimpleNamespace(world_id=world_id, branch_id=branch_id, ruleset_version="test.rules.1")
+    context = _context(draft, actor_id=player_id, state_version=53)
+    return draft, state, actor_id, player_id, schedule, context
+
+
+def _goal_less_review_events(draft, state, actor_id, player_id, context, *, outcome: str):
+    engine = SimulationEngine()
+    plan = _simulation_plan(player_id, state.current_tick)
+    probe = engine.plan_window(state, plan, context.model_copy(update={"decision_responses": ()}))
+    assert probe.outcome == "decision_required" and len(probe.decision_requests) == 1
+    request = probe.decision_requests[0]
+    proposed = None
+    if outcome == "ready":
+        candidates = build_npc_goal_ignition_candidates(state, actor_id, allow_goal_less=True)
+        candidate, = candidates
+        assert candidate.conditions[0].kind == "skill_practice_minimum"
+        proposed = NpcPlan(
+            plan_id=uuid5(request.request_id, f"npc.plan.v1:{actor_id}:{context.state_version}"),
+            actor_id=actor_id, goal_ids=[candidate.id], revision=1, status="ready",
+            created_tick=state.current_tick, updated_tick=state.current_tick,
+            next_review_tick=state.current_tick,
+            steps=[NpcPlanStep(
+                capability_id=capability_id_for_action("train"),
+                arguments={"skill_id": candidate.conditions[0].skill_id, "duration_ticks": 300},
+            )],
+            current_step=0, reason="Practice one registered skill.",
+        )
+    response = DecisionResponse(
+        request_id=request.request_id, state_version=context.state_version,
+        at_tick=state.current_tick, source="model", option_id="plan",
+        npc_planning_status=outcome, npc_plan=proposed,
+        npc_planning_defer_reason="I will wait and reconsider at the next review." if outcome == "defer" else None,
+        npc_plan_state_hash=state_hash(state), npc_model_call_id="goal-less-test-call",
+    )
+    resolution = engine.plan_window(
+        state, plan, context.model_copy(update={"decision_responses": (response,)}),
+    )
+    return plan, resolution.events
 
 
 def _with_review_schedule(state: WorldState, draft, actor_id: UUID) -> WorldState:
@@ -328,6 +403,51 @@ def test_policy_planner_response_without_call_id_is_replayed_truthfully(catalog_
     assert validation.transition_outcome == "defer"
     assert events[-1].source == "policy"
     assert events[-1].model_call_id is None
+
+
+def test_goal_less_initiatives_are_persisted_only_when_a_ready_plan_adopts_them():
+    draft, state, actor_id, player_id, _, context = _goal_less_review_state()
+    candidates = build_npc_goal_ignition_candidates(state, actor_id, allow_goal_less=True)
+    assert len(candidates) == 1
+    plan, events = _goal_less_review_events(
+        draft, state, actor_id, player_id, context, outcome="ready",
+    )
+    generated, = [event for event in events if isinstance(event, GoalCreatedEvent)]
+    assert generated.goal.id == candidates[0].id
+    assert generated.goal.id in next(event.plan for event in events if isinstance(event, NpcPlanCreatedEvent)).goal_ids
+    assert validate_npc_plan_simulation_batch(state, events, plan, context).transition_outcome == "ready"
+
+    draft, deferred_state, actor_id, player_id, _, context = _goal_less_review_state()
+    candidates = build_npc_goal_ignition_candidates(deferred_state, actor_id, allow_goal_less=True)
+    assert candidates
+    plan, events = _goal_less_review_events(
+        draft, deferred_state, actor_id, player_id, context, outcome="defer",
+    )
+    assert not any(isinstance(event, GoalCreatedEvent) for event in events)
+    review = next(event for event in events if isinstance(event, NpcPlanReviewResolvedEvent))
+    assert review.decision_note == "I will wait and reconsider at the next review."
+    assert validate_npc_plan_simulation_batch(deferred_state, events, plan, context).transition_outcome == "defer"
+
+
+def test_injury_choice_goal_is_recorded_on_defer_but_does_not_claim_treatment():
+    draft, state, actor_id, player_id, _, context = _goal_less_review_state(injured=True)
+    candidates = build_npc_goal_ignition_candidates(state, actor_id, allow_goal_less=True)
+    assert len(candidates) == 1
+    assert candidates[0].conditions[0].kind == "injury_resolved"
+    plan, events = _goal_less_review_events(
+        draft, state, actor_id, player_id, context, outcome="defer",
+    )
+    goal_event, = [event for event in events if isinstance(event, GoalCreatedEvent)]
+    assert goal_event.goal.id == candidates[0].id
+    review = next(event for event in events if isinstance(event, NpcPlanReviewResolvedEvent))
+    assert review.decision_note == "I will wait and reconsider at the next review."
+    assert validate_npc_plan_simulation_batch(state, events, plan, context).transition_outcome == "defer"
+
+    updated = state
+    for event in events:
+        updated = apply_event(updated, event)
+    stored = next(goal for goal in updated.goals if goal.id == goal_event.goal.id)
+    assert stored.status == "active"
 
 
 def _create_execution_plan(state, draft, actor_id: UUID, goal_id: UUID, step: NpcPlanStep):

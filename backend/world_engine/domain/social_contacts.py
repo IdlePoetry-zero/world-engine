@@ -16,6 +16,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
 from .components import GovernanceComponent, RelationRecord
+from .family_kinship import KinshipLink
 from .occupations import WorkAssignment, WorkPosting
 
 if TYPE_CHECKING:
@@ -77,8 +78,29 @@ class EstablishedRelationProof(_SocialContactModel):
         return self
 
 
+class KinshipProof(_SocialContactModel):
+    """A current direct family link grounds an encounter between relatives."""
+
+    kind: Literal["kinship"] = "kinship"
+    link_id: UUID
+    parent_id: UUID
+    child_id: UUID
+
+    @model_validator(mode="after")
+    def endpoints_are_distinct(self) -> KinshipProof:
+        if self.parent_id == self.child_id:
+            raise ValueError("a family contact proof must connect distinct people")
+        return self
+
+
+class CoLocationProof(_SocialContactModel):
+    """Being at the same active place is itself an ordinary contact path."""
+
+    kind: Literal["co_location"] = "co_location"
+
+
 SocialContactProof = Annotated[
-    SharedInstitutionProof | SharedDutyProof | EstablishedRelationProof,
+    SharedInstitutionProof | SharedDutyProof | KinshipProof | EstablishedRelationProof | CoLocationProof,
     Field(discriminator="kind"),
 ]
 
@@ -110,14 +132,15 @@ def plan_social_contact_candidates(
     slot_tick: int | None = None,
     scope_place_id: UUID | None = None,
     max_candidates: int = MAX_SOCIAL_CONTACT_CANDIDATES,
+    include_family_and_colocation: bool | None = None,
 ) -> tuple[SocialContactOpportunity, ...]:
     """Return bounded social-contact opportunities for the current state.
 
     Candidates require two active, named, non-player, non-controlled NPCs at
-    the same active location and one preexisting typed tie: shared membership
-    in an active governance component, two active assignments for the same
-    work posting, or an existing directed ``RelationRecord``. Actors in transit
-    are excluded even if their last stored location is still populated.
+    the same active location. Co-location itself can ground a low-stakes
+    encounter; a direct family link, shared institution, work duty, or existing
+    directed relationship adds a more specific proof. Actors in transit are
+    excluded even if their last stored location is still populated.
 
     ``slot_tick`` defaults to the state's current world tick and, when
     supplied, must equal it: the planner never predicts future co-location.
@@ -128,6 +151,10 @@ def plan_social_contact_candidates(
     tick = _validate_inputs(state, stable_seed, controlled_actor_ids, slot_tick, scope_place_id, max_candidates)
     if max_candidates == 0:
         return ()
+    include_extended_paths = (
+        state.metadata.get("social_contact_personality_v2") is True
+        if include_family_and_colocation is None else include_family_and_colocation
+    )
 
     in_transit = {
         journey.actor_id for journey in state.travel_journeys
@@ -155,8 +182,8 @@ def plan_social_contact_candidates(
         locations_by_actor[actor.id] = location.id
 
     # Map a co-located pair to its single canonical proof. A fixed proof
-    # priority prefers a concrete shared duty, then institutional membership,
-    # then an existing directed relation.
+    # priority prefers concrete work, institution, or family ties over a
+    # generic shared-place opportunity.
     proofs_by_pair: dict[tuple[UUID, UUID, UUID], SocialContactProof] = {}
 
     def add_pair(
@@ -187,6 +214,31 @@ def plan_social_contact_candidates(
         if _candidate_order_key(stable_seed, tick, key) < _candidate_order_key(stable_seed, tick, worst_key):
             del proofs_by_pair[worst_key]
             proofs_by_pair[key] = proof
+
+    if include_extended_paths:
+        people_by_location: dict[UUID, list[UUID]] = defaultdict(list)
+        for actor_id, location_id in locations_by_actor.items():
+            people_by_location[location_id].append(actor_id)
+        for location_id, actor_ids in people_by_location.items():
+            for pair in _bounded_ring_pairs(
+                actor_ids, stable_seed, tick, f"colocation:{location_id}",
+            ):
+                add_pair(pair[0], pair[1], location_id, CoLocationProof())
+
+        for raw_link in state.kinship_links:
+            try:
+                link = KinshipLink.model_validate(raw_link.model_dump(mode="python"))
+            except (AttributeError, TypeError, ValueError):
+                continue
+            if link.created_tick > tick or link.ended_tick is not None and link.ended_tick <= tick:
+                continue
+            location_id = locations_by_actor.get(link.parent_id)
+            if location_id is None or locations_by_actor.get(link.child_id) != location_id:
+                continue
+            add_pair(
+                link.parent_id, link.child_id, location_id,
+                KinshipProof(link_id=link.link_id, parent_id=link.parent_id, child_id=link.child_id),
+            )
 
     # Shared governance membership. Groups are split by actual location, so a
     # remote member is never considered present for this contact.
@@ -380,7 +432,11 @@ def _proof_order(proof: SocialContactProof) -> tuple[int, str, str, str]:
         return (0, str(proof.posting_id), str(proof.assignment_ids[0]), str(proof.assignment_ids[1]))
     if isinstance(proof, SharedInstitutionProof):
         return (1, str(proof.institution_id), "", "")
-    return (2, str(proof.relation_id), str(proof.from_id), str(proof.to_id))
+    if isinstance(proof, KinshipProof):
+        return (2, str(proof.link_id), str(proof.parent_id), str(proof.child_id))
+    if isinstance(proof, EstablishedRelationProof):
+        return (3, str(proof.relation_id), str(proof.from_id), str(proof.to_id))
+    return (4, "", "", "")
 
 
 def _stable_rank(stable_seed: str, slot_tick: int, identity: str) -> bytes:

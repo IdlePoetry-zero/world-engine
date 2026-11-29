@@ -63,6 +63,7 @@ async def invoke_npc_planning(operations, repository, scope, lease, job, decisio
         request_id=decision.request_id, world_id=lease.world_id, branch_id=lease.branch_id,
         job_id=lease.job_id,
         actor_id=decision.actor_id, expected_state_version=decision.state_version,
+        causal_subject_id=decision.causal_subject_id,
         profile=SimpleNamespace(speed=job.payload["speed"], depth=job.payload["depth"]),
     )
     profile = execution_profile(
@@ -117,7 +118,9 @@ async def invoke_npc_planning(operations, repository, scope, lease, job, decisio
         request_id=decision.request_id, state_version=decision.state_version, at_tick=decision.at_tick,
         source="model" if call_id is not None else "policy", option_id="plan",
         npc_planning_rejection=proposal.error_code,
+        npc_planning_policy_reason=getattr(proposal, "policy_reason", None),
         npc_planning_status=proposal.status, npc_plan=proposal.plan,
+        npc_planning_defer_reason=getattr(proposal, "defer_reason", None),
         npc_plan_state_hash=proposal.state_hash, npc_model_call_id=call_id,
         promise_choice=getattr(proposal, "promise_choice", None),
     )
@@ -136,6 +139,7 @@ def _npc_model_unavailable_decision(decision: DecisionRequest, state) -> Decisio
         option_id="plan",
         npc_planning_status="defer",
         npc_planning_policy_reason=NPC_MODEL_UNAVAILABLE_REASON,
+        npc_planning_defer_reason="The planning model was unavailable; no action choice was recorded.",
         npc_plan_state_hash=state_hash(state),
     )
 
@@ -151,7 +155,6 @@ def _npc_model_output_deferred_decision(
     if rejection not in NPC_MODEL_OUTPUT_DEFER_REASONS:
         raise ValueError("Only registered structured-output failures may be deferred here.")
     from world_engine.domain.reducers import state_hash
-
     safe_call_id = _safe_model_call_id(call_id)
     if safe_call_id is None:
         return _npc_model_unavailable_decision(decision, state)
@@ -163,6 +166,7 @@ def _npc_model_output_deferred_decision(
         option_id="plan",
         npc_planning_status="defer",
         npc_planning_rejection=rejection,
+        npc_planning_defer_reason="The planning model response could not be used; no action choice was recorded.",
         npc_plan_state_hash=state_hash(state),
         npc_model_call_id=safe_call_id,
     )

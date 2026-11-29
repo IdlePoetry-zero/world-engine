@@ -34,6 +34,8 @@ NPC_AUTONOMY_LIMITED_COHORT_SIZE = 3
 NPC_AUTONOMY_LIMITED_REVIEW_DAY_OFFSETS = (1, 3, 7)
 NPC_AUTONOMY_DIVERSE_REVIEW_DAY_OFFSETS = (1, 3, 7)
 NPC_AUTONOMY_DIVERSE_RESERVE_COUNT = 2
+_MODERN_FREQUENT_REVIEW_PACK_VERSIONS = {"2.16.0", "2.17.0"}
+_MODERN_GOALLESS_REVIEW_PACK_VERSION = "2.17.0"
 _CHARACTER_KINDS = frozenset({"character", "person"})
 _PLACE_KINDS = frozenset({"place", "location"})
 _ACTIVE_PLAN_STATUSES = frozenset({"ready", "running", "blocked"})
@@ -70,9 +72,20 @@ def add_standing_npc_reviews(state: WorldState, *, world_id: UUID) -> WorldState
     }
     new_reviews = []
     day = state.calendar.day_seconds
+    shorten_ordinary_cadence = (
+        state.metadata.get("pack_id") == "modern_city"
+        and state.metadata.get("pack_version") in _MODERN_FREQUENT_REVIEW_PACK_VERSIONS
+    )
     candidates = {
         goal.owner_id for goal in state.goals if goal.status == "active" and goal.owner_id != state.player_id
     }
+    goal_less_reviews = (
+        state.metadata.get("pack_id") == "modern_city"
+        and state.metadata.get("pack_version") == _MODERN_GOALLESS_REVIEW_PACK_VERSION
+    )
+    if goal_less_reviews:
+        candidates.update(UUID(value) for value in index.get("key_npc_ids", ()))
+        candidates.update(UUID(value) for value in index.get("other_resident_ids", ()))
     for actor_id in sorted(candidates, key=str):
         actor = state.entities.get(actor_id)
         if (
@@ -82,10 +95,11 @@ def add_standing_npc_reviews(state: WorldState, *, world_id: UUID) -> WorldState
             continue
         phase = uuid5(actor_id, NPC_STANDING_REVIEW_POLICY).int
         key_npc = actor_id in leading
-        cadence = (24 + phase % 19) if key_npc else (72 + phase % 47)
+        cadence = (24 + phase % 19) if key_npc or shorten_ordinary_cadence else (72 + phase % 47)
         first = (1 + phase % cadence) * day + (8 + phase % 11) * day // 24
         new_reviews.append(build_npc_plan_review_schedule(
             state, world_id, actor_id, state.current_tick + first, repeat_ticks=cadence * day, max_runs=10_000,
+            allow_goal_less=goal_less_reviews,
         ))
     return state.model_copy(update={"scheduled_events": [*state.scheduled_events, *new_reviews]})
 

@@ -74,11 +74,14 @@ class ChatCompletionsAdapter(ProviderAdapter):
             elif caps.state(Capability.JSON_MODE) is CapabilityState.SUPPORTED:
                 payload["response_format"] = {"type": "json_object"}
         if self.kind is ProviderKind.DEEPSEEK and caps.state(Capability.THINKING) is CapabilityState.SUPPORTED:
-            payload["reasoning_effort"] = {
-                "standard": "low",
-                "deep": "high",
-                "exhaustive": "max",
-            }[request.profile.depth.value]
+            if model == "deepseek-flash" and request.profile.speed.value == "fast" and request.profile.depth.value == "standard":
+                payload["thinking"] = {"type": "disabled"}
+            else:
+                payload["reasoning_effort"] = {
+                    "standard": "low",
+                    "deep": "high",
+                    "exhaustive": "max",
+                }[request.profile.depth.value]
         elif request.temperature is not None:
             payload["temperature"] = request.temperature
         if stream and caps.state(Capability.USAGE_REPORTING) is CapabilityState.SUPPORTED:

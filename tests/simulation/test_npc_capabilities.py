@@ -112,6 +112,7 @@ def test_registry_has_explicit_v1_capabilities_and_rejects_duplicate_or_request_
             "propose_relationship_invitation",
             "resolve_relationship_invitation",
             "cast_leadership_ballot_vote",
+            "take_job",
         )
     }
     assert capability_id_for_action("move") == "world.action.move.v1"

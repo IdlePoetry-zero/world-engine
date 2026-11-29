@@ -7,7 +7,7 @@ from typing import Literal, TypeAlias
 from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field, PrivateAttr, StrictBool, StrictInt, model_validator
-from world_engine.domain.ambient_events import AmbientEventProposal
+from world_engine.domain.ambient_events import AmbientDeferralReason, AmbientEventProposal
 from world_engine.domain.components import ExactDecimal, ResourceName
 from world_engine.rules.contracts import ConsumeIntent, ExploreIntent, RuleResolution
 
@@ -221,6 +221,8 @@ class DecisionResponse(FrozenModel):
     npc_planning_rejection: NpcPlanningRejection | None = Field(default=None, exclude_if=lambda value: value is None)
     npc_planning_policy_reason: NpcPlanningPolicyReason | None = Field(default=None, exclude_if=lambda value: value is None)
     npc_plan: NpcPlan | None = Field(default=None, exclude_if=lambda value: value is None)
+    npc_planning_defer_reason: str | None = Field(default=None, min_length=1, max_length=1200,
+                                                    exclude_if=lambda value: value is None)
     npc_plan_state_hash: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda value: value is None)
     promise_choice: PromiseReviewChoice | None = Field(default=None, exclude_if=lambda value: value is None)
     npc_model_call_id: str | None = Field(default=None, min_length=1, max_length=128,
@@ -228,6 +230,7 @@ class DecisionResponse(FrozenModel):
     ambient_outcome: Literal["accepted", "deferred", "unavailable"] | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
+    ambient_deferral_reason: AmbientDeferralReason | None = Field(default=None, exclude_if=lambda value: value is None)
     ambient_proposal: AmbientEventProposal | None = Field(default=None, exclude_if=lambda value: value is None)
     ambient_state_hash: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda value: value is None)
     ambient_model_call_id: str | None = Field(default=None, min_length=1, max_length=128,
@@ -235,6 +238,8 @@ class DecisionResponse(FrozenModel):
 
     @model_validator(mode="after")
     def ambient_response_is_complete(self):
+        if self.ambient_deferral_reason is not None and self.ambient_outcome != "deferred":
+            raise ValueError("Only deferred opportunities may carry a deferral reason.")
         if self.ambient_outcome is None:
             if any(value is not None for value in (self.ambient_proposal, self.ambient_model_call_id, self.ambient_state_hash)):
                 raise ValueError("Ambient fields require a typed ambient outcome.")
@@ -253,6 +258,8 @@ class DecisionResponse(FrozenModel):
     def npc_planning_response_is_complete(self):
         if self.promise_choice is not None and self.npc_planning_status != "defer":
             raise ValueError("A promise choice requires a typed NPC deferral.")
+        if self.npc_planning_defer_reason is not None and self.npc_planning_status != "defer":
+            raise ValueError("A recorded NPC decision reason requires a typed defer.")
         if self.npc_planning_rejection is not None and self.npc_planning_status != "invalid":
             valid_deferred_output_failure = (
                 self.npc_planning_status == "defer"
@@ -271,7 +278,7 @@ class DecisionResponse(FrozenModel):
         if self.npc_planning_status is None:
             if any(value is not None for value in (
                 self.npc_plan, self.npc_plan_state_hash, self.npc_model_call_id,
-                self.npc_planning_policy_reason,
+                self.npc_planning_policy_reason, self.npc_planning_defer_reason,
             )):
                 raise ValueError("NPC planning fields require a typed planning status.")
             if self.source == "policy" and self.ambient_outcome is None:

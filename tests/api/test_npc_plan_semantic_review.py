@@ -19,9 +19,11 @@ from world_engine.adapters.models.contracts import (
 )
 from world_engine.adapters.models.errors import ProviderError, ProviderErrorCode
 from world_engine.application.errors import ApplicationFailure
+from world_engine.application.npc_planning import _semantic_review_steps
 from world_engine.application.npc_plan_semantic_review import review_npc_plan
 from world_engine.domain.errors import NotFound
 from world_engine.domain.models import AccessScope
+from world_engine.domain.npc_plans import NpcPlanStep
 
 
 def _scope() -> AccessScope:
@@ -412,3 +414,206 @@ async def test_large_original_output_budget_is_still_capped_and_none_uses_review
         )
         assert result == "approved"
         assert models.requests[0].profile.max_output_tokens == expected
+
+
+@pytest.mark.asyncio
+async def test_dialogue_semantic_review_receives_verbatim_text_and_exact_typed_request_terms():
+    actor_id, target_id, place_id = (str(uuid4()) for _ in range(3))
+    utterance = "Could you tell me whether this old object is safe to dismantle?"
+    task_terms = {"kind": "visit_location", "place_id": place_id}
+    step = NpcPlanStep(
+        capability_id="world.action.speak.v1",
+        arguments={
+            "target_ids": [target_id],
+            "utterance": utterance,
+            "dialogue_kind": "request",
+            "dialogue_action": "request",
+            "dialogue_task": task_terms,
+            "dialogue_due_tick": 4_000,
+        },
+    )
+    context = {
+        "actor": {"id": actor_id, "name": "Speaker"},
+        "known_view": {
+            "entities": {target_id: {"name": "Flandre"}},
+            "dialogue_clock": {"now": 3_000, "one_day_later": 3_864},
+        },
+    }
+    projected = _semantic_review_steps([step], context)
+    semantic = projected[0]["conversation_semantics"]
+    assert semantic == {
+        "actor": {"id": actor_id, "name": "Speaker"},
+        "speech_act": "request",
+        "dialogue_action": "request",
+        "verbatim_utterance": utterance,
+        "recipients": [{"id": target_id, "name": "Flandre"}],
+        "executor_id": target_id,
+        "task_terms": task_terms,
+        "deadline_tick": 4_000,
+        "committed_task_terms": task_terms,
+        "committed_deadline_tick": 4_000,
+        "defer_until_tick": None,
+        "reply_to_memory_id": None,
+        "dialogue_request_id": None,
+        "incoming_request": None,
+        "incoming_question": None,
+        "incoming_message": None,
+        "world_clock": {"now": 3_000, "one_day_later": 3_864},
+    }
+
+    models = StubModels([{"verdict": "reject"}, {"verdict": "reject"}])
+    result = await review_npc_plan(
+        models,
+        _scope(),
+        proposal_request=_proposal_request(),
+        selected_goals=[{"id": "goal", "title": "Ask about the old object"}],
+        steps=projected,
+        rationale="Ask whether the old object is safe to dismantle.",
+        rounds=2,
+        timeout_seconds=2,
+    )
+    assert result == "rejected"
+    assert len(models.requests) == 2
+    payload = json.loads(models.requests[0].messages[1].content)
+    assert payload["steps"][0]["arguments"]["utterance"] == utterance
+    assert payload["steps"][0]["conversation_semantics"] == semantic
+    assert "speech act labeled question" in models.requests[0].messages[0].content
+    assert "same person, action, place or skill, and time" in models.requests[0].messages[0].content
+    assert "recipient, executor, task, place or skill, and world-tick deadline" in models.requests[1].messages[0].content
+
+
+@pytest.mark.asyncio
+async def test_advice_question_stays_plain_speech_without_a_fabricated_task():
+    actor_id, target_id = (str(uuid4()) for _ in range(2))
+    utterance = "Do you know what might help with this ache?"
+    projected = _semantic_review_steps([NpcPlanStep(
+        capability_id="world.action.speak.v1",
+        arguments={
+            "target_ids": [target_id],
+            "utterance": utterance,
+            "dialogue_kind": "question",
+        },
+    )], {
+        "actor": {"id": actor_id, "name": "Questioner"},
+        "known_view": {"entities": {target_id: {"name": "Healer"}}},
+    })
+    semantic = projected[0]["conversation_semantics"]
+    assert semantic["speech_act"] == "question"
+    assert semantic["verbatim_utterance"] == utterance
+    assert semantic["recipients"] == [{"id": target_id, "name": "Healer"}]
+    assert semantic["task_terms"] is None
+    assert semantic["deadline_tick"] is None
+    assert semantic["executor_id"] is None
+
+    models = StubModels([{"verdict": "approve"}])
+    result = await review_npc_plan(
+        models,
+        _scope(),
+        proposal_request=_proposal_request(),
+        selected_goals=[{"id": "goal", "title": "Ask for advice"}],
+        steps=projected,
+        rationale="Ask a nearby person for advice.",
+        rounds=1,
+        timeout_seconds=2,
+    )
+    assert result == "approved"
+    payload = json.loads(models.requests[0].messages[1].content)
+    assert payload["steps"][0]["conversation_semantics"]["task_terms"] is None
+
+
+def test_incoming_request_semantic_projection_preserves_the_exact_message_and_terms():
+    actor_id, requester_id, request_id, memory_id, skill_id = (str(uuid4()) for _ in range(5))
+    original = "Would you practice local knowledge before the next market day?"
+    step = NpcPlanStep(
+        capability_id="world.action.speak.v1",
+        arguments={
+            "target_ids": [requester_id],
+            "utterance": "I accept and will practice it by then.",
+            "dialogue_action": "accept",
+            "dialogue_request_id": request_id,
+            "reply_to_memory_id": memory_id,
+        },
+    )
+    projected = _semantic_review_steps([step], {
+        "actor": {"id": actor_id, "name": "Recipient"},
+        "known_view": {
+            "entities": {requester_id: {"name": "Requester"}},
+            "own_dialogue_requests": [{
+                "request_id": request_id,
+                "status": "pending",
+                "counterpart_id": requester_id,
+                "counterpart_name": "Requester",
+                "task": {"kind": "practice_skill", "skill_id": skill_id, "practice_ticks": 500},
+                "due_tick": 9_000,
+                "latest_memory_id": memory_id,
+                "revision": 2,
+            }],
+            "dialogue_clock": {"now": 4_000, "one_week_later": 10_048},
+        },
+        "known_records": [{"id": memory_id, "claim": original}],
+    })
+    semantic = projected[0]["conversation_semantics"]
+    assert semantic["executor_id"] == actor_id
+    assert semantic["incoming_request"] == {
+        "request_id": request_id,
+        "status": "pending",
+        "counterpart": {"counterpart_id": requester_id, "counterpart_name": "Requester"},
+        "task_terms": {"kind": "practice_skill", "skill_id": skill_id, "practice_ticks": 500},
+        "deadline_tick": 9_000,
+        "latest_memory_id": memory_id,
+        "revision": 2,
+        "verbatim_incoming_utterance": original,
+    }
+    assert semantic["incoming_request"]["task_terms"]["skill_id"] == skill_id
+    assert semantic["committed_task_terms"] == semantic["incoming_request"]["task_terms"]
+    assert semantic["committed_deadline_tick"] == 9_000
+
+
+def test_question_reply_projection_uses_owned_record_and_exact_answer_anchor():
+    actor_id, speaker_id, question_id = (str(uuid4()) for _ in range(3))
+    original = "Do you think I should ask someone to look at this ache?"
+    step = NpcPlanStep(
+        capability_id="world.action.speak.v1",
+        arguments={
+            "target_ids": [speaker_id],
+            "utterance": "I would ask the local healer for an examination.",
+            "reply_to_memory_id": question_id,
+        },
+    )
+    projected = _semantic_review_steps([step], {
+        "actor": {"id": actor_id, "name": "Answerer"},
+        "known_view": {
+            "entities": {speaker_id: {"name": "Questioner"}},
+            "own_dialogue_requests": [{
+                "dialogue_kind": "question",
+                "status": "pending",
+                "question_memory_id": question_id,
+                "latest_memory_id": question_id,
+                "reply_anchor_memory_id": question_id,
+                "counterpart_id": speaker_id,
+                "counterpart_name": "Questioner",
+                "task": None,
+                "due_tick": 5_000,
+            }],
+            "dialogue_clock": {"now": 4_000, "one_day_later": 4_864},
+        },
+        "known_records": [{"id": question_id, "claim": original}],
+        "private_reply_options": [{"memory_id": question_id, "speaker_id": speaker_id}],
+    })
+    semantic = projected[0]["conversation_semantics"]
+    assert semantic["incoming_question"] == {
+        "memory_id": question_id,
+        "speaker_id": speaker_id,
+        "speaker_name": "Questioner",
+        "verbatim_incoming_utterance": original,
+        "dialogue_kind": "question",
+        "status": "pending",
+        "question_memory_id": question_id,
+        "latest_memory_id": question_id,
+        "reply_anchor_memory_id": question_id,
+        "counterpart_id": speaker_id,
+        "counterpart_name": "Questioner",
+        "response_deadline_tick": 5_000,
+        "task_terms": None,
+    }
+    assert semantic["incoming_message"] is None

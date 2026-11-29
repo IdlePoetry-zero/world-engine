@@ -15,11 +15,11 @@ from world_engine.domain.ambient_events import (
     validate_ambient_follow_up, validate_ambient_proposal,
 )
 from world_engine.domain.components import (
-    GovernanceComponent, InventoryComponent, LifeComponent, NeedsComponent, ScheduledEventRecord,
+    GovernanceComponent, InventoryComponent, LifeComponent, NeedPressureComponent, NeedsComponent, ScheduledEventRecord,
     leadership_office_ids_held_by,
 )
 from world_engine.domain.social_contact_settlement import (
-    SOCIAL_CONTACT_HANDLER, SOCIAL_CONTACT_VERSION, plan_social_contact_settlement,
+    SOCIAL_CONTACT_HANDLER, SOCIAL_CONTACT_LEGACY_VERSION, SOCIAL_CONTACT_VERSION, plan_social_contact_settlement,
 )
 from world_engine.domain.gameplay_events import BackgroundNeedsAdvancedEvent, ComponentReplacedEvent
 from world_engine.domain.events import parse_event
@@ -27,7 +27,7 @@ from world_engine.domain.market_pricing import PRICE_REVIEW_HANDLER_ID, PRICE_RE
 from world_engine.domain.story_nodes import STORY_NODE_HANDLER, STORY_NODE_VERSION
 from world_engine.domain.institutional_credit_state import CREDIT_MATURITY_HANDLER, CREDIT_MATURITY_HANDLER_VERSION
 from world_engine.domain.models import TimeAdvancedEvent
-from world_engine.domain.needs import PASSIVE_NEED_RATES_PER_DAY, next_need_threshold_tick
+from world_engine.domain.needs import need_rates_per_day, next_need_threshold_tick
 from world_engine.domain.work_shift import WorkShiftError, WorkShiftTerms, registered_work_shift_terms, select_wage_holder_account
 from world_engine.domain.work_shift_events import WorkShiftPaidEvent
 from world_engine.domain.npc_attendance import NpcAttendance, npc_attendance_is_valid, plan_npc_attendance_start
@@ -39,6 +39,11 @@ from world_engine.domain.npc_work_shift import plan_attended_work_shift
 from world_engine.domain.npc_plans import NpcTimedExecution
 from world_engine.domain.relationship_promises import PROMISE_TRUST_DEADLINE_HANDLER_VERSION
 from world_engine.domain.npc_commitments import MEETING_COMMITMENT_HANDLER, MEETING_COMMITMENT_VERSION
+from world_engine.domain.npc_plan_review import (
+    NPC_GOAL_CHOICE_IGNITION_POLICY,
+    NPC_NO_SAME_PLAN_RETRY_POLICY,
+    NPC_RECORD_PREFLIGHT_FAILURE_POLICY,
+)
 from world_engine.domain.travel_journeys import (
     TRAVEL_RESOLUTION_HANDLER_ID, TRAVEL_RESOLUTION_HANDLER_VERSION, active_travel_journey, travel_resolution_schedule_id,
 )
@@ -1553,7 +1558,7 @@ class SimulationEngine:
                     state, plan, context, journey, intent, intent.duration_ticks,
                 )
 
-            duration = self._itinerary_rest_duration(state, needs)
+            duration = self._itinerary_rest_duration(state, plan.actor_id, needs)
             if duration is None:
                 return self._itinerary_auto_care_stop(
                     state, plan, context, journey, "itinerary_auto_care_unsafe",
@@ -1624,10 +1629,14 @@ class SimulationEngine:
         water_resource = self._water_resource(state)
         food_threshold = int(getattr(self.agent_policy, "eat_when_below", 25))
         rest_threshold = int(getattr(self.agent_policy, "rest_when_below", 30))
+        actor = state.entities.get(actor_id)
+        raw_pressure = actor.components.get("need_pressure") if actor is not None else None
+        pressure = NeedPressureComponent.model_validate(raw_pressure) if raw_pressure is not None else None
+        rates = need_rates_per_day(pressure)
         candidates = []
         for name, priority, rate, resource_id in (
-            ("water", 120, PASSIVE_NEED_RATES_PER_DAY["water"], water_resource),
-            ("food", 100, PASSIVE_NEED_RATES_PER_DAY["food"], food_resource),
+            ("water", 120, rates["water"], water_resource),
+            ("food", 100, rates["food"], food_resource),
         ):
             need = getattr(needs, name)
             if need is None:
@@ -1646,14 +1655,14 @@ class SimulationEngine:
             tick = next_need_threshold_tick(
                 needs.rest,
                 threshold=min(99, rest_threshold),
-                rate_per_day=PASSIVE_NEED_RATES_PER_DAY["rest"],
+                rate_per_day=rates["rest"],
                 from_tick=state.current_tick,
                 day_seconds=state.calendar.day_seconds,
             )
             candidates.append((tick, 80, "rest", None, Decimal("0")))
         return tuple(sorted(candidates, key=lambda item: (item[0], -item[1], item[2])))
 
-    def _itinerary_rest_duration(self, state, needs: NeedsComponent) -> int | None:
+    def _itinerary_rest_duration(self, state, actor_id: UUID, needs: NeedsComponent) -> int | None:
         need = needs.rest
         if need is None:
             return None
@@ -1667,8 +1676,14 @@ class SimulationEngine:
         # policy threshold. A low starting value may need another bounded
         # sleep window; one automatic window never exceeds eight game hours.
         target_value = min(100, max(threshold + 1, need.value + 12))
+        actor = state.entities.get(actor_id)
+        raw_pressure = actor.components.get("need_pressure") if actor is not None else None
+        pressure = NeedPressureComponent.model_validate(raw_pressure) if raw_pressure is not None else None
+        recovery_rate = pressure.rest_recovery_per_day if pressure is not None else 36
+        if recovery_rate <= 0:
+            return day_seconds // 3
         required_numerator = (target_value - need.value) * day_seconds + need.decay_remainder
-        target_duration = max(60, (required_numerator + 35) // 36)
+        target_duration = max(60, (required_numerator + recovery_rate - 1) // recovery_rate)
         return min(max(60, day_seconds // 3), target_duration)
 
     @staticmethod
@@ -2540,6 +2555,9 @@ class SimulationEngine:
         if not isinstance(raw_needs, dict) or shift_start_tick <= state.current_tick:
             return None
         needs = NeedsComponent.model_validate(raw_needs)
+        raw_pressure = actor.components.get("need_pressure") if actor is not None else None
+        pressure = NeedPressureComponent.model_validate(raw_pressure) if raw_pressure is not None else None
+        rates = need_rates_per_day(pressure)
         need = needs.rest
         if need is None:
             return None
@@ -2550,7 +2568,7 @@ class SimulationEngine:
         care_ticks = sum(duration for _tick, duration in care_windows)
         policy_threshold = int(getattr(self.agent_policy, "rest_when_below", 30))
         care_reserve = (
-            (PASSIVE_NEED_RATES_PER_DAY["rest"] * care_ticks + day_seconds - 1) // day_seconds
+            (rates["rest"] * care_ticks + day_seconds - 1) // day_seconds
             if care_ticks else 0
         )
         threshold = min(99, policy_threshold + care_reserve)
@@ -2562,7 +2580,7 @@ class SimulationEngine:
             next_value = max(0, min(100, value - change))
             return next_value, next_remainder
 
-        waited_value, _ = advance(need.value, need.decay_remainder, interval, 24)
+        waited_value, _ = advance(need.value, need.decay_remainder, interval, rates["rest"])
         if waited_value > threshold or interval < 60:
             return None
 
@@ -2570,15 +2588,16 @@ class SimulationEngine:
         # that one-shot action so the meal's passive time cannot consume the
         # final rest buffer at the scheduled start.
         rest_first = need.value <= threshold or bool(care_windows)
+        rest_recovery_rate = pressure.rest_recovery_per_day if pressure is not None else 36
 
         def value_after_rest(rest_ticks: int) -> int:
             wait_ticks = interval - rest_ticks
             if rest_first:
-                value, remainder = advance(need.value, need.decay_remainder, rest_ticks, -36)
-                value, _ = advance(value, remainder, wait_ticks, 24)
+                value, remainder = advance(need.value, need.decay_remainder, rest_ticks, -rest_recovery_rate)
+                value, _ = advance(value, remainder, wait_ticks, rates["rest"])
             else:
-                value, remainder = advance(need.value, need.decay_remainder, wait_ticks, 24)
-                value, _ = advance(value, remainder, rest_ticks, -36)
+                value, remainder = advance(need.value, need.decay_remainder, wait_ticks, rates["rest"])
+                value, _ = advance(value, remainder, rest_ticks, -rest_recovery_rate)
             return value
 
         if value_after_rest(interval) > threshold:
@@ -2609,13 +2628,16 @@ class SimulationEngine:
         if not isinstance(raw_needs, dict):
             return ()
         needs = NeedsComponent.model_validate(raw_needs)
+        raw_pressure = actor.components.get("need_pressure")
+        pressure = NeedPressureComponent.model_validate(raw_pressure) if raw_pressure is not None else None
+        rates = need_rates_per_day(pressure)
         roles = state.metadata.get("resource_roles")
         if not isinstance(roles, dict):
             return ()
         candidates: list[tuple[int, int]] = []
         for name, rate_per_day, duration in (
-            ("water", PASSIVE_NEED_RATES_PER_DAY["water"], 60),
-            ("food", PASSIVE_NEED_RATES_PER_DAY["food"], 300),
+            ("water", rates["water"], 60),
+            ("food", rates["food"], 300),
         ):
             need = getattr(needs, name)
             resource_id = roles.get(f"{name}_resource_id")
@@ -2703,6 +2725,10 @@ class SimulationEngine:
                                    0, 5, "npc-meeting-start", None, None))
         for npc_plan in state.npc_plans:
             if npc_plan.status not in {"ready", "running", "blocked"} or npc_plan.next_review_tick is None:
+                continue
+            if npc_plan.status == "blocked" and state.metadata.get(NPC_NO_SAME_PLAN_RETRY_POLICY) is True:
+                # A failed plan is evidence for the next review, not an
+                # instruction to rerun the same step at a later tick.
                 continue
             due_tick = npc_plan.next_review_tick
             actor = state.entities.get(npc_plan.actor_id)
@@ -2826,13 +2852,16 @@ class SimulationEngine:
         if raw_needs is None:
             return None
         needs = NeedsComponent.model_validate(raw_needs)
+        raw_pressure = actor.components.get("need_pressure")
+        pressure = NeedPressureComponent.model_validate(raw_pressure) if raw_pressure is not None else None
+        rates = need_rates_per_day(pressure)
         eat_threshold = int(getattr(self.agent_policy, "eat_when_below", 25))
         candidates: list[int] = []
         if needs.food is not None and food_available:
             food_tick = next_need_threshold_tick(
                 needs.food,
                 threshold=min(eat_threshold, needs.food.critical_below),
-                rate_per_day=PASSIVE_NEED_RATES_PER_DAY["food"],
+                rate_per_day=rates["food"],
                 from_tick=state.current_tick,
                 day_seconds=state.calendar.day_seconds,
             )
@@ -2842,7 +2871,7 @@ class SimulationEngine:
             water_tick = next_need_threshold_tick(
                 needs.water,
                 threshold=min(eat_threshold, needs.water.critical_below),
-                rate_per_day=PASSIVE_NEED_RATES_PER_DAY["water"],
+                rate_per_day=rates["water"],
                 from_tick=state.current_tick,
                 day_seconds=state.calendar.day_seconds,
             )
@@ -2946,7 +2975,9 @@ class SimulationEngine:
         plan: SimulationPlan,
     ) -> SimulationResolution:
         self._reject_unconsumed_decisions(context)
-        if (scheduled.handler_id, scheduled.handler_version) == (SOCIAL_CONTACT_HANDLER, SOCIAL_CONTACT_VERSION):
+        if scheduled.handler_id == SOCIAL_CONTACT_HANDLER and scheduled.handler_version in {
+            SOCIAL_CONTACT_LEGACY_VERSION, SOCIAL_CONTACT_VERSION,
+        }:
             event = plan_social_contact_settlement(
                 state, scheduled, context.world_id, context.branch_id, context.externally_controlled_actor_ids,
             )
@@ -3108,7 +3139,9 @@ class SimulationEngine:
             or (scheduled.handler_id == STORY_NODE_HANDLER and scheduled.handler_version == STORY_NODE_VERSION)
             or (scheduled.handler_id, scheduled.handler_version) == (MEETING_COMMITMENT_HANDLER, MEETING_COMMITMENT_VERSION)
             or (scheduled.handler_id, scheduled.handler_version) == ("organization.strategy_review", "1.0.0")
-            or (scheduled.handler_id, scheduled.handler_version) == (SOCIAL_CONTACT_HANDLER, SOCIAL_CONTACT_VERSION)
+            or (scheduled.handler_id == SOCIAL_CONTACT_HANDLER and scheduled.handler_version in {
+                SOCIAL_CONTACT_LEGACY_VERSION, SOCIAL_CONTACT_VERSION,
+            })
         )
 
     @staticmethod
@@ -3125,17 +3158,22 @@ class SimulationEngine:
         state: WorldState, conditions: tuple[StopCondition, ...]
     ) -> int | None:
         """Calculate exact downward need crossings from the registered integer rates."""
-        rates = {"food": 18, "water": 30, "rest": 24}
+        valid_needs = {"food", "water", "rest"}
         day_seconds = state.calendar.day_seconds
         boundaries: list[int] = []
         for condition in conditions:
-            if condition.kind != "need_at_or_below" or condition.need not in rates:
+            if condition.kind != "need_at_or_below" or condition.need not in valid_needs:
                 continue
             entity = state.entities.get(condition.subject_id)
             raw = entity.components.get("needs") if entity is not None else None
             if raw is None:
                 continue
             needs = NeedsComponent.model_validate(raw)
+            pressure_raw = entity.components.get("need_pressure") if entity is not None else None
+            pressure = NeedPressureComponent.model_validate(pressure_raw) if pressure_raw is not None else None
+            rate = need_rates_per_day(pressure)[condition.need]
+            if rate <= 0:
+                continue
             need = getattr(needs, condition.need)
             if need is None or need.value <= condition.threshold:
                 continue
@@ -3143,7 +3181,6 @@ class SimulationEngine:
             if required <= 0:
                 duration = 1
             else:
-                rate = rates[condition.need]
                 duration = (required + rate - 1) // rate
             boundaries.append(state.current_tick + max(1, duration))
         return min(boundaries) if boundaries else None
@@ -3494,17 +3531,32 @@ class SimulationEngine:
         response = self._matching_response(context, request)
         if request.kind == "npc.plan_review" and response is None:
             actor = state.entities.get(request.actor_id)
+            review_schedule = next(
+                (row for row in state.scheduled_events if row.id == request.causal_subject_id), None,
+            )
+            allow_goal_less = bool(
+                review_schedule is not None
+                and review_schedule.payload.get("actor_id") == str(request.actor_id)
+                and review_schedule.payload.get("allow_goal_less") is True
+                and state.metadata.get(NPC_GOAL_CHOICE_IGNITION_POLICY) is True
+            )
+            social_response_review = bool(
+                review_schedule is not None
+                and review_schedule.payload.get("actor_id") == str(request.actor_id)
+                and "social_request_id" in review_schedule.payload
+            )
             skip_reason = None
             if actor is None or actor.status != "active" or request.actor_id == state.player_id:
                 skip_reason = "npc_review_actor_unavailable"
             elif request.actor_id in context.externally_controlled_actor_ids:
                 skip_reason = "npc_review_actor_user_controlled"
             elif not any(goal.owner_id == request.actor_id and goal.status == "active"
+                         and goal.created_tick <= state.current_tick
                          and (goal.deadline is None or goal.deadline >= state.current_tick)
-                         for goal in state.goals):
+                         for goal in state.goals) and not allow_goal_less and not social_response_review:
                 skip_reason = "npc_review_no_pursuable_goal"
             elif any(plan.actor_id == request.actor_id and plan.status in {"ready", "running"}
-                     for plan in state.npc_plans):
+                     for plan in state.npc_plans) and not social_response_review:
                 skip_reason = "npc_review_existing_plan_in_progress"
             if skip_reason is not None:
                 return self._resolve_npc_plan_review(
@@ -3555,7 +3607,9 @@ class SimulationEngine:
             outcome = "deferred"
         proposal = None
         model_call_id = None
+        deferral_reason = None
         if response is not None:
+            deferral_reason = response.ambient_deferral_reason
             if outcome is not None or response.ambient_outcome is None or response.ambient_state_hash != state_hash(state):
                 raise StaleDecisionResponse("The ambient proposal does not match its current opportunity.")
             outcome, proposal, model_call_id = response.ambient_outcome, response.ambient_proposal, response.ambient_model_call_id
@@ -3569,11 +3623,12 @@ class SimulationEngine:
                     validate_ambient_follow_up(proposal, state, eligible)
                 except ValueError:
                     outcome, proposal = "deferred", None
+                    deferral_reason = "live_eligibility_changed"
         event = AmbientEventResolvedEvent(
             event_id=ambient_event_id(schedule.id, context.branch_id, schedule.completed_runs),
             world_id=context.world_id, branch_id=context.branch_id, schedule_id=schedule.id,
             occurrence=schedule.completed_runs, checked_tick=state.current_tick, roll=roll, outcome=outcome,
-            model_call_id=model_call_id, proposal=proposal,
+            model_call_id=model_call_id, proposal=proposal, deferral_reason=deferral_reason,
         )
         resolution = RuleResolution(
             events=[event], elapsed_ticks=0, ruleset_version=context.ruleset_version,
@@ -3587,7 +3642,14 @@ class SimulationEngine:
 
     def _resolve_npc_plan_review(self, state, context, request, response, continuation, *, policy_reason=None):
         from world_engine.domain.npc_plan_events import NpcPlanCreatedEvent, NpcPlanRevisedEvent, npc_plan_event_id
+        from world_engine.domain.gameplay_events import GoalCreatedEvent
+        from world_engine.domain.npc_goal_candidates import merge_generated_goal_candidates
+        from world_engine.domain.npc_goal_completion import build_npc_goal_ignition_candidates
         from world_engine.domain.npc_plan_review import npc_plan_review_request_id
+        from world_engine.domain.npc_social_response import (
+            build_npc_social_response_goals,
+            npc_social_response_plan_matches,
+        )
         from world_engine.domain.npc_plan_review_events import NpcPlanReviewResolvedEvent, npc_plan_review_event_id
         from world_engine.domain.reducers import apply_event, state_hash
 
@@ -3595,6 +3657,34 @@ class SimulationEngine:
         if scheduled is None or request.request_id != npc_plan_review_request_id(context.command_id, context.ruleset_version, scheduled):
             raise StaleDecisionResponse("The NPC review occurrence no longer matches its request.")
         events = []
+        generated_goals = list(build_npc_goal_ignition_candidates(
+            state, request.actor_id, allow_goal_less=scheduled.payload.get("allow_goal_less") is True,
+        ))
+        social_request_id = scheduled.payload.get("social_request_id")
+        social_request_revision = scheduled.payload.get("social_request_revision")
+        if social_request_id is not None:
+            try:
+                generated_goals.extend(build_npc_social_response_goals(
+                    state, request.actor_id, UUID(str(social_request_id)), social_request_revision,
+                ))
+            except (TypeError, ValueError):
+                raise StaleDecisionResponse("The scheduled private response no longer has a valid goal candidate.")
+        try:
+            generated_goals, new_generated_goals = merge_generated_goal_candidates(state, generated_goals)
+        except ValueError as exc:
+            raise StaleDecisionResponse("A generated NPC goal no longer matches its persisted candidate record.") from exc
+        new_generated_goal_ids = {goal.id for goal in new_generated_goals}
+        objective_goals = tuple(
+            goal for goal in generated_goals
+            if any(condition.kind == "injury_resolved" for condition in goal.conditions)
+        )
+        for generated_goal in objective_goals:
+            if generated_goal.id not in new_generated_goal_ids:
+                continue
+            events.append(GoalCreatedEvent(
+                event_id=uuid5(request.request_id, f"npc.condition_goal.created:{generated_goal.id}"),
+                goal=generated_goal,
+            ))
         if response is None:
             outcome = "defer" if policy_reason == "npc_review_existing_plan_in_progress" else "skipped"
             source, call_id, proposed = "policy", None, None
@@ -3612,6 +3702,31 @@ class SimulationEngine:
             if proposed is not None:
                 if proposed.actor_id != request.actor_id or proposed.created_tick != state.current_tick:
                     raise StaleDecisionResponse("NPC plan proposal names a different actor or starting tick.")
+                if social_request_id is not None and not npc_social_response_plan_matches(
+                    state, request.actor_id, UUID(str(social_request_id)), social_request_revision,
+                    set(proposed.goal_ids), proposed.steps,
+                ):
+                    raise StaleDecisionResponse("The plan does not answer the exact current private message.")
+                selected_ids = set(proposed.goal_ids)
+                selected_candidate_goals = tuple(
+                    goal for goal in generated_goals
+                    if goal not in objective_goals and goal.id in selected_ids
+                )
+                for generated_goal in selected_candidate_goals:
+                    if generated_goal.id not in new_generated_goal_ids:
+                        continue
+                    events.append(GoalCreatedEvent(
+                        event_id=uuid5(request.request_id, f"npc.condition_goal.created:{generated_goal.id}"),
+                        goal=generated_goal,
+                    ))
+                preflight_goals = [
+                    goal for goal in (*objective_goals, *selected_candidate_goals)
+                    if goal.id in new_generated_goal_ids
+                ]
+                preflight_state = (
+                    state.model_copy(update={"goals": [*state.goals, *preflight_goals]})
+                    if preflight_goals else state
+                )
                 from .npc_capabilities import build_default_npc_capability_registry, preflight_npc_plan_step
                 from world_engine.domain.npc_plan_review import npc_planning_preflight_state
                 registry = self.npc_capability_registry or build_default_npc_capability_registry()
@@ -3621,16 +3736,19 @@ class SimulationEngine:
                         raise StaleDecisionResponse("NPC plan refers to an unregistered capability.")
                     capability.intent_model.model_validate(step.arguments)
                 preflight = preflight_npc_plan_step(
-                    npc_planning_preflight_state(state, context.world_id), proposed.actor_id, proposed.steps[0], RuleContext(
+                    npc_planning_preflight_state(preflight_state, context.world_id),
+                    proposed.actor_id, proposed.steps[0], RuleContext(
                         world_id=context.world_id, branch_id=context.branch_id, command_id=context.command_id,
                         actor_id=proposed.actor_id, ruleset_version=context.ruleset_version,
                     ), registry=registry, rule_engine=self.rule_engine,
                     externally_controlled_actor_ids=context.externally_controlled_actor_ids,
                 )
-                if preflight.status == "rejected":
+                if (preflight.status == "rejected"
+                        and state.metadata.get(NPC_RECORD_PREFLIGHT_FAILURE_POLICY) is not True):
                     raise StaleDecisionResponse("The proposed NPC plan's first step is no longer feasible.")
+                social_response_review = "social_request_id" in scheduled.payload
                 for old in state.npc_plans:
-                    if old.actor_id == request.actor_id and old.status == "blocked":
+                    if (not social_response_review and old.actor_id == request.actor_id and old.status == "blocked"):
                         cancelled = old.model_copy(update={
                             "revision": old.revision + 1, "status": "cancelled", "updated_tick": state.current_tick,
                             "next_review_tick": None, "active_execution": None,
@@ -3658,6 +3776,7 @@ class SimulationEngine:
             promise_choice=response.promise_choice if response is not None else None,
             model_call_id=str(call_id) if call_id is not None else None,
             reason=reason,
+            decision_note=(response.npc_planning_defer_reason if response is not None else None),
         ))
         scratch = state
         for event in events:

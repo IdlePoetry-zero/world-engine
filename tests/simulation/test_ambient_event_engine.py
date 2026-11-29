@@ -8,7 +8,15 @@ from world_engine.domain.components import RelationRecord
 from world_engine.domain.errors import InvalidEvent
 from world_engine.domain.events import parse_event
 from world_engine.domain.reducers import apply_event, state_hash
-from world_engine.domain.social_contact_settlement import build_social_contact_schedules
+from world_engine.domain.social_contact_settlement import (
+    SOCIAL_CONTACT_LEGACY_VERSION,
+    SOCIAL_CONTACT_PERSONALITY_POLICY,
+    SOCIAL_CONTACT_VERSION,
+    _social_contact_outcome,
+    build_social_contact_schedules,
+    plan_social_contact_settlement,
+)
+from world_engine.domain.social_contacts import plan_social_contact_candidates
 from world_engine.simulation.contracts import DecisionResponse, SimulationContext, WorldAdvancePlan
 from world_engine.simulation.engine import SimulationEngine
 
@@ -88,3 +96,72 @@ def test_daily_social_contact_checks_a_prerequisite_and_replays_private_score_ef
     assert [row.routine_social_contacts for row in after.relations] == [1, 0, 1]
     with pytest.raises(InvalidEvent, match="does not match"):
         apply_event(at_slot, event.model_copy(update={"relationship_effects": ()}))
+
+
+def test_personality_policy_changes_contact_choices_and_legacy_slots_keep_old_candidates():
+    world, branch, place, first, second = [uuid4() for _ in range(5)]
+    high_personality = {
+        "openness": "1", "conscientiousness": "0.5", "extraversion": "1",
+        "agreeableness": "1", "neuroticism": "0",
+    }
+    low_personality = {
+        "openness": "0", "conscientiousness": "0.5", "extraversion": "0",
+        "agreeableness": "0", "neuroticism": "1",
+    }
+    base = WorldState(
+        metadata={"social_world_v1": True, SOCIAL_CONTACT_PERSONALITY_POLICY: True},
+        entities={
+            place: WorldEntity(id=place, kind="place", name="Harbor Square"),
+            first: WorldEntity(id=first, kind="character", name="A", location_id=place,
+                               components={"personality": high_personality}),
+            second: WorldEntity(id=second, kind="character", name="B", location_id=place,
+                                components={"personality": high_personality}),
+        },
+    )
+    schedule, *_ = build_social_contact_schedules(base, world)
+    assert schedule.handler_version == SOCIAL_CONTACT_VERSION
+    candidate, = plan_social_contact_candidates(base, stable_seed="personality-test")
+    introverted = WorldState.model_validate(base.model_dump(mode="python") | {
+        "entities": {
+            **base.entities,
+            first: base.entities[first].model_copy(update={"components": {"personality": low_personality}}),
+            second: base.entities[second].model_copy(update={"components": {"personality": low_personality}}),
+        },
+    })
+    low_seed, high_seed = next(
+        (f"draw-{index}", f"draw-{index}")
+        for index in range(256)
+        if _social_contact_outcome(base, candidate, f"draw-{index}", personality_sensitive=True)
+        != _social_contact_outcome(introverted, candidate, f"draw-{index}", personality_sensitive=True)
+    )
+    assert _social_contact_outcome(base, candidate, high_seed, personality_sensitive=True) != _social_contact_outcome(
+        introverted, candidate, low_seed, personality_sensitive=True,
+    )
+    assert _social_contact_outcome(base, candidate, "same-draw", personality_sensitive=False) == (
+        _social_contact_outcome(introverted, candidate, "same-draw", personality_sensitive=False)
+    )
+
+    at_slot = base.model_copy(update={"current_tick": schedule.due_tick, "scheduled_events": [schedule]})
+    event = plan_social_contact_settlement(at_slot, schedule, world, branch, frozenset())
+    assert event.policy_version == SOCIAL_CONTACT_PERSONALITY_POLICY
+    after = apply_event(at_slot, event)
+    assert parse_event(event.model_dump(mode="json")) == event
+    assert after.scheduled_events[0].due_tick == schedule.due_tick + base.calendar.day_seconds
+
+    legacy = WorldState(
+        metadata={"social_world_v1": True},
+        entities={
+            place: WorldEntity(id=place, kind="place", name="Harbor Square"),
+            first: WorldEntity(id=first, kind="character", name="A", location_id=place),
+            second: WorldEntity(id=second, kind="character", name="B", location_id=place),
+        },
+    )
+    legacy_schedule, *_ = build_social_contact_schedules(legacy, world)
+    assert legacy_schedule.handler_version == SOCIAL_CONTACT_LEGACY_VERSION
+    legacy_at_slot = legacy.model_copy(update={
+        "current_tick": legacy_schedule.due_tick, "scheduled_events": [legacy_schedule],
+    })
+    legacy_event = plan_social_contact_settlement(legacy_at_slot, legacy_schedule, world, branch, frozenset())
+    assert legacy_event.policy_version == "social_contact_v1"
+    assert legacy_event.choices == ()
+    assert apply_event(legacy_at_slot, legacy_event).scheduled_events[0].completed_runs == 1

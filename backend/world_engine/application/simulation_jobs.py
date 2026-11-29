@@ -118,14 +118,15 @@ class SimulationJobs:
     def _advance_owned_job(self, scope, lease, job, view, model_decision):
         try:
             return self._plan_and_commit(scope, lease, job, view, model_decision)
-        except InsufficientStorage:
-            # A window automatically rolls back when SQLite cannot grow. If even
-            # the pause record cannot fit, the original lease remains recoverable.
+        except (InsufficientStorage, MemoryError) as error:
+            # A window rolls back without advancing its checkpoint. If the pause
+            # receipt cannot be persisted, the original lease remains recoverable.
+            reason = "insufficient_storage" if isinstance(error, InsufficientStorage) else "insufficient_memory"
             try:
                 return self.repository.finish_job(
-                    lease, JobStatus.PAUSED, result={"reason_code": "insufficient_storage"},
+                    lease, JobStatus.PAUSED, result={"reason_code": reason},
                 )
-            except (InsufficientStorage, InvalidLease):
+            except (InsufficientStorage, InvalidLease, MemoryError):
                 pass
             raise
         except (InvalidLease, StorageBusy):
@@ -241,7 +242,7 @@ class SimulationJobs:
             if isinstance(plan, WorldAdvancePlan) or view.world.owner_id == scope.user_id
             else frozenset()
         )
-        journey_ids = npc_journey_ids(view.state)
+        journey_ids = npc_journey_ids(view.state, resolved_only=True)
         journey_receipts = self.repository.find_journey_resolution_events(
             scope, job.world_id, job.branch_id, journey_ids,
         ) if journey_ids else {}
@@ -340,6 +341,21 @@ class SimulationJobs:
                 event.source_death_event_id for event in resolution.events
                 if isinstance(event, GovernanceSuccessionEvent)
             ))
+            replies = [event.record for event in resolution.events
+                       if event.type == "core.knowledge_acquired.v1" and event.record.speech_reply_to is not None]
+            if replies:
+                audience = {str(replies[0].owner_id), str(replies[0].holder_id)}
+                same_pair = all({str(row.owner_id), str(row.holder_id)} == audience for row in replies)
+                private_batch = all(
+                    event.visibility.get("policy") == "author_only"
+                    or (event.visibility.get("policy") == "subject_ids"
+                        and set(event.visibility.get("subject_ids", ())).issubset(audience))
+                    for event in resolution.events
+                )
+                if same_pair and private_batch:
+                    causes.extend(self.repository.prior_speech_event_ids(
+                        scope, job.world_id, job.branch_id, view.state, replies,
+                    ))
             paid_shift = None
             if isinstance(plan, LongActionPlan) and plan.activity == "work":
                 paid_shift = next((event for event in resolution.events if isinstance(event, WorkShiftPaidEvent)), None)
@@ -381,6 +397,7 @@ class SimulationJobs:
                 expected_state_version=view.branch.state_version,
                 command_type=command_type,
                 causation_ids=causes,
+                correlation_id=job.job_id,
                 payload=command_payload,
             ), resolution.events, **commit_kwargs)
         if status is JobStatus.SUCCEEDED and capture_npc_reflection:

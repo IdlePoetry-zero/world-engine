@@ -1,14 +1,20 @@
 import asyncio
 import json
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import uuid4, uuid5
 
 import pytest
 
 from world_engine.adapters.models import FinishReason, RoleTask, TraceContext
 from world_engine.adapters.models.errors import ProviderError, ProviderErrorCode
 from world_engine.application.ambient_event_decisions import propose_ambient_event
-from world_engine.domain.ambient_events import AmbientEventPolicy, AmbientEventProposal, AmbientEventRecord
+from world_engine.domain.ambient_events import (
+    AMBIENT_EVENT_HANDLER,
+    AMBIENT_EVENT_RESOLVED,
+    AmbientEventPolicy,
+    AmbientEventProposal,
+    AmbientEventRecord,
+)
 from world_engine.domain.models import AccessScope, WorldEntity, WorldState
 
 
@@ -140,6 +146,52 @@ def test_proposal_uses_only_bounded_public_scope_and_eligible_npc_context():
         assert marker not in serialized
 
 
+def test_expired_same_scope_proposal_is_context_and_exact_repeat_is_deferred():
+    state, policy, npc_id, place_id, *_ = _fixture_state()
+    prior_proposal = AmbientEventProposal(
+        kind="local_observation", place_id=place_id, initiator_id=npc_id,
+        title="Market lanterns", description="Lanterns appeared near the market.",
+    )
+    state = state.model_copy(update={"ambient_events": []})
+    schedule_id = uuid5(policy.scope_id, f"{AMBIENT_EVENT_HANDLER}:{policy.scope_kind}")
+    prior_event = SimpleNamespace(
+        event_id=uuid4(), type=AMBIENT_EVENT_RESOLVED, tick=5,
+        payload={
+            "schedule_id": str(schedule_id), "checked_tick": 5, "outcome": "accepted",
+            "proposal": prior_proposal.model_dump(mode="json"),
+        },
+    )
+    models = StubModels(_result({
+        "decision": "propose",
+        "proposal": {
+            "kind": "local_observation",
+            "place_id": str(place_id),
+            "initiator_id": str(npc_id),
+            "title": "Market lanterns",
+            "description": "Lanterns appeared near the market.",
+            "duration_days": 2,
+        },
+    }))
+
+    result = asyncio.run(propose_ambient_event(
+        models, AccessScope(tenant_id=uuid4(), user_id=uuid4()), state, policy,
+        {npc_id: place_id}, _request_context(), due_tick=10, prior_events=[prior_event],
+    ))
+
+    assert result.status == "deferred"
+    assert result.deferral_reason == "repeated_proposal"
+    assert result.proposal is None
+    assert result.model_call_id == "actual-ambient-call"
+    prompt = json.loads(models.calls[0][1].messages[1].content)
+    assert prompt["recent_public_event_mentions"] == [{
+        "tick": 5,
+        "kind": "local_observation",
+        "title": "Market lanterns",
+        "description": "Lanterns appeared near the market.",
+        "place_name": "Market Square",
+    }]
+
+
 def test_abstention_is_deferred_and_keeps_the_actual_call_id():
     state, policy, npc_id, place_id, *_ = _fixture_state()
     models = StubModels(_result({"decision": "abstain"}, call_id="call-abstained"))
@@ -150,6 +202,7 @@ def test_abstention_is_deferred_and_keeps_the_actual_call_id():
     ))
 
     assert result.status == "deferred"
+    assert result.deferral_reason == "model_abstained"
     assert result.proposal is None
     assert result.model_call_id == "call-abstained"
 

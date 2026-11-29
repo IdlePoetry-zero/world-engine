@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
-from .components import NeedValue, NeedsComponent
+from .components import NeedPressureComponent, NeedValue, NeedsComponent
 
 
 PASSIVE_NEED_RATES_PER_DAY: dict[str, int] = {"food": 18, "water": 30, "rest": 24}
@@ -31,6 +31,20 @@ class PassiveNeedAdvance:
     changed: bool
 
 
+def need_rates_per_day(pressure: NeedPressureComponent | None = None) -> dict[str, int]:
+    """Resolve a character's fixed-version rate overrides over the legacy base."""
+    rates = dict(PASSIVE_NEED_RATES_PER_DAY)
+    if pressure is not None:
+        rates.update(pressure.rates_per_day)
+    return rates
+
+
+def deprivation_rates_per_day(pressure: NeedPressureComponent | None = None) -> dict[str, int]:
+    """Return only the food and water rates that can accumulate deprivation."""
+    rates = need_rates_per_day(pressure)
+    return {name: rates[name] for name in DEPRIVATION_NEED_RATES_PER_DAY}
+
+
 def advance_passive_needs(
     needs: NeedsComponent,
     *,
@@ -39,6 +53,7 @@ def advance_passive_needs(
     day_seconds: int,
     action: str = "continue",
     restore: tuple[str, int] | None = None,
+    pressure: NeedPressureComponent | None = None,
 ) -> PassiveNeedAdvance:
     """Advance food, water and fatigue without applying injury or death.
 
@@ -51,9 +66,9 @@ def advance_passive_needs(
         raise ValueError("background need action is not registered")
     duration = to_tick - from_tick
     updates: dict[str, NeedValue] = {}
-    rates = dict(PASSIVE_NEED_RATES_PER_DAY)
+    rates = need_rates_per_day(pressure)
     if action == "rest":
-        rates["rest"] = -36
+        rates["rest"] = -(pressure.rest_recovery_per_day if pressure is not None else 36)
     for name, rate in rates.items():
         current = getattr(needs, name)
         if current is None:
@@ -106,14 +121,20 @@ def advance_passive_needs(
     return PassiveNeedAdvance(needs=advanced, changed=True)
 
 
-def next_deprivation_damage_tick(needs: NeedsComponent, *, from_tick: int, day_seconds: int) -> int | None:
+def next_deprivation_damage_tick(
+    needs: NeedsComponent,
+    *,
+    from_tick: int,
+    day_seconds: int,
+    pressure: NeedPressureComponent | None = None,
+) -> int | None:
     """Find the first exact whole-day deprivation-damage boundary in the future."""
     if day_seconds <= 0:
         raise ValueError("day length must be positive")
     boundaries: list[int] = []
-    for name, rate in DEPRIVATION_NEED_RATES_PER_DAY.items():
+    for name, rate in deprivation_rates_per_day(pressure).items():
         current = getattr(needs, name)
-        if current is None:
+        if current is None or rate <= 0:
             continue
         if current.value < current.critical_below:
             critical_since = current.last_critical_damage_tick
@@ -147,12 +168,14 @@ def next_need_threshold_tick(
     rates and short windows.
     """
 
-    if day_seconds <= 0 or rate_per_day <= 0:
-        raise ValueError("need thresholds require positive rate and day length")
+    if day_seconds <= 0 or rate_per_day < 0:
+        raise ValueError("need thresholds require a nonnegative rate and positive day length")
     if not 0 <= threshold <= 100:
         raise ValueError("need threshold must be within 0..100")
     if need.value <= threshold:
         return from_tick
+    if rate_per_day == 0:
+        return 2**63 - 1
     points_to_drop = need.value - threshold
     numerator = points_to_drop * day_seconds - need.decay_remainder
     duration = max(1, (numerator + rate_per_day - 1) // rate_per_day)

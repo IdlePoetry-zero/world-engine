@@ -530,6 +530,8 @@ class BackgroundAccountExpectation(ContractModel):
 class BackgroundNeedRevisionExpectation(ContractModel):
     entity_id: UUID
     expected_revision: int = Field(ge=1)
+    expected_need_pressure_version: Literal["need_pressure.v1"] | None = None
+    expected_need_pressure_revision: int | None = Field(default=None, ge=1)
     action: Literal["continue", "eat", "drink", "rest"] = "continue"
     resource_id: ResourceName | None = None
     consumed_quantity: ExactDecimal | None = Field(default=None, gt=Decimal("0"))
@@ -540,6 +542,8 @@ class BackgroundNeedRevisionExpectation(ContractModel):
 
     @model_validator(mode="after")
     def action_fields_match(self) -> BackgroundNeedRevisionExpectation:
+        if (self.expected_need_pressure_version is None) != (self.expected_need_pressure_revision is None):
+            raise ValueError("background need profile version and revision must be recorded together")
         consumes = self.action in {"eat", "drink"}
         if consumes and (
             self.resource_id is None
@@ -630,6 +634,8 @@ class BackgroundRoutineNeedExpectation(ContractModel):
 class BackgroundRoutineAgentExpectation(ContractModel):
     entity_id: UUID
     expected_needs_revision: int = Field(ge=1)
+    expected_need_pressure_version: Literal["need_pressure.v1"] | None = None
+    expected_need_pressure_revision: int | None = Field(default=None, ge=1)
     expected_inventory_revision: int | None = Field(default=None, ge=1)
     expected_routine_revision: int | None = Field(default=None, ge=1)
     expected_location_id: UUID | None = None
@@ -658,6 +664,9 @@ class BackgroundRoutineAdvancedEvent(ContractModel):
         agent_ids = [item.entity_id for item in self.expected_agents]
         if len(agent_ids) != len(set(agent_ids)) or agent_ids != sorted(agent_ids, key=str):
             raise ValueError("background routine agents must be unique and use stable UUID order")
+        if any((row.expected_need_pressure_version is None) != (row.expected_need_pressure_revision is None)
+               for row in self.expected_agents):
+            raise ValueError("background routine profile version and revision must be recorded together")
         if self.actor_id in agent_ids and not self.include_actor:
             raise ValueError("the acting character cannot be advanced as a background routine agent")
         account_ids = [item.account_id for item in self.expected_accounts]
@@ -670,6 +679,8 @@ class BackgroundDeprivationSubject(ContractModel):
     entity_id: UUID
     boundary_tick: int = Field(ge=-(2**63), le=2**63 - 1)
     expected_needs_revision: int = Field(ge=1)
+    expected_need_pressure_version: Literal["need_pressure.v1"] | None = None
+    expected_need_pressure_revision: int | None = Field(default=None, ge=1)
     expected_health_revision: int | None = Field(default=None, ge=1)
     expected_population_revision: int | None = Field(default=None, ge=1)
     expected_damage: int = Field(ge=0, le=1_000_000)
@@ -690,6 +701,9 @@ class BackgroundDeprivationResolvedEvent(ContractModel):
 
     @model_validator(mode="after")
     def has_unique_stable_subjects(self) -> BackgroundDeprivationResolvedEvent:
+        if any((row.expected_need_pressure_version is None) != (row.expected_need_pressure_revision is None)
+               for row in self.subjects):
+            raise ValueError("background deprivation profile version and revision must be recorded together")
         subject_ids = [item.entity_id for item in self.subjects]
         if len(subject_ids) != len(set(subject_ids)):
             raise ValueError("deprivation batch cannot repeat a subject")

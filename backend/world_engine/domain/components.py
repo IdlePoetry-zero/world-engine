@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from functools import lru_cache
 from decimal import Decimal, InvalidOperation, localcontext
 from typing import Annotated, Any, Literal, get_args
 from uuid import UUID
@@ -25,7 +26,7 @@ from .investigation import EvidenceAssessment, EvidenceDisclosureReceipt, Invest
 from .investigation_cases import InvestigationCaseDefinition
 
 
-def _parse_exact_decimal(value: object) -> Decimal:
+def _validated_decimal(value: object) -> Decimal:
     if isinstance(value, float) or not isinstance(value, (str, int, Decimal)):
         raise ValueError("decimal values must use decimal strings or integers, not binary floats")
     try:
@@ -48,6 +49,17 @@ def _parse_exact_decimal(value: object) -> Decimal:
     if integer_digits > 30:
         raise ValueError("decimal values support at most 30 integer digits")
     return number
+
+
+# Repeated small balances and scores dominate component validation during replay.
+# Key by original string so scale, trailing zeroes and signed zero are preserved.
+_parse_short_decimal = lru_cache(maxsize=1024)(_validated_decimal)
+
+
+def _parse_exact_decimal(value: object) -> Decimal:
+    if type(value) is str and len(value) <= 40:
+        return _parse_short_decimal(value)
+    return _validated_decimal(value)
 
 
 ExactDecimal = Annotated[Decimal, BeforeValidator(_parse_exact_decimal)]
@@ -199,6 +211,50 @@ class NeedsComponent(ComponentModel):
     custom: dict[BoundedName, NeedValue] = Field(default_factory=dict, max_length=64)
 
 
+class NeedPressureComponent(ComponentModel):
+    """Versioned personal rates for optional needs already present on a character.
+
+    Missing profiles retain the engine's legacy rates. Missing need values stay
+    absent; this profile never creates food or any other need by itself.
+    """
+
+    version: Literal["need_pressure.v1"] = "need_pressure.v1"
+    revision: StrictInt = Field(default=1, ge=1)
+    rates_per_day: dict[Literal["food", "water", "rest"], StrictInt] = Field(
+        default_factory=dict, max_length=3,
+    )
+    rest_recovery_per_day: StrictInt = Field(default=36, ge=0, le=100)
+
+    @field_validator("rates_per_day")
+    @classmethod
+    def bounded_rates(cls, rates: dict[str, int]) -> dict[str, int]:
+        if any(type(rate) is not int or not 0 <= rate <= 120 for rate in rates.values()):
+            raise ValueError("personal need rates must be whole values between 0 and 120 per day")
+        return rates
+
+
+class DecisionAvailabilityWindow(ComponentModel):
+    """A daily interval in which an actor can take a scheduled decision."""
+
+    start_second: StrictInt = Field(ge=0, le=2**31 - 1)
+    duration_seconds: StrictInt = Field(gt=0, le=2**31 - 1)
+
+
+class DecisionAvailabilityComponent(ComponentModel):
+    """Opt-in daily decision windows; absent profiles keep legacy scheduling."""
+
+    version: Literal["decision_availability.v1"] = "decision_availability.v1"
+    windows: list[DecisionAvailabilityWindow] = Field(min_length=1, max_length=32)
+
+    @model_validator(mode="after")
+    def daily_windows_do_not_overlap(self) -> DecisionAvailabilityComponent:
+        by_start = sorted(self.windows, key=lambda window: window.start_second)
+        for previous, current in zip(by_start, by_start[1:]):
+            if previous.start_second + previous.duration_seconds > current.start_second:
+                raise ValueError("decision availability windows cannot overlap")
+        return self
+
+
 MAX_SKILL_LEVEL = 100
 
 
@@ -261,6 +317,7 @@ class DailyRoutineWindow(ComponentModel):
     activity: Literal["rest", "work", "study", "socialize"]
     place_id: UUID
     public: StrictBool = Field(default=False, exclude_if=lambda value: not value)
+    rest_strain_per_day: StrictInt = Field(default=0, ge=0, le=120, exclude_if=lambda value: value == 0)
 
 
 class DailyRoutineComponent(ComponentModel):
@@ -711,6 +768,11 @@ class PopulationSeatPolicy(ComponentModel):
         default=None,
         exclude_if=lambda value: value is None,
     )
+    need_pressure_profiles: list[NeedPressureComponent] = Field(
+        default_factory=list,
+        max_length=16,
+        exclude_if=lambda value: not value,
+    )
     maintain_civic_occupations: bool = Field(default=False, exclude_if=lambda value: not value)
     maintain_civic_recruitment_pool: bool = Field(default=False, exclude_if=lambda value: not value)
     eligible_min_age_years: int = Field(default=18, ge=0, le=200)
@@ -739,6 +801,8 @@ class PopulationSeatPolicy(ComponentModel):
             )
             if not profiled_roles <= authored_roles:
                 raise ValueError("population occupation profiles must use authored roles")
+        if any(profile.version != "need_pressure.v1" for profile in self.need_pressure_profiles):
+            raise ValueError("population seat pressure profiles must use need_pressure.v1")
         if self.maintain_civic_occupations and (
             self.occupation_profile is None or not self.occupation_profile.role_weights
         ):
@@ -902,6 +966,10 @@ class KnowledgeRecord(ComponentModel):
         default=None, exclude_if=lambda value: value is None,
     )
     speech_reply_to: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    speech_act: Literal["question", "question_deferral"] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="A private conversational marker; it does not assert that a question was answered or a task was accepted.",
+    )
     topic_inspection: Literal["discovered", "search_failed", "nothing_hidden_found"] | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
@@ -924,6 +992,13 @@ class KnowledgeRecord(ComponentModel):
             or set(self.visibility.subject_ids) != {self.owner_id, self.holder_id}
         ):
             raise ValueError("a speech reply must be a pair-private memory")
+        if self.speech_act is not None and (
+            self.kind != "memory" or self.owner_id is None or self.holder_id is None
+            or self.owner_id == self.holder_id or self.subject_id != self.owner_id
+            or self.visibility.policy != "subject_ids"
+            or set(self.visibility.subject_ids) != {self.owner_id, self.holder_id}
+        ):
+            raise ValueError("a structured speech act must be a pair-private utterance memory")
         if self.disclosure_policy == "if_asked" and (
             self.holder_id is None
             or self.kind not in {"belief", "claim", "rumor"}
@@ -964,9 +1039,12 @@ class GoalCondition(ComponentModel):
     kind: Literal[
         "reach_location",
         "resource_balance_minimum",
+        "skill_practice_minimum",
         "relationship_dimension_minimum",
         "entity_status",
         "goal_completed",
+        "npc_action_completed",
+        "injury_resolved",
         "discuss_known_topic",
         "inspect_known_topic",
         "report_topic_inspection",
@@ -979,6 +1057,11 @@ class GoalCondition(ComponentModel):
     threshold: SignedRelationValue | None = None
     status: str | None = Field(default=None, max_length=64)
     evidence_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    skill_id: ResourceName | None = Field(default=None, exclude_if=lambda value: value is None)
+    capability_id: ResourceName | None = Field(default=None, exclude_if=lambda value: value is None)
+    argument_key: ResourceName | None = Field(default=None, exclude_if=lambda value: value is None)
+    argument_value: str | None = Field(default=None, min_length=1, max_length=500,
+                                         exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def condition_has_required_fields(self) -> GoalCondition:
@@ -992,6 +1075,42 @@ class GoalCondition(ComponentModel):
             self.subject_id is None or self.target_id is None or self.dimension is None or self.threshold is None
         ):
             raise ValueError("relationship_dimension_minimum requires subject_id, target_id, dimension, and threshold")
+        if self.kind == "skill_practice_minimum":
+            if (self.subject_id is None or self.skill_id is None or self.quantity is None
+                    or self.quantity <= 0 or self.quantity != self.quantity.to_integral_value()):
+                raise ValueError("skill_practice_minimum requires an actor, skill and positive whole practice ticks")
+        elif self.skill_id is not None and self.kind != "npc_action_completed":
+            raise ValueError("Only skill_practice_minimum uses a skill ID")
+        if self.kind == "npc_action_completed":
+            if self.subject_id is None:
+                raise ValueError("npc_action_completed requires its goal owner as subject_id")
+            if self.capability_id == "world.action.move.v1":
+                raise ValueError("A move cannot by itself satisfy a substantive action condition")
+            if self.skill_id is not None and self.capability_id not in {None, "world.action.train.v1"}:
+                raise ValueError("A skill-specific action condition requires training")
+            if (self.argument_key is None) != (self.argument_value is None):
+                raise ValueError("An action argument match requires both argument_key and argument_value")
+            if self.argument_key is not None and self.argument_key not in {
+                "focus", "topic_record_id", "utterance", "listing_id", "posting_id",
+                "dialogue_request_id", "dialogue_question_memory_id", "reply_to_memory_id",
+            }:
+                raise ValueError("Only registered, semantically meaningful action arguments may be matched")
+            if self.quantity is not None:
+                raise ValueError("npc_action_completed does not use quantity")
+            if self.dimension is not None or self.threshold is not None or self.resource_id is not None or self.status is not None:
+                raise ValueError("npc_action_completed cannot carry unrelated condition fields")
+        elif self.capability_id is not None:
+            raise ValueError("Only npc_action_completed uses a capability ID")
+        if self.kind != "npc_action_completed" and (self.argument_key is not None or self.argument_value is not None):
+            raise ValueError("Only npc_action_completed uses action argument matches")
+        if self.kind == "injury_resolved" and self.subject_id is None:
+            raise ValueError("injury_resolved requires its goal owner as subject_id")
+        if self.kind == "injury_resolved" and any(
+            value is not None for value in (self.target_id, self.resource_id, self.quantity, self.dimension,
+                                             self.threshold, self.status, self.evidence_id, self.skill_id,
+                                             self.argument_key, self.argument_value)
+        ):
+            raise ValueError("injury_resolved does not accept unrelated condition fields")
         if self.kind == "entity_status" and (self.subject_id is None or self.status is None):
             raise ValueError("entity_status requires subject_id and status")
         if self.kind == "goal_completed" and self.target_id is None:
@@ -1082,6 +1201,8 @@ COMPONENT_REGISTRY: dict[str, ComponentSpec] = {
     # never create or rewrite an encounter.
     "combat_encounter": ComponentSpec(CombatEncounterComponent, _CHARACTERS, replaceable=False),
     "needs": ComponentSpec(NeedsComponent, _CHARACTERS),
+    "need_pressure": ComponentSpec(NeedPressureComponent, _CHARACTERS),
+    "decision_availability": ComponentSpec(DecisionAvailabilityComponent, _CHARACTERS),
     "skills": ComponentSpec(SkillsComponent, _CHARACTERS),
     "personality": ComponentSpec(PersonalityComponent, _CHARACTERS),
     "attributes": ComponentSpec(AttributesComponent, _CHARACTERS),
@@ -1117,6 +1238,8 @@ AUTHOR_COMPONENT_NAME = Literal[
     "life",
     "health",
     "needs",
+    "need_pressure",
+    "decision_availability",
     "skills",
     "personality",
     "attributes",

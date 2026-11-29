@@ -63,6 +63,21 @@ def _text_request(**kwargs) -> ModelRequest:
     )
 
 
+def test_fast_standard_flash_skips_reasoning_without_downgrading_deep_profile():
+    from world_engine.adapters.models.chat_completions import DeepSeekAdapter
+
+    adapter = DeepSeekAdapter()
+    for depth in (DepthProfile.STANDARD, DepthProfile.DEEP):
+        profile = GenerationProfile(speed=SpeedProfile.FAST, depth=depth)
+        payload = adapter._request_payload(_deepseek_config(), _text_request(profile=profile), "deepseek-flash", stream=False)
+        if depth is DepthProfile.STANDARD:
+            assert payload["thinking"] == {"type": "disabled"}
+            assert "reasoning_effort" not in payload
+        else:
+            assert payload["reasoning_effort"] == "high"
+            assert "thinking" not in payload
+
+
 @pytest.mark.asyncio
 async def test_deepseek_chat_completions_generation_normalizes_usage_and_redacts_secret():
     supplied_secret = "provider-test-token-do-not-log"

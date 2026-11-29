@@ -25,9 +25,10 @@ from .travel_journey_events import travel_event_id
 from .work_shift import Tick
 
 if TYPE_CHECKING:
-    from .components import GoalRecord, ScheduledEventRecord
+    from .components import GoalRecord, RelationRecord, ScheduledEventRecord
     from .models import WorldState
     from .npc_plan_events import NpcPlanCreatedEvent, NpcPlanRevisedEvent
+    from .social_requests import SocialRequestRecord
 
 
 MAX_NPC_PLAN_STEPS = 32
@@ -291,11 +292,16 @@ class NpcPlan(NpcPlanModel):
         return self
 
 
-def npc_journey_ids(state: WorldState) -> set[UUID]:
-    return {
+def npc_journey_ids(state: WorldState, *, resolved_only: bool = False) -> set[UUID]:
+    """Live execution only needs terminal receipts; ancestry validation can use a pre-arrival snapshot."""
+    active = {
         plan.active_execution.journey_id for plan in state.npc_plans
         if isinstance(plan.active_execution, ActiveNpcExecution)
     }
+    if not resolved_only or not active:
+        return active
+    return {journey.journey_id for journey in state.travel_journeys
+            if journey.journey_id in active and journey.status in {"arrived", "interrupted"}}
 
 
 def occupied_npc_ids(state: WorldState, at_tick: int) -> frozenset[UUID]:
@@ -405,19 +411,26 @@ def _validate_plan_time(plan: NpcPlan, current_tick: int, *, creating: bool) -> 
 
 def _apply_plan_payload(
     state: WorldState, plans: list[NpcPlan], *, review_schedule: ScheduledEventRecord | None = None,
-    goals: list[GoalRecord] | None = None,
+    goals: list[GoalRecord] | None = None, social_requests: list[SocialRequestRecord] | None = None,
+    relations: list[RelationRecord] | None = None,
 ) -> WorldState:
     from .models import WorldState as RuntimeWorldState
 
-    payload = state.model_dump(mode="python")
-    payload["npc_plans"] = [plan.model_dump(mode="python") for plan in plans]
+    updates = {"npc_plans": plans}
     if goals is not None:
-        payload["goals"] = goals
+        updates["goals"] = goals
+    if social_requests is not None:
+        updates["social_requests"] = social_requests
+    if relations is not None:
+        updates["relations"] = relations
     if review_schedule is not None:
-        payload["scheduled_events"] = [
+        updates["scheduled_events"] = [
             review_schedule if row.id == review_schedule.id else row for row in state.scheduled_events
         ]
-    return RuntimeWorldState.model_validate(payload)
+    # Serialize the replacement once, then validate the entire graph. This
+    # intermediate representation is never used as the persisted hash.
+    projected = state.model_copy(update=updates)
+    return RuntimeWorldState.model_validate_json(projected.model_dump_json(warnings="error"))
 
 
 def apply_npc_plan_created(
@@ -554,6 +567,8 @@ def apply_npc_plan_revised(
         plans = [revised if plan.plan_id == revised.plan_id else plan for plan in state.npc_plans]
         plans.sort(key=lambda item: str(item.plan_id))
         goals = None
+        social_requests = None
+        relations = None
         if event.fulfilled_goal_ids:
             new_evidence = [reference for reference in revised.evidence_refs if reference not in previous.evidence_refs]
             if (
@@ -567,12 +582,16 @@ def apply_npc_plan_revised(
                 and npc_goal_fulfillment_enabled(state, goal, plan_completed=revised.status == "completed")
             ]
             if state.metadata.get(NPC_GOAL_DEPENDENCY_COMPLETION_POLICY) is True:
-                verified_ids = npc_goal_fulfillment_closure(state, claimed_goals)
+                verified_ids = npc_goal_fulfillment_closure(state, claimed_goals, plan_override=revised)
             else:
-                verified_ids = frozenset(goal.id for goal in claimed_goals if npc_goal_conditions_met(state, goal))
+                verified_ids = frozenset(
+                    goal.id for goal in claimed_goals
+                    if npc_goal_conditions_met(state, goal, plan_override=revised)
+                )
             if verified_ids != claimed_ids:
                 raise ValueError("Only still-active goals whose conditions hold can be fulfilled")
             goals = []
+            social_requests = list(state.social_requests)
             for goal in state.goals:
                 if goal.id in verified_ids:
                     goal = goal.model_copy(update={
@@ -580,6 +599,17 @@ def apply_npc_plan_revised(
                         "revision": goal.revision + 1,
                         "evidence_refs": list(dict.fromkeys([*goal.evidence_refs, *new_evidence])),
                     })
+                    from .social_requests import settle_social_request_for_goal
+
+                    relation_state = state.model_copy(update={
+                        "social_requests": social_requests,
+                        "relations": relations if relations is not None else state.relations,
+                    })
+                    social_requests, relation_updates = settle_social_request_for_goal(
+                        relation_state, goal, event_id=event.event_id, goal_status="succeeded",
+                    )
+                    if relation_updates is not None:
+                        relations = relation_updates
                 goals.append(goal)
         if event.goal_followup_review_tick is not None:
             from .npc_plan_review import build_npc_goal_followup_review
@@ -588,7 +618,11 @@ def apply_npc_plan_revised(
             if (revised.current_step != previous.current_step + 1 or review_schedule is None
                     or review_schedule.due_tick != event.goal_followup_review_tick):
                 raise ValueError("Goal follow-up review does not match the actor schedule")
-        return _apply_plan_payload(state, plans, review_schedule=review_schedule, goals=goals)
+        return _apply_plan_payload(
+            state, plans, review_schedule=review_schedule, goals=goals,
+            social_requests=social_requests,
+            relations=relations,
+        )
     except InvalidEvent:
         raise
     except Exception as exc:

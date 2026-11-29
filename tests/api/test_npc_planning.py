@@ -684,8 +684,10 @@ async def test_replanning_prompt_contains_only_own_safe_recent_failures(full_sta
     assert json.loads(prompt)["own_recent_blocked_steps"] == [{
         "goal_ids": [str(goal_id)], "capability_id": "world.action.trade.v1",
         "at_tick": now, "attempts": 1, "outcome": "成交前存货已不足。",
+        "failure_code": "npc_trade_insufficient_stock",
     }]
-    for private in ("PRIVATE_STEP_SENTINEL", "PRIVATE_RULE_DETAIL", "AUTHOR_PLAN_SENTINEL", str(own.plan_id)):
+    for private in ("PRIVATE_STEP_SENTINEL", "PRIVATE_RULE_DETAIL", "AUTHOR_PLAN_SENTINEL",
+                    "npc_trade_market_quote_changed", str(own.plan_id)):
         assert private not in prompt
 
 
@@ -793,6 +795,21 @@ async def test_rule_rejected_first_step_is_an_invalid_proposal(full_state: World
     assert proposal.state_hash == before
     assert state.current_tick == tick
     assert state_hash(state) == before
+
+    policy = {"npc_record_preflight_failures_v1": True, "npc_no_same_plan_retry_v1": True}
+    attempts_enabled = state.model_copy(update={"metadata": state.metadata | policy})
+    planner = NpcPlanningApplication(models)
+    first = await planner.propose(_scope(), _request(actor.id), attempts_enabled, actor.id, state_version=7)
+    assert first.status == "ready", (first.error_code, first.message)
+    reason = first.first_step_preflight.resolution.outcome.code
+    prior = first.plan.model_copy(update={"status": "blocked", "last_failure": reason, "attempts": 1})
+    same_conditions = attempts_enabled.model_copy(update={"npc_plans": [prior]})
+    repeat = await planner.propose(_scope(), _request(actor.id), same_conditions, actor.id, state_version=7)
+    assert repeat.error_code == "npc_plan_first_step_unavailable"
+    reopened = goal_state.model_copy(update={"metadata": goal_state.metadata | policy, "npc_plans": [prior]})
+    available = await planner.propose(_scope(), _request(actor.id), reopened, actor.id, state_version=7)
+    assert available.status == "ready"
+
 
 
 def test_npc_market_budget_uses_only_the_actors_cash_and_visible_listings():

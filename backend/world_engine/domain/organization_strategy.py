@@ -15,7 +15,13 @@ from uuid import UUID, uuid5
 from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictInt, model_validator
 
 from .components import (
+    DailyRoutineComponent,
     GovernanceComponent,
+    InventoryComponent,
+    NeedValue,
+    NeedsComponent,
+    OfficeRecord,
+    PlaceComponent,
     ResourceName,
     ScheduledEventRecord,
 )
@@ -81,28 +87,82 @@ class StrategyCondition(StrategyModel):
         "account_balance_below",
         "organization_status_is",
         "active_member_count_at_least",
+        "office_is_vacant",
+        "work_posting_status_is",
+        "local_service_demand_exists",
+        "strategy_action_need_exists",
     ]
     account_id: UUID | None = None
     threshold: StrategyDecimal | None = None
     expected_status: str | None = Field(default=None, min_length=1, max_length=64)
+    office_id: ResourceName | None = Field(default=None, exclude_if=lambda value: value is None)
+    posting_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    region_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    service_site_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    resource_id: ResourceName | None = Field(default=None, exclude_if=lambda value: value is None)
+    need_name: Literal["food", "water"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    maximum_recipient_stock: StrategyDecimal | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def condition_shape_matches_kind(self) -> StrategyCondition:
         if self.kind in {"account_balance_at_least", "account_balance_below"}:
-            if self.account_id is None or self.threshold is None or self.threshold < 0 or self.expected_status is not None:
+            if (self.account_id is None or self.threshold is None or self.threshold < 0
+                or any(value is not None for value in (
+                    self.expected_status, self.office_id, self.posting_id, self.region_id, self.service_site_id,
+                    self.resource_id,
+                    self.need_name, self.maximum_recipient_stock,
+                ))):
                 raise ValueError("account balance conditions require account_id and a nonnegative threshold only")
         elif self.kind == "organization_status_is":
-            if self.account_id is not None or self.threshold is not None or self.expected_status is None:
+            if (self.account_id is not None or self.threshold is not None or self.expected_status is None
+                    or any(value is not None for value in (
+                        self.office_id, self.posting_id, self.region_id, self.service_site_id, self.resource_id,
+                        self.need_name, self.maximum_recipient_stock,
+                    ))):
                 raise ValueError("organization status conditions require expected_status only")
-        else:
+        elif self.kind == "active_member_count_at_least":
             if (
                 self.account_id is not None
                 or self.threshold is None
                 or self.threshold < 0
                 or self.threshold != self.threshold.to_integral_value()
                 or self.expected_status is not None
+                or self.office_id is not None
+                or self.posting_id is not None
+                or self.region_id is not None
+                or self.service_site_id is not None
+                or self.resource_id is not None
+                or self.need_name is not None
+                or self.maximum_recipient_stock is not None
             ):
                 raise ValueError("active member count conditions require a nonnegative integer threshold only")
+        elif self.kind == "office_is_vacant":
+            if (self.account_id is not None or self.threshold is not None or self.expected_status is not None
+                    or self.office_id is None or self.posting_id is not None or self.region_id is not None
+                    or self.service_site_id is not None
+                    or self.resource_id is not None or self.need_name is not None
+                    or self.maximum_recipient_stock is not None):
+                raise ValueError("office vacancy conditions require office_id only")
+        elif self.kind == "work_posting_status_is":
+            if (self.account_id is not None or self.threshold is not None or self.office_id is not None
+                    or self.posting_id is None or self.expected_status not in {"open", "closed"}
+                    or self.region_id is not None or self.service_site_id is not None
+                    or self.resource_id is not None or self.need_name is not None
+                    or self.maximum_recipient_stock is not None):
+                raise ValueError("work posting status conditions require posting_id and an open/closed expected status")
+        elif self.kind == "strategy_action_need_exists":
+            if any(value is not None for value in (
+                self.account_id, self.threshold, self.expected_status, self.office_id, self.posting_id,
+                self.region_id, self.service_site_id, self.need_name, self.maximum_recipient_stock,
+            )):
+                raise ValueError("strategy action need conditions may only select a resource")
+        elif (
+            self.account_id is not None or self.threshold is not None or self.expected_status is not None
+            or self.office_id is not None or self.posting_id is not None or self.region_id is None
+            or self.resource_id is None or self.need_name is None or self.maximum_recipient_stock is None
+            or self.maximum_recipient_stock <= 0
+        ):
+            raise ValueError("local service demand conditions require region, resource, need, and stock limit")
         return self
 
 
@@ -126,6 +186,54 @@ class StrategyTransferAction(StrategyModel):
         return self
 
 
+class StrategyOfficeAppointmentAction(StrategyModel):
+    """Fill one registered vacant office from existing organization members."""
+
+    kind: Literal["appoint_office_holder"] = "appoint_office_holder"
+    office_id: ResourceName
+    member_id: UUID
+    required_office_authority_tag: ResourceName
+    required_reserve_account_id: UUID
+    minimum_reserve: StrategyDecimal = Field(gt=Decimal("0"))
+
+
+class StrategyWorkPostingStatusAction(StrategyModel):
+    """Open or close one employer-owned posting under a reserve threshold."""
+
+    kind: Literal["set_work_posting_status"] = "set_work_posting_status"
+    posting_id: UUID
+    status: Literal["open", "closed"]
+    required_reserve_account_id: UUID
+    minimum_reserve: StrategyDecimal = Field(ge=Decimal("0"))
+
+
+class StrategyServiceProvisionAction(StrategyModel):
+    """Deliver existing same-resource stock to a local person with a live need."""
+
+    kind: Literal["provide_existing_supply"] = "provide_existing_supply"
+    from_account_id: UUID
+    resource_id: ResourceName
+    quantity: StrategyDecimal = Field(gt=Decimal("0"))
+    source_reserve_floor: StrategyDecimal = Field(default=Decimal("0"), ge=Decimal("0"))
+    region_id: UUID
+    service_site_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    need_name: Literal["food", "water"]
+    maximum_recipient_stock: StrategyDecimal = Field(gt=Decimal("0"))
+
+    @model_validator(mode="after")
+    def service_amount_is_exact(self) -> StrategyServiceProvisionAction:
+        with localcontext() as context:
+            context.prec = 80
+            _exact_decimal(self.quantity + self.source_reserve_floor)
+        return self
+
+
+StrategyAction = Annotated[
+    StrategyTransferAction | StrategyOfficeAppointmentAction | StrategyWorkPostingStatusAction | StrategyServiceProvisionAction,
+    Field(discriminator="kind"),
+]
+
+
 class OrganizationalStrategyGoal(StrategyModel):
     """A ranked goal that applies only when every typed condition is true."""
 
@@ -134,7 +242,7 @@ class OrganizationalStrategyGoal(StrategyModel):
     description: str = Field(default="", max_length=1000)
     priority: StrictInt = Field(default=50, ge=0, le=100)
     conditions: tuple[StrategyCondition, ...] = Field(min_length=1, max_length=32)
-    action: StrategyTransferAction
+    action: StrategyAction
 
     @model_validator(mode="after")
     def unique_conditions(self) -> OrganizationalStrategyGoal:
@@ -152,6 +260,10 @@ class OrganizationalStrategy(StrategyModel):
     mission: str = Field(min_length=1, max_length=2000)
     charter_clause_id: ResourceName
     authority_tag: ResourceName
+    rules_version: Literal["organization_strategy.v1", "organization_strategy.v2"] = Field(
+        default="organization_strategy.v1",
+        exclude_if=lambda value: value == "organization_strategy.v1",
+    )
     first_review_tick: Annotated[StrictInt, Field(ge=-(2**63), le=_MAX_TICK)]
     review_interval_ticks: Annotated[StrictInt, Field(gt=0, le=_MAX_TICK)]
     max_reviews: StrictInt = Field(default=_MAX_REVIEWS, ge=1, le=_MAX_REVIEWS)
@@ -165,6 +277,10 @@ class OrganizationalStrategy(StrategyModel):
             raise ValueError("strategy goal IDs must be unique")
         if self.first_review_tick + self.max_reviews * self.review_interval_ticks > _MAX_TICK:
             raise ValueError("the configured strategy review series exceeds the signed world-clock range")
+        if self.rules_version == "organization_strategy.v1" and any(
+            goal.action.kind != "transfer_resource" for goal in self.goals
+        ):
+            raise ValueError("organization strategy v1 only supports resource transfers")
         return self
 
 
@@ -177,6 +293,10 @@ class StrategyConditionEvaluation(StrategyModel):
         "account_balance_below",
         "organization_status_is",
         "active_member_count_at_least",
+        "office_is_vacant",
+        "work_posting_status_is",
+        "local_service_demand_exists",
+        "strategy_action_need_exists",
     ]
     account_id: UUID | None = None
     threshold: StrategyDecimal | None = None
@@ -184,6 +304,23 @@ class StrategyConditionEvaluation(StrategyModel):
     observed_balance: StrategyDecimal | None = None
     observed_status: str | None = None
     observed_active_member_count: StrictInt | None = Field(default=None, ge=0)
+    office_id: ResourceName | None = Field(default=None, exclude_if=lambda value: value is None)
+    observed_office_holder_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    posting_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    observed_posting_status: Literal["open", "closed"] | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
+    region_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    service_site_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    resource_id: ResourceName | None = Field(default=None, exclude_if=lambda value: value is None)
+    need_name: Literal["food", "water"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    maximum_recipient_stock: StrategyDecimal | None = Field(default=None, exclude_if=lambda value: value is None)
+    observed_service_recipient_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    observed_need_value: StrictInt | None = Field(default=None, ge=0, le=100, exclude_if=lambda value: value is None)
+    observed_inventory_quantity: StrategyDecimal | None = Field(default=None, ge=Decimal("0"), exclude_if=lambda value: value is None)
+    observed_active_paid_assignment_count: StrictInt | None = Field(default=None, ge=0, exclude_if=lambda value: value is None)
+    observed_next_shift_wage_total: StrategyDecimal | None = Field(default=None, ge=Decimal("0"), exclude_if=lambda value: value is None)
     satisfied: bool
 
 
@@ -191,6 +328,10 @@ class StrategyGoalEvaluation(StrategyModel):
     """Condition and funding evidence captured for one candidate goal."""
 
     goal_id: ResourceName
+    action_kind: Literal["transfer_resource", "appoint_office_holder", "set_work_posting_status", "provide_existing_supply"] = Field(
+        default="transfer_resource",
+        exclude_if=lambda value: value == "transfer_resource",
+    )
     priority: StrictInt = Field(ge=0, le=100)
     conditions: tuple[StrategyConditionEvaluation, ...] = Field(min_length=1, max_length=32)
     conditions_satisfied: bool
@@ -212,6 +353,49 @@ class StrategyTransferReceipt(StrategyModel):
     source_balance_after: StrategyDecimal
     target_balance_before: StrategyDecimal
     target_balance_after: StrategyDecimal
+
+
+class StrategyOfficeAppointmentReceipt(StrategyModel):
+    """Exact office vacancy and current member filled by a strategy review."""
+
+    goal_id: ResourceName
+    office_id: ResourceName
+    required_office_authority_tag: ResourceName
+    previous_holder_id: None = None
+    member_id: UUID
+
+
+class StrategyWorkPostingReceipt(StrategyModel):
+    """Exact before/after status change on a registered local work posting."""
+
+    goal_id: ResourceName
+    posting_id: UUID
+    previous_status: Literal["open", "closed"]
+    resulting_status: Literal["open", "closed"]
+    previous_revision: StrictInt = Field(ge=1)
+    resulting_revision: StrictInt = Field(ge=2)
+
+
+class StrategyServiceProvisionReceipt(StrategyModel):
+    """Exact account, need, and inventory result of an actual local provision."""
+
+    goal_id: ResourceName
+    recipient_id: UUID
+    from_account_id: UUID
+    to_account_id: UUID
+    resource_id: ResourceName
+    need_name: Literal["food", "water"]
+    service_site_id: UUID
+    quantity: StrategyDecimal = Field(gt=Decimal("0"))
+    recipient_need_value: StrictInt = Field(ge=0, le=100)
+    recipient_need_critical_below: StrictInt = Field(ge=0, le=100)
+    recipient_inventory_quantity_before: StrategyDecimal = Field(ge=Decimal("0"))
+    recipient_inventory_lot_id: UUID
+    source_inventory_quantity_before: StrategyDecimal = Field(ge=Decimal("0"))
+    source_balance_before: StrategyDecimal
+    source_balance_after: StrategyDecimal
+    recipient_balance_before: StrategyDecimal
+    recipient_balance_after: StrategyDecimal
 
 
 class OrganizationalStrategyReviewRecord(StrategyModel):
@@ -238,15 +422,37 @@ class OrganizationalStrategyReviewRecord(StrategyModel):
     goal_evaluations: tuple[StrategyGoalEvaluation, ...] = Field(min_length=2, max_length=64)
     selected_goal_id: ResourceName | None = None
     transfer: StrategyTransferReceipt | None = None
+    office_appointment: StrategyOfficeAppointmentReceipt | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
+    work_posting_change: StrategyWorkPostingReceipt | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
+    service_provision: StrategyServiceProvisionReceipt | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
 
     @model_validator(mode="after")
     def action_matches_review_reason(self) -> OrganizationalStrategyReviewRecord:
         if self.reason == "action_executed":
-            if self.selected_goal_id is None or self.transfer is None or self.authorized_actor_id is None:
-                raise ValueError("an executed strategy review requires authority, a selected goal, and a transfer receipt")
-            if self.transfer.goal_id != self.selected_goal_id:
+            if (self.selected_goal_id is None or self.authorized_actor_id is None
+                    or sum(value is not None for value in (
+                    self.transfer, self.office_appointment, self.work_posting_change, self.service_provision,
+                    )) != 1):
+                raise ValueError("an executed strategy review requires authority, a selected goal, and one action receipt")
+            if self.transfer is not None and self.transfer.goal_id != self.selected_goal_id:
                 raise ValueError("strategy review transfer must belong to its selected goal")
-        elif self.selected_goal_id is not None or self.transfer is not None:
+            if self.office_appointment is not None and self.office_appointment.goal_id != self.selected_goal_id:
+                raise ValueError("strategy office appointment must belong to its selected goal")
+            if self.work_posting_change is not None and self.work_posting_change.goal_id != self.selected_goal_id:
+                raise ValueError("work posting change must belong to its selected goal")
+            if self.service_provision is not None and self.service_provision.goal_id != self.selected_goal_id:
+                raise ValueError("service provision must belong to its selected goal")
+        elif (self.selected_goal_id is not None or self.transfer is not None or self.office_appointment is not None
+              or self.work_posting_change is not None or self.service_provision is not None):
             raise ValueError("an abstaining strategy review cannot contain an action")
         if self.reason == "no_current_authority" and self.authorized_actor_id is not None:
             raise ValueError("a strategy review without current authority cannot record an authorized actor")
@@ -324,30 +530,125 @@ def validate_strategy_profile_state(state: WorldState, strategy: OrganizationalS
     organization = state.entities.get(strategy.organization_id)
     if organization is None or organization.kind not in _ORGANIZATION_KINDS:
         raise ValueError("strategy must reference an existing organization, polity, government, faction, or company")
+    raw_governance = organization.components.get("governance")
+    try:
+        governance = GovernanceComponent.model_validate(raw_governance) if raw_governance is not None else None
+    except Exception as exc:
+        raise ValueError("strategy organization has an invalid governance component") from exc
     for goal in strategy.goals:
         action = goal.action
-        source = state.resources.get(action.from_account_id)
-        target = state.resources.get(action.to_account_id)
-        if (
-            source is None
-            or target is None
-            or source.owner_id != organization.id
-            or target.owner_id != organization.id
-            or source.account_type != "holder"
-            or target.account_type != "holder"
-            or source.resource_id != action.resource_id
-            or target.resource_id != action.resource_id
-        ):
-            raise ValueError("strategy transfers require existing same-resource holder accounts owned by the organization")
+        if isinstance(action, StrategyTransferAction):
+            source = state.resources.get(action.from_account_id)
+            target = state.resources.get(action.to_account_id)
+            if (
+                source is None
+                or target is None
+                or source.owner_id != organization.id
+                or target.owner_id != organization.id
+                or source.account_type != "holder"
+                or target.account_type != "holder"
+                or source.resource_id != action.resource_id
+                or target.resource_id != action.resource_id
+            ):
+                raise ValueError("strategy transfers require existing same-resource holder accounts owned by the organization")
+        elif isinstance(action, StrategyOfficeAppointmentAction):
+            reserve = state.resources.get(action.required_reserve_account_id)
+            if reserve is None or reserve.owner_id != organization.id or reserve.account_type != "holder":
+                raise ValueError("office appointments require a registered organization reserve account")
+            member = state.entities.get(action.member_id)
+            if (
+                member is None
+                or member.kind not in {"character", "person"}
+            ):
+                raise ValueError("office appointment profile must reference an existing person as its candidate")
+        elif isinstance(action, StrategyWorkPostingStatusAction):
+            reserve = state.resources.get(action.required_reserve_account_id)
+            posting = next((row for row in state.work_postings if row.posting_id == action.posting_id), None)
+            if (
+                reserve is None
+                or reserve.owner_id != organization.id
+                or reserve.account_type != "holder"
+                or posting is None
+                or posting.employer_id != organization.id
+            ):
+                raise ValueError("work posting actions require an organization reserve and its registered posting")
+        else:
+            source = state.resources.get(action.from_account_id)
+            region = state.entities.get(action.region_id)
+            try:
+                place = PlaceComponent.model_validate(region.components.get("place")) if region is not None else None
+            except Exception as exc:
+                raise ValueError("service provision action requires a typed local service region") from exc
+            if (
+                source is None
+                or source.owner_id != organization.id
+                or source.account_type != "holder"
+                or source.resource_id != action.resource_id
+                or region is None
+                or region.kind not in {"place", "region"}
+                or place is None
+                or place.place_type != "region"
+                or _registered_public_service_site_id(
+                    state, organization, action.region_id,
+                    service_site_id=action.service_site_id,
+                    need_name=action.need_name,
+                ) is None
+            ):
+                raise ValueError("service provisions require organization-held stock, a registered region, and an open local service site")
+            from .needs import resource_matches_need
+
+            if not resource_matches_need(state.metadata, action.resource_id, action.need_name):
+                raise ValueError("service provision resource must match the world's registered need resource")
+            demand_conditions = [condition for condition in goal.conditions
+                                 if condition.kind == "local_service_demand_exists"]
+            if len(demand_conditions) != 1:
+                raise ValueError("service provision goals require exactly one live local demand condition")
+            demand = demand_conditions[0]
+            if (
+                demand.region_id != action.region_id
+                or demand.service_site_id != action.service_site_id
+                or demand.resource_id != action.resource_id
+                or demand.need_name != action.need_name
+                or demand.maximum_recipient_stock != action.maximum_recipient_stock
+            ):
+                raise ValueError("service demand condition must exactly match its provision action")
         for condition in goal.conditions:
+            if condition.kind == "strategy_action_need_exists":
+                if not isinstance(action, StrategyTransferAction):
+                    raise ValueError("strategy action need conditions may gate only reserve transfers")
+                if condition.resource_id is not None and condition.resource_id != action.resource_id:
+                    raise ValueError("strategy action need resources must match the gated transfer resource")
             if condition.account_id is None:
+                if condition.kind == "work_posting_status_is" and not any(
+                    row.posting_id == condition.posting_id and row.employer_id == organization.id
+                    for row in state.work_postings
+                ):
+                    raise ValueError("work posting conditions must reference a registered posting owned by the organization")
+                if condition.kind == "local_service_demand_exists":
+                    from .needs import resource_matches_need
+
+                    region = state.entities.get(condition.region_id)
+                    try:
+                        place = PlaceComponent.model_validate(region.components.get("place")) if region is not None else None
+                    except Exception as exc:
+                        raise ValueError("service demand condition requires a typed local region") from exc
+                    if (
+                        region is None
+                        or region.kind not in {"place", "region"}
+                        or place is None
+                        or place.place_type != "region"
+                        or not resource_matches_need(state.metadata, condition.resource_id, condition.need_name)
+                        or condition.service_site_id is not None
+                        and _registered_public_service_site_id(
+                            state, organization, condition.region_id,
+                            service_site_id=condition.service_site_id,
+                            need_name=condition.need_name,
+                        ) is None
+                    ):
+                        raise ValueError("service demand conditions must reference a registered region, service site, and need resource")
                 continue
             account = state.resources.get(condition.account_id)
-            if (
-                account is None
-                or account.owner_id != organization.id
-                or account.account_type != "holder"
-            ):
+            if account is None or account.owner_id != organization.id or account.account_type != "holder":
                 raise ValueError("strategy account conditions must reference existing holder accounts owned by the organization")
 
 
@@ -384,27 +685,81 @@ def evaluate_organizational_strategy_review(
             for condition in goal.conditions
         )
         conditions_satisfied = all(condition.satisfied for condition in condition_evaluations)
-        source = state.resources.get(goal.action.from_account_id)
-        target = state.resources.get(goal.action.to_account_id)
-        source_balance = source.balance if source is not None else Decimal("0")
-        with localcontext() as context:
-            context.prec = 80
-            required_source_balance = goal.action.quantity + goal.action.source_reserve_floor
-            action_fundable = source is not None and source_balance >= required_source_balance
-            if action_fundable and target is not None:
-                try:
-                    _exact_decimal(source_balance - goal.action.quantity)
-                    _exact_decimal(target.balance + goal.action.quantity)
-                except ValueError:
+        if isinstance(goal.action, StrategyTransferAction):
+            source_account_id = goal.action.from_account_id
+            source = state.resources.get(source_account_id)
+            target = state.resources.get(goal.action.to_account_id)
+            source_balance = source.balance if source is not None else Decimal("0")
+            with localcontext() as context:
+                context.prec = 80
+                required_source_balance = goal.action.quantity + goal.action.source_reserve_floor
+                action_fundable = source is not None and source_balance >= required_source_balance
+                if action_fundable:
+                    action_fundable = _strategy_transfer_inventory_is_available(
+                        state, strategy.organization_id, goal.action,
+                    )
+                if action_fundable and target is not None:
+                    try:
+                        _exact_decimal(source_balance - goal.action.quantity)
+                        _exact_decimal(target.balance + goal.action.quantity)
+                    except ValueError:
+                        action_fundable = False
+                else:
                     action_fundable = False
-            else:
-                action_fundable = False
+            action_kind = "transfer_resource"
+        elif isinstance(goal.action, StrategyOfficeAppointmentAction):
+            source_account_id = goal.action.required_reserve_account_id
+            source = state.resources.get(source_account_id)
+            source_balance = source.balance if source is not None else Decimal("0")
+            required_source_balance = goal.action.minimum_reserve
+            action_fundable = (
+                source is not None
+                and source_balance >= required_source_balance
+                and _office_appointment_is_available(state, goal.action, governance)
+            )
+            action_kind = "appoint_office_holder"
+        elif isinstance(goal.action, StrategyWorkPostingStatusAction):
+            source_account_id = goal.action.required_reserve_account_id
+            source = state.resources.get(source_account_id)
+            source_balance = source.balance if source is not None else Decimal("0")
+            required_source_balance = goal.action.minimum_reserve
+            action_fundable = (
+                source is not None
+                and source_balance >= required_source_balance
+                and _work_posting_status_action_is_available(
+                    state, strategy.organization_id, goal.action,
+                )
+            )
+            action_kind = "set_work_posting_status"
+        else:
+            source_account_id = goal.action.from_account_id
+            source = state.resources.get(source_account_id)
+            source_balance = source.balance if source is not None else Decimal("0")
+            with localcontext() as context:
+                context.prec = 80
+                required_source_balance = goal.action.quantity + goal.action.source_reserve_floor
+            recipient = _find_local_service_recipient(
+                state,
+                organization_id=strategy.organization_id,
+                authorized_actor_id=authorized_actor_id,
+                region_id=goal.action.region_id,
+                service_site_id=goal.action.service_site_id,
+                resource_id=goal.action.resource_id,
+                need_name=goal.action.need_name,
+                maximum_recipient_stock=goal.action.maximum_recipient_stock,
+            )
+            action_fundable = _service_action_is_fundable(
+                state, strategy.organization_id, goal.action, recipient,
+                authorized_actor_id=authorized_actor_id,
+            )
+            action_kind = "provide_existing_supply"
         evaluations.append(StrategyGoalEvaluation(
             goal_id=goal.goal_id,
+            action_kind=action_kind,
             priority=goal.priority,
             conditions=condition_evaluations,
             conditions_satisfied=conditions_satisfied,
-            source_account_id=goal.action.from_account_id,
+            source_account_id=source_account_id,
             observed_source_balance=source_balance,
             required_source_balance=required_source_balance,
             action_fundable=action_fundable,
@@ -420,6 +775,9 @@ def evaluate_organizational_strategy_review(
     ]
     selected_goal_id: str | None = None
     receipt: StrategyTransferReceipt | None = None
+    office_appointment: StrategyOfficeAppointmentReceipt | None = None
+    work_posting_change: StrategyWorkPostingReceipt | None = None
+    service_provision: StrategyServiceProvisionReceipt | None = None
     if organization is None or organization.status != "active":
         reason = "organization_inactive"
         authorized_actor_id = None
@@ -444,43 +802,110 @@ def evaluate_organizational_strategy_review(
             reason = "action_unavailable" if source_fundable else "insufficient_resources"
         else:
             chosen = funded[0]
-            source = state.resources[chosen.action.from_account_id]
-            target = state.resources[chosen.action.to_account_id]
-            quantity = chosen.action.quantity
-            with localcontext() as context:
-                context.prec = 80
-                source_after = source.balance - quantity
-                target_after = target.balance + quantity
-            try:
-                _exact_decimal(source_after)
-                _exact_decimal(target_after)
-            except ValueError:
-                return OrganizationalStrategyReviewRecord(
-                    strategy_id=strategy.strategy_id,
-                    organization_id=strategy.organization_id,
-                    review_index=review_index,
-                    reviewed_tick=state.current_tick,
-                    governance_revision=governance_revision,
-                    charter_clause_id=strategy.charter_clause_id,
-                    charter_clause_present=clause_present,
-                    authority_tag=strategy.authority_tag,
-                    organization_authority_present=organization_authority_present,
-                    authorized_actor_id=authorized_actor_id,
-                    reason="action_unavailable",
-                    goal_evaluations=tuple(evaluations),
-                )
             selected_goal_id = chosen.goal_id
-            receipt = StrategyTransferReceipt(
-                goal_id=chosen.goal_id,
-                from_account_id=chosen.action.from_account_id,
-                to_account_id=chosen.action.to_account_id,
-                resource_id=chosen.action.resource_id,
-                quantity=quantity,
-                source_balance_before=source.balance,
-                source_balance_after=source_after,
-                target_balance_before=target.balance,
-                target_balance_after=target_after,
-            )
+            if isinstance(chosen.action, StrategyTransferAction):
+                source = state.resources[chosen.action.from_account_id]
+                target = state.resources[chosen.action.to_account_id]
+                quantity = chosen.action.quantity
+                with localcontext() as context:
+                    context.prec = 80
+                    source_after = source.balance - quantity
+                    target_after = target.balance + quantity
+                try:
+                    _exact_decimal(source_after)
+                    _exact_decimal(target_after)
+                except ValueError:
+                    return OrganizationalStrategyReviewRecord(
+                        strategy_id=strategy.strategy_id,
+                        organization_id=strategy.organization_id,
+                        review_index=review_index,
+                        reviewed_tick=state.current_tick,
+                        governance_revision=governance_revision,
+                        charter_clause_id=strategy.charter_clause_id,
+                        charter_clause_present=clause_present,
+                        authority_tag=strategy.authority_tag,
+                        organization_authority_present=organization_authority_present,
+                        authorized_actor_id=authorized_actor_id,
+                        reason="action_unavailable",
+                        goal_evaluations=tuple(evaluations),
+                    )
+                receipt = StrategyTransferReceipt(
+                    goal_id=chosen.goal_id,
+                    from_account_id=chosen.action.from_account_id,
+                    to_account_id=chosen.action.to_account_id,
+                    resource_id=chosen.action.resource_id,
+                    quantity=quantity,
+                    source_balance_before=source.balance,
+                    source_balance_after=source_after,
+                    target_balance_before=target.balance,
+                    target_balance_after=target_after,
+                )
+            elif isinstance(chosen.action, StrategyOfficeAppointmentAction):
+                office_appointment = StrategyOfficeAppointmentReceipt(
+                    goal_id=chosen.goal_id,
+                    office_id=chosen.action.office_id,
+                    required_office_authority_tag=chosen.action.required_office_authority_tag,
+                    member_id=chosen.action.member_id,
+                )
+            elif isinstance(chosen.action, StrategyWorkPostingStatusAction):
+                posting = next(row for row in state.work_postings if row.posting_id == chosen.action.posting_id)
+                work_posting_change = StrategyWorkPostingReceipt(
+                    goal_id=chosen.goal_id,
+                    posting_id=posting.posting_id,
+                    previous_status=posting.status,
+                    resulting_status=chosen.action.status,
+                    previous_revision=posting.revision,
+                    resulting_revision=posting.revision + 1,
+                )
+            else:
+                recipient = _find_local_service_recipient(
+                    state,
+                    organization_id=strategy.organization_id,
+                    authorized_actor_id=authorized_actor_id,
+                    region_id=chosen.action.region_id,
+                    service_site_id=chosen.action.service_site_id,
+                    resource_id=chosen.action.resource_id,
+                    need_name=chosen.action.need_name,
+                    maximum_recipient_stock=chosen.action.maximum_recipient_stock,
+                )
+                if recipient is None:
+                    return _action_unavailable_review(
+                        strategy, review_index, governance_revision, clause_present,
+                        organization_authority_present, authorized_actor_id, evaluations,
+                    )
+                recipient_entity, recipient_account, need, inventory_quantity = recipient
+                source = state.resources[chosen.action.from_account_id]
+                source_inventory_quantity = _service_source_inventory_quantity(
+                    state, strategy.organization_id, chosen.action.from_account_id, chosen.action.resource_id,
+                )
+                service_lot_id = uuid5(
+                    organization_strategy_schedule_id(strategy),
+                    f"service-provision-lot.v1:{review_index}:{recipient_entity.id}",
+                )
+                service_provision = StrategyServiceProvisionReceipt(
+                    goal_id=chosen.goal_id,
+                    recipient_id=recipient_entity.id,
+                    from_account_id=chosen.action.from_account_id,
+                    to_account_id=recipient_account[0],
+                    resource_id=chosen.action.resource_id,
+                    need_name=chosen.action.need_name,
+                    service_site_id=chosen.action.service_site_id or _registered_public_service_site_id(
+                        state,
+                        state.entities[strategy.organization_id],
+                        chosen.action.region_id,
+                        need_name=chosen.action.need_name,
+                    ),
+                    quantity=chosen.action.quantity,
+                    recipient_need_value=need.value,
+                    recipient_need_critical_below=need.critical_below,
+                    recipient_inventory_quantity_before=inventory_quantity,
+                    recipient_inventory_lot_id=service_lot_id,
+                    source_inventory_quantity_before=source_inventory_quantity,
+                    source_balance_before=source.balance,
+                    source_balance_after=source.balance - chosen.action.quantity,
+                    recipient_balance_before=recipient_account[1].balance,
+                    recipient_balance_after=recipient_account[1].balance + chosen.action.quantity,
+                )
             reason = "action_executed"
 
     return OrganizationalStrategyReviewRecord(
@@ -498,6 +923,9 @@ def evaluate_organizational_strategy_review(
         goal_evaluations=tuple(evaluations),
         selected_goal_id=selected_goal_id,
         transfer=receipt,
+        office_appointment=office_appointment,
+        work_posting_change=work_posting_change,
+        service_provision=service_provision,
     )
 
 
@@ -539,6 +967,13 @@ def _evaluate_strategy_condition(
         "account_id": condition.account_id,
         "threshold": condition.threshold,
         "expected_status": condition.expected_status,
+        "office_id": condition.office_id,
+        "posting_id": condition.posting_id,
+        "region_id": condition.region_id,
+        "service_site_id": condition.service_site_id,
+        "resource_id": condition.resource_id,
+        "need_name": condition.need_name,
+        "maximum_recipient_stock": condition.maximum_recipient_stock,
     }
     if condition.kind in {"account_balance_at_least", "account_balance_below"}:
         account = state.resources.get(condition.account_id)
@@ -565,6 +1000,66 @@ def _evaluate_strategy_condition(
             governance = GovernanceComponent.model_validate(organization.components["governance"])
         except Exception:
             governance = None
+    if condition.kind == "office_is_vacant":
+        office = next(
+            (row for row in governance.offices if row.office_id == condition.office_id),
+            None,
+        ) if governance is not None else None
+        return StrategyConditionEvaluation(
+            **common,
+            observed_office_holder_id=office.holder_id if office is not None else None,
+            satisfied=office is not None and office.holder_id is None,
+        )
+    if condition.kind == "work_posting_status_is":
+        posting = next(
+            (row for row in state.work_postings if row.posting_id == condition.posting_id),
+            None,
+        )
+        return StrategyConditionEvaluation(
+            **common,
+            observed_posting_status=posting.status if posting is not None else None,
+            satisfied=posting is not None and posting.status == condition.expected_status,
+        )
+    if condition.kind == "local_service_demand_exists":
+        recipient = _find_local_service_recipient(
+            state,
+            organization_id=strategy.organization_id,
+            authorized_actor_id=(
+                _strategy_authorized_actor(state, strategy, governance)
+                if governance is not None else None
+            ),
+            region_id=condition.region_id,
+            service_site_id=condition.service_site_id,
+            resource_id=condition.resource_id,
+            need_name=condition.need_name,
+            maximum_recipient_stock=condition.maximum_recipient_stock,
+        )
+        if recipient is None:
+            return StrategyConditionEvaluation(**common, satisfied=False)
+        recipient_entity, account, need, inventory_quantity = recipient
+        return StrategyConditionEvaluation(
+            **common,
+            observed_service_recipient_id=recipient_entity.id,
+            observed_need_value=need.value,
+            observed_inventory_quantity=inventory_quantity,
+            observed_balance=account[1].balance,
+            satisfied=True,
+        )
+    if condition.kind == "strategy_action_need_exists":
+        paid_assignment_count, wage_total = _organization_paid_work_need(
+            state,
+            strategy.organization_id,
+            condition.resource_id,
+        )
+        return StrategyConditionEvaluation(
+            **common,
+            observed_active_paid_assignment_count=paid_assignment_count,
+            observed_next_shift_wage_total=wage_total if paid_assignment_count else None,
+            satisfied=(
+                _strategy_action_need_exists(state, strategy, resource_id=condition.resource_id)
+                or paid_assignment_count > 0
+            ),
+        )
     count = 0
     if governance is not None:
         count = sum(
@@ -579,6 +1074,547 @@ def _evaluate_strategy_condition(
         **common,
         observed_active_member_count=count,
         satisfied=Decimal(count) >= threshold,
+    )
+
+
+def _office_appointment_is_available(
+    state: WorldState,
+    action: StrategyOfficeAppointmentAction,
+    governance: GovernanceComponent | None,
+) -> bool:
+    if governance is None:
+        return False
+    office = next((row for row in governance.offices if row.office_id == action.office_id), None)
+    member = state.entities.get(action.member_id)
+    return bool(
+        office is not None
+        and office.holder_id is None
+        and action.required_office_authority_tag in office.authority
+        and action.required_office_authority_tag in governance.authority_tags
+        and action.member_id in governance.members
+        and member is not None
+        and member.kind in {"character", "person"}
+        and member.status == "active"
+    )
+
+
+def _work_posting_status_action_is_available(
+    state: WorldState,
+    organization_id: UUID,
+    action: StrategyWorkPostingStatusAction,
+) -> bool:
+    posting = next((row for row in state.work_postings if row.posting_id == action.posting_id), None)
+    reserve = state.resources.get(action.required_reserve_account_id)
+    return bool(
+        posting is not None
+        and posting.employer_id == organization_id
+        and posting.status != action.status
+        and posting.revision < 2**63 - 1
+        and state.current_tick >= posting.valid_from_tick
+        and (posting.valid_until_tick is None or state.current_tick < posting.valid_until_tick)
+        and reserve is not None
+        and reserve.owner_id == organization_id
+        and reserve.account_type == "holder"
+        and reserve.balance >= action.minimum_reserve
+    )
+
+
+def _service_source_inventory_quantity(
+    state: WorldState,
+    organization_id: UUID,
+    account_id: UUID,
+    resource_id: str,
+) -> Decimal:
+    organization = state.entities.get(organization_id)
+    if organization is None:
+        return Decimal("0")
+    try:
+        inventory = InventoryComponent.model_validate(organization.components.get("inventory"))
+    except Exception:
+        return Decimal("0")
+    return sum(
+        (lot.quantity for lot in inventory.lots
+         if lot.account_id == account_id
+         and lot.resource_id == resource_id
+         and (lot.expiry_tick is None or lot.expiry_tick > state.current_tick)),
+        Decimal("0"),
+    )
+
+
+def _strategy_transfer_inventory_is_available(
+    state: WorldState,
+    organization_id: UUID,
+    action: StrategyTransferAction,
+) -> bool:
+    organization = state.entities.get(organization_id)
+    if organization is None:
+        return False
+    try:
+        inventory = InventoryComponent.model_validate(organization.components.get("inventory", {}))
+    except Exception:
+        return False
+    tracked_lots = [
+        lot for lot in inventory.lots
+        if lot.account_id == action.from_account_id
+        and lot.resource_id == action.resource_id
+        and (lot.expiry_tick is None or lot.expiry_tick > state.current_tick)
+    ]
+    if not tracked_lots:
+        return True
+    return sum((lot.quantity for lot in tracked_lots), Decimal("0")) >= action.quantity
+
+
+def _service_action_is_fundable(
+    state: WorldState,
+    organization_id: UUID,
+    action: StrategyServiceProvisionAction,
+    recipient: tuple[object, tuple[UUID, object], NeedValue, Decimal] | None = None,
+    *,
+    authorized_actor_id: UUID | None = None,
+) -> bool:
+    source = state.resources.get(action.from_account_id)
+    target = recipient or _find_local_service_recipient(
+        state,
+        organization_id=organization_id,
+        authorized_actor_id=authorized_actor_id,
+        region_id=action.region_id,
+        service_site_id=action.service_site_id,
+        resource_id=action.resource_id,
+        need_name=action.need_name,
+        maximum_recipient_stock=action.maximum_recipient_stock,
+    )
+    if (
+        source is None
+        or source.owner_id != organization_id
+        or source.account_type != "holder"
+        or source.resource_id != action.resource_id
+        or source.balance < action.quantity + action.source_reserve_floor
+        or _service_source_inventory_quantity(
+            state, organization_id, action.from_account_id, action.resource_id,
+        ) < action.quantity
+        or target is None
+    ):
+        return False
+    recipient_account = target[1][1]
+    try:
+        with localcontext() as context:
+            context.prec = 80
+            _exact_decimal(source.balance - action.quantity)
+            _exact_decimal(recipient_account.balance + action.quantity)
+    except ValueError:
+        return False
+    return True
+
+
+def _strategy_action_need_exists(
+    state: WorldState,
+    strategy: OrganizationalStrategy,
+    *,
+    resource_id: str | None = None,
+) -> bool:
+    """Check for a funded, current non-reserve action for one exact resource."""
+
+    organization = state.entities.get(strategy.organization_id)
+    try:
+        governance = GovernanceComponent.model_validate(organization.components.get("governance")) if organization else None
+    except Exception:
+        return False
+    authorized_actor_id = _strategy_authorized_actor(state, strategy, governance) if governance is not None else None
+    for goal in strategy.goals:
+        action = goal.action
+        if isinstance(action, StrategyTransferAction):
+            continue
+        if not all(_evaluate_strategy_condition(state, strategy, condition).satisfied for condition in goal.conditions):
+            continue
+        if isinstance(action, StrategyOfficeAppointmentAction):
+            reserve = state.resources.get(action.required_reserve_account_id)
+            if (
+                reserve is not None
+                and (resource_id is None or reserve.resource_id == resource_id)
+                and reserve.balance >= action.minimum_reserve
+                and _office_appointment_is_available(state, action, governance)
+            ):
+                return True
+        elif isinstance(action, StrategyWorkPostingStatusAction):
+            reserve = state.resources.get(action.required_reserve_account_id)
+            if (
+                reserve is not None
+                and (resource_id is None or reserve.resource_id == resource_id)
+                and reserve.balance >= action.minimum_reserve
+                and _work_posting_status_action_is_available(state, strategy.organization_id, action)
+            ):
+                return True
+        elif (
+            (resource_id is None or (
+                state.resources.get(action.from_account_id) is not None
+                and state.resources[action.from_account_id].resource_id == resource_id
+            ))
+            and _service_action_is_fundable(
+                state, strategy.organization_id, action,
+                authorized_actor_id=authorized_actor_id,
+            )
+        ):
+            return True
+    return False
+
+
+def _organization_paid_work_need(
+    state: WorldState,
+    organization_id: UUID,
+    resource_id: str | None,
+) -> tuple[int, Decimal]:
+    """Return paid assignments with an authored next shift in the selected resource.
+
+    An open vacancy alone is not an operating cost. This requires an active
+    employee, the employer's still-open posting, registered wage terms, and a
+    current attendance or recurring daily work window at the posted workplace.
+    The returned total is the exact wage exposure for those next shifts.
+    """
+
+    if resource_id is None:
+        return 0, Decimal("0")
+    organization = state.entities.get(organization_id)
+    if organization is None or organization.status != "active":
+        return 0, Decimal("0")
+    try:
+        from .work_shift import WorkShiftError, registered_work_shift_terms
+
+        terms_by_posting = registered_work_shift_terms(state)
+    except (WorkShiftError, TypeError, ValueError):
+        return 0, Decimal("0")
+    postings = {row.posting_id: row for row in state.work_postings}
+    active_attendance = {row.assignment_id for row in state.npc_attendance
+                         if row.starts_at_tick <= state.current_tick <= row.ends_at_tick}
+    count = 0
+    total = Decimal("0")
+    for assignment in state.work_assignments:
+        if assignment.ended_tick is not None or assignment.employer_id != organization_id:
+            continue
+        actor = state.entities.get(assignment.actor_id)
+        posting = postings.get(assignment.posting_id)
+        terms = terms_by_posting.get(assignment.posting_id)
+        if (
+            actor is None
+            or actor.kind not in {"character", "person"}
+            or actor.status != "active"
+            or posting is None
+            or posting.employer_id != organization_id
+            or posting.status != "open"
+            or state.current_tick < posting.valid_from_tick
+            or posting.valid_until_tick is not None and state.current_tick >= posting.valid_until_tick
+            or terms is None
+            or terms.resource_id != resource_id
+            or not _assignment_has_current_paid_work(state, assignment, actor, posting, terms, active_attendance)
+        ):
+            continue
+        count += 1
+        total += terms.wage
+    return count, total
+
+
+def _assignment_has_current_paid_work(
+    state: WorldState,
+    assignment: object,
+    actor: object,
+    posting: object,
+    terms: object,
+    active_attendance: set[UUID],
+) -> bool:
+    if assignment.assignment_id in active_attendance:
+        return True
+    if actor.id == state.player_id:
+        return False
+    try:
+        routine = DailyRoutineComponent.model_validate(actor.components.get("daily_routine"))
+    except (TypeError, ValueError):
+        return False
+    day_seconds = state.calendar.day_seconds
+    for window in routine.windows:
+        if (
+            window.activity != "work"
+            or window.place_id != posting.location_id
+            or window.duration_seconds < terms.duration_seconds
+            or window.start_second + window.duration_seconds > day_seconds
+        ):
+            continue
+        shift_phase = window.start_second + window.duration_seconds - terms.duration_seconds
+        day_start = state.current_tick // day_seconds * day_seconds
+        next_shift = day_start + shift_phase
+        if next_shift < state.current_tick:
+            next_shift += day_seconds
+        if posting.valid_until_tick is not None and next_shift + terms.duration_seconds > posting.valid_until_tick:
+            continue
+        return True
+    return False
+
+
+def _find_local_service_recipient(
+    state: WorldState,
+    *,
+    organization_id: UUID,
+    authorized_actor_id: UUID | None,
+    region_id: UUID | None,
+    service_site_id: UUID | None,
+    resource_id: str | None,
+    need_name: Literal["food", "water"] | None,
+    maximum_recipient_stock: Decimal | None,
+) -> tuple[object, tuple[UUID, object], NeedValue, Decimal] | None:
+    """Find the first current local person with critical need and little stock."""
+
+    if (region_id is None or resource_id is None or need_name is None
+            or maximum_recipient_stock is None or authorized_actor_id is None):
+        return None
+    organization = state.entities.get(organization_id)
+    distributor = state.entities.get(authorized_actor_id)
+    site_id = _registered_public_service_site_id(
+        state,
+        organization,
+        region_id,
+        service_site_id=service_site_id,
+        need_name=need_name,
+    ) if organization is not None else None
+    site = state.entities.get(site_id) if site_id is not None else None
+    if (
+        organization is None
+        or organization.status != "active"
+        or site is None
+        or distributor is None
+        or distributor.kind not in {"character", "person"}
+        or distributor.status != "active"
+        or distributor.id not in GovernanceComponent.model_validate(
+            organization.components.get("governance")
+        ).members
+        or distributor.location_id != site_id
+    ):
+        return None
+    from .background_routine import _resource_for_need
+
+    for person in sorted(state.entities.values(), key=lambda row: str(row.id)):
+        if (
+            person.id == state.player_id
+            or person.kind not in {"character", "person"}
+            or person.status != "active"
+            or person.location_id != site_id
+            or not _person_is_within_region(state, person, region_id)
+        ):
+            continue
+        try:
+            needs = NeedsComponent.model_validate(person.components.get("needs"))
+            inventory = InventoryComponent.model_validate(person.components.get("inventory"))
+        except Exception:
+            continue
+        need = getattr(needs, need_name)
+        if (
+            need is None
+            or need.value >= need.critical_below
+            or _resource_for_need(need_name, inventory, state.metadata) != resource_id
+        ):
+            continue
+        account_row = next((
+            (account_id, account)
+            for account_id, account in state.resources.items()
+            if account.owner_id == person.id
+            and account.account_type == "holder"
+            and account.resource_id == resource_id
+        ), None)
+        if account_row is None or account_row[1].balance >= maximum_recipient_stock:
+            continue
+        inventory_quantity = sum(
+            (lot.quantity for lot in inventory.lots
+             if lot.account_id == account_row[0]
+             and lot.resource_id == resource_id
+             and (lot.expiry_tick is None or lot.expiry_tick > state.current_tick)),
+            Decimal("0"),
+        )
+        if inventory_quantity >= maximum_recipient_stock:
+            continue
+        return person, account_row, need, inventory_quantity
+    return None
+
+
+def _registered_public_service_site_id(
+    state: WorldState,
+    organization: object,
+    region_id: UUID,
+    *,
+    service_site_id: UUID | None = None,
+    need_name: Literal["food", "water"] | None = None,
+    allow_semantic_registration: bool = False,
+) -> UUID | None:
+    if not _person_is_within_region(state, organization, region_id):
+        return None
+    explicit_site_id = service_site_id
+    if explicit_site_id is None:
+        organization_site_id = getattr(organization, "location_id", None)
+        if organization_site_id is not None and _is_open_public_service_site(
+            state, organization, organization_site_id, region_id,
+            need_name=need_name,
+            require_semantic_match=False,
+        ):
+            return organization_site_id
+        if not allow_semantic_registration:
+            return None
+    if explicit_site_id is not None:
+        return explicit_site_id if _is_open_public_service_site(
+            state, organization, explicit_site_id, region_id,
+            need_name=need_name,
+            require_semantic_match=(service_site_id is not None),
+        ) else None
+    if not allow_semantic_registration or need_name is None:
+        return None
+
+    matching_sites = [
+        entity.id for entity in state.entities.values()
+        if entity.kind in {"place", "location"}
+        and _is_open_public_service_site(
+            state, organization, entity.id, region_id,
+            need_name=need_name,
+            require_semantic_match=True,
+        )
+    ]
+    if len(matching_sites) != 1:
+        return None
+    return matching_sites[0]
+
+
+def _is_open_public_service_site(
+    state: WorldState,
+    organization: object,
+    site_id: UUID,
+    region_id: UUID,
+    *,
+    need_name: Literal["food", "water"] | None,
+    require_semantic_match: bool,
+) -> bool:
+    site = state.entities.get(site_id)
+    if (
+        site is None
+        or site.kind not in {"place", "location"}
+        or site.status != "active"
+        or site.components.get("hidden") is True
+        or not _person_is_within_region(state, site, region_id)
+    ):
+        return False
+    try:
+        place = PlaceComponent.model_validate(site.components.get("place"))
+    except Exception:
+        return False
+    if place.place_type == "region" or place.access_policy != "open":
+        return False
+    if site_id == getattr(organization, "location_id", None):
+        return True
+    return bool(
+        require_semantic_match
+        and need_name is not None
+        and _service_site_matches_charter(state, organization, site, need_name)
+    )
+
+
+def _service_site_matches_charter(
+    state: WorldState,
+    organization: object,
+    site: object,
+    need_name: Literal["food", "water"],
+) -> bool:
+    """Require the existing named place and institution charter to agree on service purpose."""
+    role = str(getattr(organization, "components", {}).get("public_role", "")).casefold()
+    org_name = str(getattr(organization, "name", "") or "").casefold()
+    governance_raw = getattr(organization, "components", {}).get("governance")
+    try:
+        charter = GovernanceComponent.model_validate(governance_raw).charter.casefold()
+    except Exception:
+        charter = ""
+    site_components = getattr(site, "components", {})
+    place_raw = site_components.get("place") if isinstance(site_components, dict) else None
+    try:
+        place = PlaceComponent.model_validate(place_raw)
+    except Exception:
+        return False
+    environment_terms = " ".join(str(value) for value in place.environment.values()).casefold()
+    site_text = " ".join((
+        str(getattr(site, "name", "") or ""),
+        str(site_components.get("public_description", "")),
+        str(place.terrain or ""),
+        environment_terms,
+    )).casefold()
+    if need_name == "food":
+        role_terms = ("food", "meal", "market", "farm", "grocery", "mutual aid", "食", "粮", "餐")
+        charter_terms = ("food", "meal", "delivery", "refrigeration", "distribution", "aid", "supply", "食", "粮", "餐", "救助")
+        site_terms = ("food", "market", "kitchen", "pantry", "grocery", "meal", "farm", "食", "粮", "餐", "市场", "厨房")
+    else:
+        role_terms = ("water", "clinic", "health", "medical", "care", "aid", "shelter", "水", "诊所", "医疗", "健康", "救助")
+        charter_terms = ("water", "clinic", "health", "medical", "care", "aid", "shelter", "referral", "水", "诊所", "医疗", "健康", "救助")
+        site_terms = ("water", "clinic", "health", "medical", "care", "aid", "shelter", "well", "水", "诊所", "医疗", "健康", "救助")
+    role_match = any(term in role or term in org_name for term in role_terms)
+    charter_match = any(term in charter for term in charter_terms)
+    site_match = any(term in site_text for term in site_terms)
+    return role_match and charter_match and site_match
+
+
+def _person_is_within_region(state: WorldState, person: object, region_id: UUID) -> bool:
+    entity_id = getattr(person, "id", None)
+    if entity_id == region_id:
+        return True
+    components = getattr(person, "components", {})
+    raw_place = components.get("place") if isinstance(components, dict) else None
+    if raw_place is not None:
+        try:
+            place = PlaceComponent.model_validate(raw_place)
+        except Exception:
+            return False
+        if place.region_id == region_id or place.parent_id == region_id:
+            return True
+        current_id = place.parent_id or place.region_id
+    else:
+        current_id = getattr(person, "location_id", None)
+    seen: set[UUID] = set()
+    while current_id is not None and current_id not in seen:
+        if current_id == region_id:
+            return True
+        seen.add(current_id)
+        entity = state.entities.get(current_id)
+        if entity is None:
+            return False
+        raw_place = entity.components.get("place")
+        if raw_place is not None:
+            try:
+                place = PlaceComponent.model_validate(raw_place)
+            except Exception:
+                return False
+            if place.region_id == region_id:
+                return True
+            current_id = place.parent_id or place.region_id
+            continue
+        parent = entity.components.get("parent_id")
+        try:
+            current_id = UUID(str(parent)) if parent is not None else None
+        except ValueError:
+            return False
+    return False
+
+
+def _action_unavailable_review(
+    strategy: OrganizationalStrategy,
+    review_index: int,
+    governance_revision: int | None,
+    clause_present: bool,
+    organization_authority_present: bool,
+    authorized_actor_id: UUID,
+    evaluations: list[StrategyGoalEvaluation],
+) -> OrganizationalStrategyReviewRecord:
+    return OrganizationalStrategyReviewRecord(
+        strategy_id=strategy.strategy_id,
+        organization_id=strategy.organization_id,
+        review_index=review_index,
+        reviewed_tick=strategy.first_review_tick + (review_index - 1) * strategy.review_interval_ticks,
+        governance_revision=governance_revision,
+        charter_clause_id=strategy.charter_clause_id,
+        charter_clause_present=clause_present,
+        authority_tag=strategy.authority_tag,
+        organization_authority_present=organization_authority_present,
+        authorized_actor_id=authorized_actor_id,
+        reason="action_unavailable",
+        goal_evaluations=tuple(evaluations),
     )
 
 

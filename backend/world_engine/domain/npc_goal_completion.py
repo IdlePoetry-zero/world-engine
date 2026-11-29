@@ -5,15 +5,95 @@ from __future__ import annotations
 from collections.abc import Iterable
 from decimal import Decimal, localcontext
 from typing import TYPE_CHECKING
-from uuid import UUID
+from uuid import UUID, uuid5
+
+from .components import HealthComponent, GoalCondition, GoalRecord
+from .health_concerns import needs_health_response_choice
 
 if TYPE_CHECKING:
-    from .components import GoalCondition, GoalRecord
     from .models import WorldState
+    from .npc_plans import NpcPlan
 
 NPC_GOAL_COMPLETION_POLICY = "npc_goal_completion_v1"
 NPC_STEP_GOAL_COMPLETION_POLICY = "npc_goal_completion_each_step_v1"
 NPC_GOAL_DEPENDENCY_COMPLETION_POLICY = "npc_goal_dependency_completion_v1"
+NPC_ACTION_COMPLETION_POLICY = "npc_action_completed_v1"
+NPC_CONDITION_GOAL_NAMESPACE = "npc.injury_choice.v1"
+NPC_GOAL_CHOICE_IGNITION_POLICY = "npc_goal_choice_ignition_v1"
+
+
+def build_npc_goal_ignition_candidates(
+    state: WorldState, actor_id: UUID, *, allow_goal_less: bool, limit: int = 3,
+) -> tuple[GoalRecord, ...]:
+    """Build a bounded, deterministic set of new choices at an opted-in review.
+
+    Health choices have precedence because an active injury is a concrete new
+    condition. Ordinary personal initiatives are considered only when there
+    is no injury choice and the schedule explicitly permits a goal-less review.
+    """
+    if (
+        allow_goal_less is not True
+        or state.metadata.get(NPC_GOAL_CHOICE_IGNITION_POLICY) is not True
+    ):
+        return ()
+    injury_goal = build_npc_injury_choice_goal(state, actor_id)
+    if injury_goal is not None:
+        return (injury_goal,)
+    from .npc_personal_initiative import (
+        npc_personal_initiative_goals,
+        npc_work_application_goal,
+    )
+
+    personal = npc_personal_initiative_goals(state, actor_id, limit=limit)
+    application = npc_work_application_goal(state, actor_id)
+    if application is None:
+        return personal
+    # A uniquely selected applicant can consider the posting during their
+    # ordinary standing review even when another live goal is already owned.
+    # Keep the total choice set bounded and avoid adding the same application
+    # twice for actors who have no current goal.
+    remaining = tuple(goal for goal in personal if goal.id != application.id)
+    return (application, *remaining[:max(0, limit - 1)])
+
+
+def build_npc_injury_choice_goal(state: WorldState, actor_id: UUID) -> GoalRecord | None:
+    """Create one reviewable, non-prescriptive goal for a recorded injury episode."""
+    actor = state.entities.get(actor_id)
+    if actor is None or actor.status != "active" or actor_id == state.player_id:
+        return None
+    raw_health = actor.components.get("health")
+    if not isinstance(raw_health, dict):
+        return None
+    try:
+        health = HealthComponent.model_validate(raw_health)
+    except Exception:
+        return None
+    untreated = sorted((item for item in health.injuries if not item.treated), key=lambda item: str(item.injury_id))
+    if not needs_health_response_choice(health):
+        return None
+
+    episode = ",".join(str(item.injury_id) for item in untreated)
+    if not episode:
+        episode = f"severe-health-deficit:{health.current}:{health.maximum}"
+    goal_id = uuid5(actor_id, f"{NPC_CONDITION_GOAL_NAMESPACE}:{episode}")
+    if any(goal.id == goal_id for goal in state.goals):
+        return None
+    summary = (
+        "An untreated recorded injury or a severe current health deficit needs a response decision. Consider whether to rest, seek treatment, ask for help, "
+        "change the current plan, or continue ordinary life. None of those choices is required; choose based on the character's "
+        "known circumstances and values, and give a brief reason if deferring."
+    )
+    return GoalRecord(
+        id=goal_id,
+        owner_id=actor_id,
+        title="Decide how to respond to the injury",
+        description=summary,
+        priority=78,
+        auto_complete=True,
+        conditions=[GoalCondition(kind="injury_resolved", subject_id=actor_id)],
+        created_tick=state.current_tick,
+        updated_tick=state.current_tick,
+    )
 
 
 def known_inspection_topic(
@@ -53,22 +133,33 @@ def npc_goal_fulfillment_allows_continuation(state: WorldState, goal: GoalRecord
 
 def npc_goal_conditions_met(
     state: WorldState, goal: GoalRecord, *, fulfilled: frozenset[UUID] = frozenset(),
+    plan_override: NpcPlan | None = None,
 ) -> bool:
     return (
         bool(goal.conditions)
         and (goal.deadline is None or state.current_tick <= goal.deadline)
-        and all(goal_condition_met(state, goal.owner_id, condition, fulfilled=fulfilled) for condition in goal.conditions)
+        and all(
+            goal_condition_met(
+                state, goal.owner_id, condition, fulfilled=fulfilled,
+                plan_override=plan_override, goal_id=goal.id,
+            )
+            for condition in goal.conditions
+        )
     )
 
 
 def npc_goal_fulfillment_closure(
-    state: WorldState, goals: Iterable[GoalRecord], initially_fulfilled: Iterable[UUID] = (),
+    state: WorldState, goals: Iterable[GoalRecord], initially_fulfilled: Iterable[UUID] = (), *,
+    plan_override: NpcPlan | None = None,
 ) -> frozenset[UUID]:
     """Find condition-satisfied goals, allowing only proven prerequisites in this revision."""
     remaining = [goal for goal in goals if goal.status == "active"]
     fulfilled = frozenset(initially_fulfilled)
     while remaining:
-        ready = frozenset(goal.id for goal in remaining if npc_goal_conditions_met(state, goal, fulfilled=fulfilled))
+        ready = frozenset(
+            goal.id for goal in remaining
+            if npc_goal_conditions_met(state, goal, fulfilled=fulfilled, plan_override=plan_override)
+        )
         ready -= fulfilled
         if not ready:
             break
@@ -79,8 +170,17 @@ def npc_goal_fulfillment_closure(
 
 def goal_condition_met(
     state: WorldState, owner_id: UUID, condition: GoalCondition, *, fulfilled: frozenset[UUID] = frozenset(),
+    plan_override: NpcPlan | None = None, goal_id: UUID | None = None,
 ) -> bool:
     subject = state.entities.get(condition.subject_id)
+    if condition.kind == "injury_resolved":
+        if subject is None or subject.id != owner_id:
+            return False
+        try:
+            health = HealthComponent.model_validate(subject.components.get("health"))
+        except Exception:
+            return False
+        return health.current >= health.maximum and not any(not item.treated for item in health.injuries)
     if condition.kind == "reach_location":
         return bool(subject and subject.id == owner_id and subject.location_id == condition.target_id)
     if condition.kind == "resource_balance_minimum":
@@ -94,6 +194,50 @@ def goal_condition_met(
         with localcontext() as context:
             context.prec = 50
             return sum(accounts, Decimal(0)) >= condition.quantity
+    if condition.kind == "skill_practice_minimum":
+        if subject is None or subject.id != owner_id or condition.quantity is None:
+            return False
+        skill = subject.components.get("skills", {}).get("skills", {}).get(condition.skill_id)
+        return skill is not None and skill["trained_ticks"] >= condition.quantity
+    if condition.kind == "npc_action_completed":
+        if condition.subject_id != owner_id:
+            return False
+        plans = list(state.npc_plans)
+        if plan_override is not None:
+            plans = [plan for plan in plans if plan.plan_id != plan_override.plan_id]
+            plans.append(plan_override)
+        for plan in plans:
+            if (
+                plan.actor_id != owner_id or plan.status in {"cancelled", "abandoned"}
+                or goal_id is not None and goal_id not in plan.goal_ids
+            ):
+                continue
+            for step in plan.steps[:plan.current_step]:
+                # Travel is preparatory progress, but does not prove that a
+                # visit, report, treatment, or other substantive purpose was
+                # carried out after reaching the destination.
+                if step.capability_id == "world.action.move.v1":
+                    continue
+                if condition.capability_id is not None and step.capability_id != condition.capability_id:
+                    continue
+                if condition.target_id is not None and not _step_mentions_entity(
+                    step.capability_id, step.arguments, condition.target_id,
+                ):
+                    continue
+                if condition.skill_id is not None and (
+                    step.capability_id != "world.action.train.v1"
+                    or step.arguments.get("skill_id") != condition.skill_id
+                ):
+                    continue
+                if condition.argument_key is not None and (
+                    step.arguments.get(condition.argument_key) != condition.argument_value
+                ):
+                    continue
+                if condition.evidence_id is not None and step.arguments.get("topic_record_id") != str(condition.evidence_id):
+                    continue
+                if plan.evidence_refs:
+                    return True
+        return False
     if condition.kind == "relationship_dimension_minimum":
         return (
             condition.subject_id == owner_id
@@ -144,3 +288,17 @@ def goal_condition_met(
         and (prerequisite.status == "succeeded" or prerequisite.id in fulfilled)
         for prerequisite in state.goals
     )
+
+
+def _step_mentions_entity(capability_id: str, arguments: dict, target_id: UUID) -> bool:
+    target = str(target_id)
+    if capability_id == "world.action.move.v1":
+        return arguments.get("destination_id") == target
+    if capability_id == "world.action.explore.v1":
+        return arguments.get("place_id") == target
+    if capability_id == "world.action.speak.v1":
+        targets = arguments.get("target_ids")
+        return isinstance(targets, list) and target in targets
+    if capability_id == "world.action.treat_injury.v1":
+        return arguments.get("target_id") == target
+    return target in {value for value in arguments.values() if isinstance(value, str)}

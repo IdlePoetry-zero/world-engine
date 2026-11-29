@@ -24,11 +24,15 @@ from world_engine.domain.npc_goal_completion import NPC_GOAL_COMPLETION_POLICY
 from world_engine.domain.npc_plans import (
     NPC_SHARED_EXPLORATION_POLICY, NPC_SHARED_PRODUCTION_POLICY, NPC_SHARED_TRADE_POLICY, NPC_SHARED_TRAINING_POLICY,
 )
-from world_engine.domain.npc_plan_review import NPC_GOAL_FOLLOWUP_REVIEW_POLICY, NPC_STANDING_REVIEW_POLICY
+from world_engine.domain.npc_plan_review import (
+    NPC_FAILURE_REVIEW_POLICY, NPC_GOAL_CHOICE_IGNITION_POLICY, NPC_GOAL_FOLLOWUP_REVIEW_POLICY,
+    NPC_NO_SAME_PLAN_RETRY_POLICY, NPC_RECORD_PREFLIGHT_FAILURE_POLICY, NPC_STANDING_REVIEW_POLICY,
+)
 from world_engine.domain.population_seats import select_population_occupation_role
 from world_engine.domain.promise_trust_settlement import PROMISE_TRUST_POLICY_KEY
 from world_engine.domain.relationship_promises import PROMISE_TRUST_POLICY_ID
 from world_engine.domain.social_contact_settlement import build_social_contact_schedules
+from world_engine.domain.remote_contact import with_family_contact_directory
 
 from .definitions import (
     BACKGROUNDS,
@@ -53,7 +57,11 @@ from .modern_occupation_profiles_260 import (
 )
 from .recruitment_roles import RECRUITMENT_ROLES
 from .routine_openings import ROUTINE_OPENING_PACK_VERSION, ROUTINE_OPENINGS, RoutineOpening, prepare_routine_opening
-from .strategy_examples import reserve_strategy
+from .strategy_examples import mission_reserve_strategy, reserve_strategy, select_mission_focus_account
+from .organization_practices import (
+    install_versioned_organization_practices,
+    install_versioned_organization_strategies,
+)
 from .waypoint_openings import build_waypoint_openings, waypoint_opening_notice
 
 
@@ -76,7 +84,13 @@ _CULTIVATION_OCCUPATION_PACK_VERSION_211 = CULTIVATION_OCCUPATION_PROFILES_211_V
 _ORGANIZATION_STRATEGY_PACK_VERSION = "2.13.0"
 _SOCIAL_WORLD_PACK_VERSION = "2.14.0"
 _CAUSAL_WORLD_PACK_VERSION = "2.15.0"
-_SOCIAL_WORLD_PACK_VERSIONS = {_SOCIAL_WORLD_PACK_VERSION, _CAUSAL_WORLD_PACK_VERSION}
+_HETEROGENEOUS_WORLD_PACK_VERSION = "2.16.0"
+_SEMANTIC_GOALS_WORLD_PACK_VERSION = "2.17.0"
+_HETEROGENEOUS_WORLD_PACK_VERSIONS = {_HETEROGENEOUS_WORLD_PACK_VERSION, _SEMANTIC_GOALS_WORLD_PACK_VERSION}
+_CAUSAL_WORLD_PACK_VERSIONS = {
+    _CAUSAL_WORLD_PACK_VERSION, *_HETEROGENEOUS_WORLD_PACK_VERSIONS,
+}
+_SOCIAL_WORLD_PACK_VERSIONS = {_SOCIAL_WORLD_PACK_VERSION, *_CAUSAL_WORLD_PACK_VERSIONS}
 _ORGANIZATION_STRATEGY_PACK_VERSIONS = {
     _ORGANIZATION_STRATEGY_PACK_VERSION, *_SOCIAL_WORLD_PACK_VERSIONS,
 }
@@ -126,6 +140,10 @@ _OPENING_CHOICES = {
          "version": _SOCIAL_WORLD_PACK_VERSION},
         {"title": "会自行运转的都市", "description": "居民和机构会按自身目标评估和处理遇到的事务。",
          "version": _CAUSAL_WORLD_PACK_VERSION},
+        {"title": "城市里的不同生活", "description": "居民按职业、积蓄和人际关系作选择，机构定期复审各自的职责。",
+         "version": _HETEROGENEOUS_WORLD_PACK_VERSION},
+        {"title": "目标与选择", "description": "目标按实际行动验证进度，失败后会记录具体阻碍并等待改计划。",
+         "version": _SEMANTIC_GOALS_WORLD_PACK_VERSION},
     ),
     "low_magic_feudal": (
         {"title": "沿灰境林道出发", "description": "规划多段旅程。抵达林道驿点后，可赶路，也可停留核对过路抄表。",
@@ -136,12 +154,20 @@ _OPENING_CHOICES = {
          "version": _SOCIAL_WORLD_PACK_VERSION},
         {"title": "往来的集镇与领地", "description": "各地依自己的人员、贸易与道路状况处理当地事务。",
          "version": _CAUSAL_WORLD_PACK_VERSION},
+        {"title": "各谋生计的河谷", "description": "工匠、渡工、乡邻和领地会处理各自面临的事务。",
+         "version": _HETEROGENEOUS_WORLD_PACK_VERSION},
+        {"title": "河谷中的目标与选择", "description": "目标按实际行动验证进度，失败后会记录具体阻碍并等待改计划。",
+         "version": _SEMANTIC_GOALS_WORLD_PACK_VERSION},
     ),
     "long_life_cultivation": (
         {"title": "宗门与山行", "description": "驻地的日常接触会逐步影响人物关系，修行和旅行仍由你安排。",
          "version": _SOCIAL_WORLD_PACK_VERSION},
         {"title": "宗门的长日常", "description": "山居人物与宗门各自择机评估计划，修行和旅行由你安排。",
          "version": _CAUSAL_WORLD_PACK_VERSION},
+        {"title": "山居百业", "description": "各地人物依自己的本领、资源和关系处理日常事务。",
+         "version": _HETEROGENEOUS_WORLD_PACK_VERSION},
+        {"title": "山居目标与选择", "description": "目标按实际行动验证进度，失败后会记录具体阻碍并等待改计划。",
+         "version": _SEMANTIC_GOALS_WORLD_PACK_VERSION},
     ),
 }
 
@@ -173,7 +199,8 @@ class ContentCatalog:
                 "available_versions": [
                     _CASE_PACK_VERSION, _TRUST_PACK_VERSION, _FAMILY_PACK_VERSION, _WAYPOINT_OPENING_PACK_VERSION,
                     ROUTINE_OPENING_PACK_VERSION, _ORGANIZATION_STRATEGY_PACK_VERSION, _SOCIAL_WORLD_PACK_VERSION,
-                    _CAUSAL_WORLD_PACK_VERSION,
+                    _CAUSAL_WORLD_PACK_VERSION, _HETEROGENEOUS_WORLD_PACK_VERSION,
+                    _SEMANTIC_GOALS_WORLD_PACK_VERSION,
                 ],
                 "sustained_available_versions": (
                     [
@@ -333,20 +360,27 @@ class ContentCatalog:
         if len(pack.settlement_names) != _SETTLEMENTS_PER_REGION:
             raise ValueError("Each region must define nine settlement name patterns.")
 
-        seed_text = f"{pack.pack_id}|{pack.version}|{world_title}|{player_display_name}"
+        seed_suffix = f"|{world_title}|{player_display_name}"
         if seed is not None:
-            seed_text += f"|seed:{seed}"
+            seed_suffix += f"|seed:{seed}"
         if population_mode == "sustained":
-            seed_text += "|population_mode:sustained"
-        namespace = uuid5(_CONTENT_NAMESPACE, seed_text)
+            seed_suffix += "|population_mode:sustained"
+        namespace = uuid5(_CONTENT_NAMESPACE, f"{pack.pack_id}|{pack.version}{seed_suffix}")
+        # A rules-only revision retains the original geography and people.
+        # Its world and branch still have distinct, version-specific identities.
+        opening_namespace = uuid5(_CONTENT_NAMESPACE, f"{pack.pack_id}|{_opening_seed_version(pack.version)}{seed_suffix}")
         state = _WorldSeedBuilder(
-            namespace, pack, world_title, player_display_name,
+            opening_namespace, pack, world_title, player_display_name,
             generation_seed=seed,
             population_mode=population_mode,
         ).build()
+        if pack.version in _HETEROGENEOUS_WORLD_PACK_VERSIONS:
+            state = install_versioned_organization_practices(
+                state, pack_version=pack.version, pack_id=pack.pack_id,
+            )
         if pack.version in _ORGANIZATION_STRATEGY_PACK_VERSIONS:
             content = state.metadata["content_index"]
-            causal = pack.version == _CAUSAL_WORLD_PACK_VERSION
+            causal = pack.version in _CAUSAL_WORLD_PACK_VERSIONS
             participants = (
                 [*content["country_ids"], *content["organization_ids"]] if causal
                 else [content["country_ids"][0], content["organization_ids"][0]]
@@ -354,12 +388,45 @@ class ContentCatalog:
             for index, identifier in enumerate(participants):
                 organization_id = UUID(identifier)
                 components = state.entities[organization_id].components
-                state = reserve_strategy(
-                    state, organization_id, UUID(components["treasury"]["accounts"][pack.currency_id]),
-                    mission=components["governance"]["charter"], scale=25,
-                    first_review_days=(2 + index % 21 if causal else 2),
-                    allow_current_leader=causal,
-                )
+                source_id = UUID(components["treasury"]["accounts"][pack.currency_id])
+                if pack.version in _HETEROGENEOUS_WORLD_PACK_VERSIONS:
+                    if pack.version == _SEMANTIC_GOALS_WORLD_PACK_VERSION:
+                        focus_account_id = select_mission_focus_account(
+                            state, organization_id, role=components.get("public_role", ""),
+                            mission=components["governance"]["charter"], currency_resource_id=pack.currency_id,
+                        ) or source_id
+                    else:
+                        focus_account_id = next((
+                            UUID(account_id) for _, account_id in sorted(components["treasury"]["accounts"].items())
+                            if UUID(account_id) != source_id
+                        ), source_id)
+                    state = mission_reserve_strategy(
+                        state,
+                        organization_id,
+                        source_id,
+                        mission=components["governance"]["charter"],
+                        role=components.get("public_role", ""),
+                        focus_account_id=focus_account_id,
+                        scale=25,
+                        first_review_days=2 + index % 21,
+                        allow_current_leader=True,
+                    )
+                else:
+                    state = reserve_strategy(
+                        state,
+                        organization_id,
+                        source_id,
+                        mission=components["governance"]["charter"],
+                        scale=25,
+                        first_review_days=(2 + index % 21 if causal else 2),
+                        allow_current_leader=causal,
+                    )
+        if pack.version == _SEMANTIC_GOALS_WORLD_PACK_VERSION:
+            state = install_versioned_organization_strategies(
+                state, pack_version=pack.version, pack_id=pack.pack_id,
+            )
+        if pack.pack_id == "modern_city" and pack.version == _SEMANTIC_GOALS_WORLD_PACK_VERSION:
+            state = with_family_contact_directory(state, channel="telephone")
         return NewWorld(
             world_id=uuid5(namespace, "world"),
             branch_id=uuid5(namespace, "branch:main"),
@@ -368,6 +435,12 @@ class ContentCatalog:
             pack_version=pack.version,
             state=state,
         )
+
+
+def _opening_seed_version(version: str) -> str:
+    if version == _SEMANTIC_GOALS_WORLD_PACK_VERSION:
+        return _HETEROGENEOUS_WORLD_PACK_VERSION
+    return version
 
 
 class _WorldSeedBuilder:
@@ -523,7 +596,7 @@ class _WorldSeedBuilder:
                     state, institutional_policy, first_tick=14 * day_seconds,
                 ),
             ]
-            if self.pack.version == _CAUSAL_WORLD_PACK_VERSION:
+            if self.pack.version in _CAUSAL_WORLD_PACK_VERSIONS:
                 for scope_kind, ids, cadence, chance in (
                     ("region", content["region_ids"][1:], 14, 1_300),
                     ("organization", content["organization_ids"][1:], 28, 1_200),
@@ -618,13 +691,22 @@ class _WorldSeedBuilder:
             metadata[PROMISE_TRUST_POLICY_KEY] = PROMISE_TRUST_POLICY_ID
         if self.pack.version in _SOCIAL_WORLD_PACK_VERSIONS:
             metadata["social_world_v1"] = True
-        if self.pack.version == _CAUSAL_WORLD_PACK_VERSION:
+        if self.pack.version in _CAUSAL_WORLD_PACK_VERSIONS:
             metadata.update({
                 AMBIENT_FOLLOWUP_POLICY: True, NPC_SHARED_EXPLORATION_POLICY: True, NPC_GOAL_FOLLOWUP_REVIEW_POLICY: True,
                 NPC_GOAL_COMPLETION_POLICY: True, NPC_SHARED_PRODUCTION_POLICY: True,
                 NPC_SHARED_TRADE_POLICY: True, NPC_SHARED_TRAINING_POLICY: True,
                 NPC_STANDING_REVIEW_POLICY: True,
             })
+        if self.pack.version == _SEMANTIC_GOALS_WORLD_PACK_VERSION:
+            metadata.update({
+                NPC_GOAL_CHOICE_IGNITION_POLICY: True,
+                NPC_FAILURE_REVIEW_POLICY: True,
+                NPC_NO_SAME_PLAN_RETRY_POLICY: True,
+                NPC_RECORD_PREFLIGHT_FAILURE_POLICY: True,
+            })
+            if self.pack.pack_id == "modern_city":
+                metadata["social_contact_personality_v2"] = True
         return metadata
 
     def _seeded_int(self, key: str, minimum: int, maximum: int) -> int:
@@ -1209,9 +1291,9 @@ class _WorldSeedBuilder:
 
     def _population_seat_seed_id(self, region_index: int) -> UUID:
         seat_seed_basis = (
-            f"{self.pack.pack_id}|{self.pack.version}|explicit:{self.generation_seed}"
+            f"{self.pack.pack_id}|{_opening_seed_version(self.pack.version)}|explicit:{self.generation_seed}"
             if self.generation_seed is not None
-            else f"{self.pack.pack_id}|{self.pack.version}|{self.title}|{self.player_name}"
+            else f"{self.pack.pack_id}|{_opening_seed_version(self.pack.version)}|{self.title}|{self.player_name}"
         )
         seat_seed_namespace = uuid5(_CONTENT_NAMESPACE, f"population-seats:{seat_seed_basis}")
         return uuid5(seat_seed_namespace, f"region:{region_index}")
@@ -2077,6 +2159,10 @@ class _WorldSeedBuilder:
                 goal_key=f"key:{index}",
             )
 
+        neighborhood_contacts = {
+            edge["from_id"]: edge["to_id"] for edge in self.relations
+            if edge["to_id"] != str(self.player_id)
+        }
         for index, entity_id in enumerate(self.resident_ids):
             role = self.resident_roles[index]
             home_place_id = UUID(self.entities[str(entity_id)]["location_id"])
@@ -2091,13 +2177,92 @@ class _WorldSeedBuilder:
                 "Self-held local and work context; not a record of prior world simulation.",
                 index + _KEY_PEOPLE,
             )
-            self._add_person_goal(entity_id, goal_title, goal_description, priority=35 + (index % 50), goal_key=f"resident:{index}",
-                                  condition={
-                                      "kind": "resource_balance_minimum",
-                                      "subject_id": str(entity_id),
-                                      "resource_id": self._resource_for_output(region.main_output),
-                                      "quantity": "20",
-                                  })
+            reserve = {
+                "kind": "resource_balance_minimum",
+                "subject_id": str(entity_id),
+                "resource_id": self._resource_for_output(region.main_output),
+                "quantity": "20",
+            }
+            if self.pack.version in _HETEROGENEOUS_WORLD_PACK_VERSIONS:
+                self._add_resident_preferences(
+                    entity_id, role, index, neighborhood_contacts.get(str(entity_id)),
+                )
+                if not set(role.casefold().split()) & {
+                    "farmer", "grower", "gardener", "cook", "maker", "merchant", "freight",
+                    "warehouse", "food", "mill", "herb", "supply", "provisioner", "trader",
+                }:
+                    continue
+            self._add_person_goal(
+                entity_id, goal_title, goal_description,
+                priority=48 if self.pack.version in _HETEROGENEOUS_WORLD_PACK_VERSIONS else 35 + (index % 50),
+                goal_key=f"resident:{index}", condition=reserve,
+            )
+
+    def _add_resident_preferences(
+        self, entity_id: UUID, role: str, index: int, counterpart: str | None,
+    ) -> None:
+        actor = self.entities[str(entity_id)]
+        components = actor["components"]
+        role_terms = set(role.casefold().split())
+        specialty = max(
+            (skill_id for skill_id in components["skills"]["skills"]
+             if skill_id not in {"skill.social", "skill.local_knowledge"}),
+            key=lambda skill_id: Decimal(components["skills"]["skills"][skill_id]["level"]),
+            default=None,
+        )
+        personality = components["personality"]
+        social_interest = Decimal(personality["extraversion"])
+        if counterpart is not None and (
+            specialty is None or social_interest >= Decimal("0.55")
+            or role_terms & {"caregiver", "nurse", "mediator", "organizer", "advocate", "merchant"}
+        ):
+            name = self.entities[counterpart]["name"]
+            self._add_person_goal(
+                entity_id, f"Get to know {name}",
+                f"Build a useful local connection with this acquaintance through ordinary contact as a {role}. "
+                "Let their actual response guide whether to deepen the relationship.",
+                priority=50 + int(social_interest * 10), goal_key=f"resident:{index}:acquaintance",
+                auto_complete=True,
+                condition=(
+                    {
+                        "kind": "npc_action_completed", "subject_id": str(entity_id),
+                        "target_id": counterpart, "capability_id": "world.action.speak.v1",
+                    }
+                    if self.pack.version == _SEMANTIC_GOALS_WORLD_PACK_VERSION
+                    else {
+                        "kind": "relationship_dimension_minimum", "subject_id": str(entity_id),
+                        "target_id": counterpart, "dimension": "familiarity", "threshold": "11",
+                    }
+                ),
+            )
+        if role_terms & {"courier", "driver", "captain", "carter", "transit", "freight", "ferry"}:
+            home = self.entities[actor["location_id"]]
+            districts = (
+                (route["travel_ticks"], route["to_place_id"]) for route in home["components"]["place"]["routes"]
+                if route["is_open"] and self.entities[route["to_place_id"]]["components"]["place"]["place_type"] == "settlement"
+            )
+            nearest = min(districts, default=None)
+            if nearest is not None:
+                destination = nearest[1]
+                self._add_person_goal(
+                    entity_id, f"Learn the connection to {self.entities[destination]['name']}",
+                    f"Make a firsthand trip on a public route relevant to work as a {role}.",
+                    priority=60, goal_key=f"resident:{index}:connection", auto_complete=True,
+                    condition={"kind": "reach_location", "subject_id": str(entity_id), "target_id": destination},
+                )
+        if specialty is not None or counterpart is None:
+            skill_id = specialty or "skill.local_knowledge"
+            label = skill_id.removeprefix("skill.").replace("_", " ")
+            self._add_person_goal(
+                entity_id, f"Practise {label}",
+                f"Set aside time to practise an existing {label} skill relevant to life as a {role}.",
+                priority=52 + int(Decimal(str(personality["conscientiousness"])) * 10),
+                goal_key=f"resident:{index}:practice", auto_complete=True,
+                condition={
+                    "kind": "skill_practice_minimum", "subject_id": str(entity_id),
+                    "skill_id": skill_id, "quantity": str(2 * _HOUR_SECONDS),
+                },
+            )
 
     def _add_person_knowledge(
         self, owner_id: UUID, claim: str, kind: str, summary: str, ordinal: int
@@ -2126,6 +2291,7 @@ class _WorldSeedBuilder:
         priority: int,
         goal_key: str,
         condition: dict[str, Any] | None = None,
+        auto_complete: bool = False,
     ) -> None:
         self.goals.append(
             {
@@ -2137,6 +2303,7 @@ class _WorldSeedBuilder:
                 "priority": priority,
                 "progress": 0,
                 "conditions": [condition] if condition else [],
+                **({"auto_complete": True} if auto_complete else {}),
                 "created_tick": 0,
                 "updated_tick": 0,
             }

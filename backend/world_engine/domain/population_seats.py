@@ -13,6 +13,7 @@ from .components import (
     HealthComponent,
     LifeComponent,
     MembershipRecruitmentPolicy,
+    NeedPressureComponent,
     NeedsComponent,
     PersonalityComponent,
     PlaceComponent,
@@ -734,6 +735,11 @@ def _build_character(
                     last_practiced_tick=existing.last_practiced_tick,
                 )
             skills = SkillsComponent(skills=merged_skills)
+    need_pressure_components: dict[str, object] = {}
+    if policy.need_pressure_profiles:
+        profile_material = f"need-pressure:{policy.seed_id}:{group.id}:{period_index}:{serial}".encode("utf-8")
+        profile_index = int.from_bytes(sha256(profile_material).digest(), "big") % len(policy.need_pressure_profiles)
+        need_pressure_components["need_pressure"] = policy.need_pressure_profiles[profile_index].model_dump(mode="json")
     return WorldEntity(
         id=entity_id,
         kind="character",
@@ -761,6 +767,7 @@ def _build_character(
                 "social": {"value": 60, "desired": 80, "critical_below": 20},
                 "belonging": {"value": 60, "desired": 80, "critical_below": 20},
             }).model_dump(mode="json"),
+            **need_pressure_components,
             "skills": skills.model_dump(mode="json"),
             "personality": PersonalityComponent().model_dump(mode="json"),
             "attributes": AttributesComponent(values={
