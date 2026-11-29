@@ -17,7 +17,12 @@ from world_engine.domain.npc_plan_review import (
     validate_npc_plan_review_schedule,
 )
 from world_engine.domain.social_request_events import SocialRequestChangedEvent
-from world_engine.domain.social_requests import SocialRequestRecord, social_response_anchor_id, social_response_opportunity_tick
+from world_engine.domain.social_requests import (
+    SocialRequestRecord,
+    private_speech_utterance,
+    social_response_anchor_id,
+    social_response_opportunity_tick,
+)
 from world_engine.rules.contracts import RuleContext, SpeakIntent
 from world_engine.rules.engine import RuleEngine
 from world_engine.domain.reducers import apply_event
@@ -68,11 +73,12 @@ def _exchange(
     target_id: UUID,
     *,
     command_id: UUID | None = None,
+    utterance: str = "Could we agree on the next step?",
     **dialogue: object,
 ) -> tuple[WorldState, tuple[object, ...]]:
     result = RuleEngine().evaluate(
         state,
-        SpeakIntent(target_ids=[target_id], utterance="Could we agree on the next step?", **dialogue),
+        SpeakIntent(target_ids=[target_id], utterance=utterance, **dialogue),
         _context(speaker_id, command_id=command_id),
     )
     assert result.outcome.status == "succeeded", result.outcome
@@ -80,6 +86,246 @@ def _exchange(
     for event in result.events:
         updated = apply_event(updated, event)
     return updated, tuple(result.events)
+
+
+def test_collaborative_invitation_keeps_exact_terms_and_requires_explicit_acceptance():
+    state, place_id, _other, requester_id, recipient_id, _source_id = _state()
+    day = state.calendar.day_seconds
+    activity_time = 2 * day
+    utterance = "Would you rehearse this song with me at Workshop tomorrow?"
+    state, events = _exchange(
+        state, requester_id, recipient_id,
+        utterance=utterance,
+        dialogue_action="request",
+        dialogue_task={
+            "kind": "collaborative_activity", "performer": "recipient",
+            "terms_quote": "rehearse this song with me at Workshop tomorrow",
+            "place_id": str(place_id), "place_quote": "Workshop",
+            "time_quote": "tomorrow", "scheduled_tick": activity_time,
+        },
+    )
+    proposal = next(event for event in events if isinstance(event, SocialRequestChangedEvent))
+    memory = next(event for event in events if isinstance(event, KnowledgeAcquiredEvent))
+    invitation = proposal.resulting_request
+    assert proposal.protocol_version == "social_request.v3"
+    assert invitation.status == "pending" and invitation.response_owner_id == recipient_id
+    assert invitation.task.source_memory_id == memory.record.id
+    assert invitation.task.terms_quote in memory.record.claim
+    assert invitation.task.scheduled_tick == activity_time
+    # The row's due tick is only a response window; it is not the activity date.
+    assert invitation.due_tick > activity_time
+    assert not state.goals
+
+    from world_engine.application.visibility import _participant_social_requests
+
+    raw = state.model_dump(mode="json")
+    requester_view, = _participant_social_requests(raw, str(requester_id))
+    recipient_view, = _participant_social_requests(raw, str(recipient_id))
+    assert requester_view["task"]["terms_quote"] == recipient_view["task"]["terms_quote"]
+    assert requester_view["response_deadline_tick"] == recipient_view["response_deadline_tick"]
+    assert requester_view["task_deadline_tick"] == recipient_view["task_deadline_tick"] == activity_time
+    assert "source_memory_id" not in requester_view["task"]
+
+    # A response can counter the activity time without changing the separate response window.
+    revised_time = 8 * day
+    state, counter_events = _exchange(
+        state, recipient_id, requester_id,
+        utterance="Could we rehearse next week instead?",
+        reply_to_memory_id=memory.record.id,
+        dialogue_action="counter", dialogue_request_id=invitation.request_id,
+        dialogue_task_time_tick=revised_time,
+        dialogue_task_time_quote="next week",
+    )
+    counter = next(event for event in counter_events if isinstance(event, SocialRequestChangedEvent))
+    counter_memory = next(event for event in counter_events if isinstance(event, KnowledgeAcquiredEvent))
+    assert counter.protocol_version == "social_request.v3"
+    assert counter.resulting_request.status == "countered"
+    assert counter.resulting_request.due_tick == invitation.due_tick
+    assert counter.resulting_request.task.scheduled_tick == revised_time
+    assert counter.resulting_request.task.time_quote == "next week"
+    assert counter.task_time_tick == revised_time
+    assert counter.task_time_quote in counter_memory.record.claim
+    assert not state.goals
+
+    state, accepted_events = _exchange(
+        state, requester_id, recipient_id,
+        utterance="Yes, next week works for me.",
+        reply_to_memory_id=counter_memory.record.id,
+        dialogue_action="accept", dialogue_request_id=invitation.request_id,
+    )
+    accepted = next(event for event in accepted_events if isinstance(event, SocialRequestChangedEvent))
+    assert accepted.protocol_version == "social_request.v3"
+    assert accepted.resulting_request.status == "accepted"
+    goal, = [row for row in state.goals if row.id == accepted.resulting_request.goal_id]
+    assert goal.owner_id == recipient_id and goal.counterpart_id == requester_id
+    assert goal.deadline == revised_time
+    assert goal.conditions == [] and goal.auto_complete is False
+
+    # Accepting the invite and arriving at the named venue cannot satisfy the activity.
+    premature = GoalUpdatedEvent(
+        goal_id=goal.id, expected_revision=goal.revision, status="succeeded", evidence_refs=[uuid4()],
+    )
+    with pytest.raises(InvalidEvent):
+        apply_event(state, premature)
+    assert state.social_requests[-1].status == "accepted"
+
+
+def test_self_commitment_tracks_only_the_speaker_and_does_not_infer_recipient_consent():
+    state, place_id, _other, speaker_id, recipient_id, _source_id = _state()
+    day = state.calendar.day_seconds
+    planned_time = 4 * day
+    utterance = "I will put up the signs at Workshop next Tuesday."
+    state, events = _exchange(
+        state, speaker_id, recipient_id,
+        utterance=utterance,
+        dialogue_action="commitment",
+        dialogue_task={
+            "kind": "collaborative_activity", "performer": "speaker",
+            "terms_quote": "put up the signs at Workshop next Tuesday",
+            "place_id": str(place_id), "place_quote": "Workshop",
+            "time_quote": "next Tuesday", "scheduled_tick": planned_time,
+        },
+    )
+    commitment = next(event for event in events if isinstance(event, SocialRequestChangedEvent))
+    assert commitment.protocol_version == "social_request.v3"
+    assert commitment.operation == "commitment"
+    assert commitment.resulting_request.status == "accepted"
+    assert commitment.resulting_request.response_owner_id is None
+    assert commitment.resulting_request.due_tick == state.current_tick
+    goal, = [row for row in state.goals if row.id == commitment.resulting_request.goal_id]
+    assert goal.owner_id == speaker_id and goal.counterpart_id == recipient_id
+    assert goal.deadline == planned_time and goal.conditions == []
+
+    from world_engine.application.visibility import _participant_social_requests
+
+    raw = state.model_dump(mode="json")
+    speaker_view, = _participant_social_requests(raw, str(speaker_id))
+    recipient_view, = _participant_social_requests(raw, str(recipient_id))
+    assert speaker_view["status"] == recipient_view["status"] == "accepted"
+    assert speaker_view["task"]["performer"] == recipient_view["task"]["performer"] == "speaker"
+    assert speaker_view["task"]["terms_quote"] == recipient_view["task"]["terms_quote"]
+    assert not any(row.owner_id == recipient_id for row in state.goals)
+
+    repeated = SpeakIntent(
+        target_ids=[recipient_id], utterance=utterance, dialogue_action="commitment",
+        dialogue_task={
+            "kind": "collaborative_activity", "performer": "speaker",
+            "terms_quote": "put up the signs at Workshop next Tuesday",
+            "place_id": str(place_id), "place_quote": "Workshop",
+            "time_quote": "next Tuesday", "scheduled_tick": planned_time,
+        },
+    )
+    with pytest.raises(SpeechActionError, match="cannot be recorded safely"):
+        build_private_speech_events(state, state.entities[speaker_id], repeated, _context(speaker_id))
+
+    # The outstanding pledge suppresses an exact duplicate only. It does not
+    # make this pair unable to raise an unrelated question.
+    state, question_events = _exchange(
+        state, speaker_id, recipient_id, utterance="When is the archive open?", dialogue_action="question",
+    )
+    assert any(row.dialogue_kind == "commitment" for row in state.social_requests)
+    assert any(row.dialogue_kind == "question" and row.task is None for row in state.social_requests)
+    assert len(state.goals) == 1 and state.goals[0].owner_id == speaker_id
+
+
+def test_self_commitment_can_answer_a_question_without_turning_the_questioner_into_a_performer():
+    state, place_id, _other, asker_id, answerer_id, _source_id = _state()
+    state, question_events = _exchange(
+        state, asker_id, answerer_id, utterance="When are you free to prepare the visitor path?",
+        dialogue_action="question",
+    )
+    question = next(event for event in question_events if isinstance(event, SocialRequestChangedEvent))
+    question_memory = next(event for event in question_events if isinstance(event, KnowledgeAcquiredEvent))
+    quoted = "I will clear the path at Workshop next week"
+    state, answer_events = _exchange(
+        state, answerer_id, asker_id,
+        utterance=f"{quoted}.",
+        reply_to_memory_id=question_memory.record.id,
+        dialogue_action="commitment",
+        dialogue_task={
+            "kind": "collaborative_activity", "performer": "speaker", "terms_quote": quoted,
+            "place_id": str(place_id), "place_quote": "Workshop",
+            "time_quote": "next week", "scheduled_tick": state.calendar.day_seconds * 7,
+        },
+    )
+    receipts = [event for event in answer_events if isinstance(event, SocialRequestChangedEvent)]
+    answered = next(row for row in receipts if row.operation == "answer_question")
+    committed = next(row for row in receipts if row.operation == "commitment")
+    assert answered.resulting_request.request_id == question.resulting_request.request_id
+    assert answered.resulting_request.status == "answered"
+    assert answered.resulting_request.dialogue_kind == "question"
+    assert answered.resulting_request.task is None
+    assert committed.resulting_request.dialogue_kind == "commitment"
+    assert committed.resulting_request.status == "accepted"
+    goal = next(row for row in state.goals if row.id == committed.resulting_request.goal_id)
+    assert goal.owner_id == answerer_id and goal.counterpart_id == asker_id
+    assert not any(row.owner_id == asker_id for row in state.goals)
+
+
+def test_untimed_self_commitment_has_no_invented_deadline_and_gets_a_later_routine_review():
+    state, _place, _other, speaker_id, recipient_id, _source_id = _state()
+    unsupported_claim = SpeakIntent(
+        target_ids=[recipient_id], utterance="Maybe we could look at that someday.",
+        dialogue_action="commitment",
+        dialogue_task={
+            "kind": "collaborative_activity", "performer": "speaker",
+            "terms_quote": "I will review the old route notes myself",
+        },
+    )
+    with pytest.raises(SpeechActionError, match="cannot be recorded safely"):
+        build_private_speech_events(state, state.entities[speaker_id], unsupported_claim, _context(speaker_id))
+
+    state, events = _exchange(
+        state, speaker_id, recipient_id,
+        utterance="I will review the old route notes myself.",
+        dialogue_action="commitment",
+        dialogue_task={
+            "kind": "collaborative_activity", "performer": "speaker",
+            "terms_quote": "review the old route notes myself",
+        },
+    )
+    receipt = next(event for event in events if isinstance(event, SocialRequestChangedEvent))
+    goal = next(row for row in state.goals if row.id == receipt.resulting_request.goal_id)
+    assert goal.deadline is None and goal.conditions == [] and not goal.auto_complete
+    assert receipt.resulting_request.due_tick == state.current_tick
+    review, = [row for row in state.scheduled_events if row.payload.get("actor_id") == str(speaker_id)]
+    assert review.due_tick >= state.current_tick + state.calendar.day_seconds
+
+
+def test_collaborative_quote_matches_only_the_exact_private_utterance_body():
+    state, _place, _other, speaker_id, recipient_id, _source_id = _state()
+    body = "I will bring the route notes tomorrow."
+    state, events = _exchange(state, speaker_id, recipient_id, utterance=body)
+    memory_event = next(event for event in events if isinstance(event, KnowledgeAcquiredEvent))
+    memory = memory_event.record
+
+    # The current speech writer's exact wrapper is retained in the memory,
+    # while quote validation sees only the body between its verified markers.
+    assert memory.claim == f"Requester privately said to Recipient: 「{body}」"
+    assert private_speech_utterance(state, memory) == body
+
+    # Neither a participant prefix nor a wrapper delimiter is evidence that
+    # the speaker actually said those task terms.
+    for wrapper_only_quote in ("Requester privately said to Recipient", "」"):
+        intent = SpeakIntent(
+            target_ids=[recipient_id],
+            utterance=body,
+            dialogue_action="commitment",
+            dialogue_task={
+                "kind": "collaborative_activity",
+                "performer": "speaker",
+                "terms_quote": wrapper_only_quote,
+            },
+        )
+        with pytest.raises(SpeechActionError, match="cannot be recorded safely"):
+            build_private_speech_events(state, state.entities[speaker_id], intent, _context(speaker_id))
+
+    assert private_speech_utterance(
+        state, memory.model_copy(update={"claim": f"Other person privately said to Recipient: 「{body}」"}),
+    ) is None
+    assert private_speech_utterance(
+        state, memory.model_copy(update={"claim": f"Requester privately said to Recipient: 「{body}\""}),
+    ) is None
 
 
 def _propose(
@@ -232,7 +478,7 @@ def test_unstructured_reply_cannot_consume_a_pending_request_and_defer_requires_
             premature, premature.entities[requester_id],
             SpeakIntent(
                 target_ids=[recipient_id], utterance="A fresh request too soon.", dialogue_action="request",
-                dialogue_task={"kind": "practice_skill", "skill_id": "skill.craft", "practice_ticks": 2},
+                dialogue_task={"kind": "practice_skill", "skill_id": "skill.craft", "practice_ticks": 4},
                 dialogue_due_tick=400,
             ),
             _context(requester_id),
@@ -446,6 +692,7 @@ def test_legacy_pending_request_without_response_tick_still_loads_and_serializes
     })
 
     request, = loaded.social_requests
+    assert private_speech_utterance(loaded, memory) == "Could you practice?"
     assert request.status == "pending"
     assert request.response_opportunity_tick is None
     assert social_response_anchor_id(loaded, request) == message_id

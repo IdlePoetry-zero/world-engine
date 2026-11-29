@@ -49,8 +49,36 @@ class InspectAndReportRequest(ComponentModel):
     )
 
 
+class CollaborativeActivityRequest(ComponentModel):
+    """An agreed human activity whose completion is not implied by a reply or arrival.
+
+    ``terms_quote`` and its optional place/time quotes are copied from the exact
+    private utterance. The database stores no invented task deadline: a time is
+    present only when the speaker supplied one.
+    """
+
+    kind: Literal["collaborative_activity"] = "collaborative_activity"
+    performer: Literal["speaker", "recipient"]
+    terms_quote: str = Field(min_length=1, max_length=400)
+    source_memory_id: UUID | None = None
+    place_id: UUID | None = None
+    place_quote: str | None = Field(default=None, min_length=1, max_length=160)
+    time_quote: str | None = Field(default=None, min_length=1, max_length=160)
+    scheduled_tick: StrictInt | None = None
+
+    @model_validator(mode="after")
+    def quotes_and_times_are_paired(self) -> CollaborativeActivityRequest:
+        if (self.place_id is None) != (self.place_quote is None):
+            raise ValueError("a collaborative place requires its exact phrase from the utterance")
+        if (self.time_quote is None) != (self.scheduled_tick is None):
+            raise ValueError("a collaborative time requires its exact phrase and a resolved world tick")
+        if self.place_quote is not None and self.place_quote not in self.terms_quote:
+            raise ValueError("the place phrase must be an exact substring of the undertaking quote")
+        return self
+
+
 DialogueRequestTask = Annotated[
-    VisitLocationRequest | PracticeSkillRequest | InspectAndReportRequest,
+    VisitLocationRequest | PracticeSkillRequest | InspectAndReportRequest | CollaborativeActivityRequest,
     Field(discriminator="kind"),
 ]
 
@@ -65,7 +93,7 @@ class SocialRequestRecord(ComponentModel):
     request_id: UUID
     requester_id: UUID
     recipient_id: UUID
-    dialogue_kind: Literal["request", "question"] = Field(
+    dialogue_kind: Literal["request", "question", "commitment"] = Field(
         default="request", exclude_if=lambda value: value == "request",
     )
     task: DialogueRequestTask | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -95,12 +123,24 @@ class SocialRequestRecord(ComponentModel):
             raise ValueError("Only a settled request may record who observed its outcome.")
         if self.requester_id == self.recipient_id:
             raise ValueError("a social request requires two distinct participants")
-        if self.updated_tick < self.proposed_tick or self.due_tick <= self.proposed_tick:
+        self_commitment_without_response = (
+            isinstance(self.task, CollaborativeActivityRequest)
+            and self.task.performer == "speaker" and self.status in {"accepted", "fulfilled", "failed"}
+            and self.response_owner_id is None and self.goal_id is not None
+        )
+        if (self.updated_tick < self.proposed_tick or self.due_tick < self.proposed_tick
+                or self.due_tick == self.proposed_tick and not self_commitment_without_response):
             raise ValueError("a social request requires an ordered proposal, update, and future deadline")
         if self.dialogue_kind == "request":
             if self.task is None or self.question_memory_id is not None:
                 raise ValueError("a task request requires typed task terms and cannot name a question memory")
-        elif self.task is not None or self.question_memory_id is None:
+        elif self.dialogue_kind == "question":
+            if self.task is not None or self.question_memory_id is None:
+                raise ValueError("a question record requires its original private memory and no task terms")
+        elif (not isinstance(self.task, CollaborativeActivityRequest)
+              or self.task.performer != "speaker" or self.question_memory_id is not None):
+            raise ValueError("a commitment record must be a speaker-owned activity pledge")
+        if self.dialogue_kind == "question" and self.question_memory_id is None:
             raise ValueError("a question record requires its original private memory and no task terms")
         if self.dialogue_kind == "question" and self.response_anchor_memory_id != self.question_memory_id:
             raise ValueError("a question response must remain anchored to its original incoming utterance")
@@ -147,6 +187,18 @@ def normalize_request_task(
     task: DialogueRequestTask,
 ) -> DialogueRequestTask:
     """Validate references and normalize an inspection topic to the recipient's record."""
+    if isinstance(task, CollaborativeActivityRequest):
+        if task.place_id is None:
+            return task
+        place = state.entities.get(task.place_id)
+        if (place is None or place.kind not in {"place", "location"} or place.status != "active"
+                or not entity_visible_to_actor(state, requester.id, place.id)
+                or not entity_visible_to_actor(state, recipient.id, place.id)):
+            raise InvalidEvent("The collaborative activity's named place is unavailable to both participants.")
+        place_name = (place.name or "").strip()
+        if not place_name or place_name.casefold() not in (task.place_quote or "").casefold():
+            raise InvalidEvent("The collaborative place must be named in its quoted source phrase.")
+        return task
     if isinstance(task, VisitLocationRequest):
         place = state.entities.get(task.place_id)
         if (place is None or place.kind not in {"place", "location"} or place.status != "active"
@@ -187,11 +239,55 @@ def normalize_request_task(
     )
 
 
+def _same_task_terms(existing: DialogueRequestTask | None, proposed: DialogueRequestTask | None) -> bool:
+    if existing is None or proposed is None or type(existing) is not type(proposed):
+        return False
+    if isinstance(existing, CollaborativeActivityRequest) and isinstance(proposed, CollaborativeActivityRequest):
+        return (
+            existing.performer == proposed.performer
+            and " ".join(existing.terms_quote.casefold().split())
+            == " ".join(proposed.terms_quote.casefold().split())
+            and existing.place_id == proposed.place_id
+        )
+    return existing.model_dump(mode="json", exclude={"recipient_topic_record_id"}) == proposed.model_dump(
+        mode="json", exclude={"recipient_topic_record_id"},
+    )
+
+
+def _same_social_intent(
+    state: WorldState,
+    existing: SocialRequestRecord,
+    operation: str,
+    proposed_task: DialogueRequestTask | None,
+    proposed_memory_claim: str,
+) -> bool:
+    if operation == "question":
+        if existing.dialogue_kind != "question" or existing.question_memory_id is None:
+            return False
+        old_memory = next((row for row in state.knowledge if row.id == existing.question_memory_id), None)
+        return old_memory is not None and old_memory.claim == proposed_memory_claim
+    return _same_task_terms(existing.task, proposed_task)
+
+
+def private_speech_utterance(state: WorldState, memory) -> str | None:
+    """Return only the authored body from our canonical pair-private memory wrapper."""
+    if memory.owner_id is None or memory.holder_id is None:
+        return None
+    speaker = state.entities.get(memory.owner_id)
+    recipient = state.entities.get(memory.holder_id)
+    if speaker is None or recipient is None:
+        return None
+    prefix = f'{speaker.name or "A person"} privately said to {recipient.name or "another person"}: 「'
+    if not memory.claim.startswith(prefix) or not memory.claim.endswith("」"):
+        return None
+    return memory.claim[len(prefix):-1]
+
+
 def plan_social_request_transition(
     state: WorldState,
     *,
     operation: Literal[
-        "propose", "question", "accept", "counter", "defer", "refuse", "answer_question", "defer_question",
+        "propose", "question", "commitment", "accept", "counter", "defer", "refuse", "answer_question", "defer_question",
     ],
     request_id: UUID,
     actor_id: UUID,
@@ -202,7 +298,9 @@ def plan_social_request_transition(
     response_to_memory_id: UUID | None = None,
     expected_revision: int = 0,
     question_memory_id: UUID | None = None,
-    protocol_version: Literal["social_request.v1", "social_request.v2"] = "social_request.v2",
+    task_time_tick: int | None = None,
+    task_time_quote: str | None = None,
+    protocol_version: Literal["social_request.v1", "social_request.v2", "social_request.v3"] = "social_request.v2",
 ) -> SocialRequestRecord:
     """Recompute one social request snapshot from an explicit speech receipt."""
     if protocol_version == "social_request.v1":
@@ -211,7 +309,7 @@ def plan_social_request_transition(
             request_task=request_task, due_tick=due_tick, deferred_until_tick=deferred_until_tick,
             expected_revision=expected_revision,
         )
-    if protocol_version != "social_request.v2":
+    if protocol_version not in {"social_request.v2", "social_request.v3"}:
         raise InvalidEvent("Unsupported social request transition protocol.")
     memory = next((row for row in state.knowledge if row.id == memory_id), None)
     if memory is None or memory.kind != "memory" or memory.owner_id != actor_id or memory.received_tick != state.current_tick:
@@ -222,7 +320,21 @@ def plan_social_request_transition(
     if set(memory.visibility.subject_ids) != pair:
         raise InvalidEvent("A social request action must remain private to its two participants.")
 
-    if operation in {"propose", "question"}:
+    if operation in {"propose", "question", "commitment"}:
+        is_collaborative = isinstance(request_task, CollaborativeActivityRequest)
+        if protocol_version == "social_request.v3" and operation not in {"propose", "commitment"} and is_collaborative:
+            raise InvalidEvent("The collaborative protocol cannot create a plain question.")
+        if protocol_version == "social_request.v3" and not is_collaborative and operation != "question":
+            raise InvalidEvent("The collaborative protocol requires quoted activity terms.")
+        if protocol_version == "social_request.v2" and is_collaborative:
+            raise InvalidEvent("Collaborative activity terms require social_request.v3.")
+        if operation == "commitment" and (
+            protocol_version != "social_request.v3" or not is_collaborative
+            or request_task.performer != "speaker" or due_tick is not None
+            or expected_revision != 0 or deferred_until_tick is not None
+            or response_to_memory_id is not None
+        ):
+            raise InvalidEvent("A self-commitment must be a new speaker-owned collaborative activity.")
         if operation == "question":
             if (request_task is not None or expected_revision != 0 or due_tick is not None
                     or deferred_until_tick is not None or question_memory_id is not None
@@ -231,45 +343,79 @@ def plan_social_request_transition(
             expected_request_id = uuid5(memory.id, "social-question.v1")
             if request_id != expected_request_id or request_id in {row.request_id for row in state.social_requests}:
                 raise InvalidEvent("A private question ID must be derived from its exact utterance memory.")
-        else:
-            if (request_task is None or expected_revision != 0 or due_tick is None
+        elif operation == "propose":
+            if is_collaborative:
+                if (expected_revision != 0 or due_tick is not None
+                        or deferred_until_tick is not None or response_to_memory_id is not None
+                        or request_task.performer != "recipient"):
+                    raise InvalidEvent("An invitation needs a recipient-owned activity and no invented task deadline.")
+            elif (request_task is None or expected_revision != 0 or due_tick is None
                     or deferred_until_tick is not None or response_to_memory_id is not None):
                 raise InvalidEvent("A new social request requires explicit typed terms and a future deadline.")
             if request_id in {row.request_id for row in state.social_requests}:
                 raise InvalidEvent("The social request ID already exists.")
-            if due_tick <= state.current_tick or due_tick - state.current_tick > MAX_SOCIAL_REQUEST_HORIZON_DAYS * state.calendar.day_seconds:
+            if not is_collaborative and due_tick is not None and (
+                due_tick <= state.current_tick or due_tick - state.current_tick > MAX_SOCIAL_REQUEST_HORIZON_DAYS * state.calendar.day_seconds
+            ):
                 raise InvalidEvent("A social request deadline must be within the next 366 world days.")
+        else:
+            if (not is_collaborative or request_task.performer != "speaker"
+                    or due_tick is not None or expected_revision != 0
+                    or deferred_until_tick is not None or response_to_memory_id is not None):
+                raise InvalidEvent("A self-commitment requires explicit speaker-owned collaborative terms.")
+            if request_id in {row.request_id for row in state.social_requests}:
+                raise InvalidEvent("The social commitment ID already exists.")
+            if task_time_tick is not None or task_time_quote is not None:
+                raise InvalidEvent("A new self-commitment carries its time only in the source task terms.")
         requester = state.entities.get(actor_id)
         recipient = state.entities.get(memory.holder_id)
         if (requester is None or recipient is None or requester.status != "active" or recipient.status != "active"
                 or requester.kind not in {"character", "person"} or recipient.kind not in {"character", "person"}):
             raise InvalidEvent("A social message needs two active characters.")
-        if operation == "propose":
+        if operation in {"propose", "commitment"}:
             normalized_task = normalize_request_task(state, requester, recipient, request_task)
+            if isinstance(normalized_task, CollaborativeActivityRequest):
+                speech_body = private_speech_utterance(state, memory)
+                if (normalized_task.source_memory_id not in {None, memory.id}
+                        or speech_body is None or normalized_task.terms_quote not in speech_body
+                        or normalized_task.place_quote is not None and normalized_task.place_quote not in speech_body
+                        or normalized_task.time_quote is not None and normalized_task.time_quote not in speech_body):
+                    raise InvalidEvent("Collaborative task terms must quote this exact private utterance.")
+                normalized_task = normalized_task.model_copy(update={"source_memory_id": memory.id})
+                if (normalized_task.scheduled_tick is not None
+                        and (normalized_task.scheduled_tick <= state.current_tick
+                             or normalized_task.scheduled_tick - state.current_tick
+                             > MAX_SOCIAL_REQUEST_HORIZON_DAYS * state.calendar.day_seconds)):
+                    raise InvalidEvent("A quoted collaborative time must resolve to a future tick within one year.")
         else:
             normalized_task = None
-        prior_open = any(
+        prior_open_same_intent = any(
             {row.requester_id, row.recipient_id} == pair
             and (row.status in {"pending", "countered"}
                  or row.status == "deferred" and row.response_owner_id is not None)
             and row.due_tick >= state.current_tick
+            and _same_social_intent(state, row, operation, normalized_task, memory.claim)
             for row in state.social_requests
         )
-        prior_accepted = any(
+        prior_active_same_commitment = any(
             {row.requester_id, row.recipient_id} == pair and row.status == "accepted"
-            and row.due_tick >= state.current_tick
-            and row.goal_id is not None and any(goal.id == row.goal_id and goal.status == "active" for goal in state.goals)
+            and isinstance(row.task, CollaborativeActivityRequest)
+            and row.goal_id is not None
+            and any(goal.id == row.goal_id and goal.status == "active" for goal in state.goals)
+            and _same_task_terms(row.task, normalized_task)
             for row in state.social_requests
         )
-        if prior_open or prior_accepted:
-            raise InvalidEvent("This pair already has an unresolved request or active follow-through goal.")
-        if any(
+        prior_closed_deferral = any(
             {row.requester_id, row.recipient_id} == pair and row.status == "deferred"
             and row.deferred_until_tick is not None and state.current_tick < row.deferred_until_tick
             and row.response_owner_id is None
+            and _same_social_intent(state, row, operation, normalized_task, memory.claim)
             for row in state.social_requests
-        ):
-            raise InvalidEvent("A closed deferral should wait until its stated revisit time before a fresh proposal.")
+        )
+        if prior_open_same_intent or prior_active_same_commitment:
+            raise InvalidEvent("The same undertaking is already awaiting a response or remains active.")
+        if prior_closed_deferral:
+            raise InvalidEvent("Wait until the stated revisit time before repeating this exact question or undertaking.")
         if operation == "propose" and any(
             {row.requester_id, row.recipient_id} == pair and row.status == "fulfilled"
             and row.task is not None and normalized_task is not None
@@ -302,6 +448,31 @@ def plan_social_request_transition(
                 latest_memory_id=memory.id, revision=1,
             )
         response_tick = min(response_tick, _MAX_TICK)
+        if operation == "commitment":
+            commitment_id = uuid5(request_id, "social-request:follow-through")
+            return SocialRequestRecord(
+                request_id=request_id, requester_id=requester.id, recipient_id=recipient.id,
+                dialogue_kind="commitment", task=normalized_task, response_anchor_memory_id=memory.id,
+                status="accepted", proposed_tick=state.current_tick, updated_tick=state.current_tick,
+                due_tick=state.current_tick, response_owner_id=None, response_opportunity_tick=None,
+                latest_memory_id=memory.id, revision=1, goal_id=commitment_id,
+            )
+        if isinstance(normalized_task, CollaborativeActivityRequest):
+            response_due = min(
+                state.current_tick + max(state.calendar.day_seconds * QUESTION_RESPONSE_WINDOW_DAYS,
+                                         response_tick - state.current_tick + state.calendar.day_seconds * QUESTION_RESPONSE_WINDOW_DAYS),
+                state.current_tick + MAX_SOCIAL_REQUEST_HORIZON_DAYS * state.calendar.day_seconds,
+            )
+            status = "pending" if response_tick <= response_due else "unable_to_reply"
+            return SocialRequestRecord(
+                request_id=request_id, requester_id=requester.id, recipient_id=recipient.id,
+                dialogue_kind="request", task=normalized_task, response_anchor_memory_id=memory.id,
+                status=status, proposed_tick=state.current_tick, updated_tick=state.current_tick,
+                due_tick=response_due, response_opportunity_tick=response_tick if status == "pending" else None,
+                response_owner_id=recipient.id if status == "pending" else None,
+                unavailable_reason="no_available_window" if status == "unable_to_reply" else None,
+                latest_memory_id=memory.id, revision=1,
+            )
         status = "pending" if response_tick <= due_tick else "unable_to_reply"
         return SocialRequestRecord(
             request_id=request_id, requester_id=requester.id, recipient_id=recipient.id,
@@ -339,6 +510,14 @@ def plan_social_request_transition(
         })
 
     request = next((row for row in state.social_requests if row.request_id == request_id), None)
+    request_is_collaborative = bool(
+        request is not None and isinstance(request.task, CollaborativeActivityRequest)
+    )
+    if operation != "defer_question" and (
+        request_is_collaborative and protocol_version != "social_request.v3"
+        or not request_is_collaborative and protocol_version == "social_request.v3"
+    ):
+        raise InvalidEvent("A social response must use the protocol version bound to its task terms.")
     is_question_defer = operation == "defer_question"
     allowed_statuses = {"pending", "countered", "deferred"}
     if (request is None or request.revision != expected_revision or actor_id != request.response_owner_id
@@ -374,6 +553,10 @@ def plan_social_request_transition(
     if operation == "accept":
         if request.dialogue_kind != "request" or due_tick is not None or deferred_until_tick is not None:
             raise InvalidEvent("Acceptance cannot change request terms.")
+        if (isinstance(request.task, CollaborativeActivityRequest)
+                and request.task.scheduled_tick is not None
+                and request.task.scheduled_tick <= state.current_tick):
+            raise InvalidEvent("The proposed activity time has passed; counter with a new time or refuse it.")
         return request.model_copy(update={
             **common, "status": "accepted", "response_owner_id": None,
             "response_opportunity_tick": None,
@@ -387,6 +570,27 @@ def plan_social_request_transition(
             "response_opportunity_tick": None, "goal_id": None,
         })
     if operation == "counter":
+        if isinstance(request.task, CollaborativeActivityRequest):
+            if (due_tick is not None or deferred_until_tick is not None or task_time_tick is None
+                    or not task_time_quote or task_time_quote not in (private_speech_utterance(state, memory) or "")
+                    or task_time_tick <= state.current_tick
+                    or task_time_tick - state.current_tick > MAX_SOCIAL_REQUEST_HORIZON_DAYS * state.calendar.day_seconds):
+                raise InvalidEvent("A collaborative counter must quote a new future time within one year.")
+            revised_task = request.task.model_copy(update={
+                "scheduled_tick": task_time_tick, "time_quote": task_time_quote,
+            })
+            response_tick = social_response_opportunity_tick(state, expected_counterpart, state.current_tick)
+            if response_tick > request.due_tick:
+                return request.model_copy(update={
+                    **common, "status": "unable_to_reply", "response_owner_id": None,
+                    "response_opportunity_tick": None, "response_anchor_memory_id": memory.id,
+                    "task": revised_task, "goal_id": None, "unavailable_reason": "no_available_window",
+                })
+            return request.model_copy(update={
+                **common, "status": "countered", "response_owner_id": expected_counterpart,
+                "response_opportunity_tick": response_tick, "response_anchor_memory_id": memory.id,
+                "task": revised_task, "goal_id": None,
+            })
         if (request.dialogue_kind != "request" or due_tick is None or deferred_until_tick is not None
                 or due_tick <= state.current_tick
                 or due_tick - state.current_tick > MAX_SOCIAL_REQUEST_HORIZON_DAYS * state.calendar.day_seconds):
@@ -623,16 +827,56 @@ def social_response_anchor_id(state: WorldState, request: SocialRequestRecord) -
 
 def build_social_request_goal(state: WorldState, request: SocialRequestRecord) -> GoalRecord:
     """Build a goal whose completion is grounded in state an observer can inspect."""
-    owner = state.entities.get(request.recipient_id)
-    if owner is None or owner.status != "active" or request.goal_id is None:
-        raise InvalidEvent("An accepted request needs an active recipient and a follow-through goal.")
-    if request.dialogue_kind != "request" or request.task is None:
+    if request.goal_id is None:
+        raise InvalidEvent("An accepted request needs a follow-through goal.")
+    if request.dialogue_kind == "question" or request.task is None:
         raise InvalidEvent("A question cannot create a follow-through goal.")
-    if isinstance(request.task, VisitLocationRequest):
+    if request.dialogue_kind == "commitment" and (
+        not isinstance(request.task, CollaborativeActivityRequest) or request.task.performer != "speaker"
+    ):
+        raise InvalidEvent("A self-commitment can only assign its own speaker as performer.")
+    if isinstance(request.task, CollaborativeActivityRequest):
+        owner_id = request.requester_id if request.task.performer == "speaker" else request.recipient_id
+        counterpart_id = request.recipient_id if owner_id == request.requester_id else request.requester_id
+        owner = state.entities.get(owner_id)
+        if owner is None or owner.status != "active":
+            raise InvalidEvent("A collaborative commitment needs an active named performer.")
+        conditions = []
+        title = "Follow through on a spoken commitment"
+        schedule = (
+            f" The stated time is world tick {request.task.scheduled_tick} "
+            f"(quoted as: {request.task.time_quote})."
+            if request.task.scheduled_tick is not None else
+            " No completion date was stated; do not invent one."
+        )
+        place = (
+            f" The quoted location is entity {request.task.place_id} "
+            f"(quoted as: {request.task.place_quote})."
+            if request.task.place_id is not None else ""
+        )
+        description = (
+            f"The participant's exact undertaking was: {request.task.terms_quote!r}."
+            f"{place}{schedule} This remains open until the agreed activity itself has "
+            "observable evidence. A reply, accepting the terms, arriving at a place, or "
+            "performing an unrelated action does not complete it. Use a real registered "
+            "capability for any verifiable substep, or explain the current limitation and "
+            "seek clarification, a new time, or release from the commitment."
+        )
+    elif isinstance(request.task, VisitLocationRequest):
+        owner = state.entities.get(request.recipient_id)
+        if owner is None or owner.status != "active":
+            raise InvalidEvent("An accepted request needs an active recipient and a follow-through goal.")
+        owner_id = owner.id
+        counterpart_id = request.requester_id
         conditions = [GoalCondition(kind="reach_location", subject_id=owner.id, target_id=request.task.place_id)]
         title = "Follow through on a requested visit"
         description = f"Reach the agreed place {request.task.place_id} by the private request deadline."
     elif isinstance(request.task, PracticeSkillRequest):
+        owner = state.entities.get(request.recipient_id)
+        if owner is None or owner.status != "active":
+            raise InvalidEvent("An accepted request needs an active recipient and a follow-through goal.")
+        owner_id = owner.id
+        counterpart_id = request.requester_id
         skills = SkillsComponent.model_validate(owner.components.get("skills"))
         skill = skills.skills.get(request.task.skill_id)
         if skill is None:
@@ -644,6 +888,11 @@ def build_social_request_goal(state: WorldState, request: SocialRequestRecord) -
         title = "Complete requested skill practice"
         description = f"Practice {request.task.practice_ticks} additional ticks of {request.task.skill_id}."
     else:
+        owner = state.entities.get(request.recipient_id)
+        if owner is None or owner.status != "active":
+            raise InvalidEvent("An accepted request needs an active recipient and a follow-through goal.")
+        owner_id = owner.id
+        counterpart_id = request.requester_id
         recipient_topic_id = request.task.recipient_topic_record_id
         topic = next((row for row in state.knowledge if row.id == recipient_topic_id), None)
         if topic is None or topic.holder_id != owner.id or topic.subject_id is None:
@@ -655,8 +904,10 @@ def build_social_request_goal(state: WorldState, request: SocialRequestRecord) -
         title = "Inspect and report on a shared topic"
         description = f"Check the known topic at {topic.subject_id}, then privately report what was found or not found."
     return GoalRecord(
-        id=request.goal_id, owner_id=owner.id, title=title, description=description,
-        counterpart_id=request.requester_id, priority=85, deadline=request.due_tick,
+        id=request.goal_id, owner_id=owner_id, title=title, description=description,
+        counterpart_id=counterpart_id, priority=85,
+        deadline=(request.task.scheduled_tick if isinstance(request.task, CollaborativeActivityRequest)
+                  else request.due_tick),
         created_tick=state.current_tick, updated_tick=state.current_tick, conditions=conditions,
     )
 
@@ -679,7 +930,12 @@ def settle_social_request_for_goal(
         return state.social_requests, None
     relations = None
     status: Literal["fulfilled", "failed"]
-    requester_saw_outcome = entity_visible_to_actor(state, request.requester_id, request.recipient_id)
+    requester_is_performer = (
+        isinstance(request.task, CollaborativeActivityRequest) and request.task.performer == "speaker"
+    )
+    requester_saw_outcome = requester_is_performer or entity_visible_to_actor(
+        state, request.requester_id, request.recipient_id,
+    )
     if goal_status == "succeeded":
         from .npc_goal_completion import npc_goal_conditions_met
 
@@ -692,7 +948,7 @@ def settle_social_request_for_goal(
             relations = _meaningful_work_familiarity(state, request, event_id)
     else:
         status = "failed"
-        requester_saw_outcome = False
+        requester_saw_outcome = requester_is_performer
     updated = request.model_copy(update={"status": status, "updated_tick": state.current_tick,
                                          "requester_saw_outcome": requester_saw_outcome})
     requests = [updated if row.request_id == request.request_id else row for row in state.social_requests]
@@ -790,3 +1046,27 @@ def require_social_request_state(state: WorldState, record: SocialRequestRecord)
             raise InvalidEvent("A question record must retain its exact pair-private original question memory.")
     if record.response_owner_id is not None and social_response_anchor_id(state, record) is None:
         raise InvalidEvent("An active social response must point at an incoming private memory for its answer owner.")
+    if isinstance(record.task, CollaborativeActivityRequest):
+        source = next((row for row in state.knowledge if row.id == record.task.source_memory_id), None)
+        source_body = private_speech_utterance(state, source) if source is not None else None
+        if (source is None or source.kind != "memory" or source.owner_id != record.requester_id
+                or source.holder_id != record.recipient_id or source.received_tick > state.current_tick
+                or source.visibility.policy != "subject_ids"
+                or set(source.visibility.subject_ids) != {record.requester_id, record.recipient_id}
+                or source_body is None or record.task.terms_quote not in source_body
+                or record.task.place_quote is not None and record.task.place_quote not in source_body):
+            raise InvalidEvent("A collaborative commitment must retain its exact pair-private source utterance.")
+        time_memory_ids = {record.task.source_memory_id}
+        if record.response_anchor_memory_id is not None:
+            time_memory_ids.add(record.response_anchor_memory_id)
+        if record.task.time_quote is not None and not any(
+            (memory := next((row for row in state.knowledge if row.id == memory_id), None)) is not None
+            and memory.kind == "memory" and memory.owner_id in {record.requester_id, record.recipient_id}
+            and memory.holder_id in {record.requester_id, record.recipient_id}
+            and memory.owner_id != memory.holder_id
+            and record.task.time_quote in (private_speech_utterance(state, memory) or "")
+            and memory.visibility.policy == "subject_ids"
+            and set(memory.visibility.subject_ids) == {record.requester_id, record.recipient_id}
+            for memory_id in time_memory_ids
+        ):
+            raise InvalidEvent("A collaborative activity time must remain tied to a private exact phrase.")

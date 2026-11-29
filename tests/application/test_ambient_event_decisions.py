@@ -95,6 +95,24 @@ def _request_context():
     )
 
 
+def test_invitation_cannot_open_in_the_name_of_a_different_registered_author():
+    state, policy, author, place, _, other = _fixture_state()
+    for description, expected in [
+        ('EXCLUDED_NPC_MARKER invites residents to the market.', 'unavailable'),
+        ('Courier Lin invites EXCLUDED_NPC_MARKER to discuss the market.', 'proposed'),
+        ('The market meeting is open to commuters.', 'proposed'),
+    ]:
+        models = StubModels(_result({'decision': 'propose', 'proposal': {
+            'kind': 'invitation', 'place_id': str(place), 'initiator_id': str(author),
+            'participant_ids': [str(other)], 'title': 'Market meeting', 'description': description,
+        }}))
+        result = asyncio.run(propose_ambient_event(
+            models, AccessScope(tenant_id=uuid4(), user_id=uuid4()), state, policy,
+            {author: place, other: place}, _request_context(), due_tick=10,
+        ))
+        assert result.status == expected
+
+
 def test_proposal_uses_only_bounded_public_scope_and_eligible_npc_context():
     state, policy, npc_id, place_id, _player_id, _excluded_npc_id = _fixture_state()
     models = StubModels(_result({

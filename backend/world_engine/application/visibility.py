@@ -932,15 +932,35 @@ def _participant_social_requests(state: dict[str, Any], actor_id: str) -> list[d
                 "kind": "practice_skill", "skill_id": task.get("skill_id"),
                 "practice_ticks": task.get("practice_ticks"),
             }
+        elif task.get("kind") == "collaborative_activity":
+            task_view = {
+                key: deepcopy(task[key]) for key in (
+                    "kind", "performer", "terms_quote", "place_id", "place_quote",
+                    "time_quote", "scheduled_tick",
+                ) if key in task
+            }
         else:
             continue
-        requests.append({
+        visible_fields = (
+            "request_id", "requester_id", "recipient_id", "status", "proposed_tick", "updated_tick",
+            "due_tick", "response_owner_id", "deferred_until_tick", "latest_memory_id", "revision", "goal_id",
+            "dialogue_kind", "question_memory_id", "response_anchor_memory_id",
+        )
+        request_view = {
             key: deepcopy(raw[key]) for key in (
-                "request_id", "requester_id", "recipient_id", "status", "proposed_tick", "updated_tick",
-                "due_tick", "response_owner_id", "deferred_until_tick", "latest_memory_id", "revision", "goal_id",
-                "dialogue_kind", "question_memory_id", "response_anchor_memory_id",
+                visible_fields if task.get("kind") != "collaborative_activity" else tuple(
+                    field for field in visible_fields if field != "due_tick"
+                )
             ) if key in raw
-        } | {"task": task_view, "role": "recipient" if actor_is_recipient else "requester"})
+        } | {"task": task_view, "role": "recipient" if actor_is_recipient else "requester"}
+        if task.get("kind") == "collaborative_activity":
+            request_view["response_deadline_tick"] = (
+                raw.get("due_tick")
+                if raw.get("status") in {"pending", "countered", "deferred"} and raw.get("response_owner_id") is not None
+                else None
+            )
+            request_view["task_deadline_tick"] = task.get("scheduled_tick")
+        requests.append(request_view)
         if not actor_is_recipient and raw.get("requester_saw_outcome") is False:
             requests[-1].update(status="accepted", updated_tick=accepted_at.get(raw.get("goal_id"), raw["proposed_tick"]))
     requests.sort(key=lambda row: (-int(row.get("updated_tick", 0)), row["request_id"]))

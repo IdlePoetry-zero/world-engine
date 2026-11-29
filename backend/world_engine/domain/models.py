@@ -556,7 +556,6 @@ class WorldState(ContractModel):
                 if self.entities[receipt.location_id].kind not in {"place", "location"}:
                     raise ValueError(f"relationship disclosure knowledge {record.id} references a non-location")
         social_request_ids: set[UUID] = set()
-        open_social_request_pairs: set[frozenset[UUID]] = set()
         for request in self.social_requests:
             if request.request_id in social_request_ids or request.updated_tick > self.current_tick:
                 raise ValueError("Social requests require unique IDs and committed times.")
@@ -573,19 +572,21 @@ class WorldState(ContractModel):
                 raise ValueError("A social request must cite a pair-private committed speech memory.") from exc
             if request.status in {"accepted", "fulfilled", "failed"}:
                 goal = next((row for row in self.goals if row.id == request.goal_id), None)
-                if goal is None or goal.owner_id != request.recipient_id or goal.counterpart_id != request.requester_id:
-                    raise ValueError("An accepted request must have its recipient's linked follow-through goal.")
+                expected_owner = (
+                    request.requester_id
+                    if request.task is not None and request.task.kind == "collaborative_activity"
+                    and request.task.performer == "speaker"
+                    else request.recipient_id
+                )
+                expected_counterpart = request.recipient_id if expected_owner == request.requester_id else request.requester_id
+                if goal is None or goal.owner_id != expected_owner or goal.counterpart_id != expected_counterpart:
+                    raise ValueError("An accepted request must have its named performer's linked follow-through goal.")
                 if request.status == "fulfilled" and goal.status != "succeeded":
                     raise ValueError("A fulfilled social request requires a succeeded follow-through goal.")
                 if request.status == "failed" and goal.status not in {"failed", "abandoned"}:
                     raise ValueError("A failed social request requires a failed or abandoned goal.")
                 if request.status == "accepted" and goal.status in {"succeeded", "failed", "abandoned"}:
                     raise ValueError("A terminal request goal cannot remain accepted.")
-            if request.status in {"pending", "countered"} and request.due_tick >= self.current_tick:
-                pair = frozenset(participants)
-                if pair in open_social_request_pairs:
-                    raise ValueError("A pair may have only one unresolved social request.")
-                open_social_request_pairs.add(pair)
             if request.task is not None and request.task.kind == "visit_location":
                 place = self.entities.get(request.task.place_id)
                 if place is None or place.kind not in {"place", "location"}:
@@ -607,6 +608,12 @@ class WorldState(ContractModel):
                     SkillsComponent.model_validate(self.entities[request.recipient_id].components.get("skills"))
                 except Exception as exc:
                     raise ValueError("A practice request must reference the recipient's skill record.") from exc
+            elif request.task is not None and request.task.kind == "collaborative_activity":
+                place = self.entities.get(request.task.place_id) if request.task.place_id is not None else None
+                if request.task.place_id is not None and (
+                    place is None or place.kind not in {"place", "location"} or place.status != "active"
+                ):
+                    raise ValueError("A collaborative activity must reference a registered active place.")
             social_request_ids.add(request.request_id)
         if historical_evidence_ids & knowledge_ids:
             raise ValueError("historical evidence IDs must not collide with knowledge record IDs")

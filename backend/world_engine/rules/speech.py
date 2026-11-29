@@ -135,7 +135,7 @@ def build_private_speech_events(
             parent, speaker_id=speaker.id, recipient_id=targets[0].id, tick=state.current_tick, answered=answered,
         )):
             raise SpeechActionError("speech_reply_unavailable", "That private utterance is unavailable for a first reply.")
-        if intent.dialogue_action is None and any(
+        if intent.dialogue_action not in {"accept", "counter", "defer", "refuse"} and any(
             request.dialogue_kind == "request"
             and (request.response_anchor_memory_id or request.latest_memory_id) == reply_to
             and request.status in {"pending", "countered", "deferred"}
@@ -155,9 +155,12 @@ def build_private_speech_events(
     social_request_id: UUID | None = None
     social_request_revision = 0
     if intent.dialogue_action == "request":
-        if intent.dialogue_task is None or intent.dialogue_due_tick is None:
-            raise SpeechActionError("social_request_invalid", "A private request needs typed terms and a deadline.")
+        collaborative = intent.dialogue_task is not None and intent.dialogue_task.kind == "collaborative_activity"
+        if intent.dialogue_task is None or (intent.dialogue_due_tick is None if not collaborative else intent.dialogue_due_tick is not None):
+            raise SpeechActionError("social_request_invalid", "A private invitation needs quoted terms; task deadlines must be stated explicitly.")
         social_request_id = uuid5(context.command_id, f"social_request.v1:{speaker.id}:{targets[0].id}")
+    elif intent.dialogue_action == "commitment":
+        social_request_id = uuid5(context.command_id, f"social_commitment.v1:{speaker.id}:{targets[0].id}")
     elif intent.dialogue_action == "question":
         # The exact memory created below is the durable anchor for a no-task question.
         target_id = targets[0].id
@@ -225,67 +228,112 @@ def build_private_speech_events(
             visibility={"policy": "subject_ids", "subject_ids": audience},
         ))
         answerable_question = None
-        if reply_to is not None and intent.dialogue_action is None:
+        if reply_to is not None and intent.dialogue_action in {None, "commitment"}:
             answerable_question = next((row for row in state.social_requests
                 if row.dialogue_kind == "question" and row.question_memory_id == reply_to
                 and row.response_owner_id == speaker.id and row.status in {"pending", "deferred"}
                 and (row.deferred_until_tick is None or row.deferred_until_tick <= state.current_tick)), None)
         if intent.dialogue_action is not None or answerable_question is not None:
             planning_state = state.model_copy(update={"knowledge": [*state.knowledge, record]})
-            operation = "propose" if intent.dialogue_action == "request" else (
-                "question" if intent.dialogue_action == "question" else
-                "answer_question" if answerable_question is not None else
-                "defer_question" if intent.dialogue_action == "defer_question" else intent.dialogue_action
-            )
-            transition_request_id = answerable_question.request_id if answerable_question is not None else social_request_id
-            transition_revision = answerable_question.revision if answerable_question is not None else social_request_revision
-            response_to_memory_id = (
-                intent.dialogue_question_memory_id if operation == "defer_question" else reply_to
-            )
-            try:
-                resulting_request = plan_social_request_transition(
-                    planning_state,
-                    operation=operation,
-                    request_id=transition_request_id,
-                    actor_id=speaker.id,
-                    memory_id=record.id,
-                    request_task=intent.dialogue_task,
-                    due_tick=intent.dialogue_due_tick,
-                    deferred_until_tick=intent.dialogue_defer_until_tick,
-                    response_to_memory_id=(response_to_memory_id if operation not in {"propose", "question"} else None),
-                    expected_revision=transition_revision,
-                    question_memory_id=(
-                        answerable_question.question_memory_id if answerable_question is not None
-                        else intent.dialogue_question_memory_id if operation == "defer_question"
-                        else None
+            def record_transition(
+                *, operation: str, request_id: UUID, revision: int, protocol_version: str,
+                response_to_memory_id: UUID | None = None, request_task=None, due_tick=None,
+                deferred_until_tick=None, question_memory_id=None, task_time_tick=None,
+                task_time_quote=None,
+            ):
+                nonlocal planning_state
+                try:
+                    resulting = plan_social_request_transition(
+                        planning_state, operation=operation, request_id=request_id,
+                        actor_id=speaker.id, memory_id=record.id, request_task=request_task,
+                        due_tick=due_tick, deferred_until_tick=deferred_until_tick,
+                        response_to_memory_id=response_to_memory_id, expected_revision=revision,
+                        question_memory_id=question_memory_id, task_time_tick=task_time_tick,
+                        task_time_quote=task_time_quote, protocol_version=protocol_version,
+                    )
+                except (InvalidEvent, TypeError, ValueError) as exc:
+                    raise SpeechActionError(
+                        "social_request_unavailable", "That private request cannot be recorded safely."
+                    ) from exc
+                events.append(SocialRequestChangedEvent(
+                    event_id=social_request_event_id(
+                        context.command_id, context.ruleset_version, operation, resulting.request_id, revision,
                     ),
+                    world_id=context.world_id, branch_id=context.branch_id,
+                    command_id=context.command_id, ruleset_version=context.ruleset_version,
+                    operation=operation, actor_id=speaker.id, expected_revision=revision,
+                    resulting_request=resulting, memory_id=record.id,
+                    response_to_memory_id=response_to_memory_id,
+                    protocol_version=protocol_version,
+                    request_task=(resulting.task if operation in {"propose", "commitment"} else None),
+                    due_tick=due_tick,
+                    deferred_until_tick=deferred_until_tick,
+                    task_time_tick=task_time_tick, task_time_quote=task_time_quote,
+                    visibility=social_request_visibility(resulting),
+                ))
+                if operation == "answer_question":
+                    requests = [resulting if row.request_id == resulting.request_id else row
+                                for row in planning_state.social_requests]
+                    planning_state = planning_state.model_copy(update={"social_requests": requests})
+
+            # A single volunteered commitment may answer a prior question as
+            # well as record what the speaker has committed to do. Replay keeps
+            # those two explicit facts as distinct, ordered transitions.
+            if answerable_question is not None:
+                record_transition(
+                    operation="answer_question", request_id=answerable_question.request_id,
+                    revision=answerable_question.revision, protocol_version="social_request.v2",
+                    response_to_memory_id=reply_to,
+                    question_memory_id=answerable_question.question_memory_id,
                 )
-            except (InvalidEvent, TypeError, ValueError) as exc:
-                raise SpeechActionError("social_request_unavailable", "That private request cannot be recorded safely.") from exc
-            request_event = SocialRequestChangedEvent(
-                event_id=social_request_event_id(
-                    context.command_id, context.ruleset_version, operation,
-                    resulting_request.request_id, transition_revision,
-                ),
-                world_id=context.world_id,
-                branch_id=context.branch_id,
-                command_id=context.command_id,
-                ruleset_version=context.ruleset_version,
-                operation=operation,
-                actor_id=speaker.id,
-                expected_revision=transition_revision,
-                resulting_request=resulting_request,
-                memory_id=record.id,
-                response_to_memory_id=(response_to_memory_id if operation not in {"propose", "question"} else None),
-                protocol_version="social_request.v2",
-                request_task=intent.dialogue_task if operation == "propose" else None,
-                # A question's due_tick is only its decision window on the
-                # social record, never a promised task deadline on the event.
-                due_tick=intent.dialogue_due_tick if operation in {"propose", "counter"} else None,
-                deferred_until_tick=intent.dialogue_defer_until_tick if operation in {"defer", "defer_question"} else None,
-                visibility=social_request_visibility(resulting_request),
-            )
-            events.append(request_event)
+            if intent.dialogue_action is not None:
+                operation = (
+                    "propose" if intent.dialogue_action == "request" else
+                    "commitment" if intent.dialogue_action == "commitment" else
+                    "question" if intent.dialogue_action == "question" else
+                    "defer_question" if intent.dialogue_action == "defer_question" else
+                    intent.dialogue_action
+                )
+                transition_id = social_request_id
+                transition_revision = social_request_revision
+                response_to = (
+                    intent.dialogue_question_memory_id if operation == "defer_question" else
+                    reply_to if operation in {"accept", "counter", "defer", "refuse"} else None
+                )
+                collaborative_response = any(
+                    row.request_id == transition_id and row.task is not None
+                    and row.task.kind == "collaborative_activity" for row in state.social_requests
+                )
+                event_protocol = (
+                    "social_request.v3"
+                    if operation == "commitment"
+                    or operation == "propose" and intent.dialogue_task is not None
+                    and intent.dialogue_task.kind == "collaborative_activity"
+                    or operation in {"accept", "counter", "defer", "refuse"} and collaborative_response
+                    else "social_request.v2"
+                )
+                task_due = (
+                    intent.dialogue_due_tick
+                    if operation == "propose" and intent.dialogue_task is not None
+                    and intent.dialogue_task.kind != "collaborative_activity"
+                    or operation == "counter" and intent.dialogue_due_tick is not None
+                    else None
+                )
+                record_transition(
+                    operation=operation, request_id=transition_id, revision=transition_revision,
+                    protocol_version=event_protocol, response_to_memory_id=response_to,
+                    request_task=intent.dialogue_task if operation in {"propose", "commitment"} else None,
+                    due_tick=task_due,
+                    deferred_until_tick=(
+                        intent.dialogue_defer_until_tick
+                        if operation in {"defer", "defer_question"} else None
+                    ),
+                    question_memory_id=(
+                        intent.dialogue_question_memory_id if operation == "defer_question" else None
+                    ),
+                    task_time_tick=intent.dialogue_task_time_tick if operation == "counter" else None,
+                    task_time_quote=intent.dialogue_task_time_quote if operation == "counter" else None,
+                )
         if reply_to is not None:
             # Structured requests and their decisions are not relationship
             # score opportunities. Their consequence is the explicit task and

@@ -521,6 +521,28 @@ async def test_advice_question_stays_plain_speech_without_a_fabricated_task():
     assert payload["steps"][0]["conversation_semantics"]["task_terms"] is None
 
 
+def test_collaboration_semantics_keeps_performer_and_response_window_separate_from_work_deadline():
+    speaker, listener, request, anchor = (str(uuid4()) for _ in range(4))
+    terms = {'kind': 'collaborative_activity', 'performer': 'speaker', 'terms_quote': 'I will check the signs.'}
+    context = {'actor': {'id': speaker, 'name': 'Guide'}, 'known_view': {'entities': {listener: {'name': 'Visitor'}}}}
+    pledge = NpcPlanStep(capability_id='world.action.speak.v1', arguments={
+        'target_ids': [listener], 'utterance': terms['terms_quote'], 'dialogue_action': 'commitment', 'dialogue_task': terms,
+    })
+    evidence = _semantic_review_steps([pledge], context)[0]['conversation_semantics']
+    assert evidence['executor_id'] == speaker and evidence['committed_task_terms'] == terms
+    assert evidence['committed_deadline_tick'] is None
+    context['known_view']['own_dialogue_requests'] = [{
+        'request_id': request, 'task': dict(terms, performer='recipient'), 'due_tick': 9000,
+        'reply_anchor_memory_id': anchor, 'incoming_message': 'Would you check the signs?',
+    }]
+    answer = NpcPlanStep(capability_id='world.action.speak.v1', arguments={
+        'target_ids': [listener], 'utterance': 'Yes.', 'dialogue_action': 'accept', 'dialogue_request_id': request,
+    })
+    accepted = _semantic_review_steps([answer], context)[0]['conversation_semantics']
+    assert accepted['incoming_request']['response_window_ends_tick'] == 9000
+    assert accepted['committed_deadline_tick'] is None
+
+
 def test_incoming_request_semantic_projection_preserves_the_exact_message_and_terms():
     actor_id, requester_id, request_id, memory_id, skill_id = (str(uuid4()) for _ in range(5))
     original = "Would you practice local knowledge before the next market day?"

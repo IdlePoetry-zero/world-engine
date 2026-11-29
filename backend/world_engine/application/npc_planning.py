@@ -433,6 +433,16 @@ class NpcPlanningApplication:
                     "A targeted private-message plan must contain exactly one response step bound to its current request ID, revision, recipient, and visible memory anchor.",
                 )
 
+        repeated_step = _repeated_unproductive_step_rejection(
+            state, actor_id, chosen_goals, steps,
+        )
+        if repeated_step is not None:
+            return invalid(
+                "npc_plan_repeated_unproductive_step",
+                "The same completed single-step action has repeatedly left this goal active without new actor-known evidence. "
+                "Choose a different approach, include the substantive follow-up, or wait for a relevant new clue.",
+            )
+
         rule_context = RuleContext(
             world_id=world_id,
             branch_id=branch_id,
@@ -648,7 +658,10 @@ def _semantic_review_steps(steps: list[NpcPlanStep], context: dict[str, Any]) ->
             incoming_request_projection = None
             if isinstance(incoming_request, dict):
                 latest_memory_id = incoming_request.get("latest_memory_id")
-                memory = records_by_id.get(str(latest_memory_id)) if latest_memory_id is not None else None
+                anchor_id = incoming_request.get("reply_anchor_memory_id") or latest_memory_id
+                memory = records_by_id.get(str(anchor_id))
+                incoming_terms = incoming_request.get("task")
+                is_collaboration = isinstance(incoming_terms, dict) and incoming_terms.get("kind") == "collaborative_activity"
                 incoming_request_projection = {
                     "request_id": incoming_request.get("request_id"),
                     "status": incoming_request.get("status"),
@@ -658,10 +671,13 @@ def _semantic_review_steps(steps: list[NpcPlanStep], context: dict[str, Any]) ->
                         if key in incoming_request
                     },
                     "task_terms": incoming_request.get("task"),
-                    "deadline_tick": incoming_request.get("due_tick"),
+                    "deadline_tick": None if is_collaboration else incoming_request.get("due_tick"),
+                    **({"response_window_ends_tick": incoming_request.get("due_tick")} if is_collaboration else {}),
                     "latest_memory_id": latest_memory_id,
                     "revision": incoming_request.get("revision"),
-                    "verbatim_incoming_utterance": memory.get("claim") if isinstance(memory, dict) else None,
+                    "verbatim_incoming_utterance": incoming_request.get("incoming_message") or (
+                        memory.get("claim") if isinstance(memory, dict) else None
+                    ),
                 }
             reply_to = arguments.get("reply_to_memory_id")
             incoming_question = None
@@ -700,7 +716,7 @@ def _semantic_review_steps(steps: list[NpcPlanStep], context: dict[str, Any]) ->
             task_terms = arguments.get("dialogue_task")
             if action == "request" and recipients:
                 executor_id = recipients[0]["id"]
-            elif action in {"accept", "counter"}:
+            elif action in {"accept", "counter", "commitment"}:
                 executor_id = str(actor_id) if actor_id is not None else None
             else:
                 executor_id = None
@@ -717,7 +733,7 @@ def _semantic_review_steps(steps: list[NpcPlanStep], context: dict[str, Any]) ->
             elif action == "counter":
                 committed_task = linked_task
                 committed_deadline = arguments.get("dialogue_due_tick")
-            elif action == "request":
+            elif action in {"request", "commitment"}:
                 committed_task = task_terms
                 committed_deadline = arguments.get("dialogue_due_tick")
             else:
@@ -737,6 +753,9 @@ def _semantic_review_steps(steps: list[NpcPlanStep], context: dict[str, Any]) ->
                 "deadline_tick": arguments.get("dialogue_due_tick"),
                 "committed_task_terms": committed_task,
                 "committed_deadline_tick": committed_deadline,
+                **({"proposed_activity_tick": arguments["dialogue_task_time_tick"],
+                    "proposed_activity_time_quote": arguments.get("dialogue_task_time_quote")}
+                   if arguments.get("dialogue_task_time_tick") is not None else {}),
                 "defer_until_tick": arguments.get("dialogue_defer_until_tick"),
                 "reply_to_memory_id": reply_to,
                 "dialogue_request_id": request_id,
@@ -1025,7 +1044,7 @@ def _decision_context(
         "one_week_later": state.current_tick + 7 * state.calendar.day_seconds,
     }
     if past_requests:
-        safe_view["own_recent_shared_work"] = past_requests[:8]
+        safe_view["own_recent_shared_work"] = sorted(past_requests, key=lambda row: int(row['updated_tick']), reverse=True)[:8]
     raw_health = actor.components.get("health")
     if isinstance(raw_health, dict):
         # Health is first-party self knowledge. Keep the projection typed and
@@ -1170,6 +1189,8 @@ def _decision_context(
         "own_commitments": commitments,
         "own_recent_blocked_steps": _own_plan_failures(state, actor.id, allowed_goal_ids, registry),
         "own_recent_action_outcomes": _own_action_outcomes(state, actor.id),
+        "own_recent_goal_attempts": _own_recent_goal_attempts(state, actor.id, goals),
+        "own_unproductive_repetitions": _unproductive_repetition_history(state, actor.id, goals),
         "conversation_history": conversation_history(knowledge.known_records, actor.id, state.current_tick, state.calendar.day_seconds),
         "shared_exploration_available": state.metadata.get(NPC_SHARED_EXPLORATION_POLICY) is True,
         "shared_trade_available": state.metadata.get(NPC_SHARED_TRADE_POLICY) is True,
@@ -1291,6 +1312,400 @@ _PLAN_FAILURE_FEEDBACK = {
     "travel_interrupted": "上次出行在抵达前中断。",
     "npc_interval_adapter_required": "上次的耗时步骤没有执行。可改用其他办法或暂缓。",
 }
+
+_UNPRODUCTIVE_STEP_HISTORY_DAYS = 120
+_UNPRODUCTIVE_STEP_REPEAT_LIMIT = 2
+_GOAL_ATTEMPT_STEP_VIEW_LIMIT = 4
+_ACTION_HISTORY_ARGUMENTS = {
+    "world.action.move.v1": ("destination_id", "route_id"),
+    "world.action.retreat.v1": ("destination_id", "route_id"),
+    "world.action.explore.v1": ("place_id", "focus", "topic_record_id"),
+    "world.action.speak.v1": (
+        "target_ids", "channel", "reply_to_memory_id", "topic_record_id", "dialogue_action",
+        "dialogue_request_id", "dialogue_question_memory_id", "dialogue_defer_until_tick",
+    ),
+    "world.action.train.v1": ("skill_id", "duration_ticks", "place_id"),
+    "world.action.trade.v1": ("listing_id", "quantity"),
+    "world.action.produce.v1": ("producer_id", "recipe_id"),
+    "world.action.take_job.v1": ("posting_id",),
+}
+
+
+def _plan_step_history_view(step: NpcPlanStep) -> dict[str, Any]:
+    """Project only actor-action arguments that help recognize prior work."""
+    allowed = _ACTION_HISTORY_ARGUMENTS.get(step.capability_id, ())
+    arguments = {}
+    for key in allowed:
+        value = step.arguments.get(key)
+        if isinstance(value, str):
+            arguments[key] = _bounded_text(value, 200)
+        elif type(value) in {int, bool}:
+            arguments[key] = value
+        elif key == "target_ids" and isinstance(value, list):
+            arguments[key] = [_bounded_text(item, 80) for item in value[:8] if isinstance(item, str)]
+    return {"capability_id": step.capability_id, **({"arguments": arguments} if arguments else {})}
+
+
+def _unproductive_step_key(step: NpcPlanStep) -> tuple[str, ...] | None:
+    """Return a semantic identity for preparatory travel and exploration.
+
+    Route choice and plan rationale do not make another trip to the same
+    destination a new substantive action. Explore identity includes the place,
+    focus, and known topic so a genuinely different focus or clue remains
+    available.
+    """
+    args = step.arguments
+    if step.capability_id == "world.action.move.v1":
+        destination = args.get("destination_id")
+        return (step.capability_id, destination) if isinstance(destination, str) else None
+    if step.capability_id == "world.action.explore.v1":
+        place = args.get("place_id")
+        focus = args.get("focus", "general")
+        topic = args.get("topic_record_id", "")
+        if isinstance(place, str) and isinstance(focus, str) and isinstance(topic, str):
+            return (step.capability_id, place, focus, topic)
+    return None
+
+
+def _actor_owned_or_held(record: object, actor_id: UUID) -> bool:
+    return getattr(record, "owner_id", None) == actor_id or getattr(record, "holder_id", None) == actor_id
+
+
+def _record_locates_to(record: object, place_id: UUID) -> bool:
+    if getattr(record, "subject_id", None) == place_id:
+        return True
+    fact = getattr(record, "fact", None)
+    return getattr(fact, "predicate", None) == "entity_location" and getattr(fact, "value", None) == place_id
+
+
+def _exploration_record_matches(record: object, step: NpcPlanStep) -> bool:
+    args = step.arguments
+    try:
+        place_id = UUID(str(args["place_id"]))
+    except (TypeError, ValueError, KeyError):
+        return False
+    topic_id = args.get("topic_record_id")
+    if isinstance(topic_id, str):
+        return topic_id in {str(value) for value in getattr(record, "source_refs", ())}
+    return _record_locates_to(record, place_id)
+
+
+def _exploration_observation_result(
+    state: WorldState, actor_id: UUID, step: NpcPlanStep, at_tick: int,
+) -> str:
+    """Read the actor's own result if one was recorded; do not infer discovery."""
+    records = [
+        record for record in state.knowledge
+        if _actor_owned_or_held(record, actor_id) and record.kind == "observation"
+        and record.received_tick >= at_tick and _exploration_record_matches(record, step)
+    ]
+    results = {record.topic_inspection for record in records if record.topic_inspection is not None}
+    for result in ("discovered", "nothing_hidden_found", "search_failed"):
+        if result in results:
+            return result
+    if records:
+        return "observation_recorded"
+    return "no_matching_observation_recorded"
+
+
+def _has_new_relevant_evidence_after(
+    state: WorldState, actor_id: UUID, step: NpcPlanStep, at_tick: int,
+) -> bool:
+    """Check actor-known, later evidence scoped to the repeated action."""
+    if step.capability_id == "world.action.explore.v1":
+        try:
+            place_id = UUID(str(step.arguments["place_id"]))
+        except (TypeError, ValueError, KeyError):
+            return False
+        topic_id = step.arguments.get("topic_record_id")
+        for record in state.knowledge:
+            if (not _actor_owned_or_held(record, actor_id) or record.received_tick <= at_tick
+                    or record.topic_inspection in {"nothing_hidden_found", "search_failed"}):
+                continue
+            if isinstance(topic_id, str):
+                linked = topic_id in {str(value) for value in getattr(record, "source_refs", ())}
+                same_place = getattr(record, "subject_id", None) == place_id
+                if linked or same_place:
+                    return True
+            elif _record_locates_to(record, place_id):
+                return True
+        return False
+    if step.capability_id == "world.action.move.v1":
+        try:
+            place_id = UUID(str(step.arguments["destination_id"]))
+        except (TypeError, ValueError, KeyError):
+            return False
+        return any(
+            _actor_owned_or_held(record, actor_id) and record.received_tick > at_tick
+            and _record_locates_to(record, place_id)
+            for record in state.knowledge
+        )
+    return False
+
+
+def _goal_has_unmet_substantive_condition(state: WorldState, goal: GoalRecord) -> bool:
+    from world_engine.domain.npc_goal_completion import goal_condition_met
+
+    return any(
+        condition.kind not in {"reach_location", "goal_completed"}
+        and not goal_condition_met(state, goal.owner_id, condition, goal_id=goal.id)
+        for condition in goal.conditions
+    )
+
+
+def _step_matches_goal_condition(state: WorldState, goal: GoalRecord, step: NpcPlanStep, condition) -> bool:
+    """Match a concrete follow-up capability to the actor's unmet condition."""
+    args = step.arguments
+    cap = step.capability_id
+    if condition.kind == "reach_location":
+        return cap == "world.action.move.v1" and args.get("destination_id") == str(condition.target_id)
+    if condition.kind == "npc_action_completed":
+        if condition.capability_id is not None and cap != condition.capability_id:
+            return False
+        if condition.target_id is not None and not _plan_step_mentions_entity(cap, args, condition.target_id):
+            return False
+        if condition.skill_id is not None and args.get("skill_id") != condition.skill_id:
+            return False
+        if condition.argument_key is not None and args.get(condition.argument_key) != condition.argument_value:
+            return False
+        if condition.evidence_id is not None and args.get("topic_record_id") != str(condition.evidence_id):
+            return False
+        return True
+    if condition.kind == "inspect_known_topic":
+        return (
+            cap == "world.action.explore.v1"
+            and args.get("place_id") == str(condition.target_id)
+            and args.get("topic_record_id") == str(condition.evidence_id)
+        )
+    if condition.kind == "discuss_known_topic":
+        return (
+            cap == "world.action.speak.v1"
+            and str(condition.target_id) in args.get("target_ids", [])
+            and args.get("topic_record_id") == str(condition.evidence_id)
+        )
+    if condition.kind == "report_topic_inspection":
+        record_id = args.get("topic_record_id")
+        return (
+            cap == "world.action.speak.v1" and isinstance(record_id, str)
+            and str(condition.target_id) in args.get("target_ids", [])
+            and any(
+                str(record.id) == record_id and record.owner_id == goal.owner_id
+                and record.topic_inspection in {"discovered", "nothing_hidden_found"}
+                and record.source_refs == [condition.evidence_id]
+                for record in state.knowledge
+            )
+        )
+    if condition.kind == "skill_practice_minimum":
+        return cap == "world.action.train.v1" and args.get("skill_id") == condition.skill_id
+    if condition.kind == "resource_balance_minimum":
+        return cap in {"world.action.trade.v1", "world.action.produce.v1"}
+    return False
+
+
+def _plan_step_mentions_entity(capability_id: str, arguments: dict[str, Any], target_id: UUID) -> bool:
+    target = str(target_id)
+    if capability_id == "world.action.move.v1":
+        return arguments.get("destination_id") == target
+    if capability_id == "world.action.explore.v1":
+        return arguments.get("place_id") == target
+    if capability_id == "world.action.speak.v1":
+        targets = arguments.get("target_ids")
+        return isinstance(targets, list) and target in targets
+    if capability_id == "world.action.treat_injury.v1":
+        return arguments.get("target_id") == target
+    return target in {value for value in arguments.values() if isinstance(value, str)}
+
+
+def _plan_has_goal_followup(
+    state: WorldState, goals: list[GoalRecord], steps: list[NpcPlanStep], *, repeated_key: tuple[str, ...],
+) -> bool:
+    for goal in goals:
+        if not _goal_has_unmet_substantive_condition(state, goal):
+            continue
+        from world_engine.domain.npc_goal_completion import goal_condition_met
+
+        unmet = [
+            condition for condition in goal.conditions
+            if not goal_condition_met(state, goal.owner_id, condition, goal_id=goal.id)
+        ]
+        for step in steps[1:]:
+            if _unproductive_step_key(step) == repeated_key:
+                continue
+            if any(_step_matches_goal_condition(state, goal, step, condition) for condition in unmet):
+                return True
+            # A search can be followed by a different substantive information
+            # path; do not require every good lead to have been prewritten as a
+            # particular goal condition.
+            if repeated_key[0] == "world.action.explore.v1" and step.capability_id != "world.action.move.v1":
+                return True
+    return False
+
+
+def _prior_unproductive_attempts(
+    state: WorldState, actor_id: UUID, goal: GoalRecord, key: tuple[str, ...],
+) -> list[NpcPlan]:
+    earliest = state.current_tick - _UNPRODUCTIVE_STEP_HISTORY_DAYS * state.calendar.day_seconds
+    if goal.owner_id != actor_id or goal.status != "active" or npc_goal_conditions_met(state, goal):
+        return []
+    if key[0] == "world.action.move.v1" and not _goal_has_unmet_substantive_condition(state, goal):
+        return []
+    attempts = []
+    for plan in state.npc_plans:
+        if (
+            plan.actor_id != actor_id or goal.id not in plan.goal_ids or plan.status != "completed"
+            or len(plan.steps) != 1 or plan.current_step != 1
+            or not earliest <= plan.updated_tick <= state.current_tick
+            or goal.updated_tick > plan.updated_tick
+            or _unproductive_step_key(plan.steps[0]) != key
+            or _has_new_relevant_evidence_after(state, actor_id, plan.steps[0], plan.updated_tick)
+        ):
+            continue
+        if plan.steps[0].capability_id == "world.action.explore.v1":
+            result = _exploration_observation_result(state, actor_id, plan.steps[0], plan.updated_tick)
+            # A recorded discovery is new progress, even if another part of
+            # the goal still needs work. Routine practice is not considered by
+            # this guard at all.
+            if result in {"discovered", "observation_recorded"}:
+                continue
+        attempts.append(plan)
+    return sorted(attempts, key=lambda plan: (-plan.updated_tick, str(plan.plan_id)))
+
+
+def _unproductive_repetition_history(
+    state: WorldState, actor_id: UUID, goals: list[GoalRecord],
+) -> list[dict[str, Any]]:
+    """Show repeated, completed single-step attempts that did not advance a live goal."""
+    signatures_by_goal: dict[UUID, set[tuple[str, ...]]] = {}
+    for goal in goals:
+        signatures_by_goal[goal.id] = {
+            _unproductive_step_key(plan.steps[0])
+            for plan in state.npc_plans
+            if plan.actor_id == actor_id and goal.id in plan.goal_ids and len(plan.steps) == 1
+            and plan.current_step == 1 and plan.status == "completed"
+            and _unproductive_step_key(plan.steps[0]) is not None
+        }
+    rows: list[dict[str, Any]] = []
+    for goal in goals:
+        for key in sorted(signatures_by_goal.get(goal.id, ()), key=repr):
+            attempts = _prior_unproductive_attempts(state, actor_id, goal, key)
+            if not attempts:
+                continue
+            latest = attempts[0]
+            step = latest.steps[0]
+            row = {
+                "goal_id": str(goal.id),
+                "action": _plan_step_history_view(step),
+                "completed_single_step_attempts": len(attempts),
+                "last_attempt_tick": latest.updated_tick,
+                "new_relevant_actor_evidence_since_last_attempt": False,
+                "one_step_repeat_blocked": len(attempts) >= _UNPRODUCTIVE_STEP_REPEAT_LIMIT,
+            }
+            if step.capability_id == "world.action.explore.v1":
+                row["recorded_observation_result"] = _exploration_observation_result(
+                    state, actor_id, step, latest.updated_tick,
+                )
+                if row["recorded_observation_result"] == "no_matching_observation_recorded":
+                    row["outcome_note"] = "The completed search has no matching personal observation record."
+            elif step.capability_id == "world.action.move.v1":
+                row["outcome_note"] = (
+                    "The trip step was completed alone; the actor's currently active goal still has an unmet substantive condition."
+                )
+            rows.append(row)
+            if len(rows) >= 16:
+                return rows
+    return rows
+
+
+def _repeated_unproductive_step_rejection(
+    state: WorldState, actor_id: UUID, goal_ids: set[UUID], steps: list[NpcPlanStep],
+) -> dict[str, Any] | None:
+    if not steps:
+        return None
+    key = _unproductive_step_key(steps[0])
+    if key is None:
+        return None
+    goals = [
+        goal for goal in state.goals
+        if goal.id in goal_ids and goal.owner_id == actor_id and goal.status == "active"
+        and goal.created_tick <= state.current_tick and (goal.deadline is None or goal.deadline >= state.current_tick)
+    ]
+    if not goals:
+        return None
+    if _plan_has_goal_followup(state, goals, steps, repeated_key=key):
+        return None
+    for goal in goals:
+        attempts = _prior_unproductive_attempts(state, actor_id, goal, key)
+        if len(attempts) >= _UNPRODUCTIVE_STEP_REPEAT_LIMIT:
+            return {
+                "goal_id": str(goal.id),
+                "capability_id": steps[0].capability_id,
+                "arguments": _plan_step_history_view(steps[0]).get("arguments", {}),
+                "prior_attempt_count": len(attempts),
+                "last_attempt_tick": attempts[0].updated_tick,
+            }
+    return None
+
+
+def _own_recent_goal_attempts(
+    state: WorldState, actor_id: UUID, goals: list[GoalRecord],
+) -> list[dict[str, Any]]:
+    """Give the actor a bounded first-person ledger of its own recent goal-linked plans."""
+    earliest = state.current_tick - _UNPRODUCTIVE_STEP_HISTORY_DAYS * state.calendar.day_seconds
+    rows: list[dict[str, Any]] = []
+    for goal in goals:
+        related = sorted(
+            (plan for plan in state.npc_plans
+             if plan.actor_id == actor_id and goal.id in plan.goal_ids
+             and earliest <= plan.updated_tick <= state.current_tick
+             and (plan.current_step > 0 or plan.status == "blocked")),
+            key=lambda plan: (-plan.updated_tick, str(plan.plan_id)),
+        )
+        for plan in related[:8]:
+            completed_steps = []
+            for step in plan.steps[:min(plan.current_step, _GOAL_ATTEMPT_STEP_VIEW_LIMIT)]:
+                view = _plan_step_history_view(step)
+                if step.capability_id == "world.action.explore.v1":
+                    view["recorded_observation_result"] = _exploration_observation_result(
+                        state, actor_id, step, plan.updated_tick,
+                    )
+                completed_steps.append(view)
+            row = {
+                "goal_id": str(goal.id),
+                "tick": plan.updated_tick,
+                "plan_status": plan.status,
+                "completed_steps": completed_steps,
+                "completed_step_count": plan.current_step,
+                "completed_steps_truncated": plan.current_step > len(completed_steps),
+                "goal_still_active": goal.status == "active",
+                "goal_has_typed_conditions": bool(goal.conditions),
+                "completed_only_movement": plan.current_step > 0 and all(
+                    step.capability_id == "world.action.move.v1" for step in plan.steps[:plan.current_step]
+                ),
+                "goal_progress_unverified": goal.status == "active" and (
+                    not goal.conditions
+                    or plan.current_step > 0
+                    and all(step.capability_id == "world.action.move.v1" for step in plan.steps[:plan.current_step])
+                    and not any(_condition_is_satisfied(state, goal, condition) for condition in goal.conditions)
+                ),
+                "currently_unmet_condition_kinds": [
+                    condition.kind for condition in goal.conditions
+                    if not _condition_is_satisfied(state, goal, condition)
+                ],
+            }
+            if plan.status == "blocked" and plan.current_step < len(plan.steps):
+                code = (plan.last_failure or "").partition(":")[0]
+                row["blocked_step"] = _plan_step_history_view(plan.steps[plan.current_step])
+                row["blocked_reason"] = _PLAN_FAILURE_FEEDBACK.get(code, "The last attempt was blocked and remains unfinished.")
+            rows.append(row)
+            if len(rows) >= 32:
+                return rows
+    return rows
+
+
+def _condition_is_satisfied(state: WorldState, goal: GoalRecord, condition) -> bool:
+    from world_engine.domain.npc_goal_completion import goal_condition_met
+
+    return goal_condition_met(state, goal.owner_id, condition, goal_id=goal.id)
 
 
 def _own_plan_failures(
@@ -1845,6 +2260,12 @@ def _model_request(
         "remote_contacts 是本人已经交换过地址的联系人，可以用 speak 的 channel=remote 发送私人消息，不代表双方在同一地点，也不保证回复。"
         "conversation_history 只反映双方已经说过的话。留意经过的日数和重复措辞；早先的“现在”已经过去。若仍想做事，可提出实际步骤、重新确认或放弃，不要向熟人重复自我介绍。口头说要做的事仍须实做才算完成。"
         "own_recent_action_outcomes 是本人的执行记录。已经完成或反复受阻的步骤，只有出现新依据、需要维持成果或当事人有明确动机时才重复。"
+        "own_recent_goal_attempts 列出本人关联目标的已执行步骤；只有 consumed steps 才算做过，blocked_step 是受阻尝试，条件状态以当前 active_goals 为准。"
+        "goal_progress_unverified=true 表示计划只证明了所列步骤；若只有移动，抵达本身不证明鉴定、试用、交谈或报告发生。goal_has_typed_conditions=false 时，标题和描述只是叙事目标，不能据此虚构操作、对象或预期结果。"
+        "可以从当前已知地点、人物和已登记 capability 中选择有依据的下一步；若必要对象、授权或目标条件没有给出，先暂缓或等待新信息。"
+        "own_unproductive_repetitions 是本人已完成的同一单步出行或搜索、但目标仍未完成且没有新相关所知证据的记录。若 one_step_repeat_blocked=true，完全相同的单步方案会被拒绝；改写 reason 或换 route_id 不算新办法。"
+        "你仍可暂缓，等待新线索，改用确有差异的地点/焦点/已知证据，或把能满足未完成条件的后续行动加入计划。新证据必须在 known_records 或本人近期记录中；不要编造新对象、结果或许可。"
+        "这个限制只针对反复无新进展的单独移动/探索，不把训练或有明确目标数量的惯例当作失败；有新发现后可按新线索重新判断。"
         "同样的相遇可以是确认关系、交换具体线索、找适合的人帮忙或无须延伸的日常来往。"
         "不要为了行动而重查无新证据的事项，也不要为了变化强行选择偏离人物目标的动作。"
         "goal_completed 条件里的 prerequisite_status 来自本人前置目标的真实记录。succeeded 表示此前已经完成，可沿用这一前提。其他状态均不可视为已经完成。"
@@ -1879,10 +2300,10 @@ def _model_request(
     requests = context.get("known_view", {}).get("own_dialogue_requests", [])
     if requests:
         system_content += (
-            "own_dialogue_requests 是本人已收到、此刻可回答的私话。dialogue_kind=question 时，仅用自己的信息答复；用 reply_anchor_memory_id 作为 reply_to_memory_id，不附任务或同意，或用 defer_question、dialogue_question_memory_id 和 dialogue_defer_until_tick 提议稍后回答。dialogue_kind=request 才有办事条款。使用对应 reply_anchor_memory_id 作为 reply_to_memory_id，"
+            "own_dialogue_requests 是本人已收到、此刻可回答的私话。dialogue_kind=question 时，仅用自己的信息答复；用 reply_anchor_memory_id 作为 reply_to_memory_id。纯问答不附任务；若原话明确自愿承担自己的具体事项，可在同一答复标 commitment。也可用 defer_question、dialogue_question_memory_id 和 dialogue_defer_until_tick 提议稍后回答。dialogue_kind=request 才有办事条款。使用对应 reply_anchor_memory_id 作为 reply_to_memory_id，"
             "并填写 dialogue_request_id，以 dialogue_action 明确选择 accept、counter、defer 或 refuse。"
-            "接受会形成有期限的后续目标；请按本人意愿决定，不要把礼貌回应当作接受。"
-            "counter 只能修改 dialogue_due_tick；defer 必须给出期限内的 dialogue_defer_until_tick；refuse 会结束请求。"
+            "接受会按原条款形成后续目标；无明示期限的协作不产生履行截止时间。请按本人意愿决定，不要把礼貌回应当作接受。"
+            "协作邀约的 counter 按原话调整活动时间，其他任务的 counter 只改 dialogue_due_tick。defer 必须给出期限内的 dialogue_defer_until_tick；refuse 会结束请求。"
         )
     response_review = context.get("known_view", {}).get("targeted_social_response")
     if isinstance(response_review, dict):
@@ -1892,7 +2313,7 @@ def _model_request(
             "所有答复必须使用 counterpart_id 作为唯一 target_ids，并按原文回应 incoming_message。"
             "若 dialogue_kind=request，必须使用 reply_anchor_memory_id 作为 reply_to_memory_id、对应 dialogue_request_id，"
             "然后由本人明确 accept、counter、defer 或 refuse；接受只同意已列出的 task 条款，不能改任务或收件人。"
-            "若 dialogue_kind=question，普通回答（包括礼貌拒绝提供建议）使用 reply_anchor_memory_id 作为 reply_to_memory_id，不带任何任务或承诺；"
+            "若 dialogue_kind=question，普通回答（包括礼貌拒绝提供建议）使用 reply_anchor_memory_id 作为 reply_to_memory_id，普通回复不附任务；若确实自愿承担自己的具体事项，可以在同一回复标 commitment 并以 speaker 为执行人；"
             "若要延期，选择 mode=dialogue_question_memory_id 的 goal，使用 dialogue_action=defer_question、同一个 dialogue_question_memory_id，"
             "并选择早于 response deadline 的未来 dialogue_defer_until_tick。延期的是答复时间，不是对方任务的履约期限。"
             "如果你不愿接受对方任务，可用 refuse；请求或问题本身不会创建新的任务义务。"
@@ -1904,7 +2325,12 @@ def _model_request(
             "任务种类 visit_location 需 place_id；practice_skill 需对方已登记的 skill_id 和正整数 practice_ticks；"
             "inspect_and_report 需双方都知道的观察，并填本人自己的 topic_record_id。"
             "dialogue_due_tick 是绝对 world ticks，须晚于当前 tick 且不超过 366 日；若没有共同可行的任务，普通交流或暂缓即可。"
-            "request 只是征询，不能预设答应；只有明确 accept 才会建立跟进目标。"
+            "request 只是征询，不能预设答应；只有明确 accept 才会建立收信人的跟进目标。"
+            "邀请对方做一件不能用以上三种任务准确表达的具体事情，使用 request，dialogue_task.kind=collaborative_activity、performer=recipient。"
+            "自己明确承担某件事则使用 dialogue_action=commitment、performer=speaker。礼貌地表示愿意聊、问可否借、尚在商量书目或时间，都不是承担责任。"
+            "这两种用法都要把本次发言中的履行条款逐字复制到 terms_quote。不要填写 source_memory_id。只有原话明说具体地点或时间时，才分别填 place_quote/place_id 或 time_quote/scheduled_tick。"
+            "collaborative_activity 不填 dialogue_due_tick，规则安排的答复时窗不是履行期限。对已有协作邀请提出改期时，使用 counter、dialogue_task_time_quote 和 dialogue_task_time_tick。"
+            "查 own_recent_shared_work 和本人活动目标；已承担的事若有可验证的下一步，可以按登记能力执行。缺少工具、对象、权限或动作时，保留未办状态，可说明困难或提议变更，不能用一次发言声称整件事已经完成。"
         )
     if any(condition["kind"] == "discuss_known_topic" for goal in context.get("active_goals", ())
            for condition in goal.get("conditions", ())):

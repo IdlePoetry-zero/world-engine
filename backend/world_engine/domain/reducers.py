@@ -550,6 +550,8 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
                     event.resulting_request.question_memory_id
                     if event.operation in {"answer_question", "defer_question"} else None
                 ),
+                task_time_tick=event.task_time_tick,
+                task_time_quote=event.task_time_quote,
                 protocol_version=event.protocol_version,
             )
             if expected != event.resulting_request:
@@ -557,7 +559,7 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
             requests = list(state.social_requests)
             existing_index = next((index for index, row in enumerate(requests)
                                    if row.request_id == expected.request_id), None)
-            if event.operation in {"propose", "question"}:
+            if event.operation in {"propose", "question", "commitment"}:
                 if existing_index is not None:
                     raise InvalidEvent("Social request ID already exists.")
                 requests.append(expected)
@@ -567,17 +569,52 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
                 requests[existing_index] = expected
             updates: dict[str, object] = {"social_requests": requests}
             scheduled_rows = list(state.scheduled_events)
-            if event.operation == "accept":
+            if event.operation in {"accept", "commitment"}:
                 goal = build_social_request_goal(state, expected)
                 if any(row.id == goal.id for row in state.goals):
                     raise InvalidEvent("Accepted social request goal ID already exists.")
                 updates["goals"] = [*state.goals, goal]
-                from .npc_plan_review import schedule_npc_commitment_review
+                from .npc_plan_review import (
+                    build_npc_plan_review_schedule, npc_plan_review_schedule_id,
+                    schedule_npc_commitment_review,
+                )
 
                 scheduling_state = state.model_copy(update={"goals": [*state.goals, goal]})
-                scheduled = schedule_npc_commitment_review(
-                    scheduling_state, event.world_id, goal.owner_id, goal.deadline,
-                )
+                collaborative = expected.task is not None and expected.task.kind == "collaborative_activity"
+                existing_review = next((row for row in scheduled_rows
+                    if row.id == npc_plan_review_schedule_id(event.world_id, goal.owner_id)), None)
+                if collaborative and existing_review is not None and existing_review.status == "queued" and (
+                    goal.deadline is None or existing_review.due_tick <= goal.deadline
+                ):
+                    # Keep an earlier authored routine occurrence. The new
+                    # agreement will be available to that review without
+                    # accelerating a second decision into the same turn.
+                    scheduled = None
+                elif collaborative and goal.deadline is None:
+                    from .social_requests import social_response_opportunity_tick
+
+                    first_routine_tick = social_response_opportunity_tick(
+                        scheduling_state, goal.owner_id,
+                        state.current_tick + max(1, state.calendar.day_seconds),
+                    )
+                    scheduled = build_npc_plan_review_schedule(
+                        scheduling_state, event.world_id, goal.owner_id, first_routine_tick,
+                    )
+                    if existing_review is not None:
+                        scheduled = scheduled.model_copy(update={
+                            "revision": existing_review.revision + 1,
+                            "completed_runs": existing_review.completed_runs,
+                            "max_runs": max(existing_review.completed_runs + 1, 1),
+                            "repeat_ticks": (
+                                existing_review.repeat_ticks or state.calendar.day_seconds
+                                if existing_review.completed_runs > 0 else None
+                            ),
+                        })
+                else:
+                    scheduled = schedule_npc_commitment_review(
+                        scheduling_state, event.world_id, goal.owner_id,
+                        goal.deadline if goal.deadline is not None else state.current_tick,
+                    )
                 if scheduled is not None:
                     index = next((i for i, row in enumerate(scheduled_rows) if row.id == scheduled.id), None)
                     if index is None:

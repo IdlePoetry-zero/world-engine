@@ -74,10 +74,10 @@ class SpeakIntent(IntentModel):
         description="A known private utterance from the named recipient. A first reciprocal reply increases familiarity.",
     )
     dialogue_action: Literal[
-        "request", "question", "accept", "counter", "defer", "refuse", "defer_question",
+        "request", "commitment", "question", "accept", "counter", "defer", "refuse", "defer_question",
     ] | None = Field(
         default=None, exclude_if=lambda value: value is None,
-        description="An explicit private request transition. It never infers agreement from words alone.",
+        description="An explicit private request or speaker-owned pledge. It never infers recipient agreement from words alone.",
     )
     dialogue_request_id: UUID | None = Field(
         default=None, exclude_if=lambda value: value is None,
@@ -85,15 +85,23 @@ class SpeakIntent(IntentModel):
     )
     dialogue_task: DialogueRequestTask | None = Field(
         default=None, exclude_if=lambda value: value is None,
-        description="Typed terms for a new private request. The recipient decides whether to accept.",
+        description="Typed terms for a new request. A collaborative_activity must quote the actual undertaking and name its performer; only the recipient may accept an invitation.",
     )
     dialogue_due_tick: StrictInt | None = Field(
         default=None, exclude_if=lambda value: value is None,
-        description="A future world tick by which the requested action should be completed; counter may revise it.",
+        description="A future world tick by which an existing executable task should be completed; it is not the reply window.",
     )
     dialogue_defer_until_tick: StrictInt | None = Field(
         default=None, exclude_if=lambda value: value is None,
         description="A future world tick when the responsible participant will revisit the answer.",
+    )
+    dialogue_task_time_tick: StrictInt | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+        description="A future time for a collaborative counter; it revises the activity time, not the reply window.",
+    )
+    dialogue_task_time_quote: str | None = Field(
+        default=None, min_length=1, max_length=160, exclude_if=lambda value: value is None,
+        description="The exact phrase from this utterance that states a revised activity time.",
     )
     dialogue_question_memory_id: UUID | None = Field(
         default=None, exclude_if=lambda value: value is None,
@@ -115,26 +123,41 @@ class SpeakIntent(IntentModel):
         extras = (
             self.dialogue_request_id, self.dialogue_task, self.dialogue_due_tick,
             self.dialogue_defer_until_tick, self.dialogue_question_memory_id,
+            self.dialogue_task_time_tick, self.dialogue_task_time_quote,
         )
         if self.dialogue_action is None:
             if any(value is not None for value in extras):
                 raise ValueError("dialogue request fields require an explicit dialogue_action")
         elif self.dialogue_action == "request":
+            collaborative = self.dialogue_task is not None and self.dialogue_task.kind == "collaborative_activity"
             if (len(self.target_ids) != 1 or self.reply_to_memory_id is not None or self.topic_record_id is not None
                     or self.dialogue_request_id is not None or self.dialogue_task is None
-                    or self.dialogue_due_tick is None or self.dialogue_defer_until_tick is not None):
-                raise ValueError("a private request needs one recipient, typed task terms, and a deadline")
+                    or (self.dialogue_due_tick is None if not collaborative else self.dialogue_due_tick is not None)
+                    or self.dialogue_defer_until_tick is not None
+                    or self.dialogue_task_time_tick is not None or self.dialogue_task_time_quote is not None
+                    or collaborative and self.dialogue_task.performer != "recipient"):
+                raise ValueError("a private request needs typed task terms and only a recipient-owned invitation omits its task deadline")
+        elif self.dialogue_action == "commitment":
+            if (len(self.target_ids) != 1 or self.topic_record_id is not None
+                    or self.dialogue_request_id is not None or self.dialogue_task is None
+                    or self.dialogue_task.kind != "collaborative_activity" or self.dialogue_task.performer != "speaker"
+                    or self.dialogue_due_tick is not None or self.dialogue_defer_until_tick is not None
+                    or self.dialogue_question_memory_id is not None
+                    or self.dialogue_task_time_tick is not None or self.dialogue_task_time_quote is not None):
+                raise ValueError("a self-commitment needs one addressee and quoted speaker-owned activity terms")
         elif self.dialogue_action == "question":
             if (len(self.target_ids) != 1 or self.reply_to_memory_id is not None or self.topic_record_id is not None
                     or self.dialogue_request_id is not None or self.dialogue_task is not None
                     or self.dialogue_due_tick is not None or self.dialogue_defer_until_tick is not None
-                    or self.dialogue_question_memory_id is not None):
+                    or self.dialogue_question_memory_id is not None
+                    or self.dialogue_task_time_tick is not None or self.dialogue_task_time_quote is not None):
                 raise ValueError("a private question needs one recipient and cannot carry task terms or a commitment")
         elif self.dialogue_action == "defer_question":
             if (len(self.target_ids) != 1 or self.reply_to_memory_id is not None or self.topic_record_id is not None
                     or self.dialogue_request_id is not None or self.dialogue_task is not None
                     or self.dialogue_due_tick is not None or self.dialogue_defer_until_tick is None
-                    or self.dialogue_question_memory_id is None):
+                    or self.dialogue_question_memory_id is None
+                    or self.dialogue_task_time_tick is not None or self.dialogue_task_time_quote is not None):
                 raise ValueError(
                     "a question deferral needs one recipient, the original question memory ID, and a revisit tick"
                 )
@@ -143,12 +166,18 @@ class SpeakIntent(IntentModel):
                     or self.dialogue_request_id is None or self.dialogue_task is not None):
                 raise ValueError("a private request response needs one recipient, its request, and the latest reply memory")
             if self.dialogue_action == "counter":
-                if self.dialogue_due_tick is None or self.dialogue_defer_until_tick is not None:
-                    raise ValueError("a request counter must provide one revised deadline")
+                standard_counter = self.dialogue_due_tick is not None and self.dialogue_task_time_tick is None
+                activity_counter = self.dialogue_due_tick is None and self.dialogue_task_time_tick is not None
+                if (not (standard_counter or activity_counter) or self.dialogue_defer_until_tick is not None
+                        or activity_counter != (self.dialogue_task_time_quote is not None)):
+                    raise ValueError("a request counter must provide one revised deadline or exact quoted activity time")
             elif self.dialogue_action == "defer":
                 if self.dialogue_due_tick is not None or self.dialogue_defer_until_tick is None:
                     raise ValueError("a request deferral must provide one revisit time")
-            elif self.dialogue_due_tick is not None or self.dialogue_defer_until_tick is not None:
+                if self.dialogue_task_time_tick is not None or self.dialogue_task_time_quote is not None:
+                    raise ValueError("a request deferral cannot change activity terms")
+            elif (self.dialogue_due_tick is not None or self.dialogue_defer_until_tick is not None
+                  or self.dialogue_task_time_tick is not None or self.dialogue_task_time_quote is not None):
                 raise ValueError("acceptance and refusal cannot change request terms")
         return self
 

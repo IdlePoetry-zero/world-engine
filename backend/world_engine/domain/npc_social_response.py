@@ -123,14 +123,22 @@ def npc_social_response_plan_matches(
     action = arguments.get("dialogue_action")
     if request.dialogue_kind == "question":
         if condition.argument_key == "reply_to_memory_id":
-            return (
-                action is None
-                and arguments.get("reply_to_memory_id") == str(anchor_id)
+            common_reply = (
+                arguments.get("reply_to_memory_id") == str(anchor_id)
                 and arguments.get("dialogue_question_memory_id") is None
-                and arguments.get("dialogue_task") is None
                 and arguments.get("dialogue_due_tick") is None
                 and arguments.get("dialogue_defer_until_tick") is None
+                and arguments.get("dialogue_request_id") is None
+                and arguments.get("dialogue_task_time_tick") is None
+                and arguments.get("dialogue_task_time_quote") is None
             )
+            if action is None:
+                return common_reply and arguments.get("dialogue_task") is None
+            if action == "commitment":
+                return common_reply and _speaker_commitment_is_grounded(
+                    state, actor_id, counterpart_id, arguments,
+                )
+            return False
         return (
             condition.argument_key == "dialogue_question_memory_id"
             and action == "defer_question"
@@ -165,3 +173,46 @@ def npc_social_response_plan_matches(
         arguments.get("dialogue_due_tick") is None
         and arguments.get("dialogue_defer_until_tick") is None
     )
+
+
+def _speaker_commitment_is_grounded(
+    state: WorldState, actor_id: UUID, counterpart_id: UUID, arguments: dict[str, object],
+) -> bool:
+    task = arguments.get("dialogue_task")
+    utterance = arguments.get("utterance")
+    if (
+        not isinstance(task, dict) or task.get("kind") != "collaborative_activity"
+        or task.get("performer") != "speaker"
+        or task.get("source_memory_id") not in {None, ""}
+        or not isinstance(utterance, str) or not utterance
+    ):
+        return False
+    terms_quote = task.get("terms_quote")
+    if not isinstance(terms_quote, str) or not terms_quote or terms_quote not in utterance:
+        return False
+    place_id = task.get("place_id")
+    place_quote = task.get("place_quote")
+    if (place_id is None) != (place_quote is None):
+        return False
+    if place_id is not None:
+        try:
+            place = state.entities.get(UUID(str(place_id)))
+        except (TypeError, ValueError):
+            return False
+        if (place is None or place.kind not in {"place", "location"} or place.status != "active"
+                or not isinstance(place_quote, str) or place_quote not in utterance
+                or place_quote not in terms_quote or not place.name
+                or place.name.casefold() not in place_quote.casefold()):
+            return False
+    time_quote = task.get("time_quote")
+    scheduled_tick = task.get("scheduled_tick")
+    if (time_quote is None) != (scheduled_tick is None):
+        return False
+    if time_quote is not None:
+        from .social_requests import MAX_SOCIAL_REQUEST_HORIZON_DAYS
+
+        if (not isinstance(time_quote, str) or not time_quote or time_quote not in utterance
+                or type(scheduled_tick) is not int or scheduled_tick <= state.current_tick
+                or scheduled_tick - state.current_tick > MAX_SOCIAL_REQUEST_HORIZON_DAYS * state.calendar.day_seconds):
+            return False
+    return True

@@ -69,11 +69,18 @@ def report(directory):
     if active:
         segments[active['job_id']] = active
     elapsed_by_segment = []
+    known_pauses = Counter()
+    for boundary in evidence.get('source_recovery_history', []):
+        if all(boundary.get(field) for field in ('job_id', 'prepared_at', 'paused_at')):
+            known_pauses[boundary['job_id']] += (
+                datetime.fromisoformat(boundary['prepared_at']) - datetime.fromisoformat(boundary['paused_at'])
+            ).total_seconds()
     for row in segments.values():
         elapsed = (datetime.fromisoformat(row['updated_at']) - datetime.fromisoformat(row['created_at'])).total_seconds()
         elapsed_by_segment.append({
             'world_days_advanced': (int(row['committed_through_tick']) - int(row['started_tick'])) / day_seconds,
             'wall_seconds_including_pauses': round(elapsed, 3), 'status': row['status'],
+            'documented_developer_pause_seconds': round(known_pauses[row['job_id']], 3),
         })
     return {
         "opening": evidence["opening"], "pack": evidence.get("pack"),

@@ -61,6 +61,7 @@ NpcPlanningRejection = Literal[
     "npc_plan_goal_not_available",
     "invalid_npc_plan_steps",
     "npc_plan_first_step_unavailable",
+    "npc_plan_repeated_unproductive_step",
     "npc_plan_semantic_rejected",
     "npc_plan_semantic_unavailable",
 ]
@@ -434,7 +435,7 @@ def npc_planning_preflight_state(state: WorldState, namespace_id: UUID) -> World
     other world schedules are retained. The original state and proposal hash
     remain authoritative and execution must be checked again after review.
     """
-    from .models import WorldState as RuntimeWorldState
+    from .reducers import _validated_state
 
     due = {schedule.id for schedule in queued_npc_plan_reviews(state, namespace_id)}
     if not due:
@@ -453,7 +454,7 @@ def npc_planning_preflight_state(state: WorldState, namespace_id: UUID) -> World
             "revision": schedule.revision + 1, "completed_runs": runs,
             "status": "queued" if repeats else "completed", "due_tick": next_tick,
         }))
-    return RuntimeWorldState.model_validate(state.model_dump(mode="python") | {"scheduled_events": schedules})
+    return _validated_state(state, {"scheduled_events": schedules})
 
 
 def build_npc_failure_review(state: WorldState, world_id: UUID, plan: NpcPlan) -> ScheduledEventRecord | None:

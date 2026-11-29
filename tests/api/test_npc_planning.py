@@ -691,6 +691,199 @@ async def test_replanning_prompt_contains_only_own_safe_recent_failures(full_sta
         assert private not in prompt
 
 
+def _repeated_search_state(full_state: WorldState, actor_id: UUID, *, count: int = 2):
+    actor = full_state.entities[actor_id]
+    state, goal_id = _with_goal(full_state, actor_id, title="Find and report what is happening here")
+    goal = next(item for item in state.goals if item.id == goal_id)
+    goal = goal.model_copy(update={
+        "priority": 100,
+        "conditions": [GoalCondition(
+            kind="npc_action_completed", subject_id=actor_id,
+            capability_id=capability_id_for_action("speak"),
+        )],
+    })
+    day = state.calendar.day_seconds
+    now = state.current_tick + (94 * day if count == 7 else 100_000)
+    step = NpcPlanStep(
+        capability_id=capability_id_for_action("explore"),
+        arguments={"place_id": str(actor.location_id), "focus": "supplies"},
+    )
+    plans = []
+    for index in range(count):
+        tick = (
+            state.current_tick + index * 14 * day
+            if count == 7 else now - (count - index) * 10_000
+        )
+        plans.append(NpcPlan(
+            plan_id=uuid4(), actor_id=actor_id, goal_ids=[goal_id], revision=2,
+            status="completed", created_tick=tick, updated_tick=tick, next_review_tick=None,
+            steps=[step], current_step=1, attempts=0, last_failure=None,
+            reason=f"Attempt {index}.", evidence_refs=[uuid4()],
+        ))
+    return state.model_copy(update={
+        "current_tick": now,
+        "goals": [goal if item.id == goal_id else item for item in state.goals],
+        "npc_plans": plans,
+        "metadata": state.metadata | {NPC_SHARED_EXPLORATION_POLICY: True},
+    }), goal_id, step
+
+
+@pytest.mark.asyncio
+async def test_repeated_unproductive_search_is_visible_and_same_single_step_is_rejected(full_state: WorldState):
+    actor, _ = _active_actor_with_skill(full_state)
+    # Mirrors the captured seven-search, fortnightly pattern without coupling
+    # this generic regression to a character or archive ID.
+    state, goal_id, step = _repeated_search_state(full_state, actor.id, count=7)
+    models = FakeModels({
+        "kind": "plan", "goal_ids": [str(goal_id)],
+        "steps": [{"capability_id": step.capability_id, "arguments": step.arguments}],
+        "reason": "Try the same place and focus again with different wording.",
+    })
+
+    proposal = await NpcPlanningApplication(models).propose(
+        _scope(), _request(actor.id), state, actor.id, state_version=7,
+    )
+
+    assert proposal.status == "invalid"
+    assert proposal.error_code == "npc_plan_repeated_unproductive_step"
+    system_prompt = models.calls[0][1].messages[0].content
+    assert "own_recent_goal_attempts" in system_prompt
+    assert "one_step_repeat_blocked=true" in system_prompt
+    assert "等待新线索" in system_prompt and "加入计划" in system_prompt
+    assert "换 route_id 不算新办法" in system_prompt
+    context = json.loads(models.calls[0][1].messages[1].content)
+    history = [row for row in context["own_recent_goal_attempts"] if row["goal_id"] == str(goal_id)]
+    assert len(history) == 7
+    assert all(row["completed_steps"][0]["capability_id"] == capability_id_for_action("explore") for row in history)
+    assert all(row["completed_steps"][0]["arguments"]["focus"] == "supplies" for row in history)
+    repetition, = [row for row in context["own_unproductive_repetitions"] if row["goal_id"] == str(goal_id)]
+    assert repetition["completed_single_step_attempts"] == 7
+    assert repetition["recorded_observation_result"] == "no_matching_observation_recorded"
+    assert repetition["one_step_repeat_blocked"] is True
+
+
+@pytest.mark.asyncio
+async def test_repeated_search_can_use_new_local_evidence_or_a_different_focus(full_state: WorldState):
+    actor, _ = _active_actor_with_skill(full_state)
+    state, goal_id, original_step = _repeated_search_state(full_state, actor.id, count=2)
+    place_id = actor.location_id
+    new_observation = KnowledgeRecord(
+        id=uuid4(), owner_id=actor.id, subject_id=place_id,
+        kind="observation", claim="A newly noticed sign near the supplies.",
+        received_tick=state.current_tick - 1,
+    )
+    with_new_evidence = state.model_copy(update={"knowledge": [*state.knowledge, new_observation]})
+    same_step_models = FakeModels({
+        "kind": "plan", "goal_ids": [str(goal_id)],
+        "steps": [{"capability_id": original_step.capability_id, "arguments": original_step.arguments}],
+        "reason": "Recheck in light of the new observation.",
+    })
+
+    new_evidence_proposal = await NpcPlanningApplication(same_step_models).propose(
+        _scope(), _request(actor.id), with_new_evidence, actor.id, state_version=7,
+    )
+
+    assert new_evidence_proposal.status == "ready"
+    assert not json.loads(same_step_models.calls[0][1].messages[1].content)["own_unproductive_repetitions"]
+
+    different_focus_models = FakeModels({
+        "kind": "plan", "goal_ids": [str(goal_id)],
+        "steps": [{
+            "capability_id": original_step.capability_id,
+            "arguments": {"place_id": str(place_id), "focus": "history"},
+        }],
+        "reason": "Check a distinct, registered focus.",
+    })
+    different_focus_proposal = await NpcPlanningApplication(different_focus_models).propose(
+        _scope(), _request(actor.id), state, actor.id, state_version=7,
+    )
+    assert different_focus_proposal.status == "ready"
+
+
+def test_repeated_trip_guard_allows_a_goal_matching_followup_and_does_not_apply_to_training(full_state: WorldState):
+    actor, _ = _active_actor_with_skill(full_state)
+    state, goal_id = _with_goal(full_state, actor.id, title="Reach the person and ask about the matter")
+    goal = next(item for item in state.goals if item.id == goal_id)
+    goal = goal.model_copy(update={
+        "priority": 100,
+        "conditions": [
+            GoalCondition(kind="reach_location", subject_id=actor.id, target_id=actor.location_id),
+            GoalCondition(kind="npc_action_completed", subject_id=actor.id,
+                          capability_id=capability_id_for_action("speak")),
+        ],
+    })
+    now = state.current_tick + 100_000
+    destination = str(actor.location_id)
+    move = NpcPlanStep(capability_id=capability_id_for_action("move"), arguments={"destination_id": destination})
+    attempts = [NpcPlan(
+        plan_id=uuid4(), actor_id=actor.id, goal_ids=[goal_id], revision=2, status="completed",
+        created_tick=now - (index + 1) * 10_000, updated_tick=now - (index + 1) * 10_000,
+        next_review_tick=None, steps=[move], current_step=1, evidence_refs=[uuid4()],
+        reason="Travel step only.",
+    ) for index in range(2)]
+    state = state.model_copy(update={
+        "current_tick": now,
+        "goals": [goal if item.id == goal_id else item for item in state.goals],
+        "npc_plans": attempts,
+    })
+
+    rejected = npc_planning_module._repeated_unproductive_step_rejection(
+        state, actor.id, {goal_id}, [move],
+    )
+    speak = NpcPlanStep(
+        capability_id=capability_id_for_action("speak"),
+        arguments={"target_ids": [str(actor.id)]},
+    )
+    completed_trip = npc_planning_module._repeated_unproductive_step_rejection(
+        state, actor.id, {goal_id}, [move, speak],
+    )
+    training = NpcPlanStep(
+        capability_id=capability_id_for_action("train"),
+        arguments={"skill_id": "skill.example", "duration_ticks": 600},
+    )
+    routine_training = npc_planning_module._repeated_unproductive_step_rejection(
+        state, actor.id, {goal_id}, [training],
+    )
+
+    assert rejected is not None and rejected["prior_attempt_count"] == 2
+    assert completed_trip is None
+    assert routine_training is None
+
+
+@pytest.mark.asyncio
+async def test_conditionless_goal_reports_a_trip_as_unverified_without_inventing_a_rejection(full_state: WorldState):
+    actor, _ = _active_actor_with_skill(full_state)
+    state, goal_id = _with_goal(full_state, actor.id, title="Identify the old object")
+    goal = next(item for item in state.goals if item.id == goal_id).model_copy(update={"priority": 100})
+    moved = NpcPlanStep(
+        capability_id=capability_id_for_action("move"),
+        arguments={"destination_id": str(actor.location_id)},
+    )
+    plan = NpcPlan(
+        plan_id=uuid4(), actor_id=actor.id, goal_ids=[goal_id], revision=2, status="completed",
+        created_tick=state.current_tick, updated_tick=state.current_tick, next_review_tick=None,
+        steps=[moved], current_step=1, evidence_refs=[uuid4()], reason="Reached a place.",
+    )
+    state = state.model_copy(update={
+        "goals": [goal if item.id == goal_id else item for item in state.goals],
+        "npc_plans": [plan],
+    })
+    models = FakeModels({"kind": "defer", "reason": "No identifying evidence is known yet."})
+
+    proposal = await NpcPlanningApplication(models).propose(
+        _scope(), _request(actor.id), state, actor.id, state_version=7,
+    )
+
+    assert proposal.status == "defer"
+    context = json.loads(models.calls[0][1].messages[1].content)
+    row, = [item for item in context["own_recent_goal_attempts"] if item["goal_id"] == str(goal_id)]
+    assert row["goal_still_active"] is True
+    assert row["goal_has_typed_conditions"] is False
+    assert row["completed_only_movement"] is True
+    assert row["goal_progress_unverified"] is True
+    assert "标题和描述只是叙事目标" in models.calls[0][1].messages[0].content
+
+
 @pytest.mark.asyncio
 async def test_controlled_or_player_actor_is_rejected_without_model_call(full_state: WorldState):
     actor, _ = _active_actor_with_skill(full_state)

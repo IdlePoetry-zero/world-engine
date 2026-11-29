@@ -210,7 +210,7 @@ async def test_unavailable_npc_planner_records_policy_defer_and_bounded_retry(pe
 
 
 @pytest.mark.asyncio
-@pytest.mark.parametrize("response_kind", ["answer", "defer_question"])
+@pytest.mark.parametrize("response_kind", ["answer", "answer_commitment", "defer_question"])
 async def test_leased_goal_less_social_review_can_answer_or_defer_one_visible_question(
     tmp_path, response_kind,
 ):
@@ -255,7 +255,8 @@ async def test_leased_goal_less_social_review_can_answer_or_defer_one_visible_qu
     assert not state.goals
     assert not state.npc_plans
     assert question_memory.holder_id == responder_id
-    prior_mode = "reply_to_memory_id" if response_kind == "answer" else "dialogue_question_memory_id"
+    answers = response_kind in {"answer", "answer_commitment"}
+    prior_mode = "reply_to_memory_id" if answers else "dialogue_question_memory_id"
     prior_response_goal = next(
         goal for goal in build_npc_social_response_goals(
             state, responder_id, question.request_id, question.revision,
@@ -318,15 +319,27 @@ async def test_leased_goal_less_social_review_can_answer_or_defer_one_visible_qu
             )
             assert all("not agreement" in goal["description"] for goal in prompt["active_goals"])
             choices = review["response_goal_choices"]
-            mode = "reply_to_memory_id" if response_kind == "answer" else "dialogue_question_memory_id"
+            answers = response_kind in {"answer", "answer_commitment"}
+            mode = "reply_to_memory_id" if answers else "dialogue_question_memory_id"
             goal_id = next(choice["goal_id"] for choice in choices if choice["mode"] == mode)
             arguments = {
                 "target_ids": [str(asker_id)],
                 "utterance": "I would ask someone nearby to examine it." if response_kind == "answer"
+                else "I will rehearse the new song at Workshop tomorrow." if response_kind == "answer_commitment"
                 else "I need a little time; I will answer tomorrow.",
             }
-            if response_kind == "answer":
+            if answers:
                 arguments["reply_to_memory_id"] = str(question.question_memory_id)
+                if response_kind == "answer_commitment":
+                    arguments.update({
+                        "dialogue_action": "commitment",
+                        "dialogue_task": {
+                            "kind": "collaborative_activity", "performer": "speaker",
+                            "terms_quote": "rehearse the new song at Workshop tomorrow",
+                            "place_id": str(place_id), "place_quote": "Workshop",
+                            "time_quote": "tomorrow", "scheduled_tick": state.calendar.day_seconds * 2,
+                        },
+                    })
             else:
                 arguments.update({
                     "dialogue_action": "defer_question",
@@ -345,9 +358,11 @@ async def test_leased_goal_less_social_review_can_answer_or_defer_one_visible_qu
     )
     assert response.npc_planning_status == "ready", response.npc_planning_rejection
     assert model.model_calls == 1
-    if response_kind == "answer":
+    if answers:
         assert response.npc_plan.steps[0].arguments.get("reply_to_memory_id") == str(question.question_memory_id)
-    else:
+        if response_kind == "answer_commitment":
+            assert response.npc_plan.steps[0].arguments.get("dialogue_action") == "commitment"
+    if response_kind == "defer_question":
         assert response.npc_plan.steps[0].arguments.get("dialogue_question_memory_id") == str(question.question_memory_id)
     completion = jobs.advance(scope, lease, model_decision=response)
     for _ in range(12):
@@ -365,9 +380,20 @@ async def test_leased_goal_less_social_review_can_answer_or_defer_one_visible_qu
     replay = repository.replay(scope, world_id, created.branch.branch_id, from_genesis=True)
     assert replay.state_hash == view.state_hash
     assert view.state.goals
-    response_goal, = view.state.goals
+    response_goal = next(
+        goal for goal in view.state.goals
+        if goal.conditions[0].argument_key == "reply_to_memory_id"
+        or goal.conditions[0].argument_key == "dialogue_question_memory_id"
+    )
     assert response_goal.conditions[0].capability_id == capability_id_for_action("speak")
     assert response_goal.conditions[0].target_id == asker_id
+    if response_kind == "answer_commitment":
+        question = next(row for row in view.state.social_requests if row.dialogue_kind == "question")
+        commitment = next(row for row in view.state.social_requests if row.dialogue_kind == "commitment")
+        assert question.status == "answered" and question.task is None
+        assert commitment.status == "accepted" and commitment.task.performer == "speaker"
+        committed_goal = next(row for row in view.state.goals if row.id == commitment.goal_id)
+        assert committed_goal.owner_id == responder_id and committed_goal.conditions == []
     assert response_goal.conditions[0].argument_value == str(question.question_memory_id)
     assert "not agreement" in response_goal.description
     assert response_goal.status == "succeeded", (
@@ -378,7 +404,7 @@ async def test_leased_goal_less_social_review_can_answer_or_defer_one_visible_qu
         completion.events,
     )
     updated_request = next(row for row in view.state.social_requests if row.request_id == question.request_id)
-    if response_kind == "answer":
+    if answers:
         assert updated_request.status == "answered"
         assert updated_request.response_owner_id is None
         queued_social = [row for row in view.state.scheduled_events if row.status == "queued"

@@ -14,7 +14,7 @@ from .social_requests import DialogueRequestTask, SocialRequestRecord
 
 SOCIAL_REQUEST_CHANGED_EVENT_TYPE = "core.social_request_changed.v1"
 SocialRequestOperation = Literal[
-    "propose", "question", "accept", "counter", "defer", "refuse", "answer_question", "defer_question",
+    "propose", "question", "commitment", "accept", "counter", "defer", "refuse", "answer_question", "defer_question",
 ]
 
 
@@ -27,7 +27,7 @@ def social_request_event_id(
     if not isinstance(ruleset_version, str) or not ruleset_version.strip():
         raise ValueError("social request event IDs require a ruleset version")
     if operation not in {
-        "propose", "question", "accept", "counter", "defer", "refuse", "answer_question", "defer_question",
+        "propose", "question", "commitment", "accept", "counter", "defer", "refuse", "answer_question", "defer_question",
     }:
         raise ValueError("social request operation is unsupported")
     return uuid5(command_id, f"{ruleset_version}:social_request.{operation}:{request_id}:{expected_revision}")
@@ -46,7 +46,7 @@ class SocialRequestChangedEvent(ComponentModel):
     branch_id: UUID
     command_id: UUID
     ruleset_version: str = Field(min_length=1, max_length=100)
-    protocol_version: Literal["social_request.v1", "social_request.v2"] = Field(
+    protocol_version: Literal["social_request.v1", "social_request.v2", "social_request.v3"] = Field(
         default="social_request.v1", exclude_if=lambda value: value == "social_request.v1",
     )
     operation: SocialRequestOperation
@@ -58,6 +58,8 @@ class SocialRequestChangedEvent(ComponentModel):
     request_task: DialogueRequestTask | None = None
     due_tick: StrictInt | None = None
     deferred_until_tick: StrictInt | None = None
+    task_time_tick: StrictInt | None = None
+    task_time_quote: str | None = Field(default=None, min_length=1, max_length=160)
     visibility: JsonObject
 
     @model_validator(mode="after")
@@ -75,6 +77,8 @@ class SocialRequestChangedEvent(ComponentModel):
         }:
             raise ValueError("a social request transition must cite its actor's pair-private speech memory")
         if self.protocol_version == "social_request.v1":
+            if self.task_time_tick is not None or self.task_time_quote is not None:
+                raise ValueError("the legacy social request protocol cannot revise collaborative activity terms")
             if self.operation not in {"propose", "accept", "counter", "defer", "refuse"}:
                 raise ValueError("the legacy social request protocol cannot encode questions or answer receipts")
             if self.operation == "propose":
@@ -103,6 +107,22 @@ class SocialRequestChangedEvent(ComponentModel):
                 elif self.due_tick is not None or self.deferred_until_tick is not None:
                     raise ValueError("legacy acceptance and refusal cannot change request terms")
             return self
+        if self.protocol_version == "social_request.v3" and self.operation == "commitment":
+            if (
+                self.expected_revision != 0 or self.actor_id != request.requester_id
+                or request.revision != 1 or request.status != "accepted"
+                or request.dialogue_kind != "commitment" or request.goal_id is None
+                or request.response_owner_id is not None or request.response_opportunity_tick is not None
+                or request.due_tick != request.proposed_tick
+                or self.request_task != request.task or request_task_kind(request) != "collaborative_activity"
+                or request.task.performer != "speaker" or self.due_tick is not None
+                or self.deferred_until_tick is not None or self.task_time_tick is not None
+                or self.task_time_quote is not None
+            ):
+                raise ValueError("a direct self-commitment must create only a speaker-owned activity goal")
+            return self
+        if self.protocol_version == "social_request.v2" and self.operation == "commitment":
+            raise ValueError("the legacy social request protocol cannot record direct self-commitments")
         if self.operation in {"propose", "question"}:
             if (
                 self.expected_revision != 0 or self.actor_id != request.requester_id
@@ -111,10 +131,18 @@ class SocialRequestChangedEvent(ComponentModel):
             ):
                 raise ValueError("a new private message must retain its initial deadline and revision")
             if self.operation == "propose":
-                if (self.due_tick != request.due_tick
-                        or request.dialogue_kind != "request" or request.task is None
+                is_collaborative = request_task_kind(request) == "collaborative_activity"
+                if (request.dialogue_kind != "request" or request.task is None
                         or request.response_owner_id != (request.recipient_id if request.status == "pending" else None)
-                        or self.request_task is None):
+                        or self.request_task is None
+                        or self.task_time_tick is not None or self.task_time_quote is not None
+                        or is_collaborative and (
+                            self.protocol_version != "social_request.v3" or self.due_tick is not None
+                            or self.request_task != request.task or request.task.performer != "recipient"
+                        )
+                        or not is_collaborative and (
+                            self.protocol_version != "social_request.v2" or self.due_tick != request.due_tick
+                        )):
                     raise ValueError("a new task request needs typed terms and its recipient's answer responsibility")
             elif (self.due_tick is not None
                   or request.dialogue_kind != "question" or request.question_memory_id != self.memory_id
@@ -136,15 +164,22 @@ class SocialRequestChangedEvent(ComponentModel):
             ):
                 raise ValueError("social request result status must match its operation")
             if self.operation == "counter":
-                if self.due_tick != request.due_tick or self.deferred_until_tick is not None:
+                if request_task_kind(request) == "collaborative_activity":
+                    if (self.protocol_version != "social_request.v3" or self.due_tick is not None
+                            or self.deferred_until_tick is not None or self.task_time_tick is None
+                            or self.task_time_quote != request.task.time_quote
+                            or self.task_time_tick != request.task.scheduled_tick):
+                        raise ValueError("a collaborative counter must preserve the quoted revised activity time")
+                elif (self.due_tick != request.due_tick or self.deferred_until_tick is not None
+                      or self.task_time_tick is not None or self.task_time_quote is not None):
                     raise ValueError("a counter must include its revised deadline only")
             elif self.operation in {"defer", "defer_question"}:
                 if self.due_tick is not None or (
                     request.status == "deferred" and self.deferred_until_tick != request.deferred_until_tick
                     or request.status == "unable_to_reply" and self.deferred_until_tick is None
-                ):
+                ) or self.task_time_tick is not None or self.task_time_quote is not None:
                     raise ValueError("a deferral must include its answer time only")
-            elif self.due_tick is not None or (
+            elif self.due_tick is not None or self.task_time_tick is not None or self.task_time_quote is not None or (
                 self.operation not in {"defer", "defer_question"} and self.deferred_until_tick is not None
             ):
                 raise ValueError("acceptance and refusal cannot change request terms")
@@ -157,3 +192,7 @@ class SocialRequestChangedEvent(ComponentModel):
             ):
                 raise ValueError("task request actions cannot answer a plain question")
         return self
+
+
+def request_task_kind(request: SocialRequestRecord) -> str | None:
+    return request.task.kind if request.task is not None else None

@@ -82,7 +82,8 @@ def main():
         default_segments = {"quiet": 3, "intervention": 2}.get(args.mode, 1)
         if result.get("segment_count", default_segments) != chunk_count:
             parser.error("Use the same segment count as the original run.")
-        if args.pin_engine_source and result.get("engine_sources_sha256") != _engine_source_digest():
+        pinned_source = result.get("continuation_engine_sources_sha256", result.get("engine_sources_sha256"))
+        if args.pin_engine_source and pinned_source != _engine_source_digest():
             parser.error("The isolated run is pinned to a different engine source fingerprint.")
         if (result.get("provider_unavailable", False), result.get("cloud", False)) != (
             args.provider_unavailable, args.cloud,
