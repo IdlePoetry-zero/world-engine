@@ -1,11 +1,11 @@
 from __future__ import annotations
 
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from world_engine.content import ContentCatalog
 from world_engine.content.npc_autonomy_opening import add_standing_npc_reviews
 from world_engine.domain.components import NeedPressureComponent
-from world_engine.domain.npc_plan_review import NPC_PLAN_REVIEW_HANDLER_ID
+from world_engine.domain.npc_plan_review import NPC_PLAN_REVIEW_HANDLER_ID, NPC_STANDING_REVIEW_POLICY
 from world_engine.domain.npc_personal_initiative import (
     NPC_NEED_SUPPLY_CHOICE_POLICY,
     npc_need_supply_review_interval,
@@ -60,7 +60,11 @@ def test_218_shortage_reviews_use_the_existing_schedule_and_only_the_new_opt_in(
     review = next(row for row in schedules if row.payload["actor_id"] == str(risk_actor_id))
     assert review.handler_id == NPC_PLAN_REVIEW_HANDLER_ID
     assert review.repeat_ticks == 14 * day
-    assert 0 < review.due_tick < 14 * day
+    phase = uuid5(risk_actor_id, NPC_STANDING_REVIEW_POLICY).int
+    normal_cadence = 24 + phase % 19
+    normal_first = (1 + phase % normal_cadence) * day + (8 + phase % 11) * day // 24
+    risk_first = max(1, 14 - 1 - phase % 3) * day + (8 + phase % 11) * day // 24
+    assert review.due_tick == min(normal_first, risk_first)
     assert review.due_tick + review.repeat_ticks < 28 * day
 
     old_state, old_schedules, _ = _scheduled_reviews("2.17.0")

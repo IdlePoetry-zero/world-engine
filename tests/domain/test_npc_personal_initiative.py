@@ -42,6 +42,7 @@ from world_engine.domain.npc_personal_initiative import (
     NPC_PERSONAL_INITIATIVE_COOLDOWN_DAYS,
     NPC_PERSONAL_INITIATIVE_POLICY,
     NPC_NEED_SUPPLY_CHOICE_POLICY,
+    _projected_background_care_units,
     npc_need_supply_goals,
     npc_need_supply_review_interval,
     npc_personal_initiative_goal,
@@ -356,6 +357,41 @@ def test_need_supply_choice_requires_a_real_route_and_new_opt_in_flag():
 
     sufficient = _state_with_water_shortage(stock=Decimal("99"))[0]
     assert npc_need_supply_goals(sufficient, ids["actor"]) == ()
+
+
+def test_supply_forecast_matches_routine_threshold_boundaries_and_batches_repeated_units():
+    day = 86_400
+    critical = NeedValue(value=20, critical_below=20)
+    # The routine threshold is critical_below - 10. A care action exactly on
+    # the next ration tick is excluded because the environment phase runs first.
+    assert _projected_background_care_units(
+        critical, rate_per_day=36, duration_ticks=24_000, day_seconds=day,
+    ) == 0
+    assert _projected_background_care_units(
+        critical, rate_per_day=36, duration_ticks=24_001, day_seconds=day,
+    ) == 1
+    assert _projected_background_care_units(
+        critical, rate_per_day=36, duration_ticks=48_001, day_seconds=day,
+    ) == 2
+
+    # An already critical need is tended at the current routine boundary;
+    # thereafter each ten-point restoration has the same integer interval.
+    already_low = NeedValue(value=9, critical_below=20)
+    assert _projected_background_care_units(
+        already_low, rate_per_day=36, duration_ticks=1, day_seconds=day,
+    ) == 1
+
+    # Large custom periods must remain a constant-time division, not a loop
+    # over every meal/action. From value 100 the first restoration is at 2.5d,
+    # then every 24,000 ticks for this rate.
+    duration = 2**50
+    first_offset = 216_000
+    repeat_offset = 24_000
+    expected = 1 + (duration - first_offset - 1) // repeat_offset
+    assert _projected_background_care_units(
+        NeedValue(value=100, critical_below=20),
+        rate_per_day=36, duration_ticks=duration, day_seconds=day,
+    ) == expected
 
 
 def test_local_job_application_is_a_single_eligible_choice_and_uses_the_occupation_rule():
