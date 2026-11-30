@@ -484,7 +484,12 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
         if planned != journey:
             raise InvalidEvent("Stored journey does not match its authoritative transition.")
         entities = {**state.entities, actor.id: actor.model_copy(update={"location_id": location_id})}
-        return _validated_state(state, {"entities": entities, "travel_journeys": records, "scheduled_events": schedules})
+        updated = _validated_state(state, {"entities": entities, "travel_journeys": records, "scheduled_events": schedules})
+        if event.operation in {"arrive", "interrupt"}:
+            from .npc_plan_review import wake_npc_social_response_after_scene_change
+
+            updated = wake_npc_social_response_after_scene_change(updated, actor.id)
+        return updated
     if isinstance(event, WaypointOpportunityDecisionRecordedEvent):
         record = event.record
         if record.at_tick != state.current_tick:
@@ -841,7 +846,10 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
             **state.entities,
             event.actor_id: actor.model_copy(update={"location_id": event.to_place_id}),
         }
-        return _validated_state(state, {"entities": entities})
+        updated = _validated_state(state, {"entities": entities})
+        from .npc_plan_review import wake_npc_social_response_after_scene_change
+
+        return wake_npc_social_response_after_scene_change(updated, actor.id)
 
     if isinstance(event, EntityDiscoveredEvent):
         if event.roll > event.chance_percent:

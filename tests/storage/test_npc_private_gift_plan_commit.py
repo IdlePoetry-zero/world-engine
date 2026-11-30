@@ -5,7 +5,7 @@ from uuid import UUID, uuid4, uuid5
 
 from world_engine.application.simulation_jobs import SimulationJobs
 from world_engine.content import ContentCatalog
-from world_engine.domain.components import InventoryComponent
+from world_engine.domain.components import GoalCondition, GoalRecord, InventoryComponent
 from world_engine.domain.models import AccessScope, NewJob, WorldState
 from world_engine.domain.npc_goal_completion import build_npc_goal_ignition_candidates
 from world_engine.domain.npc_plan_review import build_npc_plan_review_schedule
@@ -76,10 +76,22 @@ def _private_gift_fixture():
                     schedule = build_npc_plan_review_schedule(
                         state, draft.world_id, actor_id, 0, max_runs=1,
                     )
+                    receipt_goal = GoalRecord(
+                        id=uuid5(recipient.id, f"test.received:{lot.resource_id}"),
+                        owner_id=recipient.id,
+                        title=f"Keep {lot.resource_id} in stock",
+                        auto_complete=True,
+                        conditions=[GoalCondition(
+                            kind="resource_balance_minimum", subject_id=recipient.id,
+                            resource_id=lot.resource_id, quantity=recipient_balance + Decimal("1"),
+                        )],
+                    )
                     initial = state.model_copy(update={
                         "scheduled_events": [*state.scheduled_events, schedule],
+                        "goals": [*state.goals, receipt_goal],
                     })
-                    return (draft, initial, actor_id, recipient.id, goals_by_actor[actor_id].id, step,
+                    return (draft, initial, actor_id, recipient.id, goals_by_actor[actor_id].id,
+                            receipt_goal.id, step,
                             lot.account_id, account.balance, recipient_balance)
     raise AssertionError("The 2.18 modern-city seed must contain a valid, co-located NPC gift choice.")
 
@@ -90,7 +102,7 @@ def test_leased_npc_private_gift_step_commits_and_replays_exactly(tmp_path):
     database.create_schema()
     repository = WorldRepository(database)
     try:
-        (draft, initial, actor_id, recipient_id, goal_id, step, source_account_id,
+        (draft, initial, actor_id, recipient_id, goal_id, receipt_goal_id, step, source_account_id,
          source_balance, recipient_balance) = _private_gift_fixture()
         repository.create_world(scope, draft.model_copy(update={"state": initial}))
         jobs = SimulationJobs(repository)
@@ -199,10 +211,13 @@ def test_leased_npc_private_gift_step_commits_and_replays_exactly(tmp_path):
         assert acceptance_event.payload["transfer"]["resource_id"] == gift.resource_id
         destination_account_id = UUID(acceptance_event.payload["transfer"]["to_account_id"])
         assert live.state.resources[destination_account_id].balance == recipient_balance + gift.quantity
+        receipt_goal = next(goal for goal in live.state.goals if goal.id == receipt_goal_id)
+        assert receipt_goal.status == "succeeded"
         assert offer_event.event_id in completed_giver_plan.evidence_refs
         completed_recipient_plan = next(plan for plan in live.state.npc_plans if plan.actor_id == recipient_id)
         assert completed_recipient_plan.status == "completed"
         assert acceptance_event.event_id in completed_recipient_plan.evidence_refs
+        assert receipt_goal.evidence_refs == [acceptance_event.event_id]
 
         replayed = repository.replay(scope, draft.world_id, draft.branch_id, from_genesis=True)
         assert replayed.state_hash == live.state_hash
@@ -212,5 +227,8 @@ def test_leased_npc_private_gift_step_commits_and_replays_exactly(tmp_path):
         assert offer_event.event_id in replay_gift_plans[actor_id].evidence_refs
         assert replay_gift_plans[recipient_id].status == "completed"
         assert acceptance_event.event_id in replay_gift_plans[recipient_id].evidence_refs
+        replay_receipt_goal = next(goal for goal in replayed.state.goals if goal.id == receipt_goal_id)
+        assert replay_receipt_goal.status == "succeeded"
+        assert replay_receipt_goal.evidence_refs == [acceptance_event.event_id]
     finally:
         database.dispose()

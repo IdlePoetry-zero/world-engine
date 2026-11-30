@@ -357,6 +357,7 @@ def _social_response_invalidation(state: WorldState, plan: NpcPlan) -> tuple[str
         )
 
     from world_engine.domain.npc_social_response import (
+        NPC_REMOTE_SOCIAL_RESPONSE_POLICY,
         _co_located_visible_people,
         npc_social_response_goal_ids,
         npc_social_response_plan_matches,
@@ -381,7 +382,13 @@ def _social_response_invalidation(state: WorldState, plan: NpcPlan) -> tuple[str
             "npc_social_response_target_no_longer_actionable: the stored action no longer matches the live private message.",
         )
     counterpart_id = request.requester_id if request.recipient_id == plan.actor_id else request.recipient_id
-    if not _co_located_visible_people(state, plan.actor_id, counterpart_id):
+    step = plan.steps[plan.current_step]
+    remote_speech = (
+        step.capability_id == "world.action.speak.v1"
+        and step.arguments.get("channel") == "remote"
+        and state.metadata.get(NPC_REMOTE_SOCIAL_RESPONSE_POLICY) is True
+    )
+    if not remote_speech and not _co_located_visible_people(state, plan.actor_id, counterpart_id):
         return (
             "npc_social_response_counterpart_unavailable",
             "npc_social_response_counterpart_unavailable: the other participant is no longer in the visible scene.",

@@ -709,7 +709,8 @@ class _WorldSeedBuilder:
                 "npc_private_gift_choices_v1": True,
                 "npc_personal_goal_continuity_v1": True,
                 "npc_need_supply_choice_v1": True,
-                "npc_current_response_schedule_v1": True, "npc_single_active_response_v1": True,
+                "npc_received_supply_goal_receipt_v1": True,
+                "npc_current_response_schedule_v1": True, "npc_single_active_response_v1": True, "npc_remote_social_response_v1": True,
                              "ambient_mission_context_v1": True,
             })
         if self.pack.version in _SEMANTIC_GOALS_VERSIONS:

@@ -86,6 +86,83 @@ def npc_social_request_review_schedule_id(namespace_id: UUID, actor_id: UUID) ->
     return uuid5(namespace_id, f"{NPC_SOCIAL_REQUEST_REVIEW_NAMESPACE}:{actor_id}")
 
 
+def _npc_social_response_retry_not_before_tick(state: WorldState, request, namespace_id: UUID) -> int | None:
+    """Bound retries after a cancelled response whose counterpart was unavailable."""
+    from .npc_social_response import (
+        NPC_REMOTE_SOCIAL_RESPONSE_POLICY,
+        _co_located_visible_people,
+        npc_social_response_recent_cancelled_plans,
+    )
+
+    if state.metadata.get(NPC_REMOTE_SOCIAL_RESPONSE_POLICY) is not True:
+        return None
+    actor_id = request.response_owner_id
+    if actor_id is None:
+        return None
+    counterpart_id = request.requester_id if request.recipient_id == actor_id else request.recipient_id
+    cancelled = npc_social_response_recent_cancelled_plans(
+        state, actor_id, request.request_id, request.revision,
+    )
+    if not cancelled:
+        return None
+
+    latest = cancelled[0]
+    if latest.current_step >= len(latest.steps):
+        return None
+    latest_step = latest.steps[latest.current_step]
+    if _co_located_visible_people(state, actor_id, counterpart_id):
+        return state.current_tick
+    if latest_step.capability_id == "world.action.speak.v1" and latest_step.arguments.get("channel") == "remote":
+        from .remote_contact import remote_contacts
+
+        if counterpart_id in remote_contacts(state, actor_id):
+            # A previous execution could only have been cancelled by the old
+            # co-location guard; the marker-gated remote path can now proceed.
+            return state.current_tick
+
+    same_choice = [
+        plan for plan in cancelled
+        if plan.goal_ids == latest.goal_ids and plan.steps == latest.steps
+    ]
+    delay_days = min(1 << max(0, len(same_choice) - 1), 4)
+    retry_tick = latest.updated_tick + delay_days * state.calendar.day_seconds
+    retry_tick = max(retry_tick, state.current_tick + 1)
+
+    # Prefer a concrete return to the shared scene, if an already registered
+    # journey gives one. Hazardous routes are not assumed to complete.
+    responder = state.entities.get(actor_id)
+    counterpart = state.entities.get(counterpart_id)
+    recovery_ticks = []
+    if responder is not None and counterpart is not None:
+        for journey in state.travel_journeys:
+            if journey.status != "in_transit" or journey.hazard_tick is not None:
+                continue
+            destination_matches = (
+                journey.actor_id == actor_id and journey.to_place_id == counterpart.location_id
+                or journey.actor_id == counterpart_id and journey.to_place_id == responder.location_id
+            )
+            if destination_matches and journey.arrival_tick > state.current_tick:
+                from .social_requests import social_response_opportunity_tick
+
+                recovery_ticks.append(social_response_opportunity_tick(
+                    state, actor_id, journey.arrival_tick,
+                ))
+
+    # An already queued standing review is a known decision opportunity and
+    # can safely supersede the generic calendar backoff.
+    standing_id = npc_plan_review_schedule_id(namespace_id, actor_id)
+    standing_review = next((row for row in state.scheduled_events
+                            if row.id == standing_id and row.status == "queued"
+                            and "social_request_id" not in row.payload
+                            and row.due_tick > state.current_tick), None)
+    if standing_review is not None:
+        recovery_ticks.append(standing_review.due_tick)
+
+    if recovery_ticks:
+        retry_tick = min(retry_tick, *recovery_ticks)
+    return min(retry_tick, request.due_tick)
+
+
 def schedule_npc_social_request_response(
     state: WorldState, namespace_id: UUID, request,
 ) -> ScheduledEventRecord | None:
@@ -112,6 +189,9 @@ def schedule_npc_social_request_response(
         and due_tick < state.current_tick
     ):
         due_tick = social_response_opportunity_tick(state, request.response_owner_id, state.current_tick)
+    retry_not_before = _npc_social_response_retry_not_before_tick(state, request, namespace_id)
+    if retry_not_before is not None:
+        due_tick = max(due_tick, retry_not_before)
     if due_tick > request.due_tick or due_tick > _MAX_TICK:
         return None
     actor = state.entities.get(request.response_owner_id)
@@ -198,6 +278,9 @@ def reconcile_npc_social_request_reviews(state: WorldState, namespace_id: UUID) 
             ):
                 from .social_requests import social_response_opportunity_tick
                 response_tick = social_response_opportunity_tick(state, actor_id, state.current_tick)
+            retry_not_before = _npc_social_response_retry_not_before_tick(state, request, namespace_id)
+            if retry_not_before is not None:
+                response_tick = max(response_tick, retry_not_before)
             if response_tick <= request.due_tick:
                 ranked.append((response_tick, request.due_tick, str(request.request_id), request))
         selected = min(ranked, default=None)
@@ -228,6 +311,73 @@ def reconcile_npc_social_request_reviews(state: WorldState, namespace_id: UUID) 
         else:
             schedules[index] = revised
     return schedules
+
+
+def wake_npc_social_response_after_scene_change(state: WorldState, moved_actor_id: UUID) -> WorldState:
+    """Bring forward a deferred private response after its counterpart becomes reachable."""
+    from .npc_social_response import (
+        NPC_REMOTE_SOCIAL_RESPONSE_POLICY,
+        _co_located_visible_people,
+        npc_social_response_plan_block_reason,
+        npc_social_response_recent_cancelled_plans,
+    )
+
+    if state.metadata.get(NPC_REMOTE_SOCIAL_RESPONSE_POLICY) is not True:
+        return state
+    from .social_requests import social_response_opportunity_tick
+
+    schedules = list(state.scheduled_events)
+    changed = False
+    for request in state.social_requests:
+        actor_id = request.response_owner_id
+        if (actor_id is None or actor_id == state.player_id
+                or request.status not in {"pending", "countered", "deferred"}
+                or request.due_tick < state.current_tick):
+            continue
+        counterpart_id = request.requester_id if request.recipient_id == actor_id else request.recipient_id
+        if moved_actor_id not in {actor_id, counterpart_id}:
+            continue
+        if not npc_social_response_recent_cancelled_plans(
+            state, actor_id, request.request_id, request.revision,
+        ):
+            continue
+        if npc_social_response_plan_block_reason(state, actor_id, request.request_id, request.revision) is not None:
+            continue
+        cancelled = npc_social_response_recent_cancelled_plans(
+            state, actor_id, request.request_id, request.revision,
+        )
+        if cancelled[0].current_step >= len(cancelled[0].steps):
+            continue
+        latest_step = cancelled[0].steps[cancelled[0].current_step]
+        reachable = _co_located_visible_people(state, actor_id, counterpart_id)
+        if not reachable and latest_step.capability_id == "world.action.speak.v1" \
+                and latest_step.arguments.get("channel") == "remote":
+            from .remote_contact import remote_contacts
+
+            reachable = counterpart_id in remote_contacts(state, actor_id)
+        if not reachable:
+            continue
+        due_tick = social_response_opportunity_tick(state, actor_id, state.current_tick)
+        if due_tick > request.due_tick:
+            continue
+        schedule_index = next((i for i, row in enumerate(schedules)
+                               if row.payload.get("social_request_id") == str(request.request_id)
+                               and row.payload.get("social_request_revision") == request.revision
+                               and row.payload.get("actor_id") == str(actor_id)
+                               and row.status == "queued"), None)
+        if schedule_index is None:
+            continue
+        scheduled = schedules[schedule_index]
+        if scheduled.due_tick <= due_tick:
+            continue
+        schedules[schedule_index] = scheduled.model_copy(update={
+            "revision": scheduled.revision + 1,
+            "due_tick": due_tick,
+        })
+        changed = True
+    if not changed:
+        return state
+    return type(state).model_validate(state.model_dump(mode="python") | {"scheduled_events": schedules})
 
 
 def npc_plan_review_request_id(

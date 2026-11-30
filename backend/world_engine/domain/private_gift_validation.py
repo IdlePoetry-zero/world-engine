@@ -5,6 +5,7 @@ from decimal import Decimal, InvalidOperation
 from uuid import UUID
 
 from .errors import InvalidEvent
+from .gameplay_events import GoalUpdatedEvent
 from .private_gifts import PrivateGiftChangedEvent
 
 
@@ -31,9 +32,20 @@ def validate_private_gift_batch(
         if command_type in GIFT_COMMANDS:
             raise InvalidEvent("A private gift command must commit its gift transition.")
         return
-    if len(gifts) != 1 or len(events) != 1:
-        raise InvalidEvent("A private gift command commits exactly one private transition.")
+    companions = [event for event in events if isinstance(event, GoalUpdatedEvent)]
+    if (
+        len(gifts) != 1
+        or len(gifts) + len(companions) != len(events)
+        or gifts[0].operation != "accept" and companions
+        or any(
+            event.status != "succeeded" or event.progress != 100
+            or event.evidence_refs is None or len(event.evidence_refs) != 1
+        for event in companions)
+    ):
+        raise InvalidEvent("A private gift command may carry only its accepted transfer and receipt-backed goal updates.")
     event = gifts[0]
+    if any(companion.evidence_refs != [event.event_id] for companion in companions):
+        raise InvalidEvent("A private gift goal update must cite the exact accepted gift receipt.")
     if (
         (event.world_id, event.branch_id, event.command_id, event.ruleset_version)
         != (world_id, branch_id, command_id, ruleset_version)

@@ -147,6 +147,8 @@ class NpcPlanReviewResolvedEvent(NpcPlanReviewEventModel):
     source: Literal["model", "policy"]
     outcome: Literal["ready", "defer", "invalid", "skipped"]
     plan_id: UUID | None = None
+    social_response_request_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    social_response_revision: StrictInt | None = Field(default=None, ge=1, le=_MAX_REVISION, exclude_if=lambda value: value is None)
     promise_choice: PromiseReviewChoice | None = Field(default=None, exclude_if=lambda value: value is None)
     model_call_id: Annotated[StrictStr, Field(min_length=1, max_length=128)] | None = None
     reason: Annotated[StrictStr, Field(min_length=1, max_length=80, pattern=_REASON_PATTERN)]
@@ -186,6 +188,8 @@ class NpcPlanReviewResolvedEvent(NpcPlanReviewEventModel):
             raise ValueError("A recorded promise choice requires a deferred plan review.")
         if (self.outcome == "ready") != (self.plan_id is not None):
             raise ValueError("Only a ready NPC plan review may reference a plan_id")
+        if (self.social_response_request_id is None) != (self.social_response_revision is None):
+            raise ValueError("A bound social response review requires both request ID and revision")
         if self.source == "model" and self.model_call_id is None:
             raise ValueError("Model-sourced NPC plan review requires a model_call_id")
         if self.source == "policy" and self.model_call_id is not None:
@@ -316,24 +320,45 @@ def apply_npc_plan_review_resolved(
             )
         )
         from .npc_social_response import (
+            NPC_REMOTE_SOCIAL_RESPONSE_POLICY,
             NPC_SINGLE_ACTIVE_RESPONSE_POLICY,
+            NPC_SOCIAL_RESPONSE_SAME_TICK_RETRY_REASON,
             NPC_SOCIAL_RESPONSE_PLAN_DEFER_REASONS,
             npc_social_response_plan_block_reason,
+            npc_social_response_same_tick_cancelled_plan,
         )
 
         response_plan_defer = parsed.reason in NPC_SOCIAL_RESPONSE_PLAN_DEFER_REASONS
         if response_plan_defer:
             social_request_id = schedule.payload.get("social_request_id")
-            if (
-                state.metadata.get(NPC_SINGLE_ACTIVE_RESPONSE_POLICY) is not True
-                or social_request_id is None
-                or parsed.source != "policy" or parsed.outcome != "defer"
-                or npc_social_response_plan_block_reason(
-                    state, parsed.actor_id, UUID(str(social_request_id)),
-                    schedule.payload.get("social_request_revision"),
-                ) != parsed.reason
-            ):
-                raise InvalidEvent("A response-plan deferral requires the exact active or not-yet-due response plan.")
+            if (state.metadata.get(NPC_SINGLE_ACTIVE_RESPONSE_POLICY) is not True
+                    or parsed.outcome != "defer"):
+                raise InvalidEvent("A response-plan deferral requires the exact live private response.")
+            if parsed.reason == NPC_SOCIAL_RESPONSE_SAME_TICK_RETRY_REASON:
+                request_id = parsed.social_response_request_id
+                request_revision = parsed.social_response_revision
+                if (state.metadata.get(NPC_REMOTE_SOCIAL_RESPONSE_POLICY) is not True
+                        or parsed.source != "model"
+                        or request_id is None or request_revision is None
+                        or social_request_id is not None
+                        and (str(request_id) != str(social_request_id)
+                             or request_revision != schedule.payload.get("social_request_revision"))
+                        or npc_social_response_same_tick_cancelled_plan(
+                            state, parsed.actor_id, request_id, request_revision,
+                        ) is None):
+                    raise InvalidEvent("Same-tick response retry deferral requires a matching cancelled counterpart-obstructed plan.")
+            else:
+                if (social_request_id is None
+                        or parsed.social_response_request_id is not None
+                        or parsed.social_response_revision is not None):
+                    raise InvalidEvent("A response-plan deferral requires the exact active or not-yet-due response plan.")
+                request_id = UUID(str(social_request_id))
+                request_revision = schedule.payload.get("social_request_revision")
+                if (parsed.source != "policy"
+                        or npc_social_response_plan_block_reason(
+                            state, parsed.actor_id, request_id, request_revision,
+                        ) != parsed.reason):
+                    raise InvalidEvent("A response-plan deferral requires the exact active or not-yet-due response plan.")
         if parsed.outcome == "skipped":
             if parsed.plan_id is not None or parsed.source != "policy":
                 raise InvalidEvent("A skipped review can only be a policy result without a plan.")
@@ -386,6 +411,15 @@ def apply_npc_plan_review_resolved(
                 scheduled_events = reconcile_npc_social_request_reviews(intermediate, parsed.world_id)
                 updated = RuntimeWorldState.model_validate(
                     intermediate.model_dump(mode="python") | {"scheduled_events": scheduled_events},
+                )
+        if parsed.reason == NPC_SOCIAL_RESPONSE_SAME_TICK_RETRY_REASON:
+            from .models import WorldState as RuntimeWorldState
+            from .npc_plan_review import reconcile_npc_social_request_reviews
+
+            scheduled_events = reconcile_npc_social_request_reviews(updated, parsed.world_id)
+            if scheduled_events != updated.scheduled_events:
+                updated = RuntimeWorldState.model_validate(
+                    updated.model_dump(mode="python") | {"scheduled_events": scheduled_events},
                 )
         if parsed.promise_choice is not None:
             from .npc_commitments import record_return_review

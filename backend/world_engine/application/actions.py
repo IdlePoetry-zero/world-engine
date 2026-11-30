@@ -19,7 +19,7 @@ from world_engine.domain.components import (
 )
 from world_engine.domain.gameplay_events import (
     AccusationRepairKeyReview, AccusationRepairOfferRecordedEvent, AccusationRepairResolvedEvent,
-    EntityDiscoveredEvent, ImprovisedCheckResolvedEvent, KnowledgeAcquiredEvent, MarketTradeExecutedEvent, RelationDimensionChangedEvent,
+    EntityDiscoveredEvent, GoalUpdatedEvent, ImprovisedCheckResolvedEvent, KnowledgeAcquiredEvent, MarketTradeExecutedEvent, RelationDimensionChangedEvent,
     RelationEstablishedEvent, InvestigationCaseOpenedEvent, InvestigationCaseEvidenceAttachedEvent,
     InvestigationCaseClosedEvent, HistoricalEvidenceDestroyedEvent,
 )
@@ -1464,15 +1464,27 @@ class RulesActionDispatcher:
         )
         if resolution.outcome.status != "succeeded":
             return reply(request, "action", "当前无法交接物资，赠与仍待处理。", False) | {"action_status": "rejected"}
-        if len(resolution.events) != 1 or not isinstance(resolution.events[0], PrivateGiftChangedEvent):
+        gift_events = [event for event in resolution.events if isinstance(event, PrivateGiftChangedEvent)]
+        goal_updates = [event for event in resolution.events if isinstance(event, GoalUpdatedEvent)]
+        if (
+            len(gift_events) != 1 or len(gift_events) + len(goal_updates) != len(resolution.events)
+            or gift_events[0].operation != "accept" and goal_updates
+            or any(
+                event.status != "succeeded" or event.progress != 100
+                or event.evidence_refs != [gift_events[0].event_id]
+                for event in goal_updates
+            )
+        ):
             raise ApplicationFailure("INVALID_NPC_GIFT_RESULT", "无法记录对方的赠与回应。", status_code=422)
-        event = resolution.events[0].model_copy(update={"requested_by": request.actor_id})
+        event = gift_events[0].model_copy(update={"requested_by": request.actor_id})
         command = CommandEnvelope(
             command_id=request.request_id, actor_id=request.actor_id, expected_state_version=version,
             idempotency_key=f"message:{request.request_id}", command_type=NPC_GIFT_REPLY_COMMAND,
             payload=action.model_dump(mode="json"),
         )
-        committed = self.repository.commit_command(scope, request.world_id, request.branch_id, command, [event])
+        committed = self.repository.commit_command(
+            scope, request.world_id, request.branch_id, command, [event, *goal_updates],
+        )
         return reply(request, "action", NPC_GIFT_FEEDBACK[choice], True) | {
             "action_status": "succeeded", "command_id": str(committed.command_id),
             "state_version": str(committed.state_version), "elapsed_ticks": "0", "references": [str(offer.gift_id)],

@@ -17,7 +17,7 @@ from pydantic import Field
 from world_engine.domain.errors import InvalidEvent
 from world_engine.domain.events import parse_event
 from world_engine.domain.json_types import JsonObject
-from world_engine.domain.gameplay_events import GoalCreatedEvent
+from world_engine.domain.gameplay_events import GoalCreatedEvent, GoalUpdatedEvent
 from world_engine.domain.leadership_ballot_events import LeadershipBallotChangedEvent
 from world_engine.domain.models import DomainEvent, WorldState
 from world_engine.domain.npc_plan_events import NpcPlanCreatedEvent, NpcPlanRevisedEvent
@@ -404,8 +404,17 @@ def _action_command(
 ) -> tuple[str | None, JsonObject | None]:
     gifts = [event for event in events if isinstance(event, PrivateGiftChangedEvent)]
     if gifts:
-        if len(gifts) != 1 or len(events) != 1:
-            raise InvalidEvent("One NPC plan step cannot combine private gift transitions with other rule events.")
+        companions = [event for event in events if isinstance(event, GoalUpdatedEvent)]
+        if (
+            len(gifts) != 1 or len(gifts) + len(companions) != len(events)
+            or gifts[0].operation != "accept" and companions
+            or any(
+                event.status != "succeeded" or event.progress != 100
+                or event.evidence_refs != [gifts[0].event_id]
+                for event in companions
+            )
+        ):
+            raise InvalidEvent("An NPC gift acceptance may include only its receipt-backed supply goal updates.")
         event = gifts[0]
         if event.actor_id != actor_id or event.requested_by is not None:
             raise InvalidEvent("NPC private gift steps must be direct acts by the planned actor.")

@@ -14,6 +14,7 @@ from world_engine.domain.components import (
     InventoryLot,
     KnowledgeRecord,
     PlaceComponent,
+    PlaceRoute,
     VisibilityScope,
 )
 from world_engine.domain.models import AccessScope, ResourceAccount, WorldEntity, WorldState
@@ -21,11 +22,15 @@ from world_engine.domain.npc_goal_candidates import merge_generated_goal_candida
 from world_engine.domain.npc_plans import NpcPlan, NpcPlanStep
 from world_engine.domain.reducers import apply_event, state_hash
 from world_engine.domain.errors import InvalidEvent
+from world_engine.domain.gameplay_events import MovementCompletedEvent
 from world_engine.domain.npc_plan_events import NpcPlanCreatedEvent, npc_plan_event_id
 from world_engine.domain.npc_plan_review import (
     NPC_CURRENT_RESPONSE_SCHEDULE_POLICY,
+    NPC_RECORD_PREFLIGHT_FAILURE_POLICY,
+    build_npc_plan_review_schedule,
     reconcile_npc_social_request_reviews,
     schedule_npc_social_request_response,
+    npc_social_request_review_schedule_id,
     validate_npc_plan_review_schedule,
 )
 from world_engine.domain.private_gifts import PrivateGiftChangedEvent
@@ -33,13 +38,17 @@ from world_engine.domain.npc_social_response import (
     NPC_SINGLE_ACTIVE_RESPONSE_POLICY,
     NPC_SOCIAL_RESPONSE_ACTIVE_PLAN_REASON,
     NPC_SOCIAL_RESPONSE_RETRY_PENDING_REASON,
+    NPC_SOCIAL_RESPONSE_SAME_TICK_RETRY_REASON,
     build_npc_social_response_goals,
     npc_social_response_plan_matches,
     npc_social_response_plan_block_reason,
+    npc_social_response_recent_cancelled_plans,
 )
 from world_engine.domain.social_requests import SocialRequestRecord
 from world_engine.domain.private_gifts import plan_private_gift_resolution
+from world_engine.rules.contracts import RuleContext
 from world_engine.simulation.npc_plan_execution import build_npc_plan_execution_transition
+from world_engine.simulation.npc_capabilities import build_default_npc_capability_registry, preflight_npc_plan_step
 from world_engine.adapters.models import RoleTask
 from world_engine.simulation import SimulationEngine, WorldAdvancePlan
 from world_engine.simulation.contracts import DecisionResponse, SimulationContext
@@ -544,6 +553,186 @@ def test_social_response_review_defers_while_its_plan_is_active_and_rearms_an_in
     next_schedule = reconcile_npc_social_request_reviews(committed, world_id)
     queued, = [row for row in next_schedule if row.status == "queued"]
     assert queued.payload["social_request_id"] == str(request_b.request_id)
+
+
+@pytest.mark.parametrize("targeted_review", [True, False])
+def test_same_tick_cancelled_response_defers_to_calendar_backoff_then_wakes_when_scene_changes(targeted_review):
+    state, responder_id, requester_id, request = _question_state("Could you answer my question?")
+    world_id, branch_id = uuid4(), uuid4()
+    far_place_id = uuid4()
+    route_id = uuid4()
+    entities = dict(state.entities)
+    entities[requester_id] = entities[requester_id].model_copy(update={"location_id": far_place_id})
+    responder_place_id = entities[responder_id].location_id
+    assert responder_place_id is not None
+    entities[far_place_id] = WorldEntity(
+        id=far_place_id, kind="place", name="Riverside", components={
+            "place": PlaceComponent(place_type="building", routes=[PlaceRoute(
+                route_id=route_id, from_place_id=far_place_id,
+                to_place_id=responder_place_id, travel_ticks=10,
+            )]).model_dump(mode="json"),
+        },
+    )
+    state = state.model_copy(update={
+        "metadata": {
+            **state.metadata,
+            NPC_CURRENT_RESPONSE_SCHEDULE_POLICY: True,
+            NPC_SINGLE_ACTIVE_RESPONSE_POLICY: True,
+            NPC_RECORD_PREFLIGHT_FAILURE_POLICY: True,
+            "npc_remote_social_response_v1": True,
+        },
+        "entities": entities,
+    })
+    answer_goal, = [
+        goal for goal in build_npc_social_response_goals(state, responder_id, request.request_id, request.revision)
+        if goal.conditions[0].argument_key == "reply_to_memory_id"
+    ]
+    answer_step = NpcPlanStep(capability_id="world.action.speak.v1", arguments={
+        "target_ids": [str(requester_id)],
+        "reply_to_memory_id": str(request.question_memory_id),
+        "utterance": "I can answer your question.",
+    })
+    cancelled = _response_plan(state, responder_id, request, answer_goal.id, answer_step).model_copy(update={
+        "status": "cancelled",
+        "next_review_tick": None,
+        "last_failure": "npc_social_response_counterpart_unavailable: the other person is not in the visible scene.",
+        "reason": "The other person left before the response could be delivered.",
+    })
+    state = state.model_copy(update={"goals": [answer_goal]})
+    schedule = (
+        schedule_npc_social_request_response(state, world_id, request)
+        if targeted_review else
+        build_npc_plan_review_schedule(state, world_id, responder_id, state.current_tick)
+    )
+    assert schedule is not None and schedule.due_tick == state.current_tick
+    state = state.model_copy(update={"npc_plans": [cancelled], "scheduled_events": [schedule]})
+    context = SimulationContext(
+        world_id=world_id, branch_id=branch_id, command_id=uuid4(),
+        state_version=9, world_seed="social-response-unavailable-retry",
+    )
+    engine = SimulationEngine()
+    request_to_model, = engine.plan_window(
+        state, WorldAdvancePlan(started_tick=state.current_tick, target_tick=state.current_tick + 1), context,
+    ).decision_requests
+    plan_id = uuid5(
+        request_to_model.request_id,
+        f"npc.plan.v1:{responder_id}:{request_to_model.state_version}",
+    )
+    proposed = NpcPlan(
+        plan_id=plan_id, actor_id=responder_id, goal_ids=[answer_goal.id], revision=1,
+        status="ready", created_tick=state.current_tick, updated_tick=state.current_tick,
+        next_review_tick=state.current_tick, steps=[answer_step], current_step=0,
+        reason="Try the same private response.",
+    )
+    model_response = DecisionResponse(
+        request_id=request_to_model.request_id, state_version=request_to_model.state_version,
+        at_tick=request_to_model.at_tick, source="model", option_id="plan",
+        npc_planning_status="ready", npc_plan=proposed,
+        npc_plan_state_hash=state_hash(state), npc_model_call_id="same-tick-response-retry",
+    )
+    postponed = engine.plan_window(
+        state, WorldAdvancePlan(started_tick=state.current_tick, target_tick=state.current_tick + 1),
+        context.model_copy(update={"decision_responses": (model_response,)}),
+    )
+    review, = [event for event in postponed.events if event.type == "core.npc_plan_review_resolved.v1"]
+    assert review.outcome == "defer" and review.source == "model"
+    assert review.reason == NPC_SOCIAL_RESPONSE_SAME_TICK_RETRY_REASON
+    assert not any(event.type == "core.npc_plan_created.v1" for event in postponed.events)
+    deferred = apply_event(state, review)
+    retry_id = schedule.id if targeted_review else npc_social_request_review_schedule_id(world_id, responder_id)
+    retry, = [row for row in deferred.scheduled_events if row.id == retry_id]
+    assert retry.status == "queued"
+    assert retry.due_tick == state.current_tick + state.calendar.day_seconds
+    assert retry.due_tick != state.current_tick + 60
+    assert next(row for row in deferred.social_requests if row.request_id == request.request_id).status == "pending"
+
+    second_failure_tick = retry.due_tick
+    second_cancelled = cancelled.model_copy(update={
+        "plan_id": uuid4(), "created_tick": second_failure_tick,
+        "updated_tick": second_failure_tick,
+    })
+    repeated_failure = deferred.model_copy(update={
+        "current_tick": second_failure_tick,
+        "npc_plans": [*deferred.npc_plans, second_cancelled],
+    })
+    recent = npc_social_response_recent_cancelled_plans(
+        repeated_failure, responder_id, request.request_id, request.revision,
+    )
+    assert len(recent) == 2
+    assert recent[0].updated_tick == second_failure_tick
+    next_backoff = schedule_npc_social_request_response(repeated_failure, world_id, request)
+    assert next_backoff is not None
+    assert next_backoff.due_tick == second_failure_tick + 2 * state.calendar.day_seconds
+
+    deferred = deferred.model_copy(update={"current_tick": 10})
+    visible = apply_event(deferred, MovementCompletedEvent(
+        actor_id=requester_id, route_id=route_id, from_place_id=far_place_id,
+        to_place_id=responder_place_id, started_tick=0, arrived_tick=10,
+    ))
+    woken, = [row for row in visible.scheduled_events if row.id == retry_id]
+    assert woken.due_tick == visible.current_tick
+    retry_context = context.model_copy(update={
+        "command_id": uuid4(), "state_version": context.state_version + 1,
+    })
+    next_request, = engine.plan_window(
+        visible, WorldAdvancePlan(started_tick=visible.current_tick, target_tick=visible.current_tick + 1),
+        retry_context,
+    ).decision_requests
+    retried_plan = proposed.model_copy(update={
+        "plan_id": uuid5(next_request.request_id, f"npc.plan.v1:{responder_id}:{next_request.state_version}"),
+        "created_tick": visible.current_tick,
+        "updated_tick": visible.current_tick,
+        "next_review_tick": visible.current_tick,
+    })
+    retry_response = model_response.model_copy(update={
+        "request_id": next_request.request_id,
+        "state_version": next_request.state_version,
+        "at_tick": next_request.at_tick,
+        "npc_plan": retried_plan,
+        "npc_plan_state_hash": state_hash(visible),
+        "npc_model_call_id": "recovered-scene-response",
+    })
+    resumed = engine.plan_window(
+        visible, WorldAdvancePlan(started_tick=visible.current_tick, target_tick=visible.current_tick + 1),
+        retry_context.model_copy(update={"decision_responses": (retry_response,)}),
+    )
+    assert any(event.type == "core.npc_plan_created.v1" for event in resumed.events)
+    assert next(event for event in resumed.events if event.type == "core.npc_plan_review_resolved.v1").reason == "npc_planning_ready"
+
+
+def test_remote_response_still_requires_the_registered_contact_channel():
+    state, responder_id, requester_id, request = _question_state("Could you answer my question?")
+    state = state.model_copy(update={
+        "metadata": {**state.metadata, "npc_remote_social_response_v1": True,
+                     "remote_contact_channel": "telephone", "remote_contact_pairs": []},
+    })
+    goal, = [
+        item for item in build_npc_social_response_goals(state, responder_id, request.request_id, request.revision)
+        if item.conditions[0].argument_key == "reply_to_memory_id"
+    ]
+    step = NpcPlanStep(capability_id="world.action.speak.v1", arguments={
+        "target_ids": [str(requester_id)],
+        "reply_to_memory_id": str(request.question_memory_id),
+        "utterance": "I can answer you by telephone.",
+        "channel": "remote",
+    })
+    assert npc_social_response_plan_matches(
+        state, responder_id, request.request_id, request.revision, {goal.id}, [step],
+    )
+    context = RuleContext(
+        world_id=uuid4(), branch_id=uuid4(), command_id=uuid4(),
+        actor_id=responder_id, ruleset_version="remote-social-preflight.v1",
+    )
+    registry = build_default_npc_capability_registry()
+    unavailable = preflight_npc_plan_step(state, responder_id, step, context, registry=registry)
+    assert unavailable.status == "rejected"
+    assert unavailable.resolution.outcome.code == "npc_reference_not_known"
+
+    state = state.model_copy(update={
+        "metadata": {**state.metadata, "remote_contact_pairs": [[str(responder_id), str(requester_id)]]},
+    })
+    available = preflight_npc_plan_step(state, responder_id, step, context, registry=registry)
+    assert available.status == "instant"
 
 
 def test_plan_creation_serializes_one_request_revision_and_blocks_alternative_choices_only():

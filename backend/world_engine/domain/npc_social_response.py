@@ -17,11 +17,14 @@ from .social_requests import (
 
 
 NPC_SINGLE_ACTIVE_RESPONSE_POLICY = "npc_single_active_response_v1"
+NPC_REMOTE_SOCIAL_RESPONSE_POLICY = "npc_remote_social_response_v1"
 NPC_SOCIAL_RESPONSE_ACTIVE_PLAN_REASON = "npc_response_plan_already_active"
 NPC_SOCIAL_RESPONSE_RETRY_PENDING_REASON = "npc_response_retry_pending"
+NPC_SOCIAL_RESPONSE_SAME_TICK_RETRY_REASON = "npc_response_same_tick_retry_pending"
 NPC_SOCIAL_RESPONSE_PLAN_DEFER_REASONS = frozenset({
     NPC_SOCIAL_RESPONSE_ACTIVE_PLAN_REASON,
     NPC_SOCIAL_RESPONSE_RETRY_PENDING_REASON,
+    NPC_SOCIAL_RESPONSE_SAME_TICK_RETRY_REASON,
 })
 
 
@@ -82,6 +85,63 @@ def npc_social_response_plan_block_reason(
     ):
         return NPC_SOCIAL_RESPONSE_RETRY_PENDING_REASON
     return None
+
+
+def npc_social_response_same_tick_cancelled_plan(
+    state: WorldState,
+    actor_id: UUID,
+    request_id: UUID,
+    expected_revision: int,
+    *,
+    goal_ids=None,
+    steps=None,
+):
+    """Find an identical response plan cancelled by the same scene obstacle this tick."""
+    if state.metadata.get(NPC_REMOTE_SOCIAL_RESPONSE_POLICY) is not True:
+        return None
+    for plan in state.npc_plans:
+        if (
+            plan.actor_id != actor_id
+            or plan.social_response_request_id != request_id
+            or plan.social_response_revision != expected_revision
+            or plan.status != "cancelled"
+            or plan.updated_tick != state.current_tick
+            or not plan.last_failure
+            or not plan.last_failure.startswith("npc_social_response_counterpart_unavailable:")
+            or goal_ids is not None and plan.goal_ids != list(goal_ids)
+            or steps is not None and plan.steps != list(steps)
+        ):
+            continue
+        return plan
+    return None
+
+
+def npc_social_response_recent_cancelled_plans(
+    state: WorldState,
+    actor_id: UUID,
+    request_id: UUID,
+    expected_revision: int,
+    *,
+    goal_ids=None,
+    steps=None,
+):
+    """Return matching counterpart-obstructed response plans, newest first."""
+    if state.metadata.get(NPC_REMOTE_SOCIAL_RESPONSE_POLICY) is not True:
+        return ()
+    matches = [
+        plan for plan in state.npc_plans
+        if plan.actor_id == actor_id
+        and plan.social_response_request_id == request_id
+        and plan.social_response_revision == expected_revision
+        and plan.status == "cancelled"
+        and plan.last_failure
+        and plan.last_failure.startswith("npc_social_response_counterpart_unavailable:")
+        and (goal_ids is None or plan.goal_ids == list(goal_ids))
+        and (steps is None or plan.steps == list(steps))
+    ]
+    return tuple(sorted(
+        matches, key=lambda plan: (plan.updated_tick, plan.created_tick, str(plan.plan_id)), reverse=True,
+    ))
 
 
 def current_social_response_request(

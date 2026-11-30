@@ -211,7 +211,7 @@ async def test_unavailable_npc_planner_records_policy_defer_and_bounded_retry(pe
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("single_active_response", [False, True])
-@pytest.mark.parametrize("response_kind", ["answer", "answer_commitment", "defer_question"])
+@pytest.mark.parametrize("response_kind", ["answer", "answer_commitment", "defer_question", "answer_remote"])
 async def test_leased_goal_less_social_review_can_answer_or_defer_one_visible_question(
     tmp_path, response_kind, single_active_response,
 ):
@@ -220,9 +220,19 @@ async def test_leased_goal_less_social_review_can_answer_or_defer_one_visible_qu
     database.create_schema()
     repository = WorldRepository(database)
     world_id, player_id, responder_id, asker_id, place_id = (uuid4() for _ in range(5))
+    remote_channel = response_kind == "answer_remote"
+    remote_place_id = uuid4() if remote_channel else None
     state = WorldState(
         player_id=player_id,
-        metadata={NPC_GOAL_CHOICE_IGNITION_POLICY: True, "npc_single_active_response_v1": single_active_response},
+        metadata={
+            NPC_GOAL_CHOICE_IGNITION_POLICY: True,
+            "npc_single_active_response_v1": single_active_response,
+            **({
+                "npc_remote_social_response_v1": True,
+                "remote_contact_channel": "telephone",
+                "remote_contact_pairs": [[str(responder_id), str(asker_id)]],
+            } if remote_channel else {}),
+        },
         entities={
             player_id: WorldEntity(id=player_id, kind="character", name="Traveler"),
             responder_id: WorldEntity(id=responder_id, kind="character", name="Rin", location_id=place_id),
@@ -230,6 +240,11 @@ async def test_leased_goal_less_social_review_can_answer_or_defer_one_visible_qu
             place_id: WorldEntity(id=place_id, kind="place", name="Workshop", components={
                 "place": PlaceComponent(place_type="building").model_dump(mode="json"),
             }),
+            **({remote_place_id: WorldEntity(
+                id=remote_place_id, kind="place", name="Riverside", components={
+                    "place": PlaceComponent(place_type="building").model_dump(mode="json"),
+                },
+            )} if remote_place_id is not None else {}),
         },
     )
     standing_review = build_npc_plan_review_schedule(
@@ -251,13 +266,18 @@ async def test_leased_goal_less_social_review_can_answer_or_defer_one_visible_qu
     assert result.outcome.status == "succeeded", result.outcome
     for event in result.events:
         state = apply_event(state, event)
+    if remote_channel:
+        assert remote_place_id is not None
+        entities = dict(state.entities)
+        entities[asker_id] = entities[asker_id].model_copy(update={"location_id": remote_place_id})
+        state = state.model_copy(update={"entities": entities})
     question = next(row for row in state.social_requests if row.dialogue_kind == "question")
     original_question_revision = question.revision
     question_memory = next(row for row in state.knowledge if row.id == question.question_memory_id)
     assert not state.goals
     assert not state.npc_plans
     assert question_memory.holder_id == responder_id
-    answers = response_kind in {"answer", "answer_commitment"}
+    answers = response_kind in {"answer", "answer_commitment", "answer_remote"}
     prior_mode = "reply_to_memory_id" if answers else "dialogue_question_memory_id"
     prior_response_goal = next(
         goal for goal in build_npc_social_response_goals(
@@ -321,17 +341,19 @@ async def test_leased_goal_less_social_review_can_answer_or_defer_one_visible_qu
             )
             assert all("not agreement" in goal["description"] for goal in prompt["active_goals"])
             choices = review["response_goal_choices"]
-            answers = response_kind in {"answer", "answer_commitment"}
+            answers = response_kind in {"answer", "answer_commitment", "answer_remote"}
             mode = "reply_to_memory_id" if answers else "dialogue_question_memory_id"
             goal_id = next(choice["goal_id"] for choice in choices if choice["mode"] == mode)
             arguments = {
                 "target_ids": [str(asker_id)],
-                "utterance": "I would ask someone nearby to examine it." if response_kind == "answer"
+                "utterance": "I would ask someone nearby to examine it." if response_kind in {"answer", "answer_remote"}
                 else "I will rehearse the new song at Workshop tomorrow." if response_kind == "answer_commitment"
                 else "I need a little time; I will answer tomorrow.",
             }
             if answers:
                 arguments["reply_to_memory_id"] = str(question.question_memory_id)
+                if response_kind == "answer_remote":
+                    arguments["channel"] = "remote"
                 if response_kind == "answer_commitment":
                     arguments.update({
                         "dialogue_action": "commitment",
@@ -409,6 +431,12 @@ async def test_leased_goal_less_social_review_can_answer_or_defer_one_visible_qu
     if answers:
         assert updated_request.status == "answered"
         assert updated_request.response_owner_id is None
+        if remote_channel:
+            reply, = [record for record in view.state.knowledge
+                      if record.speech_reply_to == question.question_memory_id
+                      and record.owner_id == responder_id and record.holder_id == asker_id]
+            assert reply.received_tick <= view.state.current_tick
+            assert any("Private message via telephone" in item.notes for item in reply.provenance)
         queued_social = [row for row in view.state.scheduled_events if row.status == "queued"
                          and row.payload.get("social_request_id") == str(question.request_id)]
         assert queued_social == []

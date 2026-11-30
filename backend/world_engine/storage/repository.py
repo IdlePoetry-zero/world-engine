@@ -51,6 +51,7 @@ from world_engine.domain.contests import CONTEST_COMMAND, ContestChangedEvent
 from world_engine.domain.relationship_invitation_events import RelationInvitationChangedEvent
 from world_engine.domain.private_gifts import PrivateGiftChangedEvent
 from world_engine.domain.private_gift_validation import NPC_GIFT_REPLY_COMMAND, validate_private_gift_batch
+from world_engine.domain.received_supply_goal_receipts import validate_received_supply_goal_receipts
 from world_engine.domain.relationship_reflection_events import (
     MeetingReflectionRecordedEvent, NPC_REFLECTION_COMMAND, validate_meeting_reflection_batch,
 )
@@ -123,7 +124,7 @@ from world_engine.domain.gameplay_events import (
     AuthorComponentRevisedEvent, BackgroundDeprivationResolvedEvent, BackgroundNeedsAdvancedEvent,
     BackgroundRoutineAdvancedEvent, ComponentReplacedEvent,
     GoalCreatedEvent, GovernanceSuccessionEvent, ImprovisedCheckResolvedEvent, KnowledgeAcquiredEvent,
-    InvestigationCaseClosedEvent, PublicAccusationCorrectionRecordedEvent,
+    InvestigationCaseClosedEvent, MarketTradeExecutedEvent, PublicAccusationCorrectionRecordedEvent,
     AccusationRepairOfferRecordedEvent, AccusationRepairResolvedEvent, AccusationRepairTrustProof,
     PlayerCharacterContinuedEvent, ResourceAccountOpenedEvent,
     RelationDimensionChangedEvent, RelationEstablishedEvent,
@@ -2796,6 +2797,7 @@ class WorldRepository:
                     command_type=validation_command_type, command_payload=validation_command_payload,
                     day_seconds=state.calendar.day_seconds,
                 )
+                validate_received_supply_goal_receipts(state, validation_events)
                 if command.command_type == NPC_GIFT_REPLY_COMMAND:
                     if typed_events[0].actor_id == state.player_id:
                         raise AccessDenied("The branch's player character must answer its own private gifts.")
@@ -6081,7 +6083,8 @@ class WorldRepository:
                     or requires_accusation_repair_validation(None, events)
                     or requires_historical_evidence_destruction_validation(None, events)
                     or requires_promise_validation(None, events)
-                    or any(isinstance(event, (MarketPriceReviewResolvedEvent, WorkShiftPaidEvent, RelationInvitationChangedEvent,
+                    or any(isinstance(event, (MarketPriceReviewResolvedEvent, MarketTradeExecutedEvent,
+                                              WorkShiftPaidEvent, RelationInvitationChangedEvent,
                                               PrivateGiftChangedEvent,
                                               MeetingReflectionRecordedEvent, RelationshipPartnershipChangedEvent, ShipmentReliefDistributedEvent,
                                               RelationshipDisclosureRecordedEvent,
@@ -6140,6 +6143,7 @@ class WorldRepository:
                         command_payload=replay_command_payload,
                         day_seconds=state.calendar.day_seconds,
                     )
+                    validate_received_supply_goal_receipts(state, events)
                     validate_meeting_reflection_batch(
                         events, world_id=world_id, branch_id=branch.branch_id, command_id=first.command_id,
                         actor_id=replay_actor_id, ruleset_version=first.ruleset_version,

@@ -43,6 +43,7 @@ from world_engine.domain.npc_meeting_attendance import (
     NpcMeetingAttendanceDecisionRecordedEvent, validate_npc_meeting_attendance_decision_batch,
 )
 from world_engine.domain.private_gift_validation import validate_private_gift_batch
+from world_engine.domain.received_supply_goal_receipts import validate_received_supply_goal_receipts
 from world_engine.domain.relationship_invitation_events import RelationInvitationChangedEvent
 from world_engine.domain.relationship_reflection_events import validate_meeting_reflection_batch
 from world_engine.domain.relationship_partnership_events import validate_relationship_partnership_batch
@@ -612,6 +613,7 @@ class WorldBackupImporter:
                 command_id=first.command_id, actor_id=first.actor_id, ruleset_version=first.ruleset_version,
                 day_seconds=state.calendar.day_seconds,
             )
+            validate_received_supply_goal_receipts(state, validated_batch)
             validate_meeting_reflection_batch(
                 validated_batch, world_id=first.world_id, branch_id=branch.branch_id,
                 command_id=first.command_id, actor_id=first.actor_id, ruleset_version=first.ruleset_version,
@@ -1738,6 +1740,7 @@ def _preflight(
                     command_id=first.command_id, actor_id=first.actor_id, ruleset_version=first.ruleset_version,
                     day_seconds=state.calendar.day_seconds,
                 )
+                validate_received_supply_goal_receipts(state, validated_batch)
                 validate_meeting_reflection_batch(
                     validated_batch, world_id=event_batch.events[0].world_id, branch_id=branch.branch_id,
                     command_id=event_batch.events[0].command_id, actor_id=event_batch.events[0].actor_id,

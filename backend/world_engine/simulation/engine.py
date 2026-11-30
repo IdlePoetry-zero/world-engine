@@ -3796,6 +3796,52 @@ class SimulationEngine:
                     ), registry=registry, rule_engine=self.rule_engine,
                     externally_controlled_actor_ids=context.externally_controlled_actor_ids,
                 )
+                if response_binding is not None and preflight.status == "rejected":
+                    from world_engine.domain.npc_social_response import (
+                        NPC_REMOTE_SOCIAL_RESPONSE_POLICY,
+                        NPC_SOCIAL_RESPONSE_SAME_TICK_RETRY_REASON,
+                        npc_social_response_same_tick_cancelled_plan,
+                    )
+
+                    if state.metadata.get(NPC_REMOTE_SOCIAL_RESPONSE_POLICY) is True and npc_social_response_same_tick_cancelled_plan(
+                        state, request.actor_id, response_binding[0], response_binding[1],
+                        goal_ids=set(proposed.goal_ids), steps=proposed.steps,
+                    ) is not None:
+                        review = NpcPlanReviewResolvedEvent(
+                            event_id=npc_plan_review_event_id(
+                                context.command_id, context.ruleset_version, scheduled.id, scheduled.revision,
+                            ),
+                            world_id=context.world_id, branch_id=context.branch_id,
+                            command_id=context.command_id, ruleset_version=context.ruleset_version,
+                            scheduled_event_id=scheduled.id,
+                            expected_schedule_revision=scheduled.revision,
+                            actor_id=request.actor_id, at_tick=state.current_tick,
+                            decision_request_id=request.request_id,
+                            based_on_state_version=context.state_version,
+                            source=source, outcome="defer", plan_id=None,
+                            social_response_request_id=response_binding[0],
+                            social_response_revision=response_binding[1],
+                            model_call_id=str(call_id) if call_id is not None else None,
+                            reason=NPC_SOCIAL_RESPONSE_SAME_TICK_RETRY_REASON,
+                            decision_note=(
+                                "The same response step was cancelled for an unavailable counterpart at this tick. "
+                                "Retry is scheduled at a known recovery point or with bounded calendar backoff."
+                            ),
+                        )
+                        apply_event(state, review)
+                        resolution = RuleResolution(
+                            events=[review], elapsed_ticks=0, ruleset_version=context.ruleset_version,
+                            outcome=RuleOutcome(
+                                status="succeeded", code="npc_plan_review_resolved",
+                                message="An NPC planning review was postponed after the same response step failed this tick.",
+                            ),
+                        )
+                        return self._resolved(
+                            state, context, resolution,
+                            outcome="advanced" if continuation is not None else "completed",
+                            boundary="npc_plan_review_resolved", interruption=None,
+                            continuation=continuation, accepted_decisions=(response,),
+                        )
                 if (preflight.status == "rejected"
                         and state.metadata.get(NPC_RECORD_PREFLIGHT_FAILURE_POLICY) is not True):
                     raise StaleDecisionResponse("The proposed NPC plan's first step is no longer feasible.")

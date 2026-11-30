@@ -178,6 +178,7 @@ from world_engine.domain.shipment import (
     shipment_destination_available,
 )
 from world_engine.domain.errors import DomainError
+from world_engine.domain.received_supply_goal_receipts import build_received_supply_goal_receipts
 from world_engine.domain.accusation_repair import plan_accusation_repair_offer, plan_accusation_repair_resolution
 from world_engine.domain.public_accusation_corrections import plan_public_accusation_correction
 from world_engine.domain.gameplay_events import (
@@ -3902,7 +3903,7 @@ class RuleEngine:
         self, state: WorldState, actor: WorldEntity, intent: TradeIntent, context: RuleContext,
     ) -> RuleResolution:
         """Preflight one proposed order before it enters the shared clock."""
-        return self._trade_settlement(state, actor, intent, context)
+        return self._trade_settlement(state, actor, intent, context, quote_only=True)
 
     def _trade_settlement(
         self, state: WorldState, actor: WorldEntity, intent: TradeIntent, context: RuleContext,
@@ -4024,8 +4025,12 @@ class RuleEngine:
         )
         # This is a proposal. The caller validates the final ordered batch at
         # the instant when its accounts and inventory will actually change.
+        receipt_updates = () if quote_only else build_received_supply_goal_receipts(
+            state, receiver_id=actor.id, resource_id=offer.resource_id,
+            quantity=intent.quantity, receipt_event_id=trade.event_id,
+        )
         return RuleResolution(
-            ruleset_version=context.ruleset_version, events=[*account_events, trade],
+            ruleset_version=context.ruleset_version, events=[*account_events, trade, *receipt_updates],
             outcome=RuleOutcome(
                 status="succeeded", code="trade_completed", message="The market trade settled against the registered offer.",
                 details={"listing_id": str(offer.listing_id), "resource_id": offer.resource_id,
@@ -4454,6 +4459,13 @@ class RuleEngine:
             )
 
         offer = event.offer
+        receipt_updates = (
+            build_received_supply_goal_receipts(
+                state, receiver_id=offer.recipient_id, resource_id=event.transfer.resource_id,
+                quantity=event.transfer.quantity, receipt_event_id=event.event_id,
+            )
+            if operation == "accept" and event.transfer is not None else ()
+        )
         code, message = {
             "offer": (
                 "private_gift_offered",
@@ -4484,7 +4496,7 @@ class RuleEngine:
                 "resource_id": offer.resource_id,
                 "quantity": format(offer.quantity, "f"),
             },
-            events=[event],
+            events=[event, *receipt_updates],
         )
 
     def _leadership_ballot_change(

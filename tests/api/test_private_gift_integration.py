@@ -15,10 +15,12 @@ from world_engine.application.operations import OperationsStore
 from world_engine.application.visibility import project_event, project_player_state
 from world_engine.application.worlds import WorldApplication
 from world_engine.content import ContentCatalog
-from world_engine.domain.components import InventoryComponent, InventoryLot
+from world_engine.domain.components import GoalCondition, GoalRecord, InventoryComponent, InventoryLot
+from world_engine.domain.gameplay_events import GoalUpdatedEvent
 from world_engine.domain.errors import InvalidEvent
 from world_engine.domain.models import AccessScope, CommandEnvelope, MembershipRole, NewWorld, ResourceAccount, WorldEntity, WorldState
 from world_engine.domain.private_gifts import plan_private_gift_resolution
+from world_engine.domain.received_supply_goal_receipts import NPC_RECEIVED_SUPPLY_GOAL_RECEIPT_POLICY
 from world_engine.rules.contracts import ACTION_INTENT_ADAPTER, RuleContext
 from world_engine.rules.engine import RuleEngine
 from world_engine.storage.backup_import import WorldBackupImporter
@@ -34,7 +36,14 @@ def test_private_gift_action_forks_and_hosted_reply_remain_consent_bound(tmp_pat
         lot_id=uuid4(), account_id=source, resource_id="feudal.grain", quantity=Decimal("8"),
         quality=67, expiry_tick=80_000, origin_event_id=origin,
     )
-    state = WorldState(player_id=giver, entities={
+    supply_goal = GoalRecord(
+        id=uuid4(), owner_id=receiver, title="Keep two units of grain", auto_complete=True,
+        conditions=[GoalCondition(
+            kind="resource_balance_minimum", subject_id=receiver,
+            resource_id=lot.resource_id, quantity="2",
+        )],
+    )
+    state = WorldState(player_id=giver, metadata={NPC_RECEIVED_SUPPLY_GOAL_RECEIPT_POLICY: True}, entities={
         square: WorldEntity(id=square, kind="place", name="九桥谷"),
         giver: WorldEntity(id=giver, kind="character", name="Tarek", location_id=square, components={
             "inventory": InventoryComponent(revision=3, lots=[lot]).model_dump(mode="json"),
@@ -47,7 +56,7 @@ def test_private_gift_action_forks_and_hosted_reply_remain_consent_bound(tmp_pat
         }),
     }, resources={source: ResourceAccount(
         resource_id=lot.resource_id, account_type="holder", balance=Decimal("8"), owner_id=giver,
-    )})
+    )}, goals=[supply_goal])
     db = Database(f"sqlite:///{(tmp_path / 'world.db').as_posix()}")
     restored_db = Database(f"sqlite:///{(tmp_path / 'restored.db').as_posix()}")
     db.create_schema()
@@ -105,6 +114,7 @@ def test_private_gift_action_forks_and_hosted_reply_remain_consent_bound(tmp_pat
             offer, = pending.state.private_gifts
             assert offer.status=="pending" and offer.gift_id==gift
             assert pending.state.resources[source].balance==8
+            assert next(goal for goal in pending.state.goals if goal.id==supply_goal.id).status=="active"
             assert owner.post(f"/api/v1/worlds/{world}/messages",json=request).raise_for_status().json()==offered
             assert len(models.calls)==1
             for actor in (giver,receiver,observer):
@@ -118,6 +128,7 @@ def test_private_gift_action_forks_and_hosted_reply_remain_consent_bound(tmp_pat
             accepted_branch=repo.fork(scope,world,base,pending.last_seq,"收下").branch_id
             declined_branch=repo.fork(scope,world,base,pending.last_seq,"婉拒").branch_id
             hosted_branch=repo.fork(scope,world,base,pending.last_seq,"请 NPC 自行决定").branch_id
+            forged_branch=repo.fork(scope,world,base,pending.last_seq,"伪造回执").branch_id
             resolve={"kind":"resolve_private_gift","gift_id":str(gift),"expected_revision":1}
             good,gift_request=submit(recipient,accepted_branch,receiver,"我收下 Tarek 的赠与。",resolve|{"operation":"accept"})
             bad,_=submit(recipient,declined_branch,receiver,"我拒绝这份赠与。",resolve|{"operation":"decline"})
@@ -135,15 +146,42 @@ def test_private_gift_action_forks_and_hosted_reply_remain_consent_bound(tmp_pat
             assert (received_lot.quantity,received_lot.quality,received_lot.expiry_tick,received_lot.origin_event_id)==(2,67,80_000,origin)
             assert kept.state.resources[received_lot.account_id].owner_id==receiver
             assert kept.state.resources[received_lot.account_id].balance==2
+            closed_goal=next(goal for goal in kept.state.goals if goal.id==supply_goal.id)
+            assert closed_goal.status=="succeeded"
             assert "inventory" not in declined.state.entities[receiver].components
+            assert next(goal for goal in declined.state.goals if goal.id==supply_goal.id).status=="active"
             assert repo.read_world(scope,world,base).state_hash==pending.state_hash
             receipts=repo.list_events(scope,world,accepted_branch,after_seq=pending.last_seq,limit=10).events
-            assert len(receipts)==1 and receipts[0].type=="core.private_gift_changed.v1"
-            record=receipts[0].model_dump(mode="json")
+            assert len(receipts)==2
+            gift_receipt=next(row for row in receipts if row.type=="core.private_gift_changed.v1")
+            goal_receipt=next(row for row in receipts if row.type=="core.goal_updated.v1")
+            assert goal_receipt.payload["goal_id"]==str(supply_goal.id)
+            assert goal_receipt.payload["evidence_refs"]==[str(gift_receipt.event_id)]
+            assert closed_goal.evidence_refs==[gift_receipt.event_id]
+            record=gift_receipt.model_dump(mode="json")
             assert project_event(record,str(observer)) is None
             receipt_view=project_event(record,str(receiver))
             assert receipt_view is not None and "transfer" not in receipt_view["payload"]
             assert str(source) not in json.dumps(receipt_view)
+
+            forged_command_id=uuid4()
+            forged_accept=plan_private_gift_resolution(
+                pending.state,world_id=world,branch_id=forged_branch,command_id=forged_command_id,
+                actor_id=receiver,ruleset_version=pending.world.ruleset_version,gift_id=gift,
+                expected_revision=1,operation="accept",
+            )
+            forged_goal_update=GoalUpdatedEvent(
+                event_id=uuid4(),goal_id=supply_goal.id,expected_revision=supply_goal.revision,
+                progress=100,status="succeeded",evidence_refs=[forged_accept.event_id],
+                visibility={"policy":"subject_ids","subject_ids":[str(receiver)]},
+            )
+            with pytest.raises(InvalidEvent,match="Supply receipt goal update"):
+                repo.commit_command(scope,world,forged_branch,CommandEnvelope(
+                    command_id=forged_command_id,actor_id=receiver,idempotency_key="forged-goal-receipt",
+                    command_type="action.resolve_private_gift",expected_state_version=pending.branch.state_version,
+                    payload=resolve|{"operation":"accept"},
+                ),[forged_accept,forged_goal_update])
+            assert repo.read_world(scope,world,forged_branch).state_hash==pending.state_hash
 
             invalid_id=uuid4()
             invalid_event=plan_private_gift_resolution(
@@ -173,16 +211,18 @@ def test_private_gift_action_forks_and_hosted_reply_remain_consent_bound(tmp_pat
             models.choice="accept"
             accept_hosted,host_request=submit(owner,hosted_branch,giver,"再请她自行选择。",host_intent)
             assert accept_hosted["world_effect"] and accept_hosted["elapsed_ticks"]=="0"
-            hosted_event,=repo.list_events(scope,world,hosted_branch,after_seq=pending.last_seq,limit=10).events
+            hosted_events=repo.list_events(scope,world,hosted_branch,after_seq=pending.last_seq,limit=10).events
+            hosted_event=next(row for row in hosted_events if row.type=="core.private_gift_changed.v1")
             assert hosted_event.actor_id==giver
             assert hosted_event.payload["actor_id"]==str(receiver) and hosted_event.payload["requested_by"]==str(giver)
+            assert next(goal for goal in repo.read_world(scope,world,hosted_branch).state.goals if goal.id==supply_goal.id).status=="succeeded"
             assert service._committed_status(scope,world,hosted_branch,UUID(host_request["request_id"]),giver)["result"]==accept_hosted
 
             backup=BackupApplication(repo,scratch_directory=tmp_path/"scratch")
             archive=backup.validate_archive(backup.export_world(scope,world,format_version=archive_version))
             restored=WorldRepository(restored_db)
             WorldBackupImporter(restored).import_verified_backup(scope,archive)
-            for fork in (base,accepted_branch,declined_branch,hosted_branch):
+            for fork in (base,accepted_branch,declined_branch,hosted_branch,forged_branch):
                 final=repo.replay(scope,world,fork,from_genesis=True)
                 assert final.state_hash==restored.replay(scope,world,fork,from_genesis=True).state_hash
                 assert final.state.current_tick==0
