@@ -432,13 +432,13 @@ def test_goal_less_initiatives_are_persisted_only_when_a_ready_plan_adopts_them(
 def test_injury_choice_goal_is_recorded_on_defer_but_does_not_claim_treatment():
     draft, state, actor_id, player_id, _, context = _goal_less_review_state(injured=True)
     candidates = build_npc_goal_ignition_candidates(state, actor_id, allow_goal_less=True)
-    assert len(candidates) == 1
-    assert candidates[0].conditions[0].kind == "injury_resolved"
+    injury, = (goal for goal in candidates if goal.conditions[0].kind == "injury_resolved")
+    assert any(goal.id != injury.id for goal in candidates)
     plan, events = _goal_less_review_events(
         draft, state, actor_id, player_id, context, outcome="defer",
     )
     goal_event, = [event for event in events if isinstance(event, GoalCreatedEvent)]
-    assert goal_event.goal.id == candidates[0].id
+    assert goal_event.goal.id == injury.id
     review = next(event for event in events if isinstance(event, NpcPlanReviewResolvedEvent))
     assert review.decision_note == "I will wait and reconsider at the next review."
     assert validate_npc_plan_simulation_batch(state, events, plan, context).transition_outcome == "defer"

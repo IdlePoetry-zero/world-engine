@@ -12,6 +12,7 @@ from world_engine.domain.components import (
     NeedPressureComponent,
     NeedsComponent,
     PopulationComponent,
+    SkillsComponent,
 )
 from world_engine.domain.models import WorldEntity, WorldState
 
@@ -25,6 +26,9 @@ _PROFILE_RATES = (
     ({"food": 22, "water": 26, "rest": 19}, 30),
     ({"food": 13, "water": 31, "rest": 28}, 45),
 )
+_ORGANIZATION_SKILL_FLOOR = "60"
+_ORGANIZATION_SKILL_PRACTICE_TICKS = 3_600
+_ORGANIZATION_SKILL_COOLDOWN_DAYS = 30
 
 
 def install_versioned_organization_practices(
@@ -45,11 +49,12 @@ def install_versioned_organization_practices(
         raise TypeError("versioned personal practices require a WorldState")
     content_pack_id = pack_id or state.metadata.get("pack_id")
     is_gensokyo_19 = content_pack_id == "author.gensokyo-world" and pack_version == "1.9.0"
+    is_gensokyo_110 = content_pack_id == "author.gensokyo-world" and pack_version == "1.10.0"
     is_modern_216 = (
         content_pack_id in {None, "modern_city"}
         and _parse_pack_version(pack_version) >= _PERSONAL_PRESSURE_VERSION
     )
-    if not (is_gensokyo_19 or is_modern_216):
+    if not (is_gensokyo_19 or is_gensokyo_110 or is_modern_216):
         return state
 
     day_seconds = state.calendar.day_seconds
@@ -159,24 +164,32 @@ def install_versioned_organization_strategies(
 
     Modern 2.17 profiles may change an existing registered posting, provision
     existing food or water stock for a live local need, or fill an already-
-    authored role-matched vacant office. No vacancy, need, or public service is
-    invented.
+    authored role-matched vacant office. Version 3 adds optional, mission-mapped
+    skill practice for a registered member shortfall. No vacancy, need, skill,
+    or public service is invented.
     """
 
     if not isinstance(state, WorldState):
         raise TypeError("versioned organization strategies require a WorldState")
     content_pack_id = pack_id or state.metadata.get("pack_id")
     is_gensokyo_19 = content_pack_id == "author.gensokyo-world" and pack_version == "1.9.0"
+    is_gensokyo_110 = content_pack_id == "author.gensokyo-world" and pack_version == "1.10.0"
     is_modern_217 = (
         content_pack_id in {None, "modern_city"}
         and _parse_pack_version(pack_version) >= (2, 17, 0)
     )
-    if not (is_gensokyo_19 or is_modern_217):
+    society_pack_ids = {"modern_city", "low_magic_feudal", "long_life_cultivation"}
+    is_society_218 = (
+        content_pack_id in society_pack_ids
+        and _parse_pack_version(pack_version) >= (2, 18, 0)
+    )
+    is_strategy_v3 = is_gensokyo_110 or is_society_218
+    if not (is_gensokyo_19 or is_gensokyo_110 or is_modern_217 or is_society_218):
         return state
     if state.current_tick != 0:
         raise ValueError("versioned organization strategies can only be installed at world genesis")
 
-    if is_gensokyo_19:
+    if is_gensokyo_19 or is_gensokyo_110:
         state = _install_gensokyo_member_strategy_coverage(state)
 
     from decimal import Decimal
@@ -186,7 +199,9 @@ def install_versioned_organization_strategies(
         OrganizationalStrategyGoal,
         StrategyCondition,
         StrategyOfficeAppointmentAction,
+        StrategyWorkApplicationOfferAction,
         StrategyServiceProvisionAction,
+        StrategySkillDevelopmentAction,
         StrategyTransferAction,
         StrategyWorkPostingStatusAction,
         _registered_public_service_site_id,
@@ -197,7 +212,7 @@ def install_versioned_organization_strategies(
     entities = dict(state.entities)
     strategies = dict(state.organizational_strategies)
     for organization_id, strategy in sorted(strategies.items(), key=lambda row: str(row[0])):
-        if strategy.rules_version == "organization_strategy.v2":
+        if strategy.rules_version in {"organization_strategy.v2", "organization_strategy.v3"}:
             continue
         organization = entities.get(organization_id)
         if organization is None:
@@ -234,7 +249,7 @@ def install_versioned_organization_strategies(
         ), key=str)
         action_goals = []
         posting = None
-        if is_modern_217 and authorizer_office is not None:
+        if (is_modern_217 or is_society_218 or is_gensokyo_110) and authorizer_office is not None:
             last_review_tick = strategy.first_review_tick + (strategy.max_reviews - 1) * strategy.review_interval_ticks
             posting = next((
                 row for row in sorted(state.work_postings, key=lambda row: str(row.posting_id))
@@ -390,6 +405,64 @@ def install_versioned_organization_strategies(
                     ),
                 ))
 
+        if is_strategy_v3 and authorizer_office is not None and posting is not None:
+            action_goals.append(OrganizationalStrategyGoal(
+                goal_id="institution.offer_work_application",
+                title="Tell one eligible local person about the open job",
+                description=(
+                    "Share one optional application goal only for this employer-owned, currently open posting. "
+                    "A qualified person must be present locally, have compatible registered work time and skills, "
+                    "and pass the current wage and appointment checks."
+                ),
+                priority=88,
+                conditions=[StrategyCondition(
+                    condition_id="posting_is_open_for_applications",
+                    kind="work_posting_status_is",
+                    posting_id=posting.posting_id,
+                    expected_status="open",
+                )],
+                action=StrategyWorkApplicationOfferAction(posting_id=posting.posting_id),
+            ))
+
+        if is_strategy_v3 and authorizer_office is not None:
+            registered_skill_ids = {
+                skill_id
+                for member_id in active_member_ids
+                if (member_skills := _member_skills(entities[member_id])) is not None
+                for skill_id in member_skills.skills
+            }
+            skill_id = _mission_skill_development_skill(
+                str(organization.components.get("public_role", "")), strategy.mission,
+                registered_skill_ids,
+            )
+            if skill_id is not None:
+                action_goals.append(OrganizationalStrategyGoal(
+                    goal_id=f"institution.skill_development.{skill_id.rsplit('.', 1)[-1]}",
+                    title=f"Offer one voluntary practice session for {skill_id}",
+                    description=(
+                        "Offer a member one optional practice session only when no active member meets the "
+                        f"registered {skill_id} mission floor. The recipient chooses whether to add it to a plan."
+                    ),
+                    priority=85,
+                    conditions=[StrategyCondition(
+                        condition_id="active_members_can_receive_an_offer",
+                        kind="active_member_count_at_least",
+                        threshold=1,
+                    )],
+                    action=StrategySkillDevelopmentAction(
+                        skill_id=skill_id,
+                        mission_skill_floor=Decimal(_ORGANIZATION_SKILL_FLOOR),
+                        practice_ticks=_ORGANIZATION_SKILL_PRACTICE_TICKS,
+                        cooldown_ticks=state.calendar.day_seconds * _ORGANIZATION_SKILL_COOLDOWN_DAYS,
+                        title=f"Consider one practice session for {skill_id}",
+                        description=(
+                            "The organization has a charter-registered development duty for this skill and "
+                            "currently lacks a qualified active member. A session records practice progress only; "
+                            "it does not appoint you or promise wages."
+                        ),
+                    ),
+                ))
+
         if posting is None and active_member_ids:
             from .strategy_examples import _reserve_intent
 
@@ -493,10 +566,40 @@ def install_versioned_organization_strategies(
                 action_scope.append(
                     "fill only an already registered, authority-bearing vacancy with a current member whose role fits it"
                 )
+            if any(goal.action.kind == "offer_skill_development" for goal in action_goals):
+                action_scope.append(
+                    "offer one optional practice goal to a current member only for an already registered mission skill "
+                    "below its authored competency floor; the offer creates no appointment or work obligation and reserves no resources"
+                )
+            if any(goal.action.kind == "offer_work_application" for goal in action_goals):
+                action_scope.append(
+                    "deliver one optional application goal for this employer's currently open registered posting to a locally present, "
+                    "qualified person; the person decides whether to apply and the notice does not reserve a slot, appoint a worker, or pay wages"
+                )
             if is_gensokyo_19:
                 charter_clause_text = (
                     "charter.mission_bounded_operations: 现有储备只按组织已核准的范围调配；只能填补已有且有权限的空缺，"
                     "不得据此宣称服务、招聘或交付已经发生。"
+                )
+            elif is_gensokyo_110:
+                gensokyo_scopes = []
+                if posting is not None:
+                    gensokyo_scopes.append("只调整本组织现有登记职位的开放或关闭状态，并遵守其既有储备门槛")
+                if any(goal.action.kind == "appoint_office_holder" for goal in action_goals):
+                    gensokyo_scopes.append("只按现行权限填补已有空缺，不能据此宣称服务或交付已经发生")
+                if any(goal.action.kind == "offer_skill_development" for goal in action_goals):
+                    gensokyo_scopes.append(
+                        "可向现任成员提供一次与章程职责相符、且技能低于登记能力线的自愿练习建议；"
+                        "成员自行选择，建议不构成任职或劳动承诺，也不拨付资源"
+                    )
+                if any(goal.action.kind == "offer_work_application" for goal in action_goals):
+                    gensokyo_scopes.append(
+                        "可向一位经当前岗位条件核验、在现场且具备资格的人提供可选应聘目标；是否应聘由本人决定，通知不占用名额、不自动任职或发薪"
+                    )
+                charter_clause_text = (
+                    "charter.mission_bounded_operations: 组织只能开展其章程和现行权限明确允许的操作；"
+                    + "；".join(gensokyo_scopes)
+                    + "。"
                 )
             else:
                 charter_clause_text = (
@@ -549,7 +652,7 @@ def install_versioned_organization_strategies(
             for goal in strategy.goals
         )
         revised_strategy = strategy.model_copy(update={
-            "rules_version": "organization_strategy.v2",
+            "rules_version": "organization_strategy.v3" if is_strategy_v3 else "organization_strategy.v2",
             "charter_clause_id": charter_clause_id,
             "authority_tag": authority_tag,
             "goals": (*gated_goals, *action_goals),
@@ -557,7 +660,9 @@ def install_versioned_organization_strategies(
         strategies[organization_id] = revised_strategy
 
     metadata = dict(state.metadata)
-    if any(strategy.rules_version == "organization_strategy.v2" for strategy in strategies.values()):
+    if any(strategy.rules_version == "organization_strategy.v3" for strategy in strategies.values()):
+        metadata["organization_strategy_rules"] = "organization_strategy.v3"
+    elif any(strategy.rules_version == "organization_strategy.v2" for strategy in strategies.values()):
         metadata["organization_strategy_rules"] = "organization_strategy.v2"
     result = WorldState.model_validate(state.model_dump(mode="python") | {
         "entities": entities,
@@ -565,7 +670,7 @@ def install_versioned_organization_strategies(
         "metadata": metadata,
     })
     for strategy in result.organizational_strategies.values():
-        if strategy.rules_version == "organization_strategy.v2":
+        if strategy.rules_version in {"organization_strategy.v2", "organization_strategy.v3"}:
             validate_strategy_profile_state(result, strategy)
     return result
 
@@ -666,6 +771,54 @@ def _service_need_for_resource(state: WorldState, resource_id: str) -> str | Non
         if resource_matches_need(state.metadata, resource_id, need_name)
     ]
     return matching_needs[0] if len(matching_needs) == 1 else None
+
+
+_MISSION_SKILL_CANDIDATES = {
+    "readiness": ("skill.navigation", "skill.local_knowledge", "gensokyo.observation"),
+    "records": ("skill.research", "skill.investigation", "skill.local_knowledge", "gensokyo.observation"),
+    "access": ("skill.mediation", "skill.social", "gensokyo.observation"),
+    "stewardship": ("skill.agriculture", "skill.local_knowledge", "gensokyo.observation"),
+    "maintenance": ("skill.repair", "gensokyo.technology"),
+    "supply": ("skill.local_knowledge", "skill.social", "gensokyo.technology"),
+    "practice": ("skill.social", "skill.research", "gensokyo.magic", "gensokyo.declaration"),
+    "service": ("skill.care", "skill.social", "gensokyo.observation"),
+    "community": ("skill.social", "skill.local_knowledge", "gensokyo.observation"),
+}
+
+
+def _mission_skill_development_skill(
+    role: str, mission: str, registered_skill_ids: set[str] | frozenset[str],
+) -> str | None:
+    """Map an authored institutional mission to a skills-register domain.
+
+    The existing reserve-intent classifier supplies a bounded mission family;
+    the candidate IDs are explicit content contracts used by the participating
+    packs. At genesis the installer adds an action only if an active member
+    actually has that exact registered skill.
+    """
+    from .strategy_examples import _reserve_intent
+
+    text = f"{role} {mission}".casefold().replace("_", " ").replace("-", " ")
+    # A compound charter can mention a secondary topic before its practical
+    # duty (for example repair work plus shared research). Preserve the direct
+    # operational skill named by the role/mission before using the broader
+    # reserve-purpose classifier.
+    if any(term in text for term in ("repair", "maintenance", "equipment", "tool", "维修", "修理", "工具", "器具", "设备", "矿务")):
+        intent_id = "maintenance"
+    else:
+        intent_id = _reserve_intent(role, mission, "").intent_id
+    candidates = _MISSION_SKILL_CANDIDATES.get(intent_id, ())
+    return next((skill_id for skill_id in candidates if skill_id in registered_skill_ids), None)
+
+
+def _member_skills(entity) -> SkillsComponent | None:
+    raw = entity.components.get("skills")
+    if raw is None:
+        return None
+    try:
+        return SkillsComponent.model_validate(raw)
+    except (TypeError, ValueError):
+        return None
 
 
 def _region_for_location(state: WorldState, location_id: UUID | None) -> UUID | None:

@@ -583,6 +583,7 @@ def _measure_storage_phases():
     repository.WorldRepository._transaction = timed_transaction
     wrap(reducers, "_canonical_state_payload", "canonical_state_serialization")
     wrap(reducers, "_validated_state", "state_validation_in_reducer")
+    wrap(reducers, "_validated_state_incrementally", "incremental_state_validation")
     wrap(engine.SimulationEngine, "plan_window", "simulation_plan_window")
     wrap(repository.WorldRepository, "commit_command", "command_commit")
     return summarize

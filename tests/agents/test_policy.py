@@ -11,6 +11,8 @@ from world_engine.content import ContentCatalog
 from world_engine.domain import InventoryComponent
 from world_engine.domain.components import KnowledgeRecord, VisibilityScope
 from world_engine.domain.models import WorldEntity, WorldState
+from world_engine.domain.reducers import apply_event
+from world_engine.rules import RuleContext, RuleEngine
 
 
 @pytest.fixture(scope="module")
@@ -256,3 +258,65 @@ def test_background_self_care_boundary_is_exact_and_requires_food_stock(full_sta
         state,
         exclude_actor_ids=frozenset({state.player_id, cared_id}) if state.player_id else frozenset({cared_id}),
     ) == ()
+
+
+def test_background_self_care_restores_returned_stock_past_the_deprivation_threshold(full_state: WorldState) -> None:
+    resident_ids = [UUID(value) for value in full_state.metadata["content_index"]["other_resident_ids"]]
+    resident_id = resident_ids[0]
+    water_resource_id = full_state.metadata["resource_roles"]["water_resource_id"]
+    raw = full_state.model_dump(mode="json")
+    for entity_id, entity in raw["entities"].items():
+        if entity.get("kind") in {"character", "person"} and entity_id not in {str(resident_id), str(full_state.player_id)}:
+            entity["components"].pop("needs", None)
+    resident = raw["entities"][str(resident_id)]
+    resident["components"]["needs"]["food"]["value"] = 80
+    resident["components"]["needs"]["water"]["value"] = 0
+    resident["components"]["needs"]["water"]["last_critical_damage_tick"] = full_state.current_tick
+    resident["components"]["needs"]["rest"]["value"] = 80
+
+    inventory = resident["components"]["inventory"]
+    water_lots = [lot for lot in inventory["lots"] if lot["resource_id"] == water_resource_id]
+    assert water_lots
+    selected_lot = water_lots[0]
+    inventory["lots"] = [
+        lot for lot in inventory["lots"]
+        if lot["resource_id"] != water_resource_id or lot["lot_id"] == selected_lot["lot_id"]
+    ]
+    selected_lot["quantity"] = "2"
+    selected_lot["expiry_tick"] = None
+    for lot in water_lots[1:]:
+        raw["resources"][lot["account_id"]]["balance"] = "0"
+    raw["resources"][selected_lot["account_id"]]["balance"] = "2"
+    state = WorldState.model_validate(raw)
+
+    decisions = AgentPolicy().choose_background(
+        state,
+        exclude_actor_ids=frozenset({state.player_id}) if state.player_id else frozenset(),
+    )
+    choice, = [decision for decision in decisions if decision.actor_id == resident_id]
+    assert choice.activity == "drink"
+    assert choice.quantity == 2
+
+    context = RuleContext(
+        world_id=uuid4(), branch_id=uuid4(), command_id=uuid4(),
+        actor_id=state.player_id, ruleset_version="1.0.0",
+    )
+    resolution = RuleEngine().resolve_background_window(
+        state,
+        from_tick=state.current_tick,
+        to_tick=state.current_tick + 60,
+        context=context,
+        choices=decisions,
+    )
+    assert resolution.outcome.status == "succeeded"
+    advanced = state
+    for event in resolution.events:
+        advanced = apply_event(advanced, event)
+
+    water = advanced.entities[resident_id].components["needs"]["water"]
+    assert water["value"] >= water["critical_below"]
+    assert water.get("last_critical_damage_tick") is None
+    deprivation = RuleEngine().resolve_background_deprivation(
+        advanced, context.model_copy(update={"command_id": uuid4()}),
+    )
+    assert deprivation.outcome.code == "background_deprivation_not_due"

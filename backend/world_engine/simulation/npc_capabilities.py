@@ -34,10 +34,12 @@ from world_engine.rules.contracts import (
     FulfillReturnPromiseIntent,
     IntentModel,
     MoveIntent,
+    OfferPrivateGiftIntent,
     ProduceIntent,
     ProposeRelationshipInvitationIntent,
     RecordReturnPromiseIntent,
     ResolveRelationshipInvitationIntent,
+    ResolvePrivateGiftIntent,
     RuleContext,
     RuleOutcome,
     RuleResolution,
@@ -172,6 +174,16 @@ def build_default_npc_capability_registry() -> NpcCapabilityRegistry:
     registry.register(capability_id_for_action("produce"), ProduceIntent, reference_validator=_validate_produce_reference)
     registry.register(capability_id_for_action("take_job"), TakeJobIntent, reference_validator=_validate_take_job_reference)
     registry.register(capability_id_for_action("speak"), SpeakIntent, reference_validator=_validate_speak_reference)
+    registry.register(
+        capability_id_for_action("offer_private_gift"),
+        OfferPrivateGiftIntent,
+        reference_validator=_validate_private_gift_reference,
+    )
+    registry.register(
+        capability_id_for_action("resolve_private_gift"),
+        ResolvePrivateGiftIntent,
+        reference_validator=_validate_private_gift_reference,
+    )
     registry.register(
         capability_id_for_action("record_return_promise"),
         RecordReturnPromiseIntent,
@@ -430,6 +442,47 @@ def _validate_speak_reference(
             or not entity_visible_to_actor(state, target.id, actor.id)
         ):
             return "npc_reference_not_known", "Speech must name only other active people visible in the current scene."
+    return None
+
+
+def _validate_private_gift_reference(
+    state: WorldState, actor: WorldEntity, action: IntentModel,
+) -> tuple[str, str] | None:
+    """Keep gift steps grounded in a visible person or the actor's own offer."""
+    if isinstance(action, OfferPrivateGiftIntent):
+        recipient = state.entities.get(action.recipient_id)
+        if (
+            recipient is None or recipient.id == actor.id
+            or recipient.kind not in _CHARACTER_KINDS or recipient.status != "active"
+            or actor.location_id is None or recipient.location_id != actor.location_id
+            or not entity_visible_to_actor(state, actor.id, recipient.id)
+            or not entity_visible_to_actor(state, recipient.id, actor.id)
+        ):
+            return "npc_reference_not_known", "A private gift may name only another active, mutually visible person at the current place."
+        return None
+
+    assert isinstance(action, ResolvePrivateGiftIntent)
+    offer = next((row for row in state.private_gifts if row.gift_id == action.gift_id), None)
+    if offer is None or actor.id not in {offer.giver_id, offer.recipient_id}:
+        return "npc_reference_not_known", "The private gift is not available to this person."
+    if (
+        action.operation in {"accept", "decline"} and actor.id != offer.recipient_id
+        or action.operation == "withdraw" and actor.id != offer.giver_id
+    ):
+        return "private_gift_unavailable", "Only the designated gift participant may choose this response."
+    if action.operation == "accept":
+        giver = state.entities.get(offer.giver_id)
+        recipient = state.entities.get(offer.recipient_id)
+        place = state.entities.get(offer.place_id)
+        if (
+            offer.status != "pending" or offer.expires_at_tick <= state.current_tick
+            or giver is None or giver.status != "active"
+            or recipient is None or recipient.status != "active"
+            or actor.location_id != offer.place_id
+            or giver.location_id != offer.place_id or recipient.location_id != offer.place_id
+            or place is None or place.kind not in _PLACE_KINDS or place.status != "active"
+        ):
+            return "private_gift_unavailable", "Accepting a private gift requires its live offer and both people at the registered offer place."
     return None
 
 

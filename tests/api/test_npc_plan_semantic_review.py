@@ -521,6 +521,58 @@ async def test_advice_question_stays_plain_speech_without_a_fabricated_task():
     assert payload["steps"][0]["conversation_semantics"]["task_terms"] is None
 
 
+@pytest.mark.asyncio
+async def test_supply_question_review_keeps_stock_goal_unfulfilled_and_rejects_inferred_debt():
+    actor_id, target_id, goal_id = (str(uuid4()) for _ in range(3))
+    goal = {
+        "id": goal_id,
+        "owner_id": actor_id,
+        "title": "Consider securing drinking water before the next allotment",
+        "description": (
+            "Your current usable drinking water stock is 2; your need profile projects 20 units before "
+            "the next scheduled personal allotment. You may ask Mika whether they can voluntarily share. "
+            "A question creates no task or debt and does not complete this goal."
+        ),
+        "conditions": [{
+            "kind": "resource_balance_minimum", "subject_id": actor_id,
+            "resource_id": "item.water", "quantity": "20",
+        }],
+    }
+    step = NpcPlanStep(capability_id="world.action.speak.v1", arguments={
+        "target_ids": [target_id],
+        "utterance": "Would you be willing to share drinking water if you have any?",
+        "dialogue_action": "question",
+    })
+    projected = _semantic_review_steps([step], {
+        "actor": {"id": actor_id, "name": "Rin"},
+        "active_goals": [goal],
+        "known_view": {
+            "entities": {target_id: {"name": "Mika"}},
+            "own_inventory": {"item.water": "2"},
+            "own_inventory_labels": {"item.water": "drinking water"},
+        },
+    }, selected_goal_ids={UUID(goal_id)})
+    models = StubModels([{"verdict": "approve"}])
+    result = await review_npc_plan(
+        models, _scope(), proposal_request=_proposal_request(), selected_goals=[goal],
+        steps=projected, rationale="Ask once whether voluntary water help is possible.",
+        rounds=1, timeout_seconds=2,
+    )
+
+    assert result == "approved"
+    review_prompt = models.requests[0].messages[0].content
+    payload = json.loads(models.requests[0].messages[1].content)
+    assert "question creates no task, loan, debt, repayment term, or obligation" in review_prompt
+    assert "asking alone" in review_prompt
+    assert payload["steps"][0]["conversation_semantics"]["verbatim_utterance"] == step.arguments["utterance"]
+    assert payload["steps"][0]["conversation_semantics"]["recipients"] == [
+        {"id": target_id, "name": "Mika"},
+    ]
+    goal_facts, = payload["steps"][0]["supporting_facts"]["selected_need_supply_goals"]
+    assert goal_facts["resource"]["required_balance"] == "20"
+    assert goal_facts["resource"]["current_usable_inventory"] == "2"
+
+
 def test_collaboration_semantics_keeps_performer_and_response_window_separate_from_work_deadline():
     speaker, listener, request, anchor = (str(uuid4()) for _ in range(4))
     terms = {'kind': 'collaborative_activity', 'performer': 'speaker', 'terms_quote': 'I will check the signs.'}

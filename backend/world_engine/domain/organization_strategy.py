@@ -2,8 +2,9 @@
 
 Strategies state a descriptive mission and a finite set of conditional goals.
 They do not predict a narrative or create resources: a qualifying review may
-only move an already held resource between accounts owned by the same
-organization. Review receipts are recomputed by the event reducer.
+move an existing reserve, administer an authored posting or vacancy, provide
+registered local service, or deliver an optional skill-practice goal. Review
+receipts are recomputed by the event reducer.
 """
 
 from __future__ import annotations
@@ -16,6 +17,8 @@ from pydantic import BaseModel, BeforeValidator, ConfigDict, Field, StrictInt, m
 
 from .components import (
     DailyRoutineComponent,
+    GoalCondition,
+    GoalRecord,
     GovernanceComponent,
     InventoryComponent,
     NeedValue,
@@ -24,6 +27,7 @@ from .components import (
     PlaceComponent,
     ResourceName,
     ScheduledEventRecord,
+    SkillsComponent,
 )
 
 if TYPE_CHECKING:
@@ -207,6 +211,13 @@ class StrategyWorkPostingStatusAction(StrategyModel):
     minimum_reserve: StrategyDecimal = Field(ge=Decimal("0"))
 
 
+class StrategyWorkApplicationOfferAction(StrategyModel):
+    """Deliver one optional application goal for a live employer-owned opening."""
+
+    kind: Literal["offer_work_application"] = "offer_work_application"
+    posting_id: UUID
+
+
 class StrategyServiceProvisionAction(StrategyModel):
     """Deliver existing same-resource stock to a local person with a live need."""
 
@@ -228,8 +239,22 @@ class StrategyServiceProvisionAction(StrategyModel):
         return self
 
 
+class StrategySkillDevelopmentAction(StrategyModel):
+    """Offer one optional practice session for a charter-registered skill gap."""
+
+    kind: Literal["offer_skill_development"] = "offer_skill_development"
+    capability_id: Literal["world.action.train.v1"] = "world.action.train.v1"
+    skill_id: ResourceName
+    mission_skill_floor: StrategyDecimal = Field(gt=Decimal("0"), le=Decimal("100"))
+    practice_ticks: StrictInt = Field(gt=0, le=8 * 60 * 60)
+    cooldown_ticks: StrictInt = Field(gt=0, le=_MAX_TICK)
+    title: str = Field(min_length=1, max_length=160)
+    description: str = Field(min_length=1, max_length=1000)
+
+
 StrategyAction = Annotated[
-    StrategyTransferAction | StrategyOfficeAppointmentAction | StrategyWorkPostingStatusAction | StrategyServiceProvisionAction,
+    StrategyTransferAction | StrategyOfficeAppointmentAction | StrategyWorkPostingStatusAction
+    | StrategyWorkApplicationOfferAction | StrategyServiceProvisionAction | StrategySkillDevelopmentAction,
     Field(discriminator="kind"),
 ]
 
@@ -260,7 +285,7 @@ class OrganizationalStrategy(StrategyModel):
     mission: str = Field(min_length=1, max_length=2000)
     charter_clause_id: ResourceName
     authority_tag: ResourceName
-    rules_version: Literal["organization_strategy.v1", "organization_strategy.v2"] = Field(
+    rules_version: Literal["organization_strategy.v1", "organization_strategy.v2", "organization_strategy.v3"] = Field(
         default="organization_strategy.v1",
         exclude_if=lambda value: value == "organization_strategy.v1",
     )
@@ -281,6 +306,11 @@ class OrganizationalStrategy(StrategyModel):
             goal.action.kind != "transfer_resource" for goal in self.goals
         ):
             raise ValueError("organization strategy v1 only supports resource transfers")
+        if self.rules_version == "organization_strategy.v2" and any(
+            isinstance(goal.action, (StrategySkillDevelopmentAction, StrategyWorkApplicationOfferAction))
+            for goal in self.goals
+        ):
+            raise ValueError("organization strategy v2 does not support registered opportunity offers")
         return self
 
 
@@ -328,17 +358,53 @@ class StrategyGoalEvaluation(StrategyModel):
     """Condition and funding evidence captured for one candidate goal."""
 
     goal_id: ResourceName
-    action_kind: Literal["transfer_resource", "appoint_office_holder", "set_work_posting_status", "provide_existing_supply"] = Field(
+    action_kind: Literal[
+        "transfer_resource", "appoint_office_holder", "set_work_posting_status",
+        "offer_work_application", "provide_existing_supply", "offer_skill_development",
+    ] = Field(
         default="transfer_resource",
         exclude_if=lambda value: value == "transfer_resource",
     )
     priority: StrictInt = Field(ge=0, le=100)
     conditions: tuple[StrategyConditionEvaluation, ...] = Field(min_length=1, max_length=32)
     conditions_satisfied: bool
-    source_account_id: UUID
-    observed_source_balance: StrategyDecimal
-    required_source_balance: StrategyDecimal
+    source_account_id: UUID | None = None
+    observed_source_balance: StrategyDecimal | None = None
+    required_source_balance: StrategyDecimal | None = None
     action_fundable: bool
+    observed_opportunity_candidate_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    observed_opportunity_skill_level: StrategyDecimal | None = Field(default=None, ge=Decimal("0"), le=Decimal("100"), exclude_if=lambda value: value is None)
+    observed_opportunity_trained_ticks: StrictInt | None = Field(default=None, ge=0, exclude_if=lambda value: value is None)
+
+    @model_validator(mode="after")
+    def funding_evidence_matches_action(self) -> StrategyGoalEvaluation:
+        has_source_evidence = any(value is not None for value in (
+            self.source_account_id, self.observed_source_balance, self.required_source_balance,
+        ))
+        if self.action_kind in {"offer_skill_development", "offer_work_application"}:
+            if has_source_evidence or self.action_fundable != (self.observed_opportunity_candidate_id is not None):
+                raise ValueError("opportunity offers use a qualified recipient, not a treasury account")
+            has_skill_state = (
+                self.observed_opportunity_skill_level is not None
+                and self.observed_opportunity_trained_ticks is not None
+            )
+            if self.action_kind == "offer_skill_development" and (
+                (self.observed_opportunity_candidate_id is not None) != has_skill_state
+            ):
+                raise ValueError("skill-development offer evidence must include the candidate's registered skill state")
+            if self.action_kind == "offer_work_application" and has_skill_state:
+                raise ValueError("work application evidence does not carry skill practice state")
+        elif (
+            not has_source_evidence
+            or self.source_account_id is None
+            or self.observed_source_balance is None
+            or self.required_source_balance is None
+            or self.observed_opportunity_candidate_id is not None
+            or self.observed_opportunity_skill_level is not None
+            or self.observed_opportunity_trained_ticks is not None
+        ):
+            raise ValueError("resource-backed strategy actions require exact source-account evidence only")
+        return self
 
 
 class StrategyTransferReceipt(StrategyModel):
@@ -398,6 +464,58 @@ class StrategyServiceProvisionReceipt(StrategyModel):
     recipient_balance_after: StrategyDecimal
 
 
+class StrategySkillDevelopmentOfferReceipt(StrategyModel):
+    """Delivery of one optional practice choice to a qualified organization member."""
+
+    goal_id: ResourceName
+    recipient_id: UUID
+    capability_id: Literal["world.action.train.v1"] = "world.action.train.v1"
+    skill_id: ResourceName
+    mission_skill_floor: StrategyDecimal = Field(gt=Decimal("0"), le=Decimal("100"))
+    skill_level_before: StrategyDecimal = Field(ge=Decimal("0"), le=Decimal("100"))
+    trained_ticks_before: StrictInt = Field(ge=0)
+    skill_revision_before: StrictInt = Field(ge=1)
+    offered_goal: GoalRecord
+
+    @model_validator(mode="after")
+    def offer_matches_registered_gap(self) -> StrategySkillDevelopmentOfferReceipt:
+        if (
+            self.skill_level_before >= self.mission_skill_floor
+            or self.offered_goal.owner_id != self.recipient_id
+            or len(self.offered_goal.conditions) != 1
+            or self.offered_goal.conditions[0].kind != "skill_practice_minimum"
+            or self.offered_goal.conditions[0].subject_id != self.recipient_id
+            or self.offered_goal.conditions[0].skill_id != self.skill_id
+            or self.offered_goal.conditions[0].quantity is None
+            or self.offered_goal.conditions[0].quantity <= self.trained_ticks_before
+        ):
+            raise ValueError("skill-development offer must name an active member with a real registered skill shortfall")
+        return self
+
+
+class StrategyWorkApplicationOfferReceipt(StrategyModel):
+    """Delivery of one optional, posting-bound application choice to an eligible person."""
+
+    goal_id: ResourceName
+    posting_id: UUID
+    recipient_id: UUID
+    offered_goal: GoalRecord
+
+    @model_validator(mode="after")
+    def offer_matches_posting_and_recipient(self) -> StrategyWorkApplicationOfferReceipt:
+        if (
+            self.offered_goal.owner_id != self.recipient_id
+            or len(self.offered_goal.conditions) != 1
+            or self.offered_goal.conditions[0].kind != "npc_action_completed"
+            or self.offered_goal.conditions[0].subject_id != self.recipient_id
+            or self.offered_goal.conditions[0].capability_id != "world.action.take_job.v1"
+            or self.offered_goal.conditions[0].argument_key != "posting_id"
+            or self.offered_goal.conditions[0].argument_value != str(self.posting_id)
+        ):
+            raise ValueError("work-application offer must bind the recipient's choice to this exact posting")
+        return self
+
+
 class OrganizationalStrategyReviewRecord(StrategyModel):
     """Latest formal review projection; the append-only event log retains history."""
 
@@ -434,6 +552,14 @@ class OrganizationalStrategyReviewRecord(StrategyModel):
         default=None,
         exclude_if=lambda value: value is None,
     )
+    skill_development_offer: StrategySkillDevelopmentOfferReceipt | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
+    work_application_offer: StrategyWorkApplicationOfferReceipt | None = Field(
+        default=None,
+        exclude_if=lambda value: value is None,
+    )
 
     @model_validator(mode="after")
     def action_matches_review_reason(self) -> OrganizationalStrategyReviewRecord:
@@ -441,6 +567,7 @@ class OrganizationalStrategyReviewRecord(StrategyModel):
             if (self.selected_goal_id is None or self.authorized_actor_id is None
                     or sum(value is not None for value in (
                     self.transfer, self.office_appointment, self.work_posting_change, self.service_provision,
+                    self.skill_development_offer, self.work_application_offer,
                     )) != 1):
                 raise ValueError("an executed strategy review requires authority, a selected goal, and one action receipt")
             if self.transfer is not None and self.transfer.goal_id != self.selected_goal_id:
@@ -451,8 +578,13 @@ class OrganizationalStrategyReviewRecord(StrategyModel):
                 raise ValueError("work posting change must belong to its selected goal")
             if self.service_provision is not None and self.service_provision.goal_id != self.selected_goal_id:
                 raise ValueError("service provision must belong to its selected goal")
+            if self.skill_development_offer is not None and self.skill_development_offer.goal_id != self.selected_goal_id:
+                raise ValueError("skill-development offer must belong to its selected goal")
+            if self.work_application_offer is not None and self.work_application_offer.goal_id != self.selected_goal_id:
+                raise ValueError("work-application offer must belong to its selected goal")
         elif (self.selected_goal_id is not None or self.transfer is not None or self.office_appointment is not None
-              or self.work_posting_change is not None or self.service_provision is not None):
+              or self.work_posting_change is not None or self.service_provision is not None
+              or self.skill_development_offer is not None or self.work_application_offer is not None):
             raise ValueError("an abstaining strategy review cannot contain an action")
         if self.reason == "no_current_authority" and self.authorized_actor_id is not None:
             raise ValueError("a strategy review without current authority cannot record an authorized actor")
@@ -473,6 +605,150 @@ def organization_strategy_review_event_id(schedule_id: UUID, review_index: int) 
     if not isinstance(schedule_id, UUID) or type(review_index) is not int or not 1 <= review_index <= _MAX_REVIEWS:
         raise ValueError("strategy review event IDs require a schedule UUID and positive bounded review index")
     return uuid5(schedule_id, f"review.v1:{review_index}")
+
+
+def _skill_development_opportunity_ref(organization_id: UUID, recipient_id: UUID, skill_id: str) -> UUID:
+    return uuid5(organization_id, f"organization.skill_development.v1:{recipient_id}:{skill_id}")
+
+
+def _find_skill_development_candidate(
+    state: WorldState,
+    strategy: OrganizationalStrategy,
+    action: StrategySkillDevelopmentAction,
+    governance: GovernanceComponent | None = None,
+) -> tuple[object, object] | None:
+    """Find one current member whose registered mission skill is below its floor.
+
+    The whole active membership must lack a qualified member. A candidate who
+    practiced recently or already has an unresolved offer is not re-notified.
+    The skill and the mission floor are both registered content; this does not
+    inspect private knowledge or infer an external crisis.
+    """
+    organization = state.entities.get(strategy.organization_id)
+    if organization is None:
+        return None
+    if governance is None:
+        raw = organization.components.get("governance")
+        try:
+            governance = GovernanceComponent.model_validate(raw) if raw is not None else None
+        except Exception:
+            return None
+    if governance is None:
+        return None
+
+    members = []
+    for member_id in sorted(governance.members, key=str):
+        member = state.entities.get(member_id)
+        if (
+            member is None or member.kind not in {"character", "person"}
+            or member.status != "active" or member.id == state.player_id
+        ):
+            continue
+        try:
+            skills = SkillsComponent.model_validate(member.components.get("skills", {}))
+        except Exception:
+            continue
+        value = skills.skills.get(action.skill_id)
+        if value is not None:
+            members.append((member, value))
+
+    if not members or any(value.level >= action.mission_skill_floor for _, value in members):
+        return None
+
+    candidates = []
+    for member, value in members:
+        if (
+            value.last_practiced_tick is not None
+            and (value.last_practiced_tick > state.current_tick
+                 or state.current_tick - value.last_practiced_tick < action.cooldown_ticks)
+        ):
+            continue
+        opportunity_ref = _skill_development_opportunity_ref(
+            strategy.organization_id, member.id, action.skill_id,
+        )
+        earlier_offers = [
+            goal for goal in state.goals
+            if goal.owner_id == member.id and goal.counterpart_id == strategy.organization_id
+            and any(
+                condition.kind == "skill_practice_minimum" and condition.skill_id == action.skill_id
+                for condition in goal.conditions
+            )
+            and opportunity_ref in goal.evidence_refs
+        ]
+        if any(
+            goal.status == "active"
+            and (goal.deadline is None or goal.deadline >= state.current_tick)
+            for goal in earlier_offers
+        ):
+            continue
+        last_offer_tick = max((goal.created_tick for goal in earlier_offers), default=None)
+        if last_offer_tick is not None and (
+            value.last_practiced_tick is None or value.last_practiced_tick <= last_offer_tick
+        ):
+            continue
+        candidates.append((value.level, value.trained_ticks, str(member.id), member, value))
+    if not candidates:
+        return None
+    _, _, _, member, value = min(candidates)
+    return member, value
+
+
+def _find_work_application_candidate(
+    state: WorldState,
+    action: StrategyWorkApplicationOfferAction,
+) -> tuple[UUID, GoalRecord] | None:
+    """Select one eligible person for the action's exact live local posting."""
+    if not isinstance(action, StrategyWorkApplicationOfferAction):
+        return None
+    from .npc_personal_initiative import work_application_opportunity_for_posting
+
+    return work_application_opportunity_for_posting(state, action.posting_id)
+
+
+def build_skill_development_offer_goal(
+    state: WorldState,
+    strategy: OrganizationalStrategy,
+    action: StrategySkillDevelopmentAction,
+    *,
+    review_index: int,
+    member_id: UUID,
+    trained_ticks_before: int,
+) -> GoalRecord:
+    """Build the exact optional planner goal recorded by a strategy review."""
+    if type(review_index) is not int or not 1 <= review_index <= strategy.max_reviews:
+        raise ValueError("skill-development goal IDs require a bounded strategy review index")
+    opportunity_ref = _skill_development_opportunity_ref(
+        strategy.organization_id, member_id, action.skill_id,
+    )
+    goal_id = uuid5(
+        organization_strategy_schedule_id(strategy),
+        f"skill-development-goal.v1:{review_index}:{opportunity_ref}",
+    )
+    if trained_ticks_before + action.practice_ticks > _MAX_TICK:
+        raise ValueError("skill-development goal exceeds the registered skill practice range")
+    return GoalRecord(
+        id=goal_id,
+        owner_id=member_id,
+        counterpart_id=strategy.organization_id,
+        title=action.title,
+        description=(
+            f"{action.description} Skill: {action.skill_id}. The registered mission floor is "
+            f"{action.mission_skill_floor}; the current level is below it. This is an optional practice offer: "
+            "choosing it is up to you, creates no appointment or work obligation, and reserves no resources."
+        ),
+        priority=48,
+        deadline=min(_MAX_TICK, state.current_tick + action.cooldown_ticks),
+        auto_complete=True,
+        conditions=[GoalCondition(
+            kind="skill_practice_minimum",
+            subject_id=member_id,
+            skill_id=action.skill_id,
+            quantity=trained_ticks_before + action.practice_ticks,
+        )],
+        evidence_refs=[opportunity_ref],
+        created_tick=state.current_tick,
+        updated_tick=state.current_tick,
+    )
 
 
 def build_organization_strategy_schedule(strategy: OrganizationalStrategy) -> ScheduledEventRecord:
@@ -572,7 +848,21 @@ def validate_strategy_profile_state(state: WorldState, strategy: OrganizationalS
                 or posting.employer_id != organization.id
             ):
                 raise ValueError("work posting actions require an organization reserve and its registered posting")
-        else:
+        elif isinstance(action, StrategyWorkApplicationOfferAction):
+            posting = next((row for row in state.work_postings if row.posting_id == action.posting_id), None)
+            offer_conditions = [
+                condition for condition in goal.conditions
+                if condition.kind == "work_posting_status_is" and condition.posting_id == action.posting_id
+            ]
+            if (
+                strategy.rules_version != "organization_strategy.v3"
+                or posting is None
+                or posting.employer_id != organization.id
+                or len(offer_conditions) != 1
+                or offer_conditions[0].expected_status != "open"
+            ):
+                raise ValueError("work-application offers require v3 and an employer-owned open posting condition")
+        elif isinstance(action, StrategyServiceProvisionAction):
             source = state.resources.get(action.from_account_id)
             region = state.entities.get(action.region_id)
             try:
@@ -612,6 +902,11 @@ def validate_strategy_profile_state(state: WorldState, strategy: OrganizationalS
                 or demand.maximum_recipient_stock != action.maximum_recipient_stock
             ):
                 raise ValueError("service demand condition must exactly match its provision action")
+        elif isinstance(action, StrategySkillDevelopmentAction):
+            if strategy.rules_version != "organization_strategy.v3":
+                raise ValueError("registered skill-development offers require organization strategy v3")
+            if any(condition.kind == "strategy_action_need_exists" for condition in goal.conditions):
+                raise ValueError("skill-development offers cannot be gated on reserve-transfer demand")
         for condition in goal.conditions:
             if condition.kind == "strategy_action_need_exists":
                 if not isinstance(action, StrategyTransferAction):
@@ -731,7 +1026,7 @@ def evaluate_organizational_strategy_review(
                 )
             )
             action_kind = "set_work_posting_status"
-        else:
+        elif isinstance(goal.action, StrategyServiceProvisionAction):
             source_account_id = goal.action.from_account_id
             source = state.resources.get(source_account_id)
             source_balance = source.balance if source is not None else Decimal("0")
@@ -753,6 +1048,22 @@ def evaluate_organizational_strategy_review(
                 authorized_actor_id=authorized_actor_id,
             )
             action_kind = "provide_existing_supply"
+        elif isinstance(goal.action, StrategySkillDevelopmentAction):
+            candidate = _find_skill_development_candidate(
+                state, strategy, goal.action, governance,
+            )
+            source_account_id = None
+            source_balance = None
+            required_source_balance = None
+            action_fundable = candidate is not None
+            action_kind = "offer_skill_development"
+        else:
+            candidate = _find_work_application_candidate(state, goal.action)
+            source_account_id = None
+            source_balance = None
+            required_source_balance = None
+            action_fundable = candidate is not None
+            action_kind = "offer_work_application"
         evaluations.append(StrategyGoalEvaluation(
             goal_id=goal.goal_id,
             action_kind=action_kind,
@@ -763,6 +1074,13 @@ def evaluate_organizational_strategy_review(
             observed_source_balance=source_balance,
             required_source_balance=required_source_balance,
             action_fundable=action_fundable,
+            **({
+                "observed_opportunity_candidate_id": candidate[0].id,
+                "observed_opportunity_skill_level": candidate[1].level,
+                "observed_opportunity_trained_ticks": candidate[1].trained_ticks,
+            } if action_kind == "offer_skill_development" and candidate is not None else {
+                "observed_opportunity_candidate_id": candidate[0],
+            } if action_kind == "offer_work_application" and candidate is not None else {}),
         ))
 
     reason: Literal[
@@ -778,6 +1096,8 @@ def evaluate_organizational_strategy_review(
     office_appointment: StrategyOfficeAppointmentReceipt | None = None
     work_posting_change: StrategyWorkPostingReceipt | None = None
     service_provision: StrategyServiceProvisionReceipt | None = None
+    skill_development_offer: StrategySkillDevelopmentOfferReceipt | None = None
+    work_application_offer: StrategyWorkApplicationOfferReceipt | None = None
     if organization is None or organization.status != "active":
         reason = "organization_inactive"
         authorized_actor_id = None
@@ -795,11 +1115,23 @@ def evaluate_organizational_strategy_review(
             reason = "no_conditions_met"
         elif not funded:
             source_fundable = any(
-                evaluated_by_goal[goal.goal_id].observed_source_balance
+                evaluated_by_goal[goal.goal_id].observed_source_balance is not None
+                and evaluated_by_goal[goal.goal_id].required_source_balance is not None
+                and evaluated_by_goal[goal.goal_id].observed_source_balance
                 >= evaluated_by_goal[goal.goal_id].required_source_balance
                 for goal in eligible
             )
-            reason = "action_unavailable" if source_fundable else "insufficient_resources"
+            nonresource_action_unavailable = any(
+                evaluated_by_goal[goal.goal_id].action_kind in {
+                    "offer_skill_development", "offer_work_application",
+                }
+                and not evaluated_by_goal[goal.goal_id].action_fundable
+                for goal in eligible
+            )
+            reason = (
+                "action_unavailable" if source_fundable or nonresource_action_unavailable
+                else "insufficient_resources"
+            )
         else:
             chosen = funded[0]
             selected_goal_id = chosen.goal_id
@@ -857,7 +1189,7 @@ def evaluate_organizational_strategy_review(
                     previous_revision=posting.revision,
                     resulting_revision=posting.revision + 1,
                 )
-            else:
+            elif isinstance(chosen.action, StrategyServiceProvisionAction):
                 recipient = _find_local_service_recipient(
                     state,
                     organization_id=strategy.organization_id,
@@ -906,6 +1238,51 @@ def evaluate_organizational_strategy_review(
                     recipient_balance_before=recipient_account[1].balance,
                     recipient_balance_after=recipient_account[1].balance + chosen.action.quantity,
                 )
+            elif isinstance(chosen.action, StrategySkillDevelopmentAction):
+                candidate = _find_skill_development_candidate(
+                    state, strategy, chosen.action, governance,
+                )
+                if candidate is None:
+                    return _action_unavailable_review(
+                        strategy, review_index, governance_revision, clause_present,
+                        organization_authority_present, authorized_actor_id, evaluations,
+                    )
+                member, skill = candidate
+                try:
+                    skills = SkillsComponent.model_validate(member.components.get("skills", {}))
+                except Exception:
+                    return _action_unavailable_review(
+                        strategy, review_index, governance_revision, clause_present,
+                        organization_authority_present, authorized_actor_id, evaluations,
+                    )
+                offered_goal = build_skill_development_offer_goal(
+                    state, strategy, chosen.action, review_index=review_index,
+                    member_id=member.id, trained_ticks_before=skill.trained_ticks,
+                )
+                skill_development_offer = StrategySkillDevelopmentOfferReceipt(
+                    goal_id=chosen.goal_id,
+                    recipient_id=member.id,
+                    skill_id=chosen.action.skill_id,
+                    mission_skill_floor=chosen.action.mission_skill_floor,
+                    skill_level_before=skill.level,
+                    trained_ticks_before=skill.trained_ticks,
+                    skill_revision_before=skills.revision,
+                    offered_goal=offered_goal,
+                )
+            else:
+                candidate = _find_work_application_candidate(state, chosen.action)
+                if candidate is None:
+                    return _action_unavailable_review(
+                        strategy, review_index, governance_revision, clause_present,
+                        organization_authority_present, authorized_actor_id, evaluations,
+                    )
+                recipient_id, offered_goal = candidate
+                work_application_offer = StrategyWorkApplicationOfferReceipt(
+                    goal_id=chosen.goal_id,
+                    posting_id=chosen.action.posting_id,
+                    recipient_id=recipient_id,
+                    offered_goal=offered_goal,
+                )
             reason = "action_executed"
 
     return OrganizationalStrategyReviewRecord(
@@ -926,6 +1303,8 @@ def evaluate_organizational_strategy_review(
         office_appointment=office_appointment,
         work_posting_change=work_posting_change,
         service_provision=service_provision,
+        skill_development_offer=skill_development_offer,
+        work_application_offer=work_application_offer,
     )
 
 
@@ -1244,7 +1623,7 @@ def _strategy_action_need_exists(
                 and _work_posting_status_action_is_available(state, strategy.organization_id, action)
             ):
                 return True
-        elif (
+        elif isinstance(action, StrategyServiceProvisionAction) and (
             (resource_id is None or (
                 state.resources.get(action.from_account_id) is not None
                 and state.resources[action.from_account_id].resource_id == resource_id

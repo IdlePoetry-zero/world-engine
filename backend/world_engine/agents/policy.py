@@ -10,6 +10,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from world_engine.domain import InventoryComponent, NeedsComponent, WorldState
+from world_engine.domain.components import NeedValue
 
 from .knowledge import AgentKnowledge, build_agent_knowledge
 
@@ -195,8 +196,8 @@ class AgentPolicy:
             )
             if policy.activity == "eat" and food_account_id is not None:
                 assert food_available is not None
-                wanted = Decimal("1")
-                quantity = min(wanted, food_available)
+                assert needs.food is not None
+                quantity = self._care_quantity(needs.food, food_available)
                 if quantity > 0:
                     decisions.append(
                         BackgroundSelfCareDecision(
@@ -210,7 +211,8 @@ class AgentPolicy:
                     )
             elif policy.activity == "drink" and water_account_id is not None:
                 assert water_available is not None
-                quantity = min(Decimal("1"), water_available)
+                assert needs.water is not None
+                quantity = self._care_quantity(needs.water, water_available)
                 if quantity > 0:
                     decisions.append(
                         BackgroundSelfCareDecision(
@@ -231,6 +233,19 @@ class AgentPolicy:
                     )
                 )
         return tuple(decisions)
+
+    @staticmethod
+    def _care_quantity(need: NeedValue, available: Decimal) -> Decimal:
+        """Use enough real stock to clear a prior critical-need marker when possible.
+
+        Background need events apply a food or water choice once at the start
+        of the interval. A single unit restores only ten points, which can
+        leave a resident below their critical threshold after a long supply
+        gap and keep charging deprivation damage after stock returns.
+        """
+        points_needed = max(0, need.critical_below - need.value)
+        units_needed = max(1, (points_needed + 9) // 10)
+        return min(Decimal(units_needed), available)
 
     def next_background_self_care_boundary(
         self,

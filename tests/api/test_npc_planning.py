@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import json
+from decimal import Decimal
 from types import SimpleNamespace
 from typing import Literal
 from uuid import UUID, uuid4, uuid5
@@ -20,13 +21,14 @@ from world_engine.content.npc_autonomy_opening import (
     enable_limited_npc_autonomy,
 )
 from world_engine.domain.components import (
-    GoalCondition, GoalRecord, KnowledgeRecord, PlaceComponent, PlaceRoute,
+    GoalCondition, GoalRecord, InventoryComponent, KnowledgeRecord, PlaceComponent, PlaceRoute,
     RelationObligation, RelationRecord, VisibilityScope, SkillsComponent,
 )
 from world_engine.domain.models import AccessScope, ResourceAccount, WorldEntity, WorldState
 from world_engine.domain.npc_plan_review import NPC_PLAN_REVIEW_HANDLER_ID
 from world_engine.domain.npc_plans import NPC_SHARED_EXPLORATION_POLICY, NpcPlan, NpcPlanStep
-from world_engine.domain.reducers import state_hash
+from world_engine.domain.private_gifts import PrivateGiftChangedEvent
+from world_engine.domain.reducers import apply_event, state_hash
 import world_engine.application.npc_planning as npc_planning_module
 from world_engine.application.npc_planning import (
     NpcPlanningApplication,
@@ -35,7 +37,8 @@ from world_engine.application.npc_planning import (
     _rewrite_refs,
     _validate_schema_refs,
 )
-from world_engine.rules.contracts import IntentModel
+from world_engine.rules.contracts import IntentModel, RuleContext
+from world_engine.rules.engine import RuleEngine
 from world_engine.simulation.npc_capabilities import capability_id_for_action
 from world_engine.simulation.npc_capabilities import NpcCapabilityRegistry, build_default_npc_capability_registry
 
@@ -1030,6 +1033,186 @@ def test_npc_market_budget_uses_only_the_actors_cash_and_visible_listings():
     assert "minimum_within_budget" not in view["market_offers"]["offers"][0]
 
 
+def test_private_gift_context_is_scoped_to_pending_participant_choices(full_state: WorldState):
+    actor_id = UUID(full_state.metadata["content_index"]["other_resident_ids"][0])
+    actor = full_state.entities[actor_id]
+    owned_stock = npc_planning_module._own_inventory_view(full_state, actor)
+    food_id = full_state.metadata["resource_roles"]["food_resource_id"]
+    water_id = full_state.metadata["resource_roles"]["water_resource_id"]
+    assert food_id in owned_stock and water_id in owned_stock
+    assert all(isinstance(quantity, str) for quantity in owned_stock.values())
+    assert all(str(account_id) not in json.dumps(owned_stock) for account_id in full_state.resources)
+
+    incoming = {
+        "gift_id": str(uuid4()), "giver_id": str(uuid4()), "recipient_id": str(actor_id),
+        "place_id": str(actor.location_id), "resource_id": water_id, "quantity": "2",
+        "offered_tick": "0", "expires_at_tick": "100", "revision": 1, "status": "pending",
+        "expired": False, "can_accept": True, "can_decline": True, "can_withdraw": False,
+    }
+    terminal = incoming | {
+        "gift_id": str(uuid4()), "status": "accepted", "can_accept": False, "can_decline": False,
+    }
+    unrelated = incoming | {
+        "gift_id": str(uuid4()), "recipient_id": str(uuid4()), "can_accept": False,
+        "can_decline": False, "can_withdraw": False,
+    }
+    pending = npc_planning_module._planning_private_gifts(
+        {"own_private_gifts": [terminal, unrelated, incoming]}, limit=16,
+    )
+    assert pending == [{key: value for key, value in incoming.items()}]
+
+    request = npc_planning_module._model_request(
+        _request(actor_id),
+        uuid4(), uuid4(), uuid4(),
+        {
+            "actor": {"id": str(actor_id), "name": actor.name},
+            "known_view": {
+                "own_promises": [], "own_private_gifts": pending,
+                "own_inventory": owned_stock, "entities": {},
+            },
+            "active_goals": [],
+        },
+        {uuid4()},
+        build_default_npc_capability_registry(),
+    )
+    system_prompt = request.messages[0].content
+    assert "world.action.offer_private_gift.v1" in system_prompt
+    assert "world.action.resolve_private_gift.v1" in system_prompt
+    assert "can_accept=true" in system_prompt and "FIFO" in system_prompt
+    model_context = json.loads(request.messages[1].content)
+    assert model_context["known_view"]["own_private_gifts"] == pending
+    capability_ids = {
+        action["properties"]["capability_id"]["const"]
+        for action in request.output_schema["oneOf"][0]["properties"]["steps"]["items"]["oneOf"]
+    }
+    assert {
+        "world.action.offer_private_gift.v1", "world.action.resolve_private_gift.v1",
+    }.issubset(capability_ids)
+
+
+@pytest.mark.asyncio
+async def test_npc_planner_can_offer_and_accept_a_private_gift_through_registered_actions(full_state: WorldState):
+    giver = None
+    selected_stock = None
+    for resident_text in full_state.metadata["content_index"]["other_resident_ids"]:
+        candidate = full_state.entities[UUID(resident_text)]
+        if candidate.location_id is None or candidate.status != "active":
+            continue
+        try:
+            inventory = InventoryComponent.model_validate(candidate.components.get("inventory"))
+        except (TypeError, ValueError):
+            continue
+        selected_stock = next((
+            (lot, full_state.resources.get(lot.account_id)) for lot in inventory.lots
+            if lot.expiry_tick is None or lot.expiry_tick > full_state.current_tick
+        ), None)
+        if selected_stock is not None:
+            lot, account = selected_stock
+            if account is not None and account.owner_id == candidate.id and account.balance > 0:
+                giver = candidate
+                break
+    assert giver is not None and selected_stock is not None
+    lot, account = selected_stock
+    assert account is not None
+    quantity = min(Decimal("1"), lot.quantity, account.balance)
+    assert quantity > 0
+
+    recipient_id = next(
+        entity.id for entity in npc_planning_module.build_agent_knowledge(full_state, giver.id).visible_entities
+        if entity.kind in {"character", "person"} and entity.id != full_state.player_id
+        and full_state.entities[entity.id].status == "active"
+    )
+    offer_goal_id = uuid4()
+    offer_goal = GoalRecord(
+        id=offer_goal_id, owner_id=giver.id, title="Offer a private gift",
+        description="Choose whether to offer this item to the person here.",
+        status="active", priority=100, created_tick=full_state.current_tick, updated_tick=full_state.current_tick,
+        conditions=[GoalCondition(
+            kind="npc_action_completed", subject_id=giver.id,
+            target_id=recipient_id,
+            capability_id="world.action.offer_private_gift.v1",
+        )],
+    )
+    raw = full_state.model_dump(mode="json")
+    raw["goals"] = [
+        row for row in raw["goals"] if row["owner_id"] != str(giver.id)
+    ] + [offer_goal.model_dump(mode="json")]
+    state = WorldState.model_validate(raw)
+    offer_output = {
+        "kind": "plan", "goal_ids": [str(offer_goal_id)],
+        "steps": [{
+            "capability_id": "world.action.offer_private_gift.v1",
+            "arguments": {
+                "recipient_id": str(recipient_id),
+                "resource_id": lot.resource_id,
+                "quantity": format(quantity, "f"),
+            },
+        }],
+        "reason": "Make a voluntary, explicitly sized offer from my own stock.",
+    }
+    offer_models = FakeModels(offer_output)
+    offer_proposal = await NpcPlanningApplication(offer_models).propose(
+        _scope(), _request(giver.id), state, giver.id, state_version=7,
+    )
+    assert offer_proposal.status == "ready", (offer_proposal.error_code, offer_proposal.message)
+    assert offer_proposal.first_step_preflight is not None
+    assert offer_proposal.first_step_preflight.resolution.outcome.code == "private_gift_offered"
+    offer_event, = offer_proposal.first_step_preflight.proposed_events
+    assert isinstance(offer_event, PrivateGiftChangedEvent)
+    assert offer_event.offer.status == "pending" and offer_event.transfer is None
+    assert state_hash(state) == offer_proposal.state_hash
+
+    offered_state = apply_event(state, offer_event)
+    gift = offered_state.private_gifts[0]
+    response_goal_id = uuid4()
+    response_goal = GoalRecord(
+        id=response_goal_id, owner_id=recipient_id, title="Decide whether to accept the gift",
+        description="You can accept or decline the current private gift.",
+        status="active", priority=100, created_tick=offered_state.current_tick,
+        updated_tick=offered_state.current_tick,
+        conditions=[GoalCondition(
+            kind="npc_action_completed", subject_id=recipient_id,
+            capability_id="world.action.resolve_private_gift.v1",
+            argument_key="gift_id", argument_value=str(gift.gift_id),
+        )],
+    )
+    offered_raw = offered_state.model_dump(mode="json")
+    offered_raw["goals"] = [
+        row for row in offered_raw["goals"] if row["owner_id"] != str(recipient_id)
+    ] + [response_goal.model_dump(mode="json")]
+    offered_state = WorldState.model_validate(offered_raw)
+    accept_output = {
+        "kind": "plan", "goal_ids": [str(response_goal_id)],
+        "steps": [{
+            "capability_id": "world.action.resolve_private_gift.v1",
+            "arguments": {
+                "gift_id": str(gift.gift_id), "expected_revision": gift.revision,
+                "operation": "accept",
+            },
+        }],
+        "reason": "I choose to accept the live offer at our current place.",
+    }
+    accept_models = FakeModels(accept_output)
+    accept_proposal = await NpcPlanningApplication(accept_models).propose(
+        _scope(), _request(recipient_id, expected_state_version="8"), offered_state, recipient_id, state_version=8,
+    )
+    assert accept_proposal.status == "ready", (accept_proposal.error_code, accept_proposal.message)
+    assert accept_proposal.first_step_preflight is not None
+    assert accept_proposal.first_step_preflight.resolution.outcome.code == "private_gift_accepted"
+    context = json.loads(accept_models.calls[0][1].messages[1].content)
+    visible_gift, = context["known_view"]["own_private_gifts"]
+    assert visible_gift["gift_id"] == str(gift.gift_id) and visible_gift["can_accept"] is True
+    assert "source_account_id" not in json.dumps(visible_gift)
+    accepted_event, = accept_proposal.first_step_preflight.proposed_events
+    assert isinstance(accepted_event, PrivateGiftChangedEvent)
+    assert accepted_event.transfer is not None
+    assert accepted_event.transfer.quantity == quantity
+    settled = apply_event(offered_state, accepted_event)
+    source_account_id = gift.source_account_id
+    assert settled.resources[source_account_id].balance == offered_state.resources[source_account_id].balance - quantity
+    assert settled.private_gifts[0].status == "accepted"
+
+
 @pytest.mark.asyncio
 async def test_diverse_profile_offers_current_preflighted_reserve_purchase_and_can_defer(feudal_autonomy_states):
     draft, diverse_state, _ = feudal_autonomy_states
@@ -1374,3 +1557,19 @@ def test_schema_ref_composition_rejects_unresolved_or_external_refs():
 
     with pytest.raises(ValueError, match="malformed JSON Pointer escape"):
         _validate_schema_refs({"$defs": {"bad~2key": {"type": "string"}}, "$ref": "#/$defs/bad~2key"})
+
+
+def test_new_opportunities_leave_an_existing_personal_goal_visible(full_state):
+    actor, _ = _active_actor_with_skill(full_state)
+    state, eligible, _, _ = _profile_candidate_state(full_state, actor.id)
+    known = npc_planning_module.build_agent_knowledge(state, actor.id)
+    new_ids = set(eligible[-2:])
+
+    def candidates(world):
+        return {goal.id for goal in npc_planning_module._pursuable_goals(
+            world, actor.id, known, limit=2, generated_goal_ids=new_ids,
+        )}
+
+    assert candidates(state) == new_ids
+    enabled = state.model_copy(update={"metadata": {**state.metadata, "npc_personal_goal_continuity_v1": True}})
+    assert candidates(enabled) == new_ids | {eligible[0]}

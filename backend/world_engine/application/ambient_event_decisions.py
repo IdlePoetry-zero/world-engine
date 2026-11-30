@@ -369,6 +369,12 @@ def _validate_inputs(
         prompt_data["recent_public_event_mentions"] = []
         for row in actor_rows:
             row["known_recent_topics"] = _actor_topics(state, UUID(row["id"]), due_tick)
+    if state.metadata.get("ambient_mission_context_v1") is True:
+        for row in actor_rows:
+            person = state.entities[UUID(row["id"])]
+            place = state.entities[UUID(row["place_id"])]
+            row["public_description"] = _bounded_text(person.components.get("public_description"), 180)
+            row["place_description"] = _bounded_text(place.components.get("public_description"), 160)
     if agenda_authors:
         kinds.append("organization_agenda")
         prompt_data["agenda_author_ids"] = agenda_authors
@@ -379,6 +385,11 @@ def _validate_inputs(
         )
         prompt_data["organization_strategy"] = _organization_strategy_context(state, policy.scope_id)
         prompt_data["organization_finance"] = _organization_finance_context(state, policy.scope_id)
+        if state.metadata.get("ambient_mission_context_v1") is True:
+            finance = prompt_data["organization_finance"]
+            finance["currencies"] = [
+                row for row in finance["currencies"] if row["liquidity_status"] != "no_due_credit"
+            ]
     return projected_eligible, prompt_data, resolved_timeout
 
 
@@ -435,6 +446,24 @@ def _organization_strategy_context(state: WorldState, organization_id: UUID) -> 
         goals = []
         for goal in sorted(strategy.goals, key=lambda row: (-row.priority, row.goal_id))[:6]:
             evaluation = evaluated.get(goal.goal_id)
+            if goal.action.kind == "offer_work_application":
+                goals.append({
+                    "title": goal.title[:120], "priority": goal.priority,
+                    "action_kind": goal.action.kind, "posting_id": str(goal.action.posting_id),
+                    "application_invitation_delivered": bool(
+                        review and review.work_application_offer
+                        and review.work_application_offer.goal_id == goal.goal_id
+                    ),
+                    "selected_at_review": bool(review and goal.goal_id == review.selected_goal_id),
+                })
+                continue
+            if goal.action.kind == "offer_skill_development":
+                goals.append({
+                    "title": goal.title[:120], "priority": goal.priority,
+                    "action_kind": goal.action.kind, "skill_id": goal.action.skill_id,
+                    "selected_at_review": bool(review and goal.goal_id == review.selected_goal_id),
+                })
+                continue
             if goal.action.kind in {"transfer_resource", "provide_existing_supply"}:
                 source_account_id = goal.action.from_account_id
                 resource_id = goal.action.resource_id
@@ -463,6 +492,14 @@ def _organization_strategy_context(state: WorldState, organization_id: UUID) -> 
                 "resources_available_at_review": evaluation.action_fundable if evaluation else None,
                 "selected_at_review": bool(review and goal.goal_id == review.selected_goal_id),
             })
+        if strategy.rules_version == "organization_strategy.v3":
+            # A funded standing transfer is bookkeeping. Only foreground it
+            # when its conditions apply and the actual stock is insufficient.
+            goals = [
+                row for row in goals if row["action_kind"] != "transfer_resource"
+                or (row["conditions_met_at_review"] is not False and row["current_source_balance"] is not None
+                    and Decimal(row["current_source_balance"]) < Decimal(row["required_source_balance"]))
+            ]
         summaries.append({
             "mission": strategy.mission[:240], "last_review_tick": review.reviewed_tick if review else None,
             "last_review_result": review.reason if review else None, "goals": goals,

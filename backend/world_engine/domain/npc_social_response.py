@@ -2,11 +2,18 @@
 
 from __future__ import annotations
 
+import re
+from decimal import Decimal
 from uuid import UUID, uuid5
 
-from .components import GoalCondition, GoalRecord
+from .components import GoalCondition, GoalRecord, InventoryComponent
+from .investigation import entity_visible_to_actor
 from .models import WorldState
-from .social_requests import SocialRequestRecord, social_response_anchor_id
+from .social_requests import (
+    SocialRequestRecord,
+    private_speech_utterance,
+    social_response_anchor_id,
+)
 
 
 def current_social_response_request(
@@ -46,10 +53,13 @@ def current_social_response_request(
 def build_npc_social_response_goals(
     state: WorldState, actor_id: UUID, request_id: UUID, expected_revision: int,
 ) -> tuple[GoalRecord, ...]:
-    """Build one short-lived reply objective (two choices for answer vs defer).
+    """Build short-lived, bounded choices for one visible private message.
 
-    These goals record only that the NPC chose to answer this exact visible
-    message. They do not contain or imply acceptance of any requested work.
+    Answer and defer goals do not contain or imply acceptance of requested
+    work. An optional gift goal is available only when a question mentions a
+    material the responder actually holds. Independent semantic review decides
+    whether the exact question requests it; separate acceptance is required
+    before any inventory is transferred.
     The caller must persist only the selected candidate on a ready plan.
     """
     current = current_social_response_request(state, actor_id, request_id, expected_revision)
@@ -64,12 +74,21 @@ def build_npc_social_response_goals(
             ("answer", "reply_to_memory_id", anchor_id, "Answer the private question"),
             ("defer", "dialogue_question_memory_id", request.question_memory_id, "Defer the private question"),
         )
+        if (
+            state.metadata.get("npc_private_gift_choices_v1") is True
+            and _question_referenced_stock_resources(state, actor_id, anchor_id)
+            and _co_located_visible_people(state, actor_id, counterpart_id)
+        ):
+            options += ((
+                "offer_private_gift", None, None,
+                "Consider a voluntary material offer in response to the private question",
+            ),)
     else:
         options = (("request_response", "dialogue_request_id", request.request_id, "Respond to the private request"),)
 
     goals = []
     for option, argument_key, argument_value, title in options:
-        if argument_value is None:
+        if argument_value is None and option != "offer_private_gift":
             continue
         goals.append(GoalRecord(
             id=uuid5(request.request_id, f"npc.social_response_goal.v1:{request.revision}:{option}"),
@@ -79,6 +98,12 @@ def build_npc_social_response_goals(
                 f"This is a short-term chance to reply to {counterpart_name}'s currently visible private message "
                 f"before tick {request.due_tick}. It is not agreement to perform any task. Choose a reply, "
                 "decline, or explicitly defer according to the message and your own intentions."
+                if option != "offer_private_gift" else
+                f"{counterpart_name}'s question refers to a material in your current inventory. This goal is only "
+                "an optional alternative: consider a specific, voluntary gift offer only if the exact words request "
+                "that material and you independently wish to offer it. A question about advice, prices, information, "
+                "or where to find the item is not a gift request. This is not a promise or transfer; the other person "
+                "can accept, decline, or wait."
             ),
             priority=99,
             deadline=request.due_tick,
@@ -87,9 +112,12 @@ def build_npc_social_response_goals(
                 kind="npc_action_completed",
                 subject_id=actor_id,
                 target_id=counterpart_id,
-                capability_id="world.action.speak.v1",
+                capability_id=(
+                    "world.action.offer_private_gift.v1"
+                    if option == "offer_private_gift" else "world.action.speak.v1"
+                ),
                 argument_key=argument_key,
-                argument_value=str(argument_value),
+                **({"argument_value": str(argument_value)} if argument_value is not None else {}),
             )],
             created_tick=state.current_tick,
             updated_tick=state.current_tick,
@@ -114,10 +142,21 @@ def npc_social_response_plan_matches(
     selected_id = next(iter(selected_goal_ids))
     goal = next((row for row in goals if row.id == selected_id), None)
     step = steps[0]
-    if goal is None or step.capability_id != "world.action.speak.v1":
+    if goal is None:
         return False
     condition = goal.conditions[0]
     arguments = step.arguments
+    if condition.capability_id == "world.action.offer_private_gift.v1":
+        return (
+            request.dialogue_kind == "question"
+            and state.metadata.get("npc_private_gift_choices_v1") is True
+            and step.capability_id == "world.action.offer_private_gift.v1"
+            and arguments.get("recipient_id") == str(counterpart_id)
+            and arguments.get("resource_id") in _question_referenced_stock_resources(state, actor_id, anchor_id)
+            and _co_located_visible_people(state, actor_id, counterpart_id)
+        )
+    if step.capability_id != "world.action.speak.v1":
+        return False
     if arguments.get("target_ids") != [str(counterpart_id)]:
         return False
     action = arguments.get("dialogue_action")
@@ -173,6 +212,81 @@ def npc_social_response_plan_matches(
         arguments.get("dialogue_due_tick") is None
         and arguments.get("dialogue_defer_until_tick") is None
     )
+
+
+def _co_located_visible_people(state: WorldState, actor_id: UUID, counterpart_id: UUID) -> bool:
+    actor = state.entities.get(actor_id)
+    counterpart = state.entities.get(counterpart_id)
+    place = state.entities.get(actor.location_id) if actor is not None and actor.location_id else None
+    return bool(
+        actor is not None and actor.status == "active" and actor.kind in {"character", "person"}
+        and counterpart is not None and counterpart.status == "active"
+        and counterpart.kind in {"character", "person"}
+        and place is not None and place.status == "active" and place.kind in {"place", "location"}
+        and counterpart.location_id == actor.location_id
+        and entity_visible_to_actor(state, actor_id, counterpart_id)
+        and entity_visible_to_actor(state, counterpart_id, actor_id)
+    )
+
+
+def _question_referenced_stock_resources(state: WorldState, actor_id: UUID, anchor_id: UUID) -> set[str]:
+    """Return actor-owned stock named in a question; semantics are reviewed separately."""
+    actor = state.entities.get(actor_id)
+    memory = next((row for row in state.knowledge if row.id == anchor_id), None)
+    message = private_speech_utterance(state, memory) if memory is not None else None
+    if actor is None or not isinstance(message, str):
+        return set()
+    try:
+        inventory = InventoryComponent.model_validate(actor.components.get("inventory"))
+    except (TypeError, ValueError):
+        return set()
+
+    stock_by_resource: dict[str, Decimal] = {}
+    account_remaining = {}
+    for lot in inventory.lots:
+        if lot.expiry_tick is not None and lot.expiry_tick <= state.current_tick:
+            continue
+        account = state.resources.get(lot.account_id)
+        if (
+            account is None or account.account_type != "holder" or account.owner_id != actor_id
+            or account.resource_id != lot.resource_id
+        ):
+            continue
+        remaining = account_remaining.setdefault(lot.account_id, account.balance)
+        available = min(lot.quantity, remaining)
+        if available <= 0:
+            continue
+        stock_by_resource[lot.resource_id] = stock_by_resource.get(lot.resource_id, Decimal("0")) + available
+        account_remaining[lot.account_id] = remaining - available
+
+    catalog = state.metadata.get("resource_catalog")
+    catalog = catalog if isinstance(catalog, dict) else {}
+    asked = set()
+    normalized_message = " ".join(message.casefold().split())
+    for resource_id, quantity in stock_by_resource.items():
+        if quantity <= 0:
+            continue
+        label = catalog.get(resource_id)
+        terms = {resource_id, resource_id.rsplit(".", 1)[-1]}
+        if isinstance(label, str) and label.strip():
+            terms.add(label.strip())
+        if any(_contains_resource_phrase(normalized_message, term) for term in terms):
+            asked.add(resource_id)
+    return asked
+
+
+def _contains_resource_phrase(message: str, phrase: str) -> bool:
+    normalized = " ".join(phrase.casefold().replace("_", " ").replace(".", " ").split())
+    if not normalized:
+        return False
+    if any(ord(character) > 127 for character in normalized):
+        return normalized in message
+    variants = {normalized}
+    if normalized.endswith("s") and len(normalized) > 3:
+        variants.add(normalized[:-1])
+    elif len(normalized) > 3:
+        variants.add(normalized + "s")
+    return any(re.search(rf"(?<![a-z0-9]){re.escape(term)}(?![a-z0-9])", message) for term in variants)
 
 
 def _speaker_commitment_is_grounded(

@@ -107,6 +107,8 @@ def test_registry_has_explicit_v1_capabilities_and_rejects_duplicate_or_request_
             "trade",
             "produce",
             "speak",
+            "offer_private_gift",
+            "resolve_private_gift",
             "record_return_promise",
             "fulfill_return_promise",
             "propose_relationship_invitation",

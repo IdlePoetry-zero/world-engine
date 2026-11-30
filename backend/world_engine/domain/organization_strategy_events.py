@@ -20,11 +20,12 @@ _AUTHOR_ONLY: JsonObject = {"policy": "author_only"}
 
 
 class OrganizationStrategyReviewResolvedEvent(StrategyModel):
-    """Commit current authority/condition evidence and an optional exact transfer."""
+    """Commit current authority/condition evidence and one exact authorized action."""
 
     type: Literal["core.organization_strategy_review_resolved.v1"] = ORGANIZATION_STRATEGY_REVIEW_EVENT_TYPE
     event_id: UUID
     schedule_id: UUID
+    world_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     expected_schedule_revision: StrictInt = Field(ge=1, le=100_000)
     review: OrganizationalStrategyReviewRecord
     visibility: JsonObject = Field(default_factory=lambda: dict(_AUTHOR_ONLY))
@@ -38,4 +39,9 @@ class OrganizationStrategyReviewResolvedEvent(StrategyModel):
             raise ValueError("organization strategy review event must identify its exact scheduled occurrence")
         if self.visibility != _AUTHOR_ONLY:
             raise ValueError("organization strategy review audit visibility is fixed to author_only")
+        if (
+            self.review.skill_development_offer is not None
+            or self.review.work_application_offer is not None
+        ) and self.world_id is None:
+            raise ValueError("organization opportunity events require the world namespace for the recipient wake")
         return self

@@ -39,6 +39,8 @@ from world_engine.application.visibility import project_player_state
 from world_engine.domain.components import (
     GoalCondition,
     GoalRecord,
+    InventoryComponent,
+    MarketComponent,
     PersonalityComponent,
     PlaceComponent,
     ProductionComponent,
@@ -47,7 +49,7 @@ from world_engine.domain.investigation import entity_visible_to_actor
 from world_engine.domain.errors import InvalidEvent
 from world_engine.application.npc_conversation_context import conversation_history
 from world_engine.domain.remote_contact import remote_contacts
-from world_engine.domain.social_requests import social_response_anchor_id
+from world_engine.domain.social_requests import private_speech_utterance, social_response_anchor_id
 from world_engine.domain.npc_social_response import (
     build_npc_social_response_goals,
     current_social_response_request,
@@ -80,9 +82,11 @@ from world_engine.rules.contracts import (
     ExploreIntent,
     FulfillReturnPromiseIntent,
     MoveIntent,
+    OfferPrivateGiftIntent,
     ProduceIntent,
     ProposeRelationshipInvitationIntent,
     RecordReturnPromiseIntent,
+    ResolvePrivateGiftIntent,
     ResolveRelationshipInvitationIntent,
     SpeakIntent,
     TradeIntent,
@@ -343,6 +347,8 @@ class NpcPlanningApplication:
             ), None)
             if visible_request is None:
                 return invalid("npc_knowledge_unavailable", "The actor cannot see the exact private message for this response review.")
+            incoming_memory = next((row for row in planning_state.knowledge if row.id == anchor_id), None)
+            incoming_utterance = private_speech_utterance(planning_state, incoming_memory) if incoming_memory is not None else None
             context["known_view"]["targeted_social_response"] = {
                 key: visible_request[key]
                 for key in (
@@ -351,15 +357,33 @@ class NpcPlanningApplication:
                 ) if key in visible_request
             } | {
                 "counterpart_id": str(counterpart_id),
+                **({"incoming_utterance": incoming_utterance} if incoming_utterance is not None else {}),
                 "response_goal_choices": [
-                    {"goal_id": str(goal.id), "mode": goal.conditions[0].argument_key}
+                    {
+                        "goal_id": str(goal.id),
+                        "mode": (
+                            "offer_private_gift"
+                            if goal.conditions[0].capability_id == "world.action.offer_private_gift.v1"
+                            else goal.conditions[0].argument_key
+                        ),
+                    }
                     for goal in generated_goals
                 ],
             }
 
+        if getattr(request, "repair_reason", None):
+            context["proposal_correction"] = {
+                "previous_rejection": request.repair_reason,
+                "failed_constraint": getattr(request, "repair_detail", None),
+                "instruction": (
+                    "The preceding proposal could not be executed or verified. Reconsider using a concrete "
+                    "capability and exact allowed references in this view. A single useful step or a "
+                    "voluntary defer is enough. Do not repeat an unavailable action with new wording."
+                ),
+            }
         model_request = _model_request(request, world_id, branch_id, request_id, context, allowed_goal_ids, self.registry)
-        # This is deliberately one call. Gateway/provider retries remain the
-        # configured ModelOperations policy and do not change application flow.
+        # This proposal has one generation. The worker may request one new
+        # proposal from the same snapshot when it receives a correctable rejection.
         result = await self.models.generate(scope, model_request)
         model_call_id = _safe_model_call_id(result)
         normalized = getattr(result, "normalized_output", None)
@@ -466,10 +490,18 @@ class NpcPlanningApplication:
                 prior.actor_id == actor_id and prior.last_failure is not None
                 and state.current_tick - 60 * state.calendar.day_seconds <= prior.updated_tick <= state.current_tick
                 and set(prior.goal_ids).intersection(chosen_goals)
-                and prior.current_step < len(prior.steps) and prior.steps[prior.current_step] == steps[0]
+                and prior.current_step < len(prior.steps)
+                and _same_blocked_action(prior.steps[prior.current_step], steps[0], first_step_preflight.resolution.outcome.code)
                 and prior.last_failure.partition(":")[0] == first_step_preflight.resolution.outcome.code
                 for prior in state.npc_plans
             )
+            if (state.metadata.get("npc_proposal_repair_v1") is True
+                    and first_step_preflight.resolution.outcome.code == "speech_topic_unavailable"):
+                return invalid(
+                    "npc_plan_first_step_unavailable",
+                    "Unavailable topic anchor. For an inspection report, refer to the personal inspection receipt "
+                    "in reportable_inspections, or choose another available activity.",
+                )
             if state.metadata.get(NPC_RECORD_PREFLIGHT_FAILURE_POLICY) is not True or repeated_blocker:
                 return invalid(
                     "npc_plan_first_step_unavailable",
@@ -515,7 +547,7 @@ class NpcPlanningApplication:
                     scope,
                     proposal_request=model_request,
                     selected_goals=selected_goals,
-                    steps=_semantic_review_steps(steps, context),
+                    steps=_semantic_review_steps(steps, context, selected_goal_ids=chosen_goals),
                     rationale=decision.reason,
                     rounds=review_rounds,
                     timeout_seconds=review_timeout,
@@ -588,7 +620,12 @@ def _review_allows_goal_less(state: WorldState, request: object, actor_id: UUID)
     return _social_response_for_review(state, request, actor_id) is not None
 
 
-def _semantic_review_steps(steps: list[NpcPlanStep], context: dict[str, Any]) -> list[dict[str, Any]]:
+def _semantic_review_steps(
+    steps: list[NpcPlanStep],
+    context: dict[str, Any],
+    *,
+    selected_goal_ids: set[UUID] | None = None,
+) -> list[dict[str, Any]]:
     """Project exact speech intent and other safe facts for independent review."""
     known_view = context.get("known_view")
     market_view = known_view.get("market_offers", {}) if isinstance(known_view, dict) else {}
@@ -611,6 +648,19 @@ def _semantic_review_steps(steps: list[NpcPlanStep], context: dict[str, Any]) ->
         })
     actor = context.get("actor")
     actor_id = actor.get("id") if isinstance(actor, dict) else None
+    active_goals = context.get("active_goals", [])
+    active_goals = active_goals if isinstance(active_goals, list) else []
+    selected_goal_ids = {str(goal_id) for goal_id in selected_goal_ids or set()}
+    supply_goals = [
+        goal for goal in active_goals
+        if isinstance(goal, dict) and goal.get("id") in selected_goal_ids
+        and any(
+            isinstance(condition, dict) and condition.get("kind") == "resource_balance_minimum"
+            for condition in goal.get("conditions", [])
+        )
+    ]
+    own_inventory = known_view.get("own_inventory", {}) if isinstance(known_view, dict) else {}
+    own_inventory_labels = known_view.get("own_inventory_labels", {}) if isinstance(known_view, dict) else {}
     requests = known_view.get("own_dialogue_requests", []) if isinstance(known_view, dict) else []
     requests_by_id = {
         row.get("request_id"): row
@@ -779,6 +829,64 @@ def _semantic_review_steps(steps: list[NpcPlanStep], context: dict[str, Any]) ->
                 # This comes from the already-authorized planning projection,
                 # not the underlying seller account or hidden market state.
                 row["supporting_facts"] = {"market_listing": matches[0]}
+        if step.capability_id == "world.action.offer_private_gift.v1":
+            social = known_view.get("targeted_social_response", {}) if isinstance(known_view, dict) else {}
+            resource_id = step.arguments.get("resource_id")
+            inventory = known_view.get("own_inventory", {}) if isinstance(known_view, dict) else {}
+            labels = known_view.get("own_inventory_labels", {}) if isinstance(known_view, dict) else {}
+            resource_quantity = inventory.get(resource_id) if isinstance(inventory, dict) else None
+            resource_label = labels.get(resource_id) if isinstance(labels, dict) else None
+            row["supporting_facts"] = {
+                "incoming_material_question": {
+                    "request_id": social.get("request_id") if isinstance(social, dict) else None,
+                    "responder_id": actor_id,
+                    "requester": {
+                        "id": social.get("counterpart_id"),
+                        "name": social.get("counterpart_name"),
+                    } if isinstance(social, dict) else None,
+                    "verbatim_utterance": social.get("incoming_utterance") if isinstance(social, dict) else None,
+                },
+                "offered_resource": {
+                    "resource_id": resource_id,
+                    "readable_label": resource_label,
+                    "responder_available_quantity": resource_quantity,
+                    "proposed_quantity": step.arguments.get("quantity"),
+                },
+            }
+        if supply_goals and step.capability_id in {
+            "world.action.speak.v1", "world.action.trade.v1", "world.action.produce.v1",
+        }:
+            goal_rows = []
+            for goal in supply_goals:
+                conditions = goal.get("conditions", [])
+                condition = next((item for item in conditions if isinstance(item, dict)
+                                  and item.get("kind") == "resource_balance_minimum"), None)
+                if condition is None:
+                    continue
+                resource_id = condition.get("resource_id")
+                inventory_quantity = (
+                    own_inventory.get(resource_id) if isinstance(own_inventory, dict) else None
+                )
+                resource_label = (
+                    own_inventory_labels.get(resource_id)
+                    if isinstance(own_inventory_labels, dict) else None
+                )
+                goal_rows.append({
+                    "goal_id": goal.get("id"),
+                    "title": goal.get("title"),
+                    "actor_safe_description": goal.get("description"),
+                    "resource": {
+                        "resource_id": resource_id,
+                        "readable_label": resource_label,
+                        "current_usable_inventory": inventory_quantity,
+                        "required_balance": condition.get("quantity"),
+                    },
+                })
+            if goal_rows:
+                row["supporting_facts"] = {
+                    **(row.get("supporting_facts", {}) if isinstance(row.get("supporting_facts"), dict) else {}),
+                    "selected_need_supply_goals": goal_rows,
+                }
         result.append(row)
     return result
 
@@ -888,7 +996,12 @@ def _pursuable_goals(
     generated = [goal for goal in candidates if goal.id in generated_goal_ids]
     ordinary = [goal for goal in candidates if goal.id not in generated_goal_ids]
     selected_generated = generated[:limit]
-    return [*selected_generated, *ordinary[:max(0, limit - len(selected_generated))]]
+    ordinary_slots = limit - len(selected_generated)
+    if ordinary_slots == 0 and state.metadata.get("npc_personal_goal_continuity_v1") is True:
+        # A new opportunity can interrupt a long-standing pursuit without
+        # hiding that pursuit from the person deciding what to do next.
+        ordinary_slots = 1
+    return [*selected_generated, *ordinary[:ordinary_slots]]
 
 
 def _goal_references_are_known(
@@ -1021,6 +1134,8 @@ def _decision_context(
         "entities": bounded_entities,
         "own_study_skills": projection.get("own_study_skills", [])[:64],
         "own_resources": _take(projection.get("resources", {}), 128),
+        "own_inventory": _own_inventory_view(state, actor),
+        "own_inventory_labels": _own_inventory_labels(state, actor),
         "own_memberships": projection.get("own_memberships", [])[:32],
         "own_leadership_ballots": projection.get("own_leadership_ballots", [])[:32],
         "own_safe_conduct_treaties": projection.get("own_safe_conduct_treaties", [])[:16],
@@ -1028,6 +1143,7 @@ def _decision_context(
         "available_production": _available_production(state, actor, knowledge),
         "own_shipments": projection.get("own_shipments", [])[:32],
         "own_promises": _planning_promises(state, actor, projection, knowledge),
+        "own_private_gifts": _planning_private_gifts(projection, limit=16),
         "own_relationship_invitations": projection.get("own_relationship_invitations", [])[:32],
         "own_relationship_partnerships": projection.get("own_relationship_partnerships", [])[:32],
         "own_active_travel": projection.get("own_active_travel"),
@@ -1236,6 +1352,76 @@ def _decision_context(
     return context, allowed_goal_ids
 
 
+def _own_inventory_view(state: WorldState, actor: WorldEntity) -> dict[str, str]:
+    """Expose all valid, unexpired actor-held stock without account IDs."""
+    roles = state.metadata.get("resource_roles")
+    role_resources = [
+        str(roles[key]) for key in ("food_resource_id", "water_resource_id")
+        if isinstance(roles, dict) and isinstance(roles.get(key), str) and roles[key]
+    ]
+    try:
+        inventory = InventoryComponent.model_validate(actor.components.get("inventory"))
+    except (TypeError, ValueError):
+        return {resource_id: "0" for resource_id in role_resources}
+
+    remaining_by_account: dict[UUID, Decimal] = {}
+    totals: dict[str, Decimal] = {resource_id: Decimal("0") for resource_id in role_resources}
+    with localcontext() as decimal_context:
+        decimal_context.prec = 80
+        for lot in inventory.lots:
+            if lot.expiry_tick is not None and lot.expiry_tick <= state.current_tick:
+                continue
+            account = state.resources.get(lot.account_id)
+            if (
+                account is None or account.account_type != "holder"
+                or account.owner_id != actor.id or account.resource_id != lot.resource_id
+            ):
+                continue
+            remaining = remaining_by_account.setdefault(lot.account_id, account.balance)
+            quantity = min(lot.quantity, remaining)
+            if quantity <= 0:
+                continue
+            totals[lot.resource_id] = totals.get(lot.resource_id, Decimal("0")) + quantity
+            remaining_by_account[lot.account_id] = remaining - quantity
+
+    ordered_resources = [*role_resources, *sorted(set(totals) - set(role_resources))]
+    return {
+        resource_id: format(totals.get(resource_id, Decimal("0")), "f")
+        for resource_id in ordered_resources[:64]
+    }
+
+
+def _own_inventory_labels(state: WorldState, actor: WorldEntity) -> dict[str, str]:
+    """Pair only the actor's projected stock with readable resource labels."""
+    inventory = _own_inventory_view(state, actor)
+    catalog = state.metadata.get("resource_catalog")
+    catalog = catalog if isinstance(catalog, dict) else {}
+    return {
+        resource_id: (
+            catalog[resource_id].strip()
+            if isinstance(catalog.get(resource_id), str) and catalog[resource_id].strip()
+            else resource_id.rsplit(".", 1)[-1].replace("_", " ")
+        )
+        for resource_id in inventory
+    }
+
+
+def _planning_private_gifts(projection: dict[str, Any], *, limit: int) -> list[dict[str, Any]]:
+    """Keep actionable gift choices participant-private and bounded."""
+    rows = [
+        row for row in projection.get("own_private_gifts", [])
+        if isinstance(row, dict) and row.get("status") == "pending"
+        and any(row.get(key) is True for key in ("can_accept", "can_decline", "can_withdraw"))
+    ]
+    rows.sort(key=lambda row: (int(row.get("expires_at_tick", 0)), row.get("gift_id", "")))
+    allowed = (
+        "gift_id", "giver_id", "recipient_id", "place_id", "resource_id", "quantity",
+        "offered_tick", "expires_at_tick", "revision", "status", "expired",
+        "can_accept", "can_decline", "can_withdraw",
+    )
+    return [{key: row[key] for key in allowed if key in row} for row in rows[:limit]]
+
+
 _GOAL_PREREQUISITE_CONDITION_LIMIT = 8
 _GOAL_PREREQUISITE_EDGE_LIMIT = 24
 
@@ -1300,6 +1486,7 @@ def _goal_prerequisite_edges(
 
 
 _PLAN_FAILURE_FEEDBACK = {
+    "private_gift_unavailable": "私人赠与的参与人、同地状态、期限或随身库存已变化；重新核对本人可见的赠与记录和当前位置，再作选择。",
     "npc_trade_insufficient_stock": "成交前存货已不足。",
     "npc_trade_insufficient_currency": "成交时可支付的货款不足。",
     "npc_trade_market_quote_changed": "成交前的报价条件变了。",
@@ -1331,6 +1518,8 @@ _ACTION_HISTORY_ARGUMENTS = {
     ),
     "world.action.train.v1": ("skill_id", "duration_ticks", "place_id"),
     "world.action.trade.v1": ("listing_id", "quantity"),
+    "world.action.offer_private_gift.v1": ("recipient_id", "resource_id", "quantity", "expires_at_tick"),
+    "world.action.resolve_private_gift.v1": ("gift_id", "expected_revision", "operation"),
     "world.action.produce.v1": ("producer_id", "recipe_id"),
     "world.action.take_job.v1": ("posting_id",),
 }
@@ -1349,6 +1538,21 @@ def _plan_step_history_view(step: NpcPlanStep) -> dict[str, Any]:
         elif key == "target_ids" and isinstance(value, list):
             arguments[key] = [_bounded_text(item, 80) for item in value[:8] if isinstance(item, str)]
     return {"capability_id": step.capability_id, **({"arguments": arguments} if arguments else {})}
+
+
+def _same_blocked_action(previous: NpcPlanStep, proposed: NpcPlanStep, rejection: str) -> bool:
+    if previous == proposed:
+        return True
+    if rejection != "speech_topic_unavailable" or previous.capability_id != proposed.capability_id:
+        return False
+    if proposed.capability_id != "world.action.speak.v1":
+        return False
+    # The speech rule tests the recipient and evidence anchor before it reads
+    # the message. Paraphrasing the same unavailable report cannot unlock it.
+    return (
+        previous.arguments.get("topic_record_id") == proposed.arguments.get("topic_record_id")
+        and previous.arguments.get("target_ids") == proposed.arguments.get("target_ids")
+    )
 
 
 def _unproductive_step_key(step: NpcPlanStep) -> tuple[str, ...] | None:
@@ -1503,7 +1707,49 @@ def _step_matches_goal_condition(state: WorldState, goal: GoalRecord, step: NpcP
     if condition.kind == "skill_practice_minimum":
         return cap == "world.action.train.v1" and args.get("skill_id") == condition.skill_id
     if condition.kind == "resource_balance_minimum":
-        return cap in {"world.action.trade.v1", "world.action.produce.v1"}
+        if cap == "world.action.trade.v1":
+            actor = state.entities.get(goal.owner_id)
+            place = state.entities.get(actor.location_id) if actor and actor.location_id else None
+            try:
+                market = MarketComponent.model_validate(place.components.get("market")) if place else None
+            except (TypeError, ValueError):
+                market = None
+            listing_id = args.get("listing_id")
+            return bool(
+                market is not None
+                and any(
+                    offer.active and offer.resource_id == condition.resource_id
+                    and str(offer.listing_id) == listing_id
+                    for offer in market.offers
+                )
+            )
+        if cap == "world.action.produce.v1":
+            actor = state.entities.get(goal.owner_id)
+            if actor is None:
+                return False
+            producer_ids = (goal.owner_id, actor.location_id)
+            for producer_id in producer_ids:
+                producer = state.entities.get(producer_id) if producer_id is not None else None
+                if producer is None or producer.status != "active":
+                    continue
+                try:
+                    production = ProductionComponent.model_validate(producer.components.get("production"))
+                except (TypeError, ValueError):
+                    continue
+                recipe_id = args.get("recipe_id")
+                if any(
+                    recipe.recipe_id == recipe_id
+                    and any(flow.resource_id == condition.resource_id for flow in recipe.outputs)
+                    for recipe in production.recipes
+                ):
+                    return True
+            return False
+        if cap == "world.action.speak.v1":
+            # This is only a question that may open a voluntary help route.
+            # The balance condition remains unmet until a later real transfer
+            # or purchase changes the actor's authoritative holder account.
+            return args.get("dialogue_action") == "question" and len(args.get("target_ids", [])) == 1
+        return False
     return False
 
 
@@ -1777,6 +2023,23 @@ def _goal_view(state: WorldState, goal: GoalRecord, prerequisites: Mapping[UUID,
             prerequisite = prerequisites[condition.target_id]
             view["prerequisite_status"] = prerequisite.status
             view["prerequisite_updated_tick"] = prerequisite.updated_tick
+        if condition.kind == "report_topic_inspection" and condition.target_id and condition.evidence_id:
+            from world_engine.rules.speech import topic_speech_sources
+
+            # The goal names the original observation. Speech requires the
+            # speaker's inspection receipt, which is a different record.
+            choices = [
+                row for row in state.knowledge if row.owner_id == goal.owner_id
+                and row.topic_inspection in {"discovered", "nothing_hidden_found"}
+                and row.source_refs == [condition.evidence_id]
+                and row.visibility.policy != "author_only"
+                and (row.valid_from_tick is None or row.valid_from_tick <= state.current_tick)
+                and topic_speech_sources(state, goal.owner_id, condition.target_id, row.id)
+            ]
+            view["reportable_inspections"] = [
+                {"topic_record_id": str(row.id), "result": row.topic_inspection}
+                for row in sorted(choices, key=lambda item: (item.received_tick, str(item.id)), reverse=True)[:2]
+            ]
         conditions.append(view)
     return {
         "id": str(goal.id),
@@ -2177,6 +2440,17 @@ def _references_are_known(
         if action.channel == "remote":
             return None if set(action.target_ids) <= remote_contacts(state, actor.id) else ("unknown", "unknown")
         return None if all(target_id in known_visible_entities for target_id in action.target_ids) else ("unknown", "unknown")
+    if isinstance(action, OfferPrivateGiftIntent):
+        return None if action.recipient_id in known_visible_entities else ("unknown", "unknown")
+    if isinstance(action, ResolvePrivateGiftIntent):
+        operation_field = {
+            "accept": "can_accept", "decline": "can_decline", "withdraw": "can_withdraw",
+        }[action.operation]
+        return None if any(
+            isinstance(row, dict) and row.get("gift_id") == str(action.gift_id)
+            and row.get(operation_field) is True
+            for row in projection.get("own_private_gifts", [])
+        ) else ("unknown", "unknown")
     if isinstance(action, ResolveRelationshipInvitationIntent):
         own_invitations = {
             item.get("invitation_id") for item in projection.get("own_relationship_invitations", [])
@@ -2259,6 +2533,8 @@ def _model_request(
         "遇到本人最近的失败，结合现在的报价、地点和人物状态重新选方法。旧失败不能证明条件今天仍相同。"
         "own_recent_blocked_steps 中的 failure_code 是安全的机器可读阻碍代码。再次考虑同一动作前，必须确认条件出现新依据或已改变；否则换方法或暂缓。"
         "基础需求是当事人的生活条件。日常自理能够维持时，无需围绕吃喝安排新的主动计划；有实际困难时也可权衡求助、履约、个人兴趣与关系。"
+        "known_view.own_inventory 是本人有效随身库存的资源数量，不含账户编号；若本人的目标或意愿确实是帮助一位在场且可见的人，可用 world.action.offer_private_gift.v1 提出明确资源与数量。赠与提议不预留库存，只有收礼者明确接受并有规则事件回执时才发生 FIFO 移交；对方可拒绝。不得把说话、求助或提议本身当成已收到物资。"
+        "own_inventory_labels 为本人持有资源提供只读名称；只能选择库存数量足够、名称与对方明确提到的物资相符的资源。"
         "结合角色的身份、擅长的事、人际关系、各目标的紧迫程度和自己的已完成行动，选择下一项真正能推进的事。"
         "goal conditions 的 satisfied 是当前已验证进度。只抵达地点不能完成还要求交谈、调查、练习或报告的目标；这些条件须由实际执行证据满足。"
         "npc_action_completed 只数已实际执行且有证据的非移动动作；存在 argument_key 和 argument_value 时，动作参数必须完全相同，不能用无关举动完成目标。"
@@ -2297,11 +2573,37 @@ def _model_request(
             "取舍须符合 fixed_personality 中给出的人格倾向、特质和价值观。"
             "角色仍根据自己的目标和已知资料选择。不要转述内部档案、分数或锁定机制，也不要据此添加事实。"
         )
+    need_supply_goals = [
+        goal for goal in context.get("active_goals", ())
+        if isinstance(goal, dict)
+        and any(
+            isinstance(condition, dict) and condition.get("kind") == "resource_balance_minimum"
+            for condition in goal.get("conditions", ())
+        )
+        and "next scheduled personal allotment" in str(goal.get("description", ""))
+    ]
+    if need_supply_goals:
+        system_content += (
+            "对于描述为个人供给缺口的 resource_balance_minimum 目标，可在当前真实挂牌可买且预算足够时，"
+            "直接用 world.action.trade.v1 购买目标所指资源；也可向一位已知且有实际沟通途径的联系人发一条"
+            "dialogue_action=question 私信，询问对方是否愿意且有能力分享该资源。问题须明确提到具体资源；"
+            "不要假设联系人有库存、愿意帮助或已经答应。问题不附任务条款、借贷或偿还约定，也不增加任何人的义务。"
+            "只有资源实际进入本人库存后才满足物资目标；单独发问、礼貌回应或未接受的赠与提议都不算补给。"
+            "若没有合适挂牌或已知联系人，可选其他目标或暂缓，不得虚构卖家、库存、钱包或关系。"
+        )
     if "private_reply_options" in context:
         system_content += (
             "private_reply_options 列出仍可当面或通过登记渠道联系、曾对你说过而你尚未正式答复的私话，原话可按 memory_id 查 known_records。"
             "如果人物愿意回应其中与你的目标相关的一句，可用 world.action.speak.v1，"
             "将 speaker_id 作为唯一 target_ids，另填 reply_to_memory_id。回应不代表同意任何条件。"
+        )
+    gift_rows = context.get("known_view", {}).get("own_private_gifts", [])
+    if gift_rows:
+        system_content += (
+            "known_view.own_private_gifts 只列本人参与的待处理私人赠与。收礼人只有 can_accept=true 时才可用 "
+            "world.action.resolve_private_gift.v1 明确接受，使用原 gift_id 和 revision；接受会重核期限、双方当前同地和赠与人真实库存，并由事件回执记录实际移交。"
+            "收礼人可在 can_decline=true 时拒绝，赠与人可在 can_withdraw=true 时撤回；不接受或暂缓都有效。"
+            "若 can_accept=false，不要尝试远程收取或声称物品已到手。"
         )
     requests = context.get("known_view", {}).get("own_dialogue_requests", [])
     if requests:
@@ -2315,8 +2617,11 @@ def _model_request(
     if isinstance(response_review, dict):
         system_content += (
             "本次复核只处理 targeted_social_response 指定的这一条本人可见私信，request_id 与 revision 必须完全一致。"
-            "只选择 response_goal_choices 中与回答方式匹配的一个 goal_id，并只提交一个 world.action.speak.v1 步骤；不要加入其他目标或行动，也不要发起新请求。"
-            "所有答复必须使用 counterpart_id 作为唯一 target_ids，并按原文回应 incoming_message。"
+            "只选择 response_goal_choices 中与决定匹配的一个 goal_id，并只提交一个步骤；不要加入其他目标或行动，也不要发起新请求。"
+            "普通回答或延期只使用 world.action.speak.v1，并按原文回应 incoming_message。"
+            "仅当 dialogue_kind=question 的 incoming_utterance 明确请求分享某种具体物资、该物资名称与 own_inventory_labels 相符且库存数量足够，并且你本人愿意时，才可选择 mode=offer_private_gift；只提出与请求相符的自愿赠与，使用 world.action.offer_private_gift.v1、counterpart_id、资源 ID 和不超出库存的数量。"
+            "这只是待收礼人决定的提议，不是口头答复、承诺或已经移交；对方可接受、拒绝或等待。普通问题、求建议、询问物品信息或去向、以及泛泛求助都不能作为赠与请求。不得把发问者当作欠你或有义务接受。"
+            "只有 mode=reply_to_memory_id 或 mode=dialogue_question_memory_id 时，步骤才是 speak 且使用 counterpart_id 作为唯一 target_ids。"
             "若 dialogue_kind=request，必须使用 reply_anchor_memory_id 作为 reply_to_memory_id、对应 dialogue_request_id，"
             "然后由本人明确 accept、counter、defer 或 refuse；接受只同意已列出的 task 条款，不能改任务或收件人。"
             "若 dialogue_kind=question，普通回答（包括礼貌拒绝提供建议）使用 reply_anchor_memory_id 作为 reply_to_memory_id，普通回复不附任务；若确实自愿承担自己的具体事项，可以在同一回复标 commitment 并以 speaker 为执行人；"
@@ -2356,7 +2661,7 @@ def _model_request(
            for condition in goal.get("conditions", ())):
         system_content += (
             "report_topic_inspection 是在完成核查前置条件之后，把现场所见反馈给原知情者的机会。"
-            "若决定反馈且对象在场，用 world.action.speak.v1，将核查结果记录的 id 填入 topic_record_id，"
+            "若决定反馈，从该条件 reportable_inspections 选择实际核查回执的 topic_record_id；列表为空时可另选线索或做其他事。用 world.action.speak.v1，"
             "唯一 target_ids 为条件的 target_id。核查记录的关联线索必须与条件 evidence_id 一致。"
             "照已收录的核查结果说，可以有保留；不能宣称发现尚未知的事实或替对方行动。"
         )

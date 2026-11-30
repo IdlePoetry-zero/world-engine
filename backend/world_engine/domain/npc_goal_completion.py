@@ -37,16 +37,35 @@ def build_npc_goal_ignition_candidates(
         return ()
     injury_goal = build_npc_injury_choice_goal(state, actor_id)
     from .npc_personal_initiative import (
+        npc_need_supply_goals,
         npc_personal_initiative_goals,
         npc_work_application_goal,
     )
 
+    need_supply = npc_need_supply_goals(state, actor_id)
     personal = npc_personal_initiative_goals(state, actor_id, limit=limit)
     application = npc_work_application_goal(state, actor_id)
-    # A medical decision and an eligible local job must not erase the actor's
-    # personal alternatives. The planner decides which offered goal to pursue.
+    pending_gift = _pending_gift_choice(state, actor_id)
+    # If the short list is tight, keep an ordinary personal pursuit visible
+    # alongside time-sensitive conditions. Supply routes (purchase and
+    # voluntary inquiry) are combined in one stock-balance goal upstream.
+    urgent = [goal for goal in (injury_goal, *need_supply, pending_gift) if goal is not None]
+    urgent.sort(key=lambda goal: (
+        -goal.priority,
+        goal.deadline if goal.deadline is not None else 2**63 - 1,
+        str(goal.id),
+    ))
+    ordinary = [*personal]
+    if application is not None:
+        ordinary.append(application)
     choices = {}
-    for goal in (_pending_gift_choice(state, actor_id), injury_goal, application, *personal):
+    if urgent and ordinary and len(urgent) + len(ordinary) > limit:
+        # Always leave one slot for a non-emergency pursuit when one exists;
+        # an imminent medical or material issue can still occupy the others.
+        selected = [*urgent[:max(0, limit - 1)], ordinary[0]]
+    else:
+        selected = [*urgent, *ordinary]
+    for goal in selected:
         if goal is not None:
             choices.setdefault(goal.id, goal)
     return tuple(choices.values())[:limit]

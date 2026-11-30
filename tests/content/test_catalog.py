@@ -770,3 +770,21 @@ def test_rules_revision_preserves_seeded_residents_and_distinct_world_identity(c
     assert [(link.parent_id, link.child_id) for link in old.state.kinship_links] == [
         (link.parent_id, link.child_id) for link in new.state.kinship_links
     ]
+
+
+def test_new_ambient_agendas_can_see_mission_skills_without_treating_funded_transfers_as_news(catalog):
+    from world_engine.application.ambient_event_decisions import _organization_strategy_context
+
+    state = catalog.build_world("modern_city", "Mission context", "Observer", seed=19, pack_version="2.18.0").state
+    kinds = set()
+    for strategy in state.organizational_strategies.values():
+        for summary in _organization_strategy_context(state, strategy.organization_id):
+            assert summary["mission"]
+            for goal in summary["goals"]:
+                kinds.add(goal["action_kind"])
+                if goal["action_kind"] == "transfer_resource":
+                    assert Decimal(goal["current_source_balance"]) < Decimal(goal["required_source_balance"])
+                if goal["action_kind"] == "offer_skill_development":
+                    assert goal["skill_id"]
+                    assert "current_source_balance" not in goal
+    assert "offer_skill_development" in kinds

@@ -967,7 +967,8 @@ def build_opening(chapter: Chapter, *, social_world: bool = False, causal_world:
             **({
                 AMBIENT_FOLLOWUP_POLICY: True, NPC_SHARED_EXPLORATION_POLICY: True, NPC_GOAL_FOLLOWUP_REVIEW_POLICY: True,
             } if causal_world else {}),
-            **({"npc_proposal_repair_v1": True, "npc_private_gift_choices_v1": True}
+            **({"npc_proposal_repair_v1": True, "npc_private_gift_choices_v1": True,
+                             "npc_personal_goal_continuity_v1": True, "ambient_mission_context_v1": True}
                if causal_world and pack_version == CAUSAL_PACK_VERSION else {}),
             **({NPC_RECURRENT_ARRIVAL_REVIEW_POLICY: True} if recurrent_reviews else {}),
             **({NPC_SHARED_TRAINING_POLICY: True} if recurrent_reviews else {}),

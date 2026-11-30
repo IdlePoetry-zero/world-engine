@@ -43,7 +43,20 @@ _MATERIAL_HELP_REVIEW = (
     "Approve this link only if the speaker explicitly seeks a concrete material resource, they are the intended "
     "recipient, and the offered item matches the request. An inquiry about where to find supplies, advice, prices, "
     "or a person's wellbeing alone does not establish a request for a gift. An offer proves neither delivery "
-    "nor acceptance. Use uncertain when the quote or resource meaning is missing. "
+    "nor acceptance. Reject claims that an unconditional gift fulfils a loan, repays a debt or creates a return "
+    "obligation. Use uncertain when the quote or resource meaning is missing. "
+)
+
+_NEED_SUPPLY_REVIEW = (
+    "For a selected resource_balance_minimum goal with a private speech step, check the exact verbatim utterance, "
+    "named recipient, and selected goal's actor-safe resource description. Approve the speech as progress only when "
+    "it is one explicit question asking that known contact whether they are willing and able to share the concrete "
+    "resource named by the goal. The question creates no task, loan, debt, repayment term, or obligation; it does not "
+    "prove that the contact has stock, agrees, or has transferred anything. Reject unrelated advice or information "
+    "questions, unsupported claims of receipt, or a claim that the balance goal is complete from asking alone. "
+    "If a trade step is selected, its supplied market listing must be for the same resource; a purchase still counts "
+    "only after the registered action and ledger commit. Use uncertain when the quote, recipient, resource, or listing "
+    "cannot be matched from the supplied actor-safe evidence. "
 )
 
 _REVIEW_LENSES = (
@@ -142,11 +155,23 @@ async def review_npc_plan(
     original_limit = proposal_request.profile.max_output_tokens
     output_limit = min(original_limit, REVIEW_MAX_OUTPUT_TOKENS) if original_limit is not None else REVIEW_MAX_OUTPUT_TOKENS
     material_response = any(step.get("capability_id") == "world.action.offer_private_gift.v1" for step in steps)
+    need_supply_question = any(
+        step.get("capability_id") == "world.action.speak.v1"
+        for step in steps
+    ) and any(
+        isinstance(condition, dict) and condition.get("kind") == "resource_balance_minimum"
+        for goal in selected_goals for condition in goal.get("conditions", [])
+    )
     review_requests = [
         ModelRequest(
             role_task=review_role,
             messages=(
-                ChatMessage("system", lens_prompt + _MATERIAL_HELP_REVIEW if material_response else lens_prompt),
+                ChatMessage(
+                    "system",
+                    lens_prompt
+                    + (_MATERIAL_HELP_REVIEW if material_response else "")
+                    + (_NEED_SUPPLY_REVIEW if need_supply_question else ""),
+                ),
                 ChatMessage("user", input_json),
             ),
             schema_ref=f"npc_plan_semantic_review_{lens_name}_v1",

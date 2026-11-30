@@ -104,8 +104,10 @@ from .leadership_ballots import open_vacant_leadership_ballot
 from .organization_strategy import (
     ORGANIZATION_STRATEGY_REVIEW_HANDLER_ID,
     ORGANIZATION_STRATEGY_REVIEW_HANDLER_VERSION,
+    StrategyWorkApplicationOfferAction,
     evaluate_organizational_strategy_review,
     organization_strategy_schedule_id,
+    _find_work_application_candidate,
 )
 from .organization_strategy_events import OrganizationStrategyReviewResolvedEvent
 from .safe_conduct_events import SafeConductChangedEvent
@@ -2987,7 +2989,7 @@ def _apply_organization_strategy_review(
     state: WorldState,
     event: OrganizationStrategyReviewResolvedEvent,
 ) -> WorldState:
-    """Validate and commit one exact recurring strategy decision and optional transfer."""
+    """Validate and commit one exact recurring strategy decision and its single action."""
 
     strategy = state.organizational_strategies.get(event.review.organization_id)
     if strategy is None:
@@ -3262,6 +3264,59 @@ def _apply_organization_strategy_review(
         })
         updates["work_postings"] = postings
 
+    skill_offer = event.review.skill_development_offer
+    if skill_offer is not None:
+        if event.world_id is None:
+            raise InvalidEvent("Organization skill-development offers require their world namespace.")
+        organization = state.entities.get(strategy.organization_id)
+        recipient = state.entities.get(skill_offer.recipient_id)
+        if (
+            organization is None
+            or recipient is None
+            or recipient.kind not in {"character", "person"}
+            or recipient.status != "active"
+            or skill_offer.recipient_id == state.player_id
+            or skill_offer.offered_goal.owner_id != skill_offer.recipient_id
+            or skill_offer.offered_goal.counterpart_id != strategy.organization_id
+            or any(goal.id == skill_offer.offered_goal.id for goal in state.goals)
+        ):
+            raise InvalidEvent("Organization skill-development offer no longer has a unique active recipient.")
+        try:
+            governance = GovernanceComponent.model_validate(organization.components.get("governance"))
+            skills = SkillsComponent.model_validate(recipient.components.get("skills", {}))
+        except (TypeError, ValueError) as exc:
+            raise InvalidEvent("Organization skill-development offer requires current governance and skills.") from exc
+        skill = skills.skills.get(skill_offer.skill_id)
+        if (
+            skill_offer.recipient_id not in governance.members
+            or skill is None
+            or skill.level != skill_offer.skill_level_before
+            or skill.trained_ticks != skill_offer.trained_ticks_before
+            or skills.revision != skill_offer.skill_revision_before
+        ):
+            raise InvalidEvent("Organization skill-development offer no longer matches its active member's skill gap.")
+        if any(goal.id == skill_offer.offered_goal.id for goal in state.goals):
+            raise InvalidEvent("Organization skill-development offer goal ID is already in use.")
+        updates["goals"] = [*state.goals, skill_offer.offered_goal]
+
+    application_offer = event.review.work_application_offer
+    if application_offer is not None:
+        if event.world_id is None:
+            raise InvalidEvent("Organization work-application offers require their world namespace.")
+        candidate = _find_work_application_candidate(
+            state,
+            StrategyWorkApplicationOfferAction(posting_id=application_offer.posting_id),
+        )
+        if (
+            candidate is None
+            or candidate[0] != application_offer.recipient_id
+            or candidate[1] != application_offer.offered_goal
+            or application_offer.offered_goal.counterpart_id is not None
+            or any(goal.id == application_offer.offered_goal.id for goal in state.goals)
+        ):
+            raise InvalidEvent("Organization work-application offer no longer matches a unique eligible local applicant.")
+        updates["goals"] = [*state.goals, application_offer.offered_goal]
+
     repeat_ticks = schedule.repeat_ticks
     if repeat_ticks is None:
         raise InvalidEvent("Organization strategy review requires a recurring schedule.")
@@ -3281,6 +3336,27 @@ def _apply_organization_strategy_review(
     except Exception as exc:
         raise InvalidEvent("Organization strategy review could not advance its recurring schedule.") from exc
     schedules = [replacement if row.id == schedule.id else row for row in state.scheduled_events]
+    if skill_offer is not None or application_offer is not None:
+        from .npc_plan_review import schedule_npc_commitment_review
+
+        delivered_offer = skill_offer or application_offer
+        assert delivered_offer is not None
+        scheduling_state = state.model_copy(update={
+            **updates,
+            "scheduled_events": schedules,
+        })
+        wake = schedule_npc_commitment_review(
+            scheduling_state,
+            event.world_id,
+            delivered_offer.recipient_id,
+            delivered_offer.offered_goal.deadline or state.current_tick,
+        )
+        if wake is not None:
+            wake_index = next((index for index, row in enumerate(schedules) if row.id == wake.id), None)
+            if wake_index is None:
+                schedules.append(wake)
+            else:
+                schedules[wake_index] = wake
     reviews = {
         **state.organizational_strategy_reviews,
         strategy.organization_id: event.review,

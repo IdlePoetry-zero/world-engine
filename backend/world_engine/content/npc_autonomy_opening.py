@@ -19,6 +19,7 @@ from world_engine.domain.npc_plans import (
     NPC_TRADE_TICKS,
     NpcPlanStep,
 )
+from world_engine.domain.npc_personal_initiative import npc_need_supply_review_interval
 from world_engine.rules.contracts import RuleContext
 from world_engine.rules.engine import RULES_VERSION
 from world_engine.simulation.npc_capabilities import (
@@ -97,6 +98,15 @@ def add_standing_npc_reviews(state: WorldState, *, world_id: UUID) -> WorldState
         key_npc = actor_id in leading
         cadence = (24 + phase % 19) if key_npc or shorten_ordinary_cadence else (72 + phase % 47)
         first = (1 + phase % cadence) * day + (8 + phase % 11) * day // 24
+        supply_interval = npc_need_supply_review_interval(state, actor_id)
+        if supply_interval is not None:
+            risk_cadence = max(1, supply_interval // day)
+            # Keep whichever normal or shortage-aware review would arrive
+            # first; risk enrollment must not postpone an already-early review.
+            risk_first_day = max(1, risk_cadence - 1 - phase % 3)
+            risk_first = risk_first_day * day + (8 + phase % 11) * day // 24
+            cadence = min(cadence, risk_cadence)
+            first = min(first, risk_first)
         new_reviews.append(build_npc_plan_review_schedule(
             state, world_id, actor_id, state.current_tick + first, repeat_ticks=cadence * day, max_runs=10_000,
             allow_goal_less=goal_less_reviews,

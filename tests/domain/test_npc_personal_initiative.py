@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from decimal import Decimal
 from uuid import uuid4
 
 from world_engine.domain.components import (
@@ -9,10 +10,18 @@ from world_engine.domain.components import (
     GoalRecord,
     HealthComponent,
     InjuryRecord,
+    InventoryComponent,
+    InventoryLot,
     KnowledgeRecord,
     MarketComponent,
     MarketOffer,
+    NeedPressureComponent,
+    NeedsComponent,
+    NeedValue,
     PlaceComponent,
+    RenewableHarvestPolicy,
+    RenewableHarvestRecipient,
+    ScheduledEventRecord,
     SkillValue,
     SkillsComponent,
     TreasuryComponent,
@@ -24,6 +33,7 @@ from world_engine.domain.npc_goal_completion import (
     npc_goal_conditions_met,
 )
 from world_engine.domain.npc_plans import NpcPlan, NpcPlanStep
+from world_engine.application.npc_planning import _semantic_review_steps
 from world_engine.domain.occupation_events import OccupationAppointedEvent
 from world_engine.domain.occupations import OccupationSkillRequirement, WorkPosting
 from world_engine.domain.reducers import apply_event
@@ -31,6 +41,9 @@ from world_engine.domain.work_shift import WorkShiftTerms
 from world_engine.domain.npc_personal_initiative import (
     NPC_PERSONAL_INITIATIVE_COOLDOWN_DAYS,
     NPC_PERSONAL_INITIATIVE_POLICY,
+    NPC_NEED_SUPPLY_CHOICE_POLICY,
+    npc_need_supply_goals,
+    npc_need_supply_review_interval,
     npc_personal_initiative_goal,
     npc_personal_initiative_goals,
     npc_work_application_goal,
@@ -161,6 +174,77 @@ def _state_with_local_paid_posting() -> tuple[WorldState, dict[str, UUID]]:
     }
 
 
+def _state_with_water_shortage(*, with_contact: bool = True, stock: Decimal = Decimal("90")):
+    state, ids = _state(with_market=False, with_topics=False)
+    actor = state.entities[ids["actor"]]
+    contact = state.entities[ids["counterpart"]]
+    place = state.entities[ids["place"]]
+    account_id, source_id = uuid4(), uuid4()
+    period = 30 * state.calendar.day_seconds
+    lot = InventoryLot(
+        lot_id=uuid4(), account_id=account_id, resource_id="item.water", quantity=stock,
+    )
+    actor = actor.model_copy(update={
+        "components": {
+            **actor.components,
+            "needs": NeedsComponent(water=NeedValue(value=100, critical_below=20)).model_dump(mode="json"),
+            "need_pressure": NeedPressureComponent(rates_per_day={"water": 36}).model_dump(mode="json"),
+            "inventory": InventoryComponent(lots=[lot]).model_dump(mode="json"),
+        },
+    })
+    place_component = PlaceComponent(
+        place_type="region",
+        renewable_harvests=[RenewableHarvestPolicy(
+            policy_id="harvest.region.water",
+            resource_id="item.water",
+            source_account_id=source_id,
+            period_ticks=period,
+            per_period=Decimal("90"),
+            maximum_total=Decimal("900"),
+            recipients=[RenewableHarvestRecipient(
+                entity_id=actor.id, account_id=account_id, per_period=Decimal("90"),
+            )],
+        )],
+    )
+    place = place.model_copy(update={
+        "components": {**place.components, "place": place_component.model_dump(mode="json")},
+    })
+    resources = {
+        **state.resources,
+        account_id: ResourceAccount(resource_id="item.water", owner_id=actor.id, balance=stock),
+        source_id: ResourceAccount(
+            resource_id="item.water", owner_id=place.id, balance=0,
+            account_type="environmental_source", credit_limit=0,
+        ),
+    }
+    schedule = ScheduledEventRecord(
+        id=uuid4(), due_tick=period, phase="environment", handler_id="environmental.harvest",
+        handler_version="1.0.0", repeat_ticks=period, max_runs=10,
+    )
+    metadata = {
+        **state.metadata,
+        NPC_PERSONAL_INITIATIVE_POLICY: True,
+        NPC_NEED_SUPPLY_CHOICE_POLICY: True,
+        "npc_goal_completion_v1": True,
+        "npc_shared_trade_v1": True,
+        "resource_roles": {"water_resource_id": "item.water", "food_resource_id": "item.food"},
+        "resource_catalog": {"item.water": "drinking water", "item.food": "food"},
+    }
+    entities = {
+        **state.entities,
+        actor.id: actor,
+        place.id: place,
+        **({} if with_contact else {contact.id: contact.model_copy(update={"status": "retired"})}),
+    }
+    state = state.model_copy(update={
+        "entities": entities,
+        "resources": resources,
+        "scheduled_events": [*state.scheduled_events, schedule],
+        "metadata": metadata,
+    })
+    return state, ids
+
+
 def test_no_goal_actors_get_a_small_deterministic_set_of_real_opportunities():
     state, ids = _state()
 
@@ -187,6 +271,91 @@ def test_no_goal_actors_get_a_small_deterministic_set_of_real_opportunities():
     chosen = goals[0]
     assert npc_personal_initiative_goal(state, ids["actor"], chosen.id) == chosen
     assert npc_personal_initiative_goal(state, ids["actor"], uuid4()) is None
+
+
+def test_need_supply_choice_uses_personal_consumption_real_ration_and_a_known_contact():
+    state, ids = _state_with_water_shortage()
+    actor_id = ids["actor"]
+
+    forecast_goal, = npc_need_supply_goals(state, actor_id)
+    condition, = forecast_goal.conditions
+    assert forecast_goal.title == "Consider securing drinking water before the next allotment"
+    assert condition.kind == "resource_balance_minimum"
+    assert condition.resource_id == "item.water"
+    assert condition.quantity == Decimal("99")
+    assert "current usable drinking water stock is 90" in forecast_goal.description
+    assert "willing and able to share drinking water" in forecast_goal.description
+    assert "does not complete this goal" in forecast_goal.description
+    assert npc_need_supply_review_interval(state, actor_id) == 14 * state.calendar.day_seconds
+
+    # A recent active pursuit suppresses ordinary personal-interest choices,
+    # but a real forecasted supply gap remains visible at the normal review.
+    current_goal = GoalRecord(
+        id=uuid4(), owner_id=actor_id, title="Recent personal pursuit", priority=42,
+        conditions=[GoalCondition(kind="entity_status", subject_id=actor_id, status="active")],
+        created_tick=state.current_tick, updated_tick=state.current_tick,
+    )
+    state = state.model_copy(update={"goals": [current_goal]})
+    assert npc_personal_initiative_goals(state, actor_id, limit=8) == ()
+    choices = build_npc_goal_ignition_candidates(state, actor_id, allow_goal_less=True)
+    assert forecast_goal.id in {goal.id for goal in choices}
+
+    # Sending a question can open a voluntary reply route, but cannot satisfy
+    # the actual stock threshold by itself.
+    question_plan = NpcPlan(
+        plan_id=uuid4(), actor_id=actor_id, goal_ids=[forecast_goal.id], revision=1,
+        status="completed", created_tick=state.current_tick, updated_tick=state.current_tick,
+        steps=[NpcPlanStep(
+            capability_id="world.action.speak.v1",
+            arguments={
+                "target_ids": [str(ids["counterpart"])],
+                "utterance": "Would you be willing to share some drinking water if you have any?",
+                "dialogue_action": "question",
+            },
+        )],
+        current_step=1, reason="Ask one known contact about voluntary help.", evidence_refs=[uuid4()],
+    )
+    review_step, = _semantic_review_steps(
+        question_plan.steps,
+        {
+            "actor": {"id": str(actor_id), "name": "Rin"},
+            "active_goals": [forecast_goal.model_dump(mode="json")],
+            "known_view": {
+                "entities": {str(ids["counterpart"]): {"name": "Mika"}},
+                "own_inventory": {"item.water": "90"},
+                "own_inventory_labels": {"item.water": "drinking water"},
+            },
+        },
+        selected_goal_ids={forecast_goal.id},
+    )
+    assert review_step["conversation_semantics"]["verbatim_utterance"] == question_plan.steps[0].arguments["utterance"]
+    assert review_step["conversation_semantics"]["recipients"] == [{
+        "id": str(ids["counterpart"]), "name": "Mika",
+    }]
+    review_goal, = review_step["supporting_facts"]["selected_need_supply_goals"]
+    assert review_goal["actor_safe_description"] == forecast_goal.description
+    assert review_goal["resource"] == {
+        "resource_id": "item.water", "readable_label": "drinking water",
+        "current_usable_inventory": "90", "required_balance": "99",
+    }
+    after_question = state.model_copy(update={"npc_plans": [question_plan]})
+    assert not npc_goal_conditions_met(after_question, forecast_goal)
+
+
+def test_need_supply_choice_requires_a_real_route_and_new_opt_in_flag():
+    state, ids = _state_with_water_shortage(with_contact=False)
+    actor_id = ids["actor"]
+    assert npc_need_supply_goals(state, actor_id) == ()
+    assert npc_need_supply_review_interval(state, actor_id) == 14 * state.calendar.day_seconds
+
+    disabled = state.model_copy(update={
+        "metadata": {**state.metadata, NPC_NEED_SUPPLY_CHOICE_POLICY: False},
+    })
+    assert npc_need_supply_goals(disabled, actor_id) == ()
+    assert npc_need_supply_review_interval(disabled, actor_id) is None
+
+    sufficient = _state_with_water_shortage(stock=Decimal("99"))[0]
+    assert npc_need_supply_goals(sufficient, ids["actor"]) == ()
 
 
 def test_local_job_application_is_a_single_eligible_choice_and_uses_the_occupation_rule():

@@ -1,10 +1,14 @@
-from uuid import uuid4, uuid5
+from uuid import UUID, uuid4, uuid5
+from decimal import Decimal
 
 import pytest
 
 from world_engine.content import ContentCatalog
-from world_engine.domain.models import WorldState
-from world_engine.domain.npc_plan_review import build_npc_plan_review_schedule
+from world_engine.content.npc_autonomy_opening import add_standing_npc_reviews
+from world_engine.domain.components import InventoryComponent, NeedPressureComponent, NeedsComponent, NeedValue
+from world_engine.domain.models import ResourceAccount, WorldState
+from world_engine.domain.npc_goal_completion import build_npc_goal_ignition_candidates
+from world_engine.domain.npc_plan_review import NPC_PLAN_REVIEW_HANDLER_ID, build_npc_plan_review_schedule
 from world_engine.domain.npc_plan_review import NPC_MODEL_UNAVAILABLE_REASON
 from world_engine.domain.npc_plans import NpcPlan, NpcPlanStep
 from world_engine.domain.reducers import apply_event, state_hash
@@ -90,6 +94,108 @@ def test_review_accepts_a_bound_registered_policy_plan_without_advancing_time(re
     assert after.npc_plans[0] == plan
     assert after.scheduled_events[0].due_tick == 3600
     assert resolution.events[-1].source == "policy" and resolution.events[-1].model_call_id is None
+
+
+def test_standing_review_can_propose_a_resource_question_before_the_recorded_ration():
+    draft = ContentCatalog().build_world(
+        "modern_city", "Resident supply review", "Player", seed=20261201, pack_version="2.18.0",
+    )
+    state = add_standing_npc_reviews(draft.state, world_id=draft.world_id)
+    roles = state.metadata["resource_roles"]
+    water_resource_id = roles["water_resource_id"]
+    actor_id = next(
+        UUID(raw_id) for raw_id in state.metadata["content_index"]["other_resident_ids"]
+        if (actor := state.entities[UUID(raw_id)])
+        and NeedPressureComponent.model_validate(actor.components["need_pressure"]).rates_per_day.get("water", 0) > 30
+        and any(row.handler_id == NPC_PLAN_REVIEW_HANDLER_ID
+                and row.payload.get("actor_id") == raw_id for row in state.scheduled_events)
+    )
+    actor = state.entities[actor_id]
+    schedule = next(
+        row for row in state.scheduled_events
+        if row.handler_id == NPC_PLAN_REVIEW_HANDLER_ID and row.payload.get("actor_id") == str(actor_id)
+    )
+    assert schedule.repeat_ticks == 14 * state.calendar.day_seconds
+    assert schedule.due_tick < 14 * state.calendar.day_seconds
+
+    water_account_id, water_account = next(
+        (account_id, account) for account_id, account in state.resources.items()
+        if account.owner_id == actor_id and account.account_type == "holder"
+        and account.resource_id == water_resource_id
+    )
+    inventory = InventoryComponent.model_validate(actor.components["inventory"])
+    water_lot = next(row for row in inventory.lots
+                     if row.account_id == water_account_id and row.resource_id == water_resource_id)
+    updated_lots = [
+        row.model_copy(update={"quantity": Decimal("50")}) if row.lot_id == water_lot.lot_id else row
+        for row in inventory.lots
+    ]
+    updated_actor = actor.model_copy(update={
+        "components": {
+            **actor.components,
+            "needs": NeedsComponent(
+                **(NeedsComponent.model_validate(actor.components["needs"]).model_dump(mode="python")
+                   | {"water": NeedValue(value=20, critical_below=20)})
+            ).model_dump(mode="json"),
+            "inventory": inventory.model_copy(update={"lots": updated_lots}).model_dump(mode="json"),
+        },
+    })
+    scheduled_events = [
+        row.model_copy(update={"due_tick": 0}) if row.id == schedule.id else row
+        for row in state.scheduled_events
+    ]
+    state = WorldState.model_validate(state.model_dump(mode="python") | {
+        "entities": {**state.entities, actor_id: updated_actor},
+        "resources": {
+            **state.resources,
+            water_account_id: water_account.model_copy(update={"balance": Decimal("50")}),
+        },
+        "scheduled_events": scheduled_events,
+    })
+    candidates = build_npc_goal_ignition_candidates(state, actor_id, allow_goal_less=True)
+    supply_goal = next(
+        goal for goal in candidates
+        if any(condition.kind == "resource_balance_minimum"
+               and condition.resource_id == water_resource_id for condition in goal.conditions)
+    )
+
+    context = SimulationContext(
+        world_id=draft.world_id, branch_id=draft.branch_id, command_id=uuid4(),
+        command_actor_id=uuid4(), state_version=0, world_seed="20261201",
+    )
+    engine = SimulationEngine()
+    pending = engine.plan_window(
+        state, WorldAdvancePlan(target_tick=1), context,
+    )
+    assert pending.decision_requests, str(pending)
+    request = next(row for row in pending.decision_requests if row.actor_id == actor_id)
+    proposed = NpcPlan(
+        plan_id=uuid5(request.request_id, f"npc.plan.v1:{actor_id}:0"), actor_id=actor_id,
+        goal_ids=[supply_goal.id], revision=1, status="ready", created_tick=0,
+        updated_tick=0, next_review_tick=0,
+        steps=[NpcPlanStep(capability_id="world.action.speak.v1", arguments={
+            "target_ids": [str(next(entity_id for entity_id in state.entities
+                                    if entity_id != actor_id and entity_id != state.player_id
+                                    and state.entities[entity_id].kind in {"character", "person"}
+                                    and state.entities[entity_id].location_id == actor.location_id))],
+            "utterance": "Would you be willing to share drinking water if you have any?",
+            "dialogue_action": "question",
+        })],
+        current_step=0, reason="Ask a known contact whether they can voluntarily share water.",
+    )
+    response = DecisionResponse(
+        request_id=request.request_id, state_version=0, at_tick=0, source="model",
+        option_id="plan", npc_planning_status="ready", npc_plan=proposed,
+        npc_plan_state_hash=state_hash(state), npc_model_call_id="supply-review-test",
+    )
+    resolution = engine.plan_window(
+        state, WorldAdvancePlan(target_tick=1),
+        context.model_copy(update={"decision_responses": (response,)}),
+    )
+    assert any(event.type == "core.npc_plan_created.v1" for event in resolution.events)
+    after = _apply_all(state, resolution.events)
+    assert supply_goal.id in {goal.id for goal in after.goals}
+    assert any(plan.actor_id == actor_id and supply_goal.id in plan.goal_ids for plan in after.npc_plans)
 
 
 def test_provider_unavailable_policy_defer_preserves_an_existing_blocked_plan(review_world):

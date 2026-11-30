@@ -429,6 +429,11 @@ class RuleEngine:
                 event = OrganizationStrategyReviewResolvedEvent(
                     event_id=organization_strategy_review_event_id(scheduled.id, review.review_index),
                     schedule_id=scheduled.id,
+                    world_id=(
+                        context.world_id
+                        if review.skill_development_offer is not None or review.work_application_offer is not None
+                        else None
+                    ),
                     expected_schedule_revision=scheduled.revision,
                     review=review,
                 )
@@ -445,7 +450,7 @@ class RuleEngine:
                 status="succeeded",
                 code="organization_strategy_action_committed" if executed else "organization_strategy_review_abstained",
                 message=(
-                    "The organization strategy review committed its authorized, resource-backed action."
+                    "The organization strategy review committed its authorized action."
                     if executed else "The organization strategy review recorded current conditions and abstained."
                 ),
                 details={
@@ -472,6 +477,28 @@ class RuleEngine:
                     "service_quantity": (
                         str(review.service_provision.quantity)
                         if review.service_provision is not None else None
+                    ),
+                    "delivered_goal_id": (
+                        str(review.skill_development_offer.offered_goal.id)
+                        if review.skill_development_offer is not None else
+                        str(review.work_application_offer.offered_goal.id)
+                        if review.work_application_offer is not None else None
+                    ),
+                    "skill_offer_recipient_id": (
+                        str(review.skill_development_offer.recipient_id)
+                        if review.skill_development_offer is not None else None
+                    ),
+                    "skill_offer_skill_id": (
+                        review.skill_development_offer.skill_id
+                        if review.skill_development_offer is not None else None
+                    ),
+                    "work_application_offer_posting_id": (
+                        str(review.work_application_offer.posting_id)
+                        if review.work_application_offer is not None else None
+                    ),
+                    "work_application_offer_recipient_id": (
+                        str(review.work_application_offer.recipient_id)
+                        if review.work_application_offer is not None else None
                     ),
                 },
                 events=[event],

@@ -9,8 +9,9 @@ a candidate or defers; this module never schedules or performs the action.
 from __future__ import annotations
 
 from collections.abc import Callable
-from decimal import Decimal
+from decimal import Decimal, localcontext
 from hashlib import sha256
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 from uuid import UUID, uuid5
 
@@ -21,11 +22,15 @@ from .components import (
     InventoryComponent,
     KnowledgeRecord,
     MarketComponent,
+    NeedPressureComponent,
+    NeedsComponent,
+    PlaceComponent,
     ProductionComponent,
     SkillsComponent,
     TreasuryComponent,
 )
 from .investigation import entity_visible_to_actor
+from .needs import need_rates_per_day, resource_matches_need
 from .npc_plans import NPC_SHARED_PRODUCTION_POLICY, NPC_SHARED_TRADE_POLICY
 from .occupations import (
     OccupationActorContext,
@@ -47,6 +52,7 @@ if TYPE_CHECKING:
 
 
 NPC_PERSONAL_INITIATIVE_POLICY = "npc_goal_choice_ignition_v1"
+NPC_NEED_SUPPLY_CHOICE_POLICY = "npc_need_supply_choice_v1"
 NPC_PERSONAL_INITIATIVE_NAMESPACE = "npc.personal_initiative.v1"
 NPC_PERSONAL_INITIATIVE_LIMIT = 3
 NPC_PERSONAL_INITIATIVE_MAX_LIMIT = 8
@@ -57,6 +63,368 @@ _MAX_KNOWN_PEOPLE = 128
 _MAX_SKILLS = 64
 _MAX_MARKET_OFFERS = 128
 _CandidateBuilder = Callable[..., None]
+
+
+@dataclass(frozen=True, slots=True)
+class NpcNeedSupplyForecast:
+    """A resident's own-stock shortfall before their next registered allotment."""
+
+    need: str
+    resource_id: str
+    available: Decimal
+    required: Decimal
+    replenishment_tick: int
+    replenishment_quantity: Decimal
+    period_ticks: int
+
+
+def npc_need_supply_review_interval(state: WorldState, actor_id: UUID) -> int | None:
+    """Return a bounded decision cadence when an exact personal ration is short.
+
+    The interval only applies to a named active NPC whose registered need
+    pressure exceeds the allotment in its next live renewable-harvest policy.
+    It is used by the existing plan-review scheduler; it does not add a poll or
+    create a plan by itself.
+    """
+    actor = state.entities.get(actor_id)
+    if (actor is None or actor.kind not in {"character", "person"} or actor.status != "active"
+            or actor_id == state.player_id
+            or state.metadata.get(NPC_NEED_SUPPLY_CHOICE_POLICY) is not True):
+        return None
+    needs = _actor_needs(actor)
+    pressure = _actor_need_pressure(actor)
+    rates = need_rates_per_day(pressure)
+    deliveries = _upcoming_personal_rations(state, actor_id)
+    if not deliveries:
+        return None
+    day_seconds = state.calendar.day_seconds
+    periods = []
+    for need_name in ("food", "water"):
+        need = getattr(needs, need_name)
+        rate = rates[need_name]
+        if need is None or rate <= 0:
+            continue
+        match = next((row for resource_id, row in deliveries.items()
+                      if resource_matches_need(state.metadata, resource_id, need_name)), None)
+        if match is None:
+            continue
+        _due_tick, grant, period_ticks = match
+        # Compare exact fixed-point pressure against the exact registered
+        # per-period grant. A deficit in steady use needs a review before the
+        # finite stock can run down; no pack name or assumed market is used.
+        with localcontext() as context:
+            context.prec = 80
+            if Decimal(rate) * period_ticks > grant * 10 * day_seconds:
+                periods.append(period_ticks)
+    if not periods:
+        return None
+    interval_ticks = min(periods) // 2
+    whole_days = max(1, min(14, interval_ticks // max(1, day_seconds)))
+    return whole_days * day_seconds
+
+
+def npc_need_supply_goals(
+    state: WorldState,
+    actor_id: UUID,
+) -> tuple[GoalRecord, ...]:
+    """Offer one real, optional way to cover a forecast food/water gap.
+
+    The goal condition is a balance threshold, so asking a person is only a
+    question and cannot satisfy it. A verified purchase or an accepted gift
+    can; the exact ledger remains authoritative.
+    """
+    actor = state.entities.get(actor_id)
+    if (
+        actor is None or actor.kind not in {"character", "person"} or actor.status != "active"
+        or actor_id == state.player_id
+        or state.metadata.get(NPC_NEED_SUPPLY_CHOICE_POLICY) is not True
+    ):
+        return ()
+    forecasts = npc_need_supply_forecasts(state, actor_id)
+    for forecast in forecasts:
+        market_listing = _affordable_need_listing(state, actor_id, forecast.resource_id)
+        contacts = _accessible_known_people(state, actor_id)
+        if market_listing is None and not contacts:
+            continue
+        identity = f"{forecast.resource_id}:before:{forecast.replenishment_tick}"
+        goal_id = uuid5(actor_id, f"{NPC_PERSONAL_INITIATIVE_NAMESPACE}:need_supply:{identity}")
+        if any(goal.id == goal_id for goal in state.goals):
+            continue
+        label = _resource_label(state, forecast.resource_id)
+        shortage = max(Decimal(0), forecast.required - forecast.available)
+        methods = []
+        if market_listing is not None:
+            offer, seller = market_listing
+            methods.append(
+                f"a currently affordable live listing from {_person_name(state, seller.id)} "
+                f"({offer.listing_id})"
+            )
+        if contacts:
+            names = ", ".join(_person_name(state, person_id) for person_id in contacts[:3])
+            methods.append(
+                f"one private question to a known contact ({names}) about whether they are willing "
+                f"and able to share {label}"
+            )
+        description = (
+            f"Your current usable {label} stock is {forecast.available}; your registered need and "
+            f"consumption profile project about {forecast.required} units before the next scheduled "
+            f"personal allotment at tick {forecast.replenishment_tick}, which currently lists "
+            f"{forecast.replenishment_quantity} units for you. The projected gap is {shortage}. "
+            f"If this matters to you, you may consider { ' or '.join(methods) }. A question does not "
+            "create a task, debt, or obligation, and does not complete this goal; only actual stock "
+            "received or purchased counts. A contact may have none, may decline, or may not answer. "
+            "You may choose another activity or defer."
+        )
+        deadline = min(forecast.replenishment_tick, _MAX_TICK)
+        if deadline <= state.current_tick:
+            continue
+        return (GoalRecord(
+            id=goal_id,
+            owner_id=actor_id,
+            title=f"Consider securing {label} before the next allotment",
+            description=description,
+            priority=64,
+            deadline=deadline,
+            auto_complete=True,
+            conditions=[GoalCondition(
+                kind="resource_balance_minimum",
+                subject_id=actor_id,
+                resource_id=forecast.resource_id,
+                quantity=forecast.required,
+            )],
+            created_tick=state.current_tick,
+            updated_tick=state.current_tick,
+        ),)
+    return ()
+
+
+def npc_need_supply_forecasts(state: WorldState, actor_id: UUID) -> tuple[NpcNeedSupplyForecast, ...]:
+    """Return only shortfalls backed by current personal stock and a live ration."""
+    actor = state.entities.get(actor_id)
+    if actor is None or actor.kind not in {"character", "person"} or actor.status != "active":
+        return ()
+    needs = _actor_needs(actor)
+    rates = need_rates_per_day(_actor_need_pressure(actor))
+    deliveries = _upcoming_personal_rations(state, actor_id)
+    forecasts = []
+    for need_name in ("water", "food"):
+        need = getattr(needs, need_name)
+        rate = rates[need_name]
+        if need is None or rate <= 0:
+            continue
+        choices = [
+            (resource_id, delivery)
+            for resource_id, delivery in deliveries.items()
+            if resource_matches_need(state.metadata, resource_id, need_name)
+        ]
+        if not choices:
+            continue
+        resource_id, (due_tick, grant, period_ticks) = min(choices, key=lambda row: (row[1][0], row[0]))
+        duration = due_tick - state.current_tick
+        if duration <= 0:
+            continue
+        required_units = _projected_background_care_units(
+            need, rate_per_day=rate, duration_ticks=duration,
+            day_seconds=state.calendar.day_seconds,
+        )
+        if required_units <= 0:
+            continue
+        available = _usable_inventory_quantity(state, actor_id, resource_id)
+        if available >= required_units:
+            continue
+        forecasts.append(NpcNeedSupplyForecast(
+            need=need_name,
+            resource_id=resource_id,
+            available=available,
+            required=Decimal(required_units),
+            replenishment_tick=due_tick,
+            replenishment_quantity=grant,
+            period_ticks=period_ticks,
+        ))
+    forecasts.sort(key=lambda row: (
+        row.available / row.required if row.required else Decimal("1"),
+        row.replenishment_tick,
+        row.need,
+    ))
+    return tuple(forecasts)
+
+
+def _actor_needs(actor) -> NeedsComponent:
+    raw = actor.components.get("needs")
+    return NeedsComponent.model_validate(raw) if raw is not None else NeedsComponent()
+
+
+def _actor_need_pressure(actor) -> NeedPressureComponent | None:
+    raw = actor.components.get("need_pressure")
+    return NeedPressureComponent.model_validate(raw) if raw is not None else None
+
+
+def _projected_background_care_units(
+    need,
+    *,
+    rate_per_day: int,
+    duration_ticks: int,
+    day_seconds: int,
+) -> int:
+    """Count routine ten-point food/water restorations before an allotment tick.
+
+    The calculation follows the same care threshold and integer decay
+    remainder used by ``advance_background_routine``. An equal-tick harvest is
+    processed before the resolution-phase care event and is excluded here.
+    """
+    if rate_per_day <= 0 or duration_ticks <= 0 or day_seconds <= 0:
+        return 0
+    threshold = min(25, max(0, need.critical_below - 10))
+    value = need.value
+    remainder = need.decay_remainder
+    units = 0
+    if value <= threshold:
+        units = (threshold - value) // 10 + 1
+        value += units * 10
+        remainder = 0
+    first_numerator = (value - threshold) * day_seconds - remainder
+    first_offset = max(1, (first_numerator + rate_per_day - 1) // rate_per_day)
+    if first_offset >= duration_ticks:
+        return units
+    units += 1
+    # After the first threshold crossing the routine restores exactly ten
+    # points and resets the remainder. Every later interval is therefore the
+    # same ceil(10 * day / rate), which can be counted without a per-meal loop.
+    repeat_offset = max(1, (10 * day_seconds + rate_per_day - 1) // rate_per_day)
+    remaining = duration_ticks - first_offset
+    if remaining > 1:
+        units += (remaining - 1) // repeat_offset
+    return units
+
+
+def _upcoming_personal_rations(
+    state: WorldState, actor_id: UUID,
+) -> dict[str, tuple[int, Decimal, int]]:
+    schedules = [
+        row for row in state.scheduled_events
+        if row.handler_id == "environmental.harvest" and row.status == "queued"
+        and row.due_tick >= state.current_tick and row.repeat_ticks is not None
+        and row.completed_runs < row.max_runs
+        and all(
+            (dependency := next((item for item in state.scheduled_events if item.id == dependency_id), None))
+            is not None and dependency.status == "completed"
+            for dependency_id in row.dependencies
+        )
+    ]
+    if not schedules:
+        return {}
+    schedule = min(schedules, key=lambda row: (row.due_tick, str(row.id)))
+    result: dict[str, tuple[int, Decimal, int]] = {}
+    for region in sorted(state.entities.values(), key=lambda entity: str(entity.id)):
+        raw_place = region.components.get("place")
+        if not isinstance(raw_place, dict):
+            continue
+        try:
+            place = PlaceComponent.model_validate(raw_place)
+        except (TypeError, ValueError):
+            continue
+        for policy in place.renewable_harvests:
+            if (policy.period_ticks != schedule.repeat_ticks
+                    or policy.last_issued_period != schedule.completed_runs
+                    or policy.issued_total >= policy.maximum_total):
+                continue
+            recipient = next((row for row in policy.recipients if row.entity_id == actor_id), None)
+            if recipient is None:
+                continue
+            account = state.resources.get(recipient.account_id)
+            if (account is None or account.account_type != "holder" or account.owner_id != actor_id
+                    or account.resource_id != policy.resource_id):
+                continue
+            remaining = policy.maximum_total - policy.issued_total
+            allocation = Decimal("0")
+            active_recipients = sorted(
+                (row for row in policy.recipients
+                 if (target := state.entities.get(row.entity_id)) is not None
+                 and target.kind in {"character", "person"}
+                 and target.status not in {"dead", "retired"}),
+                key=lambda row: str(row.entity_id),
+            )
+            for row in active_recipients:
+                quantity = min(row.per_period, remaining)
+                remaining -= quantity
+                if row.entity_id == actor_id:
+                    allocation = quantity
+                    break
+            if allocation <= 0:
+                continue
+            previous = result.get(policy.resource_id)
+            if previous is None or schedule.due_tick < previous[0]:
+                result[policy.resource_id] = (schedule.due_tick, allocation, policy.period_ticks)
+            elif schedule.due_tick == previous[0]:
+                with localcontext() as context:
+                    context.prec = 80
+                    result[policy.resource_id] = (
+                        schedule.due_tick, previous[1] + allocation,
+                        min(previous[2], policy.period_ticks),
+                    )
+    return result
+
+
+def _usable_inventory_quantity(state: WorldState, actor_id: UUID, resource_id: str) -> Decimal:
+    actor = state.entities[actor_id]
+    try:
+        inventory = InventoryComponent.model_validate(actor.components.get("inventory"))
+    except (TypeError, ValueError):
+        return Decimal("0")
+    selected = next((
+        (account_id, row) for account_id, row in state.resources.items()
+        if row.account_type == "holder" and row.owner_id == actor_id and row.resource_id == resource_id
+    ), None)
+    if selected is None:
+        return Decimal("0")
+    account_id, account = selected
+    lot_quantity = sum((
+        lot.quantity for lot in inventory.lots
+        if lot.account_id == account_id and lot.resource_id == resource_id
+        and (lot.expiry_tick is None or lot.expiry_tick > state.current_tick)
+    ), Decimal("0"))
+    return min(account.balance, lot_quantity)
+
+
+def _affordable_need_listing(state: WorldState, actor_id: UUID, resource_id: str):
+    actor = state.entities[actor_id]
+    place = state.entities.get(actor.location_id) if actor.location_id is not None else None
+    if (state.metadata.get(NPC_SHARED_TRADE_POLICY) is not True
+            or any(row.actor_id == actor_id and row.status == "in_transit" for row in state.travel_journeys)
+            or place is None or place.kind not in {"place", "location"} or place.status != "active"
+            or not entity_visible_to_actor(state, actor_id, place.id)):
+        return None
+    try:
+        market = MarketComponent.model_validate(place.components.get("market"))
+    except (TypeError, ValueError):
+        return None
+    cash = sum((
+        account.balance for account in state.resources.values()
+        if account.owner_id == actor_id and account.account_type == "holder"
+        and account.resource_id == market.currency_resource_id
+    ), Decimal("0"))
+    contacts = set(_accessible_known_people(state, actor_id))
+    for offer in sorted(market.offers, key=lambda row: str(row.listing_id)):
+        seller = state.entities.get(offer.seller_id)
+        stock = state.resources.get(offer.stock_account_id)
+        if (not offer.active or offer.resource_id != resource_id or seller is None
+                or seller.status != "active" or seller.id not in contacts or seller.location_id != place.id
+                or not entity_visible_to_actor(state, seller.id, actor_id)
+                or stock is None or stock.resource_id != resource_id
+                or stock.balance < offer.minimum_quantity
+                or offer.minimum_quantity * offer.unit_price_minor > cash):
+            continue
+        return offer, seller
+    return None
+
+
+def _resource_label(state: WorldState, resource_id: str) -> str:
+    catalog = state.metadata.get("resource_catalog")
+    if isinstance(catalog, dict):
+        label = catalog.get(resource_id)
+        if isinstance(label, str) and label.strip():
+            return label.strip()
+    return resource_id.rsplit(".", 1)[-1].replace("_", " ")
 
 
 def npc_personal_initiative_goals(
@@ -258,6 +626,46 @@ def npc_work_application_goal(state: WorldState, actor_id: UUID) -> GoalRecord |
     if selected is None:
         return None
     posting, terms, employer = selected
+    return _build_work_application_goal(state, actor_id, posting, terms, employer)
+
+
+def work_application_opportunity_for_posting(
+    state: WorldState,
+    posting_id: UUID,
+) -> tuple[UUID, GoalRecord] | None:
+    """Select one currently qualified local applicant and build their posting-bound goal.
+
+    Organization strategy uses this for a separately recorded notice. It shares
+    eligibility, identity, and unresolved-application checks with personal
+    opportunity discovery, so the notice can never add a second goal for the
+    same person and posting period.
+    """
+    posting = next((row for row in state.work_postings if row.posting_id == posting_id), None)
+    if posting is None or _has_active_application_for_posting(state, posting_id):
+        return None
+    try:
+        terms = registered_work_shift_terms(state).get(posting_id)
+    except (WorkShiftError, TypeError, ValueError):
+        return None
+    if terms is None:
+        return None
+    applicants = _eligible_posting_applicants(state, posting, terms)
+    for person, _skill_fit, _relative_wage_balance, _stable_rank in applicants:
+        goal = _build_work_application_goal(
+            state, person.id, posting, terms, state.entities[posting.employer_id],
+        )
+        if goal is not None:
+            return person.id, goal
+    return None
+
+
+def _build_work_application_goal(
+    state: WorldState,
+    actor_id: UUID,
+    posting: WorkPosting,
+    terms: WorkShiftTerms,
+    employer,
+) -> GoalRecord | None:
     period = state.current_tick // max(1, NPC_PERSONAL_INITIATIVE_COOLDOWN_DAYS * state.calendar.day_seconds)
     eligible_days = NPC_PERSONAL_INITIATIVE_COOLDOWN_DAYS
     if posting.valid_until_tick is not None:
@@ -298,7 +706,25 @@ def npc_work_application_goal(state: WorldState, actor_id: UUID) -> GoalRecord |
 def _has_open_work_application_goal(state: WorldState, actor_id: UUID) -> bool:
     return any(
         goal.owner_id == actor_id and goal.status == "active"
+        and goal.created_tick <= state.current_tick
+        and (goal.deadline is None or goal.deadline >= state.current_tick)
         and any(condition.capability_id == "world.action.take_job.v1" for condition in goal.conditions)
+        for goal in state.goals
+    )
+
+
+def _has_active_application_for_posting(state: WorldState, posting_id: UUID) -> bool:
+    return any(
+        goal.status == "active"
+        and goal.created_tick <= state.current_tick
+        and (goal.deadline is None or goal.deadline >= state.current_tick)
+        and any(
+            condition.kind == "npc_action_completed"
+            and condition.capability_id == "world.action.take_job.v1"
+            and condition.argument_key == "posting_id"
+            and condition.argument_value == str(posting_id)
+            for condition in goal.conditions
+        )
         for goal in state.goals
     )
 

@@ -704,7 +704,13 @@ class _WorldSeedBuilder:
                 NPC_STANDING_REVIEW_POLICY: True,
             })
         if self.pack.version == _SOCIETY_WORLD_PACK_VERSION:
-            metadata.update({"npc_proposal_repair_v1": True, "npc_private_gift_choices_v1": True})
+            metadata.update({
+                "npc_proposal_repair_v1": True,
+                "npc_private_gift_choices_v1": True,
+                "npc_personal_goal_continuity_v1": True,
+                "npc_need_supply_choice_v1": True,
+                "ambient_mission_context_v1": True,
+            })
         if self.pack.version in _SEMANTIC_GOALS_VERSIONS:
             metadata.update({
                 NPC_GOAL_CHOICE_IGNITION_POLICY: True,
