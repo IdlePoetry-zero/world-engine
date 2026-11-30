@@ -18,7 +18,13 @@ from world_engine.domain.components import (
 )
 from world_engine.domain.models import AccessScope, ResourceAccount, WorldEntity, WorldState
 from world_engine.domain.npc_plans import NpcPlanStep
-from world_engine.domain.npc_plan_review import schedule_npc_social_request_response
+from world_engine.domain.errors import InvalidEvent
+from world_engine.domain.npc_plan_review import (
+    NPC_CURRENT_RESPONSE_SCHEDULE_POLICY,
+    reconcile_npc_social_request_reviews,
+    schedule_npc_social_request_response,
+    validate_npc_plan_review_schedule,
+)
 from world_engine.domain.private_gifts import PrivateGiftChangedEvent
 from world_engine.domain.npc_social_response import (
     build_npc_social_response_goals,
@@ -26,6 +32,8 @@ from world_engine.domain.npc_social_response import (
 )
 from world_engine.domain.social_requests import SocialRequestRecord
 from world_engine.adapters.models import RoleTask
+from world_engine.simulation import SimulationEngine, WorldAdvancePlan
+from world_engine.simulation.contracts import SimulationContext
 
 
 def _question_state(message: str, *, gifts_enabled: bool = True, stock: Decimal = Decimal("2")):
@@ -138,6 +146,37 @@ def test_material_question_can_offer_only_matching_owned_stock_voluntarily():
     assert not npc_social_response_plan_matches(
         state, responder_id, request.request_id, request.revision, {gift_goal.id}, [wrong_item],
     )
+
+
+def test_stale_social_opportunity_is_recomputed_only_under_current_response_policy():
+    base, responder_id, _, request = _question_state("Could you answer my question?")
+    world_id = uuid4()
+    current_tick = base.calendar.day_seconds
+    legacy = base.model_copy(update={"current_tick": current_tick})
+    legacy_schedule, = reconcile_npc_social_request_reviews(legacy, world_id)
+    assert legacy_schedule.due_tick == request.response_opportunity_tick
+    assert legacy_schedule.due_tick < legacy.current_tick
+
+    current = legacy.model_copy(update={
+        "metadata": {NPC_CURRENT_RESPONSE_SCHEDULE_POLICY: True},
+    })
+    current_schedule, = reconcile_npc_social_request_reviews(current, world_id)
+    assert current_schedule.due_tick == current_tick
+    assert current_schedule.due_tick >= current.current_tick
+    assert current_schedule.payload["actor_id"] == str(responder_id)
+    stale = current_schedule.model_copy(update={"due_tick": current.current_tick - 1})
+    with pytest.raises(InvalidEvent, match="malformed or unregistered"):
+        validate_npc_plan_review_schedule(current, stale, world_id)
+
+    pending_state = current.model_copy(update={"scheduled_events": [current_schedule]})
+    context = SimulationContext(
+        world_id=world_id, branch_id=uuid4(), command_id=uuid4(), state_version=0, world_seed="social-wake",
+    )
+    resolution = SimulationEngine().plan_window(
+        pending_state, WorldAdvancePlan(target_tick=current_tick + 1), context,
+    )
+    assert resolution.outcome == "decision_required"
+    assert resolution.decision_requests[0].kind == "npc.plan_review"
 
 
 def test_question_without_owned_resource_reference_empty_stock_and_legacy_pack_do_not_create_gift_choices():

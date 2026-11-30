@@ -10,6 +10,7 @@ from world_engine.domain.errors import InvalidEvent
 from world_engine.domain.gameplay_events import GoalUpdatedEvent, KnowledgeAcquiredEvent, RelationDimensionChangedEvent
 from world_engine.domain.models import WorldEntity, WorldState
 from world_engine.domain.npc_plan_review import (
+    NPC_CURRENT_RESPONSE_SCHEDULE_POLICY,
     NPC_GOAL_CHOICE_IGNITION_POLICY,
     build_npc_plan_review_schedule,
     npc_plan_review_schedule_id,
@@ -115,6 +116,9 @@ def test_collaborative_invitation_keeps_exact_terms_and_requires_explicit_accept
     # The row's due tick is only a response window; it is not the activity date.
     assert invitation.due_tick > activity_time
     assert not state.goals
+    assert not any(row.id == npc_social_request_review_schedule_id(
+        _context(requester_id).world_id, recipient_id,
+    ) for row in state.scheduled_events)
 
     from world_engine.application.visibility import _participant_social_requests
 
@@ -596,6 +600,37 @@ def test_question_marks_a_private_memory_without_task_and_schedules_same_tick_an
     standing_after_answer = next(row for row in answered.scheduled_events
                                  if row.id == npc_plan_review_schedule_id(_context(asker_id).world_id, recipient_id))
     assert standing_after_answer == standing
+
+
+def test_current_response_policy_schedules_v3_proposals_without_changing_legacy_replay():
+    legacy, place_id, _other, requester_id, recipient_id, _source_id = _state()
+    utterance = "Could you inspect the archive with me tomorrow?"
+    task = {
+        "kind": "collaborative_activity", "performer": "recipient",
+        "terms_quote": "inspect the archive with me tomorrow",
+        "time_quote": "tomorrow", "scheduled_tick": legacy.calendar.day_seconds,
+    }
+    legacy_after, legacy_events = _exchange(
+        legacy, requester_id, recipient_id, utterance=utterance,
+        dialogue_action="request", dialogue_task=task,
+    )
+    assert any(isinstance(row, SocialRequestChangedEvent) and row.protocol_version == "social_request.v3"
+               for row in legacy_events)
+    schedule_id = npc_social_request_review_schedule_id(_context(requester_id).world_id, recipient_id)
+    assert not any(row.id == schedule_id for row in legacy_after.scheduled_events)
+
+    current = legacy.model_copy(update={
+        "metadata": {NPC_GOAL_CHOICE_IGNITION_POLICY: True, NPC_CURRENT_RESPONSE_SCHEDULE_POLICY: True},
+    })
+    current_after, current_events = _exchange(
+        current, requester_id, recipient_id, utterance=utterance,
+        dialogue_action="request", dialogue_task=task,
+    )
+    proposal = next(row for row in current_events if isinstance(row, SocialRequestChangedEvent))
+    schedule, = [row for row in current_after.scheduled_events if row.id == schedule_id]
+    assert schedule.due_tick == current_after.current_tick
+    assert schedule.due_tick == proposal.resulting_request.response_opportunity_tick
+    assert schedule.payload["social_request_id"] == str(proposal.resulting_request.request_id)
 
 
 def test_question_deferral_keeps_original_incoming_anchor_for_later_reply():

@@ -709,7 +709,7 @@ class _WorldSeedBuilder:
                 "npc_private_gift_choices_v1": True,
                 "npc_personal_goal_continuity_v1": True,
                 "npc_need_supply_choice_v1": True,
-                "ambient_mission_context_v1": True,
+                "npc_current_response_schedule_v1": True, "ambient_mission_context_v1": True,
             })
         if self.pack.version in _SEMANTIC_GOALS_VERSIONS:
             metadata.update({

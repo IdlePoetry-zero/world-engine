@@ -633,7 +633,10 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
                         scheduled_rows.append(scheduled)
                     else:
                         scheduled_rows[index] = scheduled
-            if event.protocol_version == "social_request.v2":
+            from .npc_plan_review import NPC_CURRENT_RESPONSE_SCHEDULE_POLICY
+            if (event.protocol_version == "social_request.v2"
+                    or event.protocol_version == "social_request.v3"
+                    and state.metadata.get(NPC_CURRENT_RESPONSE_SCHEDULE_POLICY) is True):
                 from .npc_plan_review import reconcile_npc_social_request_reviews
                 scheduling_state = state.model_copy(update={
                     "social_requests": requests, "scheduled_events": scheduled_rows,

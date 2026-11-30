@@ -33,6 +33,7 @@ NPC_GOAL_FOLLOWUP_REVIEW_POLICY = "npc_goal_followup_review_v1"
 NPC_STANDING_REVIEW_POLICY = "npc_standing_reviews_v1"
 NPC_RECURRENT_ARRIVAL_REVIEW_POLICY = "npc_recurrent_arrival_reviews_v1"
 NPC_GOAL_CHOICE_IGNITION_POLICY = "npc_goal_choice_ignition_v1"
+NPC_CURRENT_RESPONSE_SCHEDULE_POLICY = "npc_current_response_schedule_v1"
 NPC_SOCIAL_REQUEST_REVIEW_NAMESPACE = "npc.social_request_response_review.v1"
 NPC_NO_SAME_PLAN_RETRY_POLICY = "npc_no_same_plan_retry_v1"
 NPC_RECORD_PREFLIGHT_FAILURE_POLICY = "npc_record_preflight_failures_v1"
@@ -100,7 +101,10 @@ def schedule_npc_social_request_response(
     from .social_requests import social_response_opportunity_tick
 
     due_tick = request.response_opportunity_tick
-    if due_tick is None:
+    if due_tick is None or (
+        state.metadata.get(NPC_CURRENT_RESPONSE_SCHEDULE_POLICY) is True
+        and due_tick < state.current_tick
+    ):
         due_tick = social_response_opportunity_tick(state, request.response_owner_id, state.current_tick)
     if due_tick > request.due_tick or due_tick > _MAX_TICK:
         return None
@@ -168,7 +172,10 @@ def reconcile_npc_social_request_reviews(state: WorldState, namespace_id: UUID) 
         ranked = []
         for request in candidates:
             response_tick = request.response_opportunity_tick
-            if response_tick is None:
+            if response_tick is None or (
+                state.metadata.get(NPC_CURRENT_RESPONSE_SCHEDULE_POLICY) is True
+                and response_tick < state.current_tick
+            ):
                 from .social_requests import social_response_opportunity_tick
                 response_tick = social_response_opportunity_tick(state, actor_id, state.current_tick)
             if response_tick <= request.due_tick:
@@ -405,6 +412,8 @@ def validate_npc_plan_review_schedule(
                     or request.response_owner_id != actor_id
                     or request.status not in {"pending", "countered", "deferred"}
                     or request.due_tick < parsed.due_tick
+                    or state.metadata.get(NPC_CURRENT_RESPONSE_SCHEDULE_POLICY) is True
+                    and parsed.due_tick < state.current_tick
                     or request.response_opportunity_tick is not None
                     and parsed.due_tick < request.response_opportunity_tick):
                 raise ValueError("social response schedule no longer matches its current private request")
