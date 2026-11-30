@@ -33,6 +33,21 @@ def graph_summary(actors, pairs):
     }
 
 
+def stable_first_step(step):
+    """Compare repeat encounters without turning new messages, clocks or receipts into new activities."""
+    capability = step['capability_id']
+    action = capability.split('.')[2]
+    args = step['arguments']
+    fields = {
+        'move': ('destination_id',), 'explore': ('place_id', 'focus'), 'train': ('skill_id',),
+        'trade': ('listing_id', 'side'), 'produce': ('recipe_id', 'place_id'), 'take_job': ('posting_id',),
+    }
+    if action == 'speak':
+        return (capability, tuple(sorted(args.get('target_ids', []))), args.get('channel'),
+                args.get('dialogue_action'), (args.get('dialogue_task') or {}).get('kind'))
+    return (capability, *(args.get(f) for f in fields.get(action, ())))
+
+
 def state_summary(state):
     actors = [e for e in state["entities"].values() if e["kind"] in ("character", "person") and e["id"] != state["player_id"]]
     needs = {}
@@ -128,6 +143,7 @@ def audit(directory):
         monthly = defaultdict(Counter)
         speech_pairs, brief_pairs = Counter(), Counter()
         first_steps, progress, parent_examples = Counter(), Counter(), []
+        stable_steps = Counter()
         families_by_actor = defaultdict(Counter)
         words = {}
         request_history = defaultdict(list)
@@ -200,6 +216,7 @@ def audit(directory):
                     )}
                     signature = (plan["actor_id"],step["capability_id"],json.dumps(args,sort_keys=True))
                     first_steps[signature] += 1
+                    stable_steps[(plan['actor_id'], stable_first_step(step))] += 1
                     families_by_actor[plan['actor_id']][step['capability_id']] += 1
                     choices_by_person[plan["actor_id"]].append({
                         "plan_id": plan["plan_id"], "seq": seq, "day": round(tick/day, 2),
@@ -265,6 +282,7 @@ def audit(directory):
             "first_step_capabilities": dict(sum(families_by_actor.values(), Counter())),
             "actors_by_distinct_first_capabilities": dict(Counter(len(families_by_actor[p]) for p in people)),
             "first_steps_repeated_after_first":sum(n-1 for n in first_steps.values()),
+            "repeats_same_actor_capability_and_core_target":sum(n-1 for n in stable_steps.values()),
             "directed_relation_net_changes":dict(changed_dimensions),
             "reply_evidence":dict(progress),"cross_month_reply_examples":parent_examples,
             "ambient_outcomes":dict(reasons),"organization_review_receipts":dict(strategies),
