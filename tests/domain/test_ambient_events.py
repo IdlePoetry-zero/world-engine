@@ -119,6 +119,12 @@ def test_ambient_topic_requires_real_inspection_and_remains_private():
     reviewed = settled.model_copy(update={"goals": [
         row.model_copy(update={"status": "succeeded"}) if row.id == goal.id else row for row in settled.goals
     ]})
+    from world_engine.application.npc_planning import _goal_view
+
+    assert _goal_view(settled, report, {})["conditions"][-1]["reportable_inspections"] == []
+    assert _goal_view(reviewed, report, {})["conditions"][-1]["reportable_inspections"] == [{
+        "topic_record_id": str(receipt.record.id), "result": "nothing_hidden_found",
+    }]
     feedback, = build_private_speech_events(
         reviewed, reviewed.entities[investigator], speech, context.model_copy(update={"command_id": uuid4()}),
     )

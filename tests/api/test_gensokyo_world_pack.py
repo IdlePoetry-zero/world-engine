@@ -206,7 +206,10 @@ def test_causal_19_adds_evidence_goals_and_preserves_18_and_17_builder_semantics
     current_reviews = [row for row in current.scheduled_events if row.handler_id == "npc.goal_review"]
     old_reviews = [row for row in old.scheduled_events if row.handler_id == "npc.goal_review"]
 
-    assert current.metadata["pack_version"] == CAUSAL_PACK_VERSION == "1.9.0"
+    assert sha256(build_archive(causal_world=True, pack_version="1.9.0")).hexdigest() == (
+        "b7567be952bfaa6a5f25ced7a58f91d8b0c1da8cfd7cc9b74d011528909fdaee"
+    )
+    assert current.metadata["pack_version"] == CAUSAL_PACK_VERSION == "1.10.0"
     assert current.metadata["npc_recurrent_arrival_reviews_v1"] is True
     assert current.metadata["npc_goal_choice_ignition_v1"] is True
     assert current.metadata["social_contact_personality_v2"] is True

@@ -53,9 +53,9 @@ PACK_VERSION = "1.5.0"
 SOCIAL_PACK_VERSION = "1.6.0"
 LEGACY_CAUSAL_PACK_VERSION = "1.7.0"
 PREVIOUS_CAUSAL_PACK_VERSION = "1.8.0"
-CAUSAL_PACK_VERSION = "1.9.0"
+CAUSAL_PACK_VERSION = "1.10.0"
 GENSOKYO_RECURRENT_REVIEW_VERSION = "1.9.0"
-_GENSOKYO_RECURRENT_REVIEW_VERSIONS = {PREVIOUS_CAUSAL_PACK_VERSION, GENSOKYO_RECURRENT_REVIEW_VERSION}
+_GENSOKYO_RECURRENT_REVIEW_VERSIONS = {PREVIOUS_CAUSAL_PACK_VERSION, GENSOKYO_RECURRENT_REVIEW_VERSION, CAUSAL_PACK_VERSION}
 PACK_TITLE = "东方幻想乡·异变年代"
 
 _AMBIENT_PRESETS = (
@@ -846,7 +846,7 @@ def _opening_pack_version(
     allowed = {default}
     if causal_world:
         allowed.add(LEGACY_CAUSAL_PACK_VERSION)
-        allowed.add(PREVIOUS_CAUSAL_PACK_VERSION)
+        allowed.update({PREVIOUS_CAUSAL_PACK_VERSION, GENSOKYO_RECURRENT_REVIEW_VERSION})
     if requested is not None and requested not in allowed:
         raise ValueError("The requested Gensokyo pack version does not match its opening mode.")
     return requested or default
@@ -860,7 +860,7 @@ def build_opening(chapter: Chapter, *, social_world: bool = False, causal_world:
         social_world=social_world, causal_world=causal_world, requested=pack_version,
     )
     recurrent_reviews = causal_world and pack_version in _GENSOKYO_RECURRENT_REVIEW_VERSIONS
-    meaningful_goals = causal_world and pack_version == CAUSAL_PACK_VERSION
+    meaningful_goals = causal_world and pack_version in {GENSOKYO_RECURRENT_REVIEW_VERSION, CAUSAL_PACK_VERSION}
     references = build_reference_entries()
     history = {
         entry.source_key: entry for entry in references if entry.source_key in HISTORY_WORKS
@@ -967,6 +967,8 @@ def build_opening(chapter: Chapter, *, social_world: bool = False, causal_world:
             **({
                 AMBIENT_FOLLOWUP_POLICY: True, NPC_SHARED_EXPLORATION_POLICY: True, NPC_GOAL_FOLLOWUP_REVIEW_POLICY: True,
             } if causal_world else {}),
+            **({"npc_proposal_repair_v1": True, "npc_private_gift_choices_v1": True}
+               if causal_world and pack_version == CAUSAL_PACK_VERSION else {}),
             **({NPC_RECURRENT_ARRIVAL_REVIEW_POLICY: True} if recurrent_reviews else {}),
             **({NPC_SHARED_TRAINING_POLICY: True} if recurrent_reviews else {}),
             **({

@@ -143,6 +143,8 @@ def audit(directory):
         goals_by_id = {g["id"]: g for g in after["goals"]}
         selected_conditions = Counter()
         purchased_resources = Counter()
+        conditions_by_actor = defaultdict(Counter)
+        purchases_by_buyer = defaultdict(Counter)
         monthly = defaultdict(Counter)
         speech_pairs, brief_pairs = Counter(), Counter()
         first_steps, progress, parent_examples = Counter(), Counter(), []
@@ -169,6 +171,7 @@ def audit(directory):
             data = json.loads(raw)
             if kind == "market_trade_executed":
                 purchased_resources[data["resource_id"]] += 1
+                purchases_by_buyer[data["buyer_id"]][data["resource_id"]] += 1
             if kind == "npc_plan_review_resolved":
                 reviews_by_person[data["actor_id"]][data["reason"]] += 1
             elif kind == "social_request_changed":
@@ -221,6 +224,7 @@ def audit(directory):
                     for c in goals_by_id.get(gid, {}).get("conditions", [])
                 }:
                     selected_conditions[condition] += 1
+                    conditions_by_actor[plan["actor_id"]][condition] += 1
                 if plan["steps"]:
                     step = plan["steps"][0]
                     args = {k:v for k,v in step["arguments"].items() if k not in (
@@ -278,9 +282,9 @@ def audit(directory):
             ]
             person_activity[actor_id] = {
                 "name": after["entities"][actor_id]["name"], "reviews": dict(reviews_by_person[actor_id]),
-                "plans_by_selected_condition": dict(selected_conditions),
-            "executed_trades_by_resource": dict(purchased_resources),
-            "first_step_capabilities": dict(families_by_actor[actor_id]),
+                "plans_by_selected_condition": dict(conditions_by_actor[actor_id]),
+                "purchases_by_resource": dict(purchases_by_buyer[actor_id]),
+                "first_step_capabilities": dict(families_by_actor[actor_id]),
                 "choices": choices, "blockers": failures[actor_id],
             }
         return {

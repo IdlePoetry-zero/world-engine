@@ -86,7 +86,9 @@ _SOCIAL_WORLD_PACK_VERSION = "2.14.0"
 _CAUSAL_WORLD_PACK_VERSION = "2.15.0"
 _HETEROGENEOUS_WORLD_PACK_VERSION = "2.16.0"
 _SEMANTIC_GOALS_WORLD_PACK_VERSION = "2.17.0"
-_HETEROGENEOUS_WORLD_PACK_VERSIONS = {_HETEROGENEOUS_WORLD_PACK_VERSION, _SEMANTIC_GOALS_WORLD_PACK_VERSION}
+_SOCIETY_WORLD_PACK_VERSION = "2.18.0"
+_SEMANTIC_GOALS_VERSIONS = {_SEMANTIC_GOALS_WORLD_PACK_VERSION, _SOCIETY_WORLD_PACK_VERSION}
+_HETEROGENEOUS_WORLD_PACK_VERSIONS = {_HETEROGENEOUS_WORLD_PACK_VERSION, *_SEMANTIC_GOALS_VERSIONS}
 _CAUSAL_WORLD_PACK_VERSIONS = {
     _CAUSAL_WORLD_PACK_VERSION, *_HETEROGENEOUS_WORLD_PACK_VERSIONS,
 }
@@ -144,6 +146,7 @@ _OPENING_CHOICES = {
          "version": _HETEROGENEOUS_WORLD_PACK_VERSION},
         {"title": "目标与选择", "description": "目标按实际行动验证进度，失败后会记录具体阻碍并等待改计划。",
          "version": _SEMANTIC_GOALS_WORLD_PACK_VERSION},
+        {"title": "各自的打算", "description": "人物可延续兴趣、制作、交往或处理现实困难，机构根据章程审视身边的变化。", "version": _SOCIETY_WORLD_PACK_VERSION},
     ),
     "low_magic_feudal": (
         {"title": "沿灰境林道出发", "description": "规划多段旅程。抵达林道驿点后，可赶路，也可停留核对过路抄表。",
@@ -158,6 +161,7 @@ _OPENING_CHOICES = {
          "version": _HETEROGENEOUS_WORLD_PACK_VERSION},
         {"title": "河谷中的目标与选择", "description": "目标按实际行动验证进度，失败后会记录具体阻碍并等待改计划。",
          "version": _SEMANTIC_GOALS_WORLD_PACK_VERSION},
+        {"title": "各自的打算", "description": "人物可延续兴趣、制作、交往或处理现实困难，机构根据章程审视身边的变化。", "version": _SOCIETY_WORLD_PACK_VERSION},
     ),
     "long_life_cultivation": (
         {"title": "宗门与山行", "description": "驻地的日常接触会逐步影响人物关系，修行和旅行仍由你安排。",
@@ -168,6 +172,7 @@ _OPENING_CHOICES = {
          "version": _HETEROGENEOUS_WORLD_PACK_VERSION},
         {"title": "山居目标与选择", "description": "目标按实际行动验证进度，失败后会记录具体阻碍并等待改计划。",
          "version": _SEMANTIC_GOALS_WORLD_PACK_VERSION},
+        {"title": "各自的打算", "description": "人物可延续兴趣、制作、交往或处理现实困难，机构根据章程审视身边的变化。", "version": _SOCIETY_WORLD_PACK_VERSION},
     ),
 }
 
@@ -200,7 +205,7 @@ class ContentCatalog:
                     _CASE_PACK_VERSION, _TRUST_PACK_VERSION, _FAMILY_PACK_VERSION, _WAYPOINT_OPENING_PACK_VERSION,
                     ROUTINE_OPENING_PACK_VERSION, _ORGANIZATION_STRATEGY_PACK_VERSION, _SOCIAL_WORLD_PACK_VERSION,
                     _CAUSAL_WORLD_PACK_VERSION, _HETEROGENEOUS_WORLD_PACK_VERSION,
-                    _SEMANTIC_GOALS_WORLD_PACK_VERSION,
+                    _SEMANTIC_GOALS_WORLD_PACK_VERSION, _SOCIETY_WORLD_PACK_VERSION,
                 ],
                 "sustained_available_versions": (
                     [
@@ -390,7 +395,7 @@ class ContentCatalog:
                 components = state.entities[organization_id].components
                 source_id = UUID(components["treasury"]["accounts"][pack.currency_id])
                 if pack.version in _HETEROGENEOUS_WORLD_PACK_VERSIONS:
-                    if pack.version == _SEMANTIC_GOALS_WORLD_PACK_VERSION:
+                    if pack.version in _SEMANTIC_GOALS_VERSIONS:
                         focus_account_id = select_mission_focus_account(
                             state, organization_id, role=components.get("public_role", ""),
                             mission=components["governance"]["charter"], currency_resource_id=pack.currency_id,
@@ -421,11 +426,11 @@ class ContentCatalog:
                         first_review_days=(2 + index % 21 if causal else 2),
                         allow_current_leader=causal,
                     )
-        if pack.version == _SEMANTIC_GOALS_WORLD_PACK_VERSION:
+        if pack.version in _SEMANTIC_GOALS_VERSIONS:
             state = install_versioned_organization_strategies(
                 state, pack_version=pack.version, pack_id=pack.pack_id,
             )
-        if pack.pack_id == "modern_city" and pack.version == _SEMANTIC_GOALS_WORLD_PACK_VERSION:
+        if pack.pack_id == "modern_city" and pack.version in _SEMANTIC_GOALS_VERSIONS:
             state = with_family_contact_directory(state, channel="telephone")
         return NewWorld(
             world_id=uuid5(namespace, "world"),
@@ -438,7 +443,7 @@ class ContentCatalog:
 
 
 def _opening_seed_version(version: str) -> str:
-    if version == _SEMANTIC_GOALS_WORLD_PACK_VERSION:
+    if version in _SEMANTIC_GOALS_VERSIONS:
         return _HETEROGENEOUS_WORLD_PACK_VERSION
     return version
 
@@ -698,7 +703,9 @@ class _WorldSeedBuilder:
                 NPC_SHARED_TRADE_POLICY: True, NPC_SHARED_TRAINING_POLICY: True,
                 NPC_STANDING_REVIEW_POLICY: True,
             })
-        if self.pack.version == _SEMANTIC_GOALS_WORLD_PACK_VERSION:
+        if self.pack.version == _SOCIETY_WORLD_PACK_VERSION:
+            metadata.update({"npc_proposal_repair_v1": True, "npc_private_gift_choices_v1": True})
+        if self.pack.version in _SEMANTIC_GOALS_VERSIONS:
             metadata.update({
                 NPC_GOAL_CHOICE_IGNITION_POLICY: True,
                 NPC_FAILURE_REVIEW_POLICY: True,
@@ -2228,7 +2235,7 @@ class _WorldSeedBuilder:
                         "kind": "npc_action_completed", "subject_id": str(entity_id),
                         "target_id": counterpart, "capability_id": "world.action.speak.v1",
                     }
-                    if self.pack.version == _SEMANTIC_GOALS_WORLD_PACK_VERSION
+                    if self.pack.version in _SEMANTIC_GOALS_VERSIONS
                     else {
                         "kind": "relationship_dimension_minimum", "subject_id": str(entity_id),
                         "target_id": counterpart, "dimension": "familiarity", "threshold": "11",

@@ -109,7 +109,7 @@ def test_catalog_lists_three_distinct_full_packs(catalog: ContentCatalog) -> Non
     }
     assert len({pack["summary"] for pack in packs}) == 3
     assert {pack["version"] for pack in packs} == {"2.0.0"}
-    versions = ["2.0.0", "2.2.0", "2.3.0", "2.8.0", "2.12.0", "2.13.0", "2.14.0", "2.15.0", "2.16.0", "2.17.0"]
+    versions = ["2.0.0", "2.2.0", "2.3.0", "2.8.0", "2.12.0", "2.13.0", "2.14.0", "2.15.0", "2.16.0", "2.17.0", "2.18.0"]
     assert all(pack["available_versions"] == versions for pack in packs)
     assert all(pack["capacity"] == {
         "countries": 24,
@@ -753,9 +753,10 @@ def test_catalog_draft_persists_through_world_application(catalog: ContentCatalo
     finally:
         database.dispose()
 
-def test_rules_revision_preserves_seeded_residents_and_distinct_world_identity(catalog):
+@pytest.mark.parametrize(("previous", "current"), [("2.16.0", "2.17.0"), ("2.17.0", "2.18.0")])
+def test_rules_revision_preserves_seeded_residents_and_distinct_world_identity(catalog, previous, current):
     old, new = (catalog.build_world("modern_city", "Matched city", "Observer", seed=19, pack_version=version)
-                for version in ("2.16.0", "2.17.0"))
+                for version in (previous, current))
     assert old.world_id != new.world_id
     assert old.branch_id != new.branch_id
 

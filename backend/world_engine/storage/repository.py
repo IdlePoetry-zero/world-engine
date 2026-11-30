@@ -156,6 +156,7 @@ from world_engine.domain.models import (
 )
 from world_engine.domain.reducers import (
     LedgerPosting,
+    _trusted_reducer_batch,
     apply_event,
     ledger_postings,
     state_hash,
@@ -3064,50 +3065,55 @@ class WorldRepository:
                 # Once the supplied batch is fully reduced, append ready reactions
                 # in priority order. Each appended event can unlock another.
                 committed_events = list(typed_events)
-                for index, event in enumerate(committed_events):
+                with _trusted_reducer_batch(
+                    next_state, prevalidated=True, enabled=not projection_reused,
+                ) as batch_state:
                     if not projection_reused:
-                        next_state = apply_event(next_state, event)
-                    if reaction_ids and index == len(committed_events) - 1:
-                        reaction = ready_story_reaction(next_state)
-                        if reaction is not None:
-                            reaction_event_id = story_reaction_event_id(command.command_id, reaction.reaction_id)
-                            if len(committed_events) == MAX_EVENTS_PER_COMMAND or reaction_event_id in event_ids:
-                                raise InvalidEvent("Derived story reaction exceeds the batch limit or repeats an event ID.")
-                            committed_events.append(settle_story_reaction(
-                                next_state, reaction, reaction_event_id, world_id=world_id,
-                            ))
-                            event_ids.append(reaction_event_id)
-                    event_tick = (
-                        itinerary_transit_projection_receipt.event_ticks[index]
-                        if itinerary_transit_projection_reused
-                        else itinerary_care_projection.event_ticks[index]
-                        if projection_reused
-                        else next_state.current_tick
-                    )
-                    event_postings = ledger_postings(event)
-                    validate_ledger_postings(event_postings)
-                    postings.extend(event_postings)
-                    event_postings_by_event.append(event_postings)
-                    event_records.append(
-                        EventRecord(
-                            event_id=event.event_id,
-                            world_id=world_id,
-                            branch_id=branch_id,
-                            sequence=first_seq + index,
-                            tick=event_tick,
-                            type=event.type,
-                            command_id=command.command_id,
-                            actor_id=command.actor_id,
-                            causation_ids=command.causation_ids,
-                            correlation_id=command.correlation_id or scope.correlation_id,
-                            ruleset_version=world.ruleset_version,
-                            payload=event_payload(event),
-                            visibility=event.visibility,
-                            state_version_after=version_after,
-                            commit_boundary=(index == len(committed_events) - 1),
-                            committed_at=now,
+                        next_state = batch_state
+                    for index, event in enumerate(committed_events):
+                        if not projection_reused:
+                            next_state = apply_event(next_state, event)
+                        if reaction_ids and index == len(committed_events) - 1:
+                            reaction = ready_story_reaction(next_state)
+                            if reaction is not None:
+                                reaction_event_id = story_reaction_event_id(command.command_id, reaction.reaction_id)
+                                if len(committed_events) == MAX_EVENTS_PER_COMMAND or reaction_event_id in event_ids:
+                                    raise InvalidEvent("Derived story reaction exceeds the batch limit or repeats an event ID.")
+                                committed_events.append(settle_story_reaction(
+                                    next_state, reaction, reaction_event_id, world_id=world_id,
+                                ))
+                                event_ids.append(reaction_event_id)
+                        event_tick = (
+                            itinerary_transit_projection_receipt.event_ticks[index]
+                            if itinerary_transit_projection_reused
+                            else itinerary_care_projection.event_ticks[index]
+                            if projection_reused
+                            else next_state.current_tick
                         )
-                    )
+                        event_postings = ledger_postings(event)
+                        validate_ledger_postings(event_postings)
+                        postings.extend(event_postings)
+                        event_postings_by_event.append(event_postings)
+                        event_records.append(
+                            EventRecord(
+                                event_id=event.event_id,
+                                world_id=world_id,
+                                branch_id=branch_id,
+                                sequence=first_seq + index,
+                                tick=event_tick,
+                                type=event.type,
+                                command_id=command.command_id,
+                                actor_id=command.actor_id,
+                                causation_ids=command.causation_ids,
+                                correlation_id=command.correlation_id or scope.correlation_id,
+                                ruleset_version=world.ruleset_version,
+                                payload=event_payload(event),
+                                visibility=event.visibility,
+                                state_version_after=version_after,
+                                commit_boundary=(index == len(committed_events) - 1),
+                                committed_at=now,
+                            )
+                        )
                 typed_events = tuple(committed_events)
                 validate_ledger_postings(tuple(postings))
                 next_payload = projection_payload if projection_reused else state_json(next_state)
@@ -5673,26 +5679,28 @@ class WorldRepository:
             return False
         state, _ = self._state_at_seq(session, world_id, source_branch, command_rows[0].sequence - 1)
         target_id = UUID(str(damage_row.payload_json.get("target_id")))
-        for row in command_rows:
-            raw = {
-                "type": row.event_type,
-                "event_id": str(row.event_id),
-                "visibility": row.visibility_json,
-                **read_event_payload(row),
-            }
-            before = state.entities.get(target_id)
-            before_terminal = before is None or before.status in {"dead", "retired"}
-            try:
-                state = apply_event(state, parse_event(raw))
-            except InvalidEvent as exc:
-                raise Conflict(f"Stored event {row.event_id} failed death-evidence replay: {exc}") from exc
-            if row.event_id == damage_row.event_id:
-                after = state.entities.get(target_id)
-                return (
-                    not before_terminal
-                    and after is not None
-                    and after.status in {"dead", "retired"}
-                )
+        with _trusted_reducer_batch(state, prevalidated=True) as batch_state:
+            state = batch_state
+            for row in command_rows:
+                raw = {
+                    "type": row.event_type,
+                    "event_id": str(row.event_id),
+                    "visibility": row.visibility_json,
+                    **read_event_payload(row),
+                }
+                before = state.entities.get(target_id)
+                before_terminal = before is None or before.status in {"dead", "retired"}
+                try:
+                    state = apply_event(state, parse_event(raw))
+                except InvalidEvent as exc:
+                    raise Conflict(f"Stored event {row.event_id} failed death-evidence replay: {exc}") from exc
+                if row.event_id == damage_row.event_id:
+                    after = state.entities.get(target_id)
+                    return (
+                        not before_terminal
+                        and after is not None
+                        and after.status in {"dead", "retired"}
+                    )
         return False
 
     def _idempotent_result(self, session: Session, row: CommandRow, request_hash: str) -> CommitResult:
@@ -5954,7 +5962,7 @@ class WorldRepository:
             base_seq = checkpoint_snapshot.last_seq
             base_version = checkpoint_snapshot.state_version
             if visit_commit is not None:
-                visit_commit(base_seq, state)
+                visit_commit(base_seq, state.model_copy(deep=True))
         elif checkpoint_snapshot is not None:
             if branch.parent_branch_id is None:
                 raise Conflict("Pinned checkpoint is not in the branch lineage.")
@@ -5979,7 +5987,7 @@ class WorldRepository:
                 raise Conflict("Branch fork checkpoint differs from its ancestor replay.")
             state = parent_state
         elif visit_commit is not None:
-            visit_commit(base_seq, state)
+            visit_commit(base_seq, state.model_copy(deep=True))
 
         snapshot = None
         if checkpoint_snapshot is None and not from_genesis:
@@ -6273,22 +6281,24 @@ class WorldRepository:
                 )
             except InvalidEvent as exc:
                 raise Conflict(f"Stored command {batch[0].command_id} cannot be replayed: {exc}") from exc
-            for index, (row, event) in enumerate(zip(batch, stored_events, strict=True)):
-                if row.sequence != expected_seq:
-                    raise Conflict("Branch event sequence is not contiguous after its replay checkpoint.")
-                if (row.state_version_after != state_version + 1
-                    or row.commit_boundary != (index == len(batch) - 1) or row.actor_id != batch[0].actor_id):
-                    raise Conflict("Stored command has inconsistent commit metadata.")
-                try:
-                    state = apply_event(state, event)
-                except InvalidEvent as exc:
-                    raise Conflict(f"Stored event {row.event_id} cannot be replayed: {exc}") from exc
-                if state.current_tick != row.tick:
-                    raise Conflict(f"Stored event {row.event_id} has an inconsistent tick.")
-                expected_seq += 1
+            with _trusted_reducer_batch(state, prevalidated=True) as batch_state:
+                state = batch_state
+                for index, (row, event) in enumerate(zip(batch, stored_events, strict=True)):
+                    if row.sequence != expected_seq:
+                        raise Conflict("Branch event sequence is not contiguous after its replay checkpoint.")
+                    if (row.state_version_after != state_version + 1
+                        or row.commit_boundary != (index == len(batch) - 1) or row.actor_id != batch[0].actor_id):
+                        raise Conflict("Stored command has inconsistent commit metadata.")
+                    try:
+                        state = apply_event(state, event)
+                    except InvalidEvent as exc:
+                        raise Conflict(f"Stored event {row.event_id} cannot be replayed: {exc}") from exc
+                    if state.current_tick != row.tick:
+                        raise Conflict(f"Stored event {row.event_id} has an inconsistent tick.")
+                    expected_seq += 1
             state_version += 1
             if visit_commit is not None:
-                visit_commit(expected_seq - 1, state)
+                visit_commit(expected_seq - 1, state.model_copy(deep=True))
         if expected_seq != through_seq + 1:
             raise Conflict("Branch event sequence ended before its replay boundary.")
         return state, state_version

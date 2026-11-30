@@ -38,6 +38,14 @@ REVIEW_SCHEMA = {
     "additionalProperties": False,
 }
 
+_MATERIAL_HELP_REVIEW = (
+    "For a private gift proposed in response to a question, inspect the incoming speaker's exact words. "
+    "Approve this link only if the speaker explicitly seeks a concrete material resource, they are the intended "
+    "recipient, and the offered item matches the request. An inquiry about where to find supplies, advice, prices, "
+    "or a person's wellbeing alone does not establish a request for a gift. An offer proves neither delivery "
+    "nor acceptance. Use uncertain when the quote or resource meaning is missing. "
+)
+
 _REVIEW_LENSES = (
     (
         "goal_step_alignment",
@@ -133,11 +141,12 @@ async def review_npc_plan(
     parent_trace = original_context.parent_trace or original_context.request_id
     original_limit = proposal_request.profile.max_output_tokens
     output_limit = min(original_limit, REVIEW_MAX_OUTPUT_TOKENS) if original_limit is not None else REVIEW_MAX_OUTPUT_TOKENS
+    material_response = any(step.get("capability_id") == "world.action.offer_private_gift.v1" for step in steps)
     review_requests = [
         ModelRequest(
             role_task=review_role,
             messages=(
-                ChatMessage("system", lens_prompt),
+                ChatMessage("system", lens_prompt + _MATERIAL_HELP_REVIEW if material_response else lens_prompt),
                 ChatMessage("user", input_json),
             ),
             schema_ref=f"npc_plan_semantic_review_{lens_name}_v1",

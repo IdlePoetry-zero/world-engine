@@ -52,14 +52,14 @@ def _load_probe_runner():
 
 
 @pytest.fixture
-def pending_review_job(tmp_path):
+def pending_review_job(tmp_path, request):
     scope = AccessScope(tenant_id=uuid4(), user_id=uuid4())
     database = Database(f"sqlite:///{(tmp_path / 'npc-review-worker.sqlite').as_posix()}")
     database.create_schema()
     repository = WorldRepository(database)
     world_id, player_id, actor_id = uuid4(), uuid4(), uuid4()
     state = WorldState(
-        metadata={NPC_SHARED_TRAINING_POLICY: True},
+        metadata={NPC_SHARED_TRAINING_POLICY: True, **({"npc_proposal_repair_v1": True} if getattr(request, "param", None) == "repair" else {})},
         player_id=player_id,
         entities={
             player_id: WorldEntity(id=player_id, kind="character", name="Player"),
@@ -941,3 +941,57 @@ async def test_probe_deadline_distinguishes_timer_expiry_from_other_interruption
         await runner._invoke_probe_model_decision(None, None, None, None, None, decision)
     assert type(caught.value) is TimeoutError
 
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pending_review_job", ["repair"], indirect=True)
+async def test_invalid_proposal_can_be_reconsidered_in_the_same_leased_opportunity(pending_review_job):
+    context = pending_review_job
+    proposals = []
+    class CorrectingModel:
+        async def generate(self, scope, request):
+            if request.role_task is RoleTask.NPC_PLAN_REVIEW:
+                output = {"verdict": "approve"}
+            else:
+                prompt = json.loads(request.messages[1].content)
+                proposals.append(prompt)
+                if len(proposals) == 1:
+                    output = {"kind": "plan", "unexpected": "private rejected text"}
+                else:
+                    assert prompt["proposal_correction"]["previous_rejection"] == "invalid_npc_plan_output"
+                    assert "private rejected text" not in request.messages[1].content
+                    output = {
+                        "kind": "plan", "goal_ids": [str(context.goal_id)],
+                        "steps": [{"capability_id": capability_id_for_action("train"),
+                                   "arguments": {"skill_id": "skill.navigation", "duration_ticks": 600}}],
+                        "reason": "Practice navigation.",
+                    }
+            return SimpleNamespace(normalized_output=output, call_trace=SimpleNamespace(request_id=str(uuid4())))
+
+    response = await model_decisions.invoke_npc_planning(
+        CorrectingModel(), context.repository, context.scope, context.lease, context.job, context.decision,
+    )
+    assert len(proposals) == 2 and "proposal_correction" not in proposals[0]
+    assert response.npc_plan.actor_id == context.actor_id
+    assert response.npc_plan.steps[0].arguments["skill_id"] == "skill.navigation"
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("pending_review_job", ["repair"], indirect=True)
+async def test_voluntary_deferral_keeps_the_first_decision_with_repair_enabled(pending_review_job):
+    context = pending_review_job
+    calls = []
+
+    class CautiousModel:
+        async def generate(self, scope, request):
+            calls.append(request.role_task)
+            return SimpleNamespace(
+                normalized_output={"kind": "defer", "reason": "Wait for a safer route."},
+                call_trace=SimpleNamespace(request_id=str(uuid4())),
+            )
+
+    response = await model_decisions.invoke_npc_planning(
+        CautiousModel(), context.repository, context.scope, context.lease, context.job, context.decision,
+    )
+    assert len(calls) == 1
+    assert response.npc_planning_status == "defer"
+    assert response.npc_plan is None

@@ -19,6 +19,7 @@ if TYPE_CHECKING:
     from .models import WorldState
     from .npc_plan_events import NpcPlanRevisedEvent
     from .npc_plans import NpcPlan
+    from .private_gifts import PrivateGiftChangedEvent
 
 NPC_PLAN_REVIEW_HANDLER_ID = "npc.goal_review"
 NPC_PLAN_REVIEW_HANDLER_VERSION = "1.0.0"
@@ -557,6 +558,36 @@ def _exhausted_npc_review(state: WorldState, world_id: UUID, actor_id: UUID) -> 
     if state.entities[actor_id].status != "active" or actor_id == state.player_id:
         return None
     return old
+
+
+def review_on_received_gift(state: WorldState, event: PrivateGiftChangedEvent) -> ScheduledEventRecord | None:
+    """Make the recipient's own review available before an offer expires, when possible."""
+    if (event.operation != "offer" or state.metadata.get("npc_private_gift_choices_v1") is not True
+            or state.metadata.get(NPC_GOAL_CHOICE_IGNITION_POLICY) is not True):
+        return None
+    from .social_requests import social_response_opportunity_tick
+
+    recipient = event.offer.recipient_id
+    actor = state.entities.get(recipient)
+    if actor is None or actor.status != "active" or recipient == state.player_id:
+        return None
+    due = social_response_opportunity_tick(state, recipient, state.current_tick)
+    if due >= event.offer.expires_at_tick:
+        return None
+    schedule = build_npc_plan_review_schedule(state, event.world_id, recipient, due, allow_goal_less=True)
+    existing = next((row for row in state.scheduled_events if row.id == schedule.id), None)
+    if existing is None:
+        return schedule
+    if existing.status == "queued":
+        if existing.due_tick <= schedule.due_tick and existing.payload.get("allow_goal_less") is True:
+            return None
+        return existing.model_copy(update={
+            "due_tick": min(existing.due_tick, schedule.due_tick),
+            "payload": schedule.payload, "revision": existing.revision + 1,
+        })
+    if existing.status == "completed" and existing.max_runs < _MAX_RUNS:
+        return _rearm_npc_review(existing, schedule.due_tick).model_copy(update={"payload": schedule.payload})
+    return None
 
 
 def _rearm_npc_review(old: ScheduledEventRecord, due_tick: int) -> ScheduledEventRecord:

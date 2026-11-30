@@ -148,7 +148,7 @@ def build_private_speech_events(
     topic_id = intent.topic_record_id
     source_refs = []
     if topic_id is not None:
-        source_refs = _topic_speech_sources(state, speaker.id, targets[0].id, topic_id)
+        source_refs = topic_speech_sources(state, speaker.id, targets[0].id, topic_id)
         if not source_refs:
             raise SpeechActionError("speech_topic_unavailable", "That topic is unavailable for this private exchange.")
 
@@ -347,7 +347,7 @@ def build_private_speech_events(
     return tuple(events)
 
 
-def _topic_speech_sources(state: WorldState, speaker_id: UUID, target_id: UUID, topic_id: UUID) -> list[UUID]:
+def topic_speech_sources(state: WorldState, speaker_id: UUID, target_id: UUID, topic_id: UUID) -> list[UUID]:
     requested = next((item for item in state.knowledge if item.id == topic_id), None)
     if requested is None or requested.received_tick > state.current_tick:
         return []

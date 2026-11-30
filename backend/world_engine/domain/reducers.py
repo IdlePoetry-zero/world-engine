@@ -4,10 +4,15 @@ from __future__ import annotations
 
 import hashlib
 import json
+from collections import Counter
 from collections.abc import Iterable
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_FLOOR, localcontext
-from typing import Protocol, cast
+from functools import lru_cache
+from types import SimpleNamespace
+from typing import Annotated, Iterator, Protocol, cast, get_args, get_origin
 from uuid import UUID, uuid5
 
 from pydantic import TypeAdapter
@@ -338,6 +343,11 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
         })
     if isinstance(event, PrivateGiftChangedEvent):
         updates = apply_private_gift(state, event)
+        from .npc_plan_review import review_on_received_gift
+
+        review = review_on_received_gift(state, event)
+        if review is not None:
+            updates["scheduled_events"] = [row for row in state.scheduled_events if row.id != review.id] + [review]
         relations = private_gift_affection_update(state, event)
         if relations is not None:
             updates["relations"] = relations
@@ -5172,6 +5182,11 @@ def _ledger_precision(postings: tuple[LedgerPosting, ...]) -> int:
 
 STATE_HASH_COMPATIBILITY_VERSION = 1
 
+# Only the repository's already-validated commit/replay paths use this scope.
+# Each batch starts from a detached, verified state, then validates every
+# replacement and reruns all cross-record invariants after each event.
+_TRUSTED_REDUCER_BATCH: ContextVar[bool] = ContextVar("trusted_reducer_batch", default=False)
+
 
 def canonical_state_payload(
     state: WorldState,
@@ -5407,7 +5422,152 @@ def _merge_serialized_state_updates(
     return merged
 
 
+@contextmanager
+def _trusted_reducer_batch(
+    state: WorldState,
+    *,
+    prevalidated: bool = False,
+    enabled: bool = True,
+) -> Iterator[WorldState]:
+    """Run reducer events against one detached state with incremental validation.
+
+    The fast path is intentionally private. ``prevalidated=True`` is reserved
+    for repository code holding an integrity-checked branch projection or a
+    state produced by the reducer itself. The default path fully canonicalizes
+    and validates arbitrary input before entering the batch. Every event still
+    validates its changed records and runs the complete cross-record invariant
+    validator before its state can be observed by the next event.
+    """
+    if not enabled:
+        yield state
+        return
+    if prevalidated:
+        working = state.model_copy(deep=True)
+    else:
+        try:
+            working = WorldState.model_validate_json(_strict_state_json(canonical_state_payload(state)))
+        except MemoryError:
+            raise
+        except Exception as exc:
+            raise InvalidEvent(str(exc)) from exc
+    token = _TRUSTED_REDUCER_BATCH.set(True)
+    try:
+        yield working
+    finally:
+        _TRUSTED_REDUCER_BATCH.reset(token)
+
+
+def _strict_state_json(payload: object) -> bytes:
+    """Encode state JSON while rejecting non-finite numbers in open JSON fields."""
+    encoded = to_json(payload, inf_nan_mode="constants")
+    if b"NaN" in encoded or b"Infinity" in encoded:
+        # The strict encoder distinguishes actual non-finite numbers from
+        # quoted text that happens to contain the same characters.
+        encoded = json.dumps(
+            payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"),
+        ).encode("utf-8")
+    return encoded
+
+
+@lru_cache(maxsize=128)
+def _type_adapter(annotation: object) -> TypeAdapter:
+    return TypeAdapter(annotation)
+
+
+def _updated_member_json(field_name: str, value: object) -> object:
+    payload = to_jsonable_python(value)
+    if field_name == "resources" and isinstance(value, ResourceAccount) and isinstance(payload, dict):
+        if value.credit_limit is None and "credit_limit" not in value.model_fields_set:
+            payload.pop("credit_limit", None)
+    elif field_name == "entities" and isinstance(value, WorldEntity) and isinstance(payload, dict):
+        components = payload.get("components")
+        if isinstance(components, dict):
+            for component_name, component_value in list(components.items()):
+                components[component_name] = _canonical_component_compatibility(component_name, component_value)
+    elif field_name == "scheduled_events":
+        payload = _canonical_scheduled_event(payload)
+    elif field_name == "knowledge":
+        payload = _canonical_knowledge_record(payload)
+    return payload
+
+
+def _validate_updated_member(field_name: str, annotation: object, value: object) -> object:
+    payload = _updated_member_json(field_name, value)
+    encoded = _strict_state_json(payload)
+    return _type_adapter(annotation).validate_json(encoded)
+
+
+def _validate_updated_field(state: WorldState, field_name: str, value: object) -> object:
+    field = WorldState.model_fields.get(field_name)
+    if field is None:
+        raise ValueError(f"Unknown world state field: {field_name}")
+    annotation = field.annotation
+    origin = get_origin(annotation)
+    args = get_args(annotation)
+    previous = getattr(state, field_name)
+
+    if origin is dict and len(args) == 2 and isinstance(value, dict):
+        key_annotation, member_annotation = args
+        key_adapter = _type_adapter(key_annotation)
+        old_mapping = previous if isinstance(previous, dict) else {}
+        normalized: dict[object, object] = {}
+        for raw_key, member in value.items():
+            key = key_adapter.validate_python(raw_key)
+            old_member = old_mapping.get(key, _MISSING_STATE_MEMBER)
+            normalized[key] = (
+                old_member if old_member is member else
+                _validate_updated_member(field_name, member_annotation, member)
+            )
+        container_annotation = (
+            Annotated[dict[object, object], *field.metadata]
+            if field.metadata else dict[object, object]
+        )
+        return _type_adapter(container_annotation).validate_python(normalized)
+
+    if origin is list and len(args) == 1 and isinstance(value, list):
+        (member_annotation,) = args
+        available_old_members = Counter(id(member) for member in previous) if isinstance(previous, list) else Counter()
+        normalized_members: list[object] = []
+        for member in value:
+            identity = id(member)
+            if available_old_members[identity]:
+                available_old_members[identity] -= 1
+                normalized_members.append(member)
+            else:
+                normalized_members.append(_validate_updated_member(field_name, member_annotation, member))
+        container_annotation = (
+            Annotated[list[object], *field.metadata]
+            if field.metadata else list[object]
+        )
+        return _type_adapter(container_annotation).validate_python(normalized_members)
+
+    return _validate_updated_member(field_name, field.rebuild_annotation(), value)
+
+
+_MISSING_STATE_MEMBER = object()
+
+
+def _validated_state_incrementally(state: WorldState, updates: dict[str, object]) -> WorldState:
+    try:
+        validated_updates = {
+            name: _validate_updated_field(state, name, value)
+            for name, value in updates.items()
+        }
+        candidate = state.model_copy(update=validated_updates)
+        # Nested records were parsed when introduced or changed. Recheck the
+        # same full set of world-wide reference, ledger, timing and lifecycle
+        # invariants used by the normal JSON validation path.
+        candidate.validate_state_invariants(SimpleNamespace(mode="json"))
+        return candidate
+    except MemoryError:
+        raise
+    except Exception as exc:
+        raise InvalidEvent(str(exc)) from exc
+
+
 def _validated_state(state: WorldState, updates: dict[str, object]) -> WorldState:
+    if _TRUSTED_REDUCER_BATCH.get():
+        return _validated_state_incrementally(state, updates)
     # Reducers provide replacement values for updated top-level fields. Skip
     # serializing their old values; the complete merged state is still validated.
     payload = _canonical_state_payload(state, excluded_fields=frozenset(updates))
@@ -5442,11 +5602,7 @@ def _validated_state(state: WorldState, updates: dict[str, object]) -> WorldStat
     try:
         # This intermediate JSON is validated immediately and never hashed or
         # persisted. Keep the strict non-finite check even for open components.
-        serialized_payload = to_json(payload, inf_nan_mode="constants")
-        if b"NaN" in serialized_payload or b"Infinity" in serialized_payload:
-            # A quoted name may contain these strings; the strict encoder
-            # distinguishes that case from an actual non-finite number.
-            serialized_payload = json.dumps(payload, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
+        serialized_payload = _strict_state_json(payload)
         return WorldState.model_validate_json(serialized_payload)
     except MemoryError:
         raise

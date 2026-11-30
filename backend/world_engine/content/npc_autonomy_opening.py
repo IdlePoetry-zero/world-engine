@@ -34,8 +34,8 @@ NPC_AUTONOMY_LIMITED_COHORT_SIZE = 3
 NPC_AUTONOMY_LIMITED_REVIEW_DAY_OFFSETS = (1, 3, 7)
 NPC_AUTONOMY_DIVERSE_REVIEW_DAY_OFFSETS = (1, 3, 7)
 NPC_AUTONOMY_DIVERSE_RESERVE_COUNT = 2
-_MODERN_FREQUENT_REVIEW_PACK_VERSIONS = {"2.16.0", "2.17.0"}
-_MODERN_GOALLESS_REVIEW_PACK_VERSION = "2.17.0"
+_MODERN_FREQUENT_REVIEW_PACK_VERSIONS = {"2.16.0", "2.17.0", "2.18.0"}
+_MODERN_GOALLESS_REVIEW_PACK_VERSIONS = {"2.17.0", "2.18.0"}
 _CHARACTER_KINDS = frozenset({"character", "person"})
 _PLACE_KINDS = frozenset({"place", "location"})
 _ACTIVE_PLAN_STATUSES = frozenset({"ready", "running", "blocked"})
@@ -81,7 +81,7 @@ def add_standing_npc_reviews(state: WorldState, *, world_id: UUID) -> WorldState
     }
     goal_less_reviews = (
         state.metadata.get("pack_id") == "modern_city"
-        and state.metadata.get("pack_version") == _MODERN_GOALLESS_REVIEW_PACK_VERSION
+        and state.metadata.get("pack_version") in _MODERN_GOALLESS_REVIEW_PACK_VERSIONS
     )
     if goal_less_reviews:
         candidates.update(UUID(value) for value in index.get("key_npc_ids", ()))

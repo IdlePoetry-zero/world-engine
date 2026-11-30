@@ -389,3 +389,22 @@ def test_stale_revision_or_depleted_source_cannot_create_a_historical_payment():
     with pytest.raises(InvalidEvent, match="destination inventory revision"):
         apply_event(changed_inventory_state, acceptance)
 
+
+
+def test_receiving_a_private_offer_opens_a_personal_choice_without_moving_stock():
+    from world_engine.domain.npc_goal_completion import build_npc_goal_ignition_candidates
+
+    state = _state()
+    state = state.model_copy(update={"metadata": {
+        **state.metadata, "npc_goal_choice_ignition_v1": True, "npc_private_gift_choices_v1": True,
+    }})
+    offer = _offer(state)
+    received = apply_event(state, offer.model_dump(mode="json"))
+    assert received.resources == state.resources
+    assert any(s.handler_id == "npc.goal_review" and s.payload["actor_id"] == str(RECIPIENT_ID)
+               and s.due_tick < offer.offer.expires_at_tick for s in received.scheduled_events)
+    choices = build_npc_goal_ignition_candidates(received, RECIPIENT_ID, allow_goal_less=True)
+    assert choices[0].conditions[0].argument_value == str(offer.offer.gift_id)
+    declined = apply_event(received, _resolve(received, offer.offer, operation="decline").model_dump(mode="json"))
+    assert declined.resources == state.resources
+    assert not build_npc_goal_ignition_candidates(declined, RECIPIENT_ID, allow_goal_less=True)

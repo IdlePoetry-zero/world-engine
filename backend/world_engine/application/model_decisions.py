@@ -72,15 +72,41 @@ async def invoke_npc_planning(operations, repository, scope, lease, job, decisio
     )
     review_deadline = monotonic() + MODEL_DECISION_TIMEOUT_SECONDS - NPC_PLAN_REVIEW_DEADLINE_RESERVE_SECONDS
     try:
-        proposal = await asyncio.wait_for(
-            NpcPlanningApplication(operations, registry=registry).propose(
-                scope, request, view.state, decision.actor_id,
-                state_version=view.branch.state_version, externally_controlled_actor_ids=controlled,
-                ruleset_version=view.world.ruleset_version,
-                semantic_review_rounds=profile.semantic_review_rounds,
-                semantic_review_deadline=review_deadline,
-            ), timeout=MODEL_DECISION_TIMEOUT_SECONDS,
-        )
+        planner = NpcPlanningApplication(operations, registry=registry)
+        allow_repair = view.state.metadata.get("npc_proposal_repair_v1") is True
+        # One error correction shares the original time budget and the same
+        # read-only state. A voluntary deferral never triggers another call.
+        async with asyncio.timeout(MODEL_DECISION_TIMEOUT_SECONDS):
+            for attempt in range(2 if allow_repair else 1):
+                try:
+                    proposal = await planner.propose(
+                        scope, request, view.state, decision.actor_id,
+                        state_version=view.branch.state_version, externally_controlled_actor_ids=controlled,
+                        ruleset_version=view.world.ruleset_version,
+                        semantic_review_rounds=profile.semantic_review_rounds,
+                        semantic_review_deadline=review_deadline,
+                    )
+                except ProviderError as error:
+                    if (not allow_repair or attempt or not _is_structured_output_failure(error)
+                            or monotonic() >= review_deadline):
+                        raise
+                    request.repair_reason = "invalid_npc_plan_output"
+                    continue
+                if (not allow_repair or attempt or proposal.status != "invalid"
+                        or proposal.error_code not in {
+                            "invalid_npc_plan_output", "invalid_npc_plan_steps", "npc_plan_first_step_unavailable",
+                            "npc_plan_repeated_unproductive_step", "npc_plan_semantic_rejected",
+                        } or monotonic() >= review_deadline):
+                    break
+                request.repair_reason = proposal.error_code
+                # Only algorithmic diagnostics go back into the character's
+                # view. Never copy provider text, validation inputs or hidden IDs.
+                message = proposal.message or ""
+                for phrase in ("unregistered NPC capability", "outside the actor's known scope",
+                               "action kind does not match", "current request ID", "personal inspection receipt"):
+                    if phrase in message:
+                        request.repair_detail = phrase
+                        break
     except ProviderError as error:
         if _is_structured_output_failure(error):
             return _npc_model_output_deferred_decision(

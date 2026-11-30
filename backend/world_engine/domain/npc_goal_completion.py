@@ -46,10 +46,35 @@ def build_npc_goal_ignition_candidates(
     # A medical decision and an eligible local job must not erase the actor's
     # personal alternatives. The planner decides which offered goal to pursue.
     choices = {}
-    for goal in (injury_goal, application, *personal):
+    for goal in (_pending_gift_choice(state, actor_id), injury_goal, application, *personal):
         if goal is not None:
             choices.setdefault(goal.id, goal)
     return tuple(choices.values())[:limit]
+
+
+def _pending_gift_choice(state: WorldState, actor_id: UUID) -> GoalRecord | None:
+    actor = state.entities.get(actor_id)
+    if (state.metadata.get("npc_private_gift_choices_v1") is not True or actor is None
+            or actor.status != "active" or actor_id == state.player_id):
+        return None
+    available = (
+        gift for gift in state.private_gifts
+        if gift.recipient_id == actor_id and gift.status == "pending"
+        and gift.offered_tick <= state.current_tick < gift.expires_at_tick
+    )
+    gift = min(available, key=lambda g: (g.expires_at_tick, str(g.gift_id)), default=None)
+    if gift is None:
+        return None
+    return GoalRecord(
+        id=uuid5(gift.gift_id, "recipient.consider_offer.v1"), owner_id=actor_id,
+        title="Decide whether to accept the offered gift",
+        description=f"Someone offered you {gift.quantity} of {gift.resource_id}. You may accept, decline or wait.",
+        counterpart_id=gift.giver_id, priority=52, deadline=gift.expires_at_tick,
+        created_tick=gift.offered_tick, updated_tick=gift.offered_tick, auto_complete=True,
+        conditions=[GoalCondition(kind="npc_action_completed", subject_id=actor_id,
+                                  capability_id="world.action.resolve_private_gift.v1",
+                                  argument_key="gift_id", argument_value=str(gift.gift_id))],
+    )
 
 
 def build_npc_injury_choice_goal(state: WorldState, actor_id: UUID) -> GoalRecord | None:

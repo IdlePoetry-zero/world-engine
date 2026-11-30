@@ -96,6 +96,36 @@ def test_replay_from_exact_checkpoint_visits_checkpoint_and_each_later_commit_on
     assert same_boundary.state_hash == checkpoint.state_hash
 
 
+def test_replay_observer_cannot_mutate_the_replayed_state(replay_world):
+    _, repository, scope, created, actor_id = replay_world
+    world_id, branch_id = created.world.world_id, created.branch.branch_id
+    _advance(repository, scope, created, actor_id, 10)
+    checkpoint = repository.snapshot(scope, world_id, branch_id, at_tick=10)
+    end = _advance(repository, scope, created, actor_id, 20)
+
+    observed_states = []
+
+    def mutate_observation(sequence, state):
+        observed_states.append((sequence, state))
+        state.metadata["observer_mutation"] = sequence
+
+    replayed = repository.replay_from_checkpoint(
+        scope,
+        world_id,
+        branch_id,
+        checkpoint_seq=checkpoint.last_seq,
+        through_seq=2,
+        checkpoint_hash=checkpoint.state_hash,
+        visit_commit=mutate_observation,
+    )
+
+    assert replayed.state_hash == end.state_hash
+    assert "observer_mutation" not in replayed.state.metadata
+    assert observed_states[0][0] == checkpoint.last_seq
+    observed_states[0][1].metadata["retained_observer_mutation"] = True
+    assert "retained_observer_mutation" not in replayed.state.metadata
+
+
 def test_replay_from_ancestor_checkpoint_crosses_fork_without_duplicate_boundary(replay_world):
     _, repository, scope, created, actor_id = replay_world
     world_id, source_branch_id = created.world.world_id, created.branch.branch_id

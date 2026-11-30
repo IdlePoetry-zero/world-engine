@@ -5,11 +5,18 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
+import world_engine.domain.reducers as reducers
 from world_engine.domain.components import LifeComponent, SkillValue, SkillsComponent
 from world_engine.domain.errors import InvalidEvent
-from world_engine.domain.models import EntityFieldChangedEvent, ResourceAccount, WorldEntity, WorldState
+from world_engine.domain.models import (
+    EntityFieldChangedEvent,
+    ResourceAccount,
+    WorldEntity,
+    WorldState,
+)
 from world_engine.domain.reducers import (
     _validated_state,
+    _trusted_reducer_batch,
     apply_event,
     canonical_state_payload,
     state_hash,
@@ -235,3 +242,104 @@ def test_reducer_replacements_keep_old_state_event_replay_and_reject_malformed_u
         _validated_state(state, {"resources": []})
     with pytest.raises(InvalidEvent):
         _validated_state(state, {"unknown_state_field": True})
+
+
+def test_trusted_reducer_batch_validates_each_event_without_full_state_serialization(monkeypatch):
+    entity_id = uuid4()
+    state = WorldState(entities={entity_id: WorldEntity(
+        id=entity_id,
+        kind="character",
+        components={"public_description": "Before"},
+    )})
+    serialization_calls = 0
+    original_serializer = reducers._canonical_state_payload
+
+    def record_serialization(*args, **kwargs):
+        nonlocal serialization_calls
+        serialization_calls += 1
+        return original_serializer(*args, **kwargs)
+
+    monkeypatch.setattr(reducers, "_canonical_state_payload", record_serialization)
+    with _trusted_reducer_batch(state) as working:
+        first = apply_event(working, EntityFieldChangedEvent(
+            entity_id=entity_id, field_name="name", value="First"))
+        result = apply_event(first, EntityFieldChangedEvent(
+            entity_id=entity_id, field_name="name", value="Second"))
+
+    assert serialization_calls == 1
+    assert result.entities[entity_id].name == "Second"
+    assert state.entities[entity_id].name is None
+    result.entities[entity_id].components["public_description"] = "After"
+    assert state.entities[entity_id].components["public_description"] == "Before"
+
+
+def test_trusted_reducer_batch_still_rejects_forged_replacements_and_global_invariant_breaks():
+    entity_id = uuid4()
+    state = WorldState(entities={entity_id: WorldEntity(id=entity_id, kind="character")})
+    with _trusted_reducer_batch(state) as working:
+        forged = working.entities[entity_id].model_copy(update={"kind": "not a valid kind"})
+        with pytest.raises(InvalidEvent):
+            _validated_state(working, {"entities": {entity_id: forged}})
+        with pytest.raises(InvalidEvent, match="missing or non-location location"):
+            invalid_location = WorldEntity(id=uuid4(), kind="character", location_id=uuid4())
+            _validated_state(working, {"entities": {**working.entities, invalid_location.id: invalid_location}})
+
+
+def test_trusted_reducer_batch_fully_checks_untrusted_entry_state():
+    entity_id = uuid4()
+    state = WorldState(entities={entity_id: WorldEntity(id=entity_id, kind="character")})
+    forged = state.model_copy(update={
+        "entities": {entity_id: state.entities[entity_id].model_copy(update={"kind": "not a valid kind"})},
+    })
+
+    with pytest.raises(InvalidEvent):
+        with _trusted_reducer_batch(forged):
+            pytest.fail("a forged entry state cannot enter the incremental reducer path")
+
+
+def test_trusted_reducer_batch_context_nests_and_resets_after_exceptions():
+    state = WorldState()
+
+    assert not reducers._TRUSTED_REDUCER_BATCH.get()
+    with pytest.raises(RuntimeError, match="outer failure"):
+        with _trusted_reducer_batch(state) as outer:
+            assert reducers._TRUSTED_REDUCER_BATCH.get()
+            with pytest.raises(RuntimeError, match="inner failure"):
+                with _trusted_reducer_batch(outer) as inner:
+                    assert reducers._TRUSTED_REDUCER_BATCH.get()
+                    raise RuntimeError("inner failure")
+            assert reducers._TRUSTED_REDUCER_BATCH.get()
+            raise RuntimeError("outer failure")
+    assert not reducers._TRUSTED_REDUCER_BATCH.get()
+
+
+def test_trusted_reducer_batch_preserves_legacy_field_presence_and_hashes():
+    state, _actor_id, legacy_account_id, explicit_account_id = _legacy_reducer_state()
+    resources = dict(state.resources)
+    resources[legacy_account_id] = resources[legacy_account_id].model_copy(update={"balance": Decimal("-3")})
+    updates = {"resources": resources}
+
+    expected = _validated_state(state, updates)
+    with _trusted_reducer_batch(state) as working:
+        actual = _validated_state(working, updates)
+
+    assert actual == expected
+    assert state_json(actual) == state_json(expected)
+    assert state_hash(actual) == state_hash(expected)
+    assert "credit_limit" not in state_json(actual)["resources"][str(legacy_account_id)]
+    assert state_json(actual)["resources"][str(explicit_account_id)]["credit_limit"] is None
+    assert "credit_limit" not in actual.resources[legacy_account_id].model_fields_set
+    assert "credit_limit" in actual.resources[explicit_account_id].model_fields_set
+
+
+def test_trusted_reducer_batch_rejects_nonfinite_values_in_open_fields():
+    state = WorldState(metadata={"nested": {"value": "safe"}})
+
+    with _trusted_reducer_batch(state) as working:
+        with pytest.raises(InvalidEvent):
+            _validated_state(working, {"metadata": {"nested": {"value": float("nan")}}})
+
+    forged = state.model_copy(update={"metadata": {"invalid": float("inf")}})
+    with pytest.raises(InvalidEvent):
+        with _trusted_reducer_batch(forged):
+            pytest.fail("non-finite open JSON values cannot enter an untrusted batch")
