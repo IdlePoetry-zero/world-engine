@@ -19,7 +19,7 @@ from world_engine.domain.components import (
 from world_engine.domain.models import AccessScope, ResourceAccount, WorldEntity, WorldState
 from world_engine.domain.npc_goal_candidates import merge_generated_goal_candidates
 from world_engine.domain.npc_plans import NpcPlan, NpcPlanStep
-from world_engine.domain.reducers import state_hash
+from world_engine.domain.reducers import apply_event, state_hash
 from world_engine.domain.errors import InvalidEvent
 from world_engine.domain.npc_plan_review import (
     NPC_CURRENT_RESPONSE_SCHEDULE_POLICY,
@@ -257,6 +257,11 @@ def test_completed_optional_gift_goal_is_not_regenerated_and_reply_choices_remai
         event.type == "core.npc_plan_created.v1" and event.plan.goal_ids == [original_answer_goal.id]
         for event in resolution.events
     )
+    committed = scheduled_state
+    for event in resolution.events:
+        committed = apply_event(committed, event)
+    assert next(plan for plan in committed.npc_plans if plan.actor_id == responder_id) == accepted_answer
+    assert next(goal for goal in committed.goals if goal.id == gift_goal.id).status == "succeeded"
 
     for changed_terminal_goal in (
         completed_gift_goal.model_copy(update={"title": "A different goal"}),
