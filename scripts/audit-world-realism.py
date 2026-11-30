@@ -140,6 +140,9 @@ def audit(directory):
         day = after["calendar"]["day_seconds"]
         people = {i for i,e in after["entities"].items() if e["kind"] in ("character","person")
                   and e["status"] == "active" and i != after["player_id"]}
+        goals_by_id = {g["id"]: g for g in after["goals"]}
+        selected_conditions = Counter()
+        purchased_resources = Counter()
         monthly = defaultdict(Counter)
         speech_pairs, brief_pairs = Counter(), Counter()
         first_steps, progress, parent_examples = Counter(), Counter(), []
@@ -161,9 +164,11 @@ def audit(directory):
             period = monthly[(tick - before["current_tick"]) // (day * 30)]
             period[full_kind] += 1
             if kind not in ("npc_plan_review_resolved", "social_request_changed", "npc_plan_revised", "knowledge_acquired","npc_plan_created","organization_strategy_review_resolved",
-                             "ambient_event_resolved","social_contact_settled"):
+                             "ambient_event_resolved","social_contact_settled","market_trade_executed"):
                 continue
             data = json.loads(raw)
+            if kind == "market_trade_executed":
+                purchased_resources[data["resource_id"]] += 1
             if kind == "npc_plan_review_resolved":
                 reviews_by_person[data["actor_id"]][data["reason"]] += 1
             elif kind == "social_request_changed":
@@ -209,6 +214,13 @@ def audit(directory):
             elif kind == "npc_plan_created":
                 plan = data["plan"]
                 plan_actors[plan["actor_id"]] += 1
+                # A single choice can serve several intentions; count each
+                # condition kind at most once per plan, independent of first step.
+                for condition in {
+                    c["kind"] for gid in plan["goal_ids"]
+                    for c in goals_by_id.get(gid, {}).get("conditions", [])
+                }:
+                    selected_conditions[condition] += 1
                 if plan["steps"]:
                     step = plan["steps"][0]
                     args = {k:v for k,v in step["arguments"].items() if k not in (
@@ -266,7 +278,9 @@ def audit(directory):
             ]
             person_activity[actor_id] = {
                 "name": after["entities"][actor_id]["name"], "reviews": dict(reviews_by_person[actor_id]),
-                "first_step_capabilities": dict(families_by_actor[actor_id]),
+                "plans_by_selected_condition": dict(selected_conditions),
+            "executed_trades_by_resource": dict(purchased_resources),
+            "first_step_capabilities": dict(families_by_actor[actor_id]),
                 "choices": choices, "blockers": failures[actor_id],
             }
         return {
@@ -279,6 +293,8 @@ def audit(directory):
             "monthly_event_counts":dict(monthly),"private_speech":graph_summary(people,speech_pairs),
             "all_conversation":graph_summary(people,speech_pairs.keys() | brief_pairs.keys()),
             "npc_plan_first_steps":sum(first_steps.values()),
+            "plans_by_selected_condition": dict(selected_conditions),
+            "executed_trades_by_resource": dict(purchased_resources),
             "first_step_capabilities": dict(sum(families_by_actor.values(), Counter())),
             "actors_by_distinct_first_capabilities": dict(Counter(len(families_by_actor[p]) for p in people)),
             "first_steps_repeated_after_first":sum(n-1 for n in first_steps.values()),

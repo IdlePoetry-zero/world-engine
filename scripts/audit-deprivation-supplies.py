@@ -17,6 +17,8 @@ def inspect(directory: Path) -> dict:
         head, digest, raw = db.execute(
             "select head_seq,state_hash,state_json from world_branches where branch_id=?", (branch_id,)
         ).fetchone()
+        if evidence.get("last_seq") != head or evidence.get("final_hash") != digest:
+            raise ValueError("Evidence and ledger must describe the same captured head.")
         state = json.loads(raw)
         roles = state["metadata"].get("resource_roles", {})
         resources = [roles.get("food_resource_id"), roles.get("water_resource_id")]
