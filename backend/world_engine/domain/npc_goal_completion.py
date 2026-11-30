@@ -27,9 +27,8 @@ def build_npc_goal_ignition_candidates(
 ) -> tuple[GoalRecord, ...]:
     """Build a bounded, deterministic set of new choices at an opted-in review.
 
-    Health choices have precedence because an active injury is a concrete new
-    condition. Ordinary personal initiatives are considered only when there
-    is no injury choice and the schedule explicitly permits a goal-less review.
+    A concrete injury gets a place among the alternatives. The actor can still
+    pursue an ordinary interest when the schedule permits a goal-less review.
     """
     if (
         allow_goal_less is not True
@@ -37,8 +36,6 @@ def build_npc_goal_ignition_candidates(
     ):
         return ()
     injury_goal = build_npc_injury_choice_goal(state, actor_id)
-    if injury_goal is not None:
-        return (injury_goal,)
     from .npc_personal_initiative import (
         npc_personal_initiative_goals,
         npc_work_application_goal,
@@ -46,14 +43,13 @@ def build_npc_goal_ignition_candidates(
 
     personal = npc_personal_initiative_goals(state, actor_id, limit=limit)
     application = npc_work_application_goal(state, actor_id)
-    if application is None:
-        return personal
-    # A uniquely selected applicant can consider the posting during their
-    # ordinary standing review even when another live goal is already owned.
-    # Keep the total choice set bounded and avoid adding the same application
-    # twice for actors who have no current goal.
-    remaining = tuple(goal for goal in personal if goal.id != application.id)
-    return (application, *remaining[:max(0, limit - 1)])
+    # A medical decision and an eligible local job must not erase the actor's
+    # personal alternatives. The planner decides which offered goal to pursue.
+    choices = {}
+    for goal in (injury_goal, application, *personal):
+        if goal is not None:
+            choices.setdefault(goal.id, goal)
+    return tuple(choices.values())[:limit]
 
 
 def build_npc_injury_choice_goal(state: WorldState, actor_id: UUID) -> GoalRecord | None:

@@ -154,3 +154,22 @@ def test_injury_choice_requires_an_untreated_injury_or_severe_health_deficit():
     goal = build_npc_injury_choice_goal(state, actor_id)
     assert goal is not None
     assert "severe current health deficit" in goal.description
+
+
+def test_workshop_goal_requires_the_exact_completed_recipe_and_producer():
+    state, actor_id, site = _state_with_actor()
+    goal = GoalRecord(id=uuid4(), owner_id=actor_id, title="Bind a notebook", auto_complete=True,
+                      conditions=[GoalCondition(kind="npc_action_completed", subject_id=actor_id,
+                                                capability_id="world.action.produce.v1", target_id=site,
+                                                argument_key="recipe_id", argument_value="craft.book")])
+    for recipe_id, place_id, consumed, expected in (
+        ("craft.paper", site, 1, False), ("craft.book", uuid4(), 1, False),
+        ("craft.book", site, 0, False), ("craft.book", site, 1, True),
+    ):
+        step = NpcPlanStep(capability_id="world.action.produce.v1", arguments={
+            "recipe_id": recipe_id, "producer_id": str(place_id), "batch_count": 1,
+        })
+        receipt = _completed_plan(actor_id, goal.id, step)
+        if not consumed:
+            receipt = receipt.model_copy(update={"status": "ready", "current_step": 0, "next_review_tick": 100})
+        assert npc_goal_conditions_met(state.model_copy(update={"npc_plans": [receipt]}), goal) is expected

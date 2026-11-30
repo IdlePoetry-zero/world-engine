@@ -246,6 +246,13 @@ def test_sqlite_leased_npc_speech_is_private_zero_time_and_takeover_blocks_follo
         assert len(shared) == 1
         assert shared[0]["days_since_last_exchange"] == 30
         assert shared[0]["counterpart_id"] == str(speaker.id)
+        assert shared[0]["recent_exchange"][0]["speaker"] == "counterpart"
+        assert shared[0]["recent_exchange"][0]["excerpt"] in old_memory.claim
+        assert shared[0]["recent_exchange"][0]["excerpt"]
+        assert shared[0]["outgoing_since_last_reply"] == 0
+        outgoing = conversation_history([old_memory], speaker.id, next_month, after_first_speech.state.calendar.day_seconds)
+        assert outgoing[0]["outgoing_since_last_reply"] == 1
+        assert outgoing[0]["recent_exchange"][0]["speaker"] == "self"
         assert not conversation_history([old_memory], uuid4(), next_month, after_first_speech.state.calendar.day_seconds)
         reply = old_memory.model_copy(update={"speech_reply_to": old_memory.id})
         assert repository.prior_speech_event_ids(

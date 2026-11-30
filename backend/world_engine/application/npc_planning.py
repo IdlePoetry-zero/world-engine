@@ -738,7 +738,12 @@ def _semantic_review_steps(steps: list[NpcPlanStep], context: dict[str, Any]) ->
                 committed_deadline = arguments.get("dialogue_due_tick")
             else:
                 committed_task, committed_deadline = None, None
+            prior_exchanges = [
+                prior for prior in context.get("conversation_history", [])
+                if prior["counterpart_id"] in target_ids and prior["utterances"] > 1
+            ]
             row["conversation_semantics"] = {
+                **({"prior_private_exchanges": prior_exchanges} if prior_exchanges else {}),
                 "actor": {
                     key: actor[key]
                     for key in ("id", "name")
@@ -2258,7 +2263,7 @@ def _model_request(
         "npc_action_completed 只数已实际执行且有证据的非移动动作；存在 argument_key 和 argument_value 时，动作参数必须完全相同，不能用无关举动完成目标。"
         "若目标条件绑定 listing_id，只能使用 known_view.market_offers 中同一有效 listing_id，并核对可买数量与本人余额；不要改用另一商品来结案。"
         "remote_contacts 是本人已经交换过地址的联系人，可以用 speak 的 channel=remote 发送私人消息，不代表双方在同一地点，也不保证回复。"
-        "conversation_history 只反映双方已经说过的话。留意经过的日数和重复措辞；早先的“现在”已经过去。若仍想做事，可提出实际步骤、重新确认或放弃，不要向熟人重复自我介绍。口头说要做的事仍须实做才算完成。"
+        "conversation_history 的 recent_exchange 给出双方近期原话与发送方向。若你已报告同一发现、重复提出同一邀约而没有新依据，不要改写旧话再发送。根据你实际掌握的信息，选择跟进未答问题、亲自落实、处理其他事务或等候。与同一人谈新事、处理新证据、日常问候或必要提醒均可成立。留意经过的日数和重复措辞；早先的“现在”已经过去。若仍想做事，可提出实际步骤、重新确认或放弃，不要向熟人重复自我介绍。口头说要做的事仍须实做才算完成。"
         "own_recent_action_outcomes 是本人的执行记录。已经完成或反复受阻的步骤，只有出现新依据、需要维持成果或当事人有明确动机时才重复。"
         "own_recent_goal_attempts 列出本人关联目标的已执行步骤；只有 consumed steps 才算做过，blocked_step 是受阻尝试，条件状态以当前 active_goals 为准。"
         "goal_progress_unverified=true 表示计划只证明了所列步骤；若只有移动，抵达本身不证明鉴定、试用、交谈或报告发生。goal_has_typed_conditions=false 时，标题和描述只是叙事目标，不能据此虚构操作、对象或预期结果。"

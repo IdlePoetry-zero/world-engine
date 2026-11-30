@@ -170,6 +170,9 @@ def test_no_goal_actors_get_a_small_deterministic_set_of_real_opportunities():
 
     assert 3 <= len(goals) <= 4
     assert len(default_goals) == 3
+    def families(items):
+        return {g.conditions[0].capability_id or g.conditions[0].kind for g in items}
+    assert len(families(default_goals)) == min(3, len(families(goals)))
     assert goals == repeated
     assert all(goal.auto_complete for goal in goals)
     assert all(goal.created_tick == state.current_tick for goal in goals)
@@ -283,7 +286,7 @@ def test_opted_in_standing_review_can_offer_one_job_to_selected_person_with_an_e
     assert build_npc_goal_ignition_candidates(state, actor, allow_goal_less=False) == ()
 
 
-def test_injury_or_other_live_goal_takes_precedence_and_terminal_candidates_do_not_repeat():
+def test_current_personal_goal_blocks_duplicate_initiative_but_health_leaves_other_choices():
     state, ids = _state()
     candidates = npc_personal_initiative_goals(state, ids["actor"], limit=8)
     assert candidates
@@ -322,7 +325,7 @@ def test_injury_or_other_live_goal_takes_precedence_and_terminal_candidates_do_n
         "components": {**actor.components, "health": HealthComponent(current=50, maximum=100).model_dump(mode="json")},
     })
     severe_deficit_state = state.model_copy(update={"entities": {**state.entities, severe_deficit.id: severe_deficit}})
-    assert npc_personal_initiative_goals(severe_deficit_state, ids["actor"], limit=8) == ()
+    assert npc_personal_initiative_goals(severe_deficit_state, ids["actor"], limit=8)
 
     explicit_injury = actor.model_copy(update={
         "components": {**actor.components, "health": HealthComponent(
@@ -332,7 +335,13 @@ def test_injury_or_other_live_goal_takes_precedence_and_terminal_candidates_do_n
         ).model_dump(mode="json")},
     })
     explicit_injury_state = state.model_copy(update={"entities": {**state.entities, explicit_injury.id: explicit_injury}})
-    assert npc_personal_initiative_goals(explicit_injury_state, ids["actor"], limit=8) == ()
+    assert npc_personal_initiative_goals(explicit_injury_state, ids["actor"], limit=8)
+
+    offered = build_npc_goal_ignition_candidates(explicit_injury_state, ids["actor"], allow_goal_less=True)
+    assert offered[0].conditions[0].kind == "injury_resolved"
+    assert any(all(condition.kind != "injury_resolved" for condition in goal.conditions) for goal in offered)
+    with_health_goal = explicit_injury_state.model_copy(update={"goals": [offered[0]]})
+    assert npc_personal_initiative_goals(with_health_goal, ids["actor"], limit=8)
 
 
 def test_report_candidate_is_specific_and_prior_report_suppresses_repeats():
@@ -423,3 +432,31 @@ def test_listing_opportunity_requires_the_exact_consumed_trade_step():
         "evidence_refs": [uuid4()],
     })
     assert npc_goal_conditions_met(planned, goal, plan_override=completed)
+
+
+def test_workshop_project_can_begin_without_a_food_or_water_need():
+    from world_engine.domain.components import ProductionComponent
+    from world_engine.domain.npc_plans import NPC_SHARED_PRODUCTION_POLICY
+
+    state, ids = _state(with_topics=False, with_market=False)
+    actor = state.entities[ids["actor"]]
+    place = state.entities[actor.location_id]
+    workshop = ProductionComponent.model_validate({"recipes": [{
+        "recipe_id": "work.bind_book", "duration_ticks": 240,
+        "inputs": [{"resource_id": "item.paper", "quantity": 1}],
+        "outputs": [{"resource_id": "item.notebook", "quantity": 1}],
+        "required_skill": "skill.craft", "required_skill_level": 0,
+    }]}).model_dump(mode="json")
+    place = place.model_copy(update={"components": {**place.components, "production": workshop}})
+    state = state.model_copy(update={
+        "entities": {**state.entities, place.id: place},
+        "metadata": {**state.metadata, NPC_SHARED_PRODUCTION_POLICY: True},
+    })
+    assert "needs" not in actor.components
+    offered = npc_personal_initiative_goals(state, actor.id, limit=8)
+    project, = [g for g in offered if g.conditions[0].capability_id == "world.action.produce.v1"]
+    condition, = project.conditions
+    assert (condition.target_id, condition.argument_key, condition.argument_value) == (
+        place.id, "recipe_id", "work.bind_book",
+    )
+    assert state.goals == []  # an opportunity alone has no world effects

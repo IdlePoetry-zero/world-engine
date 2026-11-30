@@ -27,12 +27,27 @@ def conversation_history(records: Iterable[KnowledgeRecord], actor_id: UUID, tic
     for counterpart, rows in pairs.items():
         rows.sort(key=lambda row: (row.received_tick, str(row.id)))
         latest = rows[-1]
+        # The reviewer must be able to distinguish a new conversation with a
+        # friend from repeatedly reporting one observation in different words.
+        # Include the latest incoming message even after several unanswered sends.
+        sent = [row for row in rows if row.owner_id == actor_id]
+        incoming = [row for row in rows if row.owner_id != actor_id]
+        recent = sorted(sent[-2:] + incoming[-1:], key=lambda row: (row.received_tick, str(row.id)))
         summaries.append({
             "counterpart_id": str(counterpart),
             "first_tick": rows[0].received_tick,
             "last_tick": latest.received_tick,
             "days_since_last_exchange": (tick - latest.received_tick) // day_seconds,
             "utterances": len(rows),
+            "recent_exchange": [
+                {"speaker": "self" if row.owner_id == actor_id else "counterpart",
+                 "memory_id": str(row.id), "at_tick": row.received_tick,
+                 "excerpt": row.claim.partition(": 「")[2].removesuffix("」")[:240]}
+                for row in recent
+            ],
+            "outgoing_since_last_reply": sum(
+                not incoming or row.received_tick > incoming[-1].received_tick for row in sent
+            ),
             "prior_identical_wordings": sum(row.claim == latest.claim for row in rows[:-1]),
             "last_received_or_spoken_memory_id": str(latest.id),
         })

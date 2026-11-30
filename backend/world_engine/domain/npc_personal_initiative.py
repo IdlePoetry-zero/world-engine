@@ -1,7 +1,7 @@
 """Bounded, evidence-grounded self-directed NPC opportunities.
 
-The planner uses these short-lived goals only when a healthy person has no
-current owned goal. Every candidate names a real person, observation, skill,
+The planner uses these short-lived goals when an active person has no
+recent personal pursuit. Every candidate names a real person, observation, skill,
 live local market listing, or applicable paid work posting. The model chooses
 a candidate or defers; this module never schedules or performs the action.
 """
@@ -18,16 +18,15 @@ from .components import (
     DailyRoutineComponent,
     GoalCondition,
     GoalRecord,
-    HealthComponent,
     InventoryComponent,
     KnowledgeRecord,
     MarketComponent,
+    ProductionComponent,
     SkillsComponent,
     TreasuryComponent,
 )
-from .health_concerns import needs_health_response_choice
 from .investigation import entity_visible_to_actor
-from .npc_plans import NPC_SHARED_TRADE_POLICY
+from .npc_plans import NPC_SHARED_PRODUCTION_POLICY, NPC_SHARED_TRADE_POLICY
 from .occupations import (
     OccupationActorContext,
     OccupationError,
@@ -44,7 +43,7 @@ from .work_shift import (
 )
 
 if TYPE_CHECKING:
-    from .models import WorldEntity, WorldState
+    from .models import WorldState
 
 
 NPC_PERSONAL_INITIATIVE_POLICY = "npc_goal_choice_ignition_v1"
@@ -81,7 +80,6 @@ def npc_personal_initiative_goals(
         or actor_id == state.player_id
         or state.metadata.get(NPC_PERSONAL_INITIATIVE_POLICY) is not True
         or _has_current_goal(state, actor_id)
-        or _has_unresolved_health_concern(actor)
     ):
         return ()
 
@@ -195,14 +193,27 @@ def npc_personal_initiative_goals(
 
     _add_skill_opportunities(state, actor_id, add)
     _add_market_opportunities(state, actor_id, add)
+    _add_workshop_opportunities(state, actor_id, add)
     _add_work_application_opportunities(state, actor_id, add)
 
-    # Hash ordering is deterministic and independent of dictionary traversal;
-    # it prevents one opportunity category from always crowding out the rest.
-    ordered = sorted(
-        candidates.values(),
-        key=lambda goal: sha256(f"{actor_id}:{goal.id}".encode("ascii")).digest(),
-    )
+    # Many actors may share one observation. Twenty possible recipients for
+    # the same report should not evict every other kind of personal pursuit.
+    # Only the invitation set is balanced; choosing, repeating or declining
+    # an activity remains the actor's decision.
+    alternatives = {}
+    for goal in candidates.values():
+        condition = goal.conditions[0]
+        family = condition.capability_id or condition.kind
+        alternatives.setdefault(family, []).append(goal)
+    for group in alternatives.values():
+        group.sort(key=lambda goal: sha256(f"{actor_id}:{goal.id}".encode("ascii")).digest())
+    period = state.current_tick // (NPC_PERSONAL_INITIATIVE_COOLDOWN_DAYS * state.calendar.day_seconds)
+    order = sorted(alternatives, key=lambda family: sha256(f"{actor_id}:{period}:{family}".encode()).digest())
+    ordered = [
+        alternatives[family][index]
+        for index in range(max(map(len, alternatives.values()), default=0))
+        for family in order if index < len(alternatives[family])
+    ]
     return tuple(ordered[:limit])
 
 
@@ -233,15 +244,13 @@ def npc_work_application_goal(state: WorldState, actor_id: UUID) -> GoalRecord |
 
     This narrow entry is also used at opted-in standing reviews for a person
     who already owns another goal. Selection remains one applicant per live
-    posting, and health concerns and an existing application still take
-    precedence.
+    posting. Existing applications are retained and the job rules check eligibility.
     """
     actor = state.entities.get(actor_id)
     if (
         actor is None or actor.kind not in {"character", "person"} or actor.status != "active"
         or actor_id == state.player_id
         or state.metadata.get(NPC_PERSONAL_INITIATIVE_POLICY) is not True
-        or _has_unresolved_health_concern(actor)
         or _has_open_work_application_goal(state, actor_id)
     ):
         return None
@@ -301,20 +310,10 @@ def _has_current_goal(state: WorldState, actor_id: UUID) -> bool:
         goal.owner_id == actor_id and goal.status == "active"
         and goal.created_tick <= state.current_tick
         and (goal.deadline is None or goal.deadline >= state.current_tick)
+        and not (goal.conditions and all(c.kind == "injury_resolved" for c in goal.conditions))
         and max(goal.created_tick, goal.updated_tick) >= recent_cutoff
         for goal in state.goals
     )
-
-
-def _has_unresolved_health_concern(actor: WorldEntity) -> bool:
-    raw_health = actor.components.get("health")
-    if not isinstance(raw_health, dict):
-        return False
-    try:
-        health = HealthComponent.model_validate(raw_health)
-    except (TypeError, ValueError):
-        return True
-    return needs_health_response_choice(health)
 
 
 def _future_deadline(state: WorldState, days: int) -> int | None:
@@ -532,6 +531,43 @@ def _add_skill_opportunities(state: WorldState, actor_id: UUID, add: _CandidateB
         )
 
 
+def _add_workshop_opportunities(state: WorldState, actor_id: UUID, add: _CandidateBuilder) -> None:
+    """Offer an actual registered project at the person's or their current place's workshop."""
+    if state.metadata.get(NPC_SHARED_PRODUCTION_POLICY) is not True:
+        return
+    actor = state.entities[actor_id]
+    skills = SkillsComponent.model_validate(actor.components.get("skills", {}))
+    period = state.current_tick // (NPC_PERSONAL_INITIATIVE_COOLDOWN_DAYS * state.calendar.day_seconds)
+    for producer_id in (actor.id, actor.location_id):
+        producer = state.entities.get(producer_id)
+        if producer is None or producer.status != "active" or "production" not in producer.components:
+            continue
+        if producer.id != actor.id and not entity_visible_to_actor(state, actor.id, producer.id):
+            continue
+        production = ProductionComponent.model_validate(producer.components["production"])
+        for recipe in production.recipes:
+            if recipe.required_skill:
+                skill = skills.skills.get(recipe.required_skill)
+                if (skill.level if skill else Decimal(0)) < recipe.required_skill_level:
+                    continue
+            output = ", ".join(flow.resource_id for flow in recipe.outputs)
+            add(
+                opportunity="workshop_project",
+                identity=f"{producer.id}:{recipe.recipe_id}:{period}",
+                title=f"Make {output} at {producer.name}",
+                description=(
+                    f"The registered method {recipe.recipe_id} at {producer.name} can make {output}. "
+                    "Decide whether making it serves a personal interest or an existing undertaking. "
+                    "Work consumes real inputs and must be completed before it counts."
+                ),
+                condition=GoalCondition(
+                    kind="npc_action_completed", subject_id=actor.id, target_id=producer.id,
+                    capability_id="world.action.produce.v1", argument_key="recipe_id",
+                    argument_value=recipe.recipe_id,
+                ),
+            )
+
+
 def _add_market_opportunities(state: WorldState, actor_id: UUID, add: _CandidateBuilder) -> None:
     actor = state.entities[actor_id]
     place = state.entities.get(actor.location_id) if actor.location_id is not None else None
@@ -726,7 +762,6 @@ def _eligible_posting_applicants(
             or any(row.actor_id == person.id for row in active_assignments)
             or any(row.actor_id == person.id for row in state.npc_attendance)
             or _has_open_work_application_goal(state, person.id)
-            or _has_unresolved_health_concern(person)
             or not entity_visible_to_actor(state, person.id, workplace.id)
             or employer.components.get("hidden") is True
             and not entity_visible_to_actor(state, person.id, employer.id)

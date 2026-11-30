@@ -1091,10 +1091,12 @@ class GoalCondition(ComponentModel):
             if (self.argument_key is None) != (self.argument_value is None):
                 raise ValueError("An action argument match requires both argument_key and argument_value")
             if self.argument_key is not None and self.argument_key not in {
-                "focus", "topic_record_id", "utterance", "listing_id", "posting_id",
+                "focus", "topic_record_id", "utterance", "listing_id", "posting_id", "recipe_id",
                 "dialogue_request_id", "dialogue_question_memory_id", "reply_to_memory_id",
             }:
                 raise ValueError("Only registered, semantically meaningful action arguments may be matched")
+            if self.argument_key == "recipe_id" and self.capability_id != "world.action.produce.v1":
+                raise ValueError("A recipe-specific action condition requires production")
             if self.quantity is not None:
                 raise ValueError("npc_action_completed does not use quantity")
             if self.dimension is not None or self.threshold is not None or self.resource_id is not None or self.status is not None:
