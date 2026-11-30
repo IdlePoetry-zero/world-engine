@@ -472,7 +472,7 @@ def _audit(evidence_directory: Path, max_examples: int) -> dict[str, Any]:
                 current_plans[plan_id] = row
                 plan_history[plan_id].append(row)
 
-    overlap_intervals: dict[tuple[tuple[str, ...], str, str], dict[str, Any]] = {}
+    overlap_intervals: dict[tuple[tuple[str, ...], str, str], list[dict[str, Any]]] = defaultdict(list)
     open_overlaps: dict[tuple[tuple[str, ...], str, str], dict[str, Any]] = {}
     review_rows: list[dict[str, Any]] = []
     response_rows: list[dict[str, Any]] = []
@@ -487,7 +487,7 @@ def _audit(evidence_directory: Path, max_examples: int) -> dict[str, Any]:
         for key, detail in list(open_overlaps.items()):
             if key not in now:
                 detail["end_sequence"] = max(detail["start_sequence"], event["sequence"] - 1)
-                overlap_intervals[key] = detail
+                overlap_intervals[key].append(detail)
                 del open_overlaps[key]
         for key, detail in now.items():
             if key not in open_overlaps:
@@ -573,7 +573,7 @@ def _audit(evidence_directory: Path, max_examples: int) -> dict[str, Any]:
 
     for key, detail in open_overlaps.items():
         detail["end_sequence"] = boundary["head_seq"]
-        overlap_intervals[key] = detail
+        overlap_intervals[key].append(detail)
 
     # Link events only when a later plan revision both cites the event and has
     # consumed the exact action step. This keeps mere temporal proximity out.
@@ -697,13 +697,23 @@ def _audit(evidence_directory: Path, max_examples: int) -> dict[str, Any]:
 
     exact_overlaps = []
     unbound_overlaps = []
-    for detail in overlap_intervals.values():
+    for intervals in overlap_intervals.values():
+        if not intervals:
+            continue
+        detail = intervals[0]
         scope = detail["scope"]
         public = {
             "scope_type": scope[0], "plan_ids": [_show(detail["left"]), _show(detail["right"])],
-            "start_sequence": detail["start_sequence"], "end_sequence": detail["end_sequence"],
+            "start_sequence": intervals[0]["start_sequence"], "end_sequence": intervals[-1]["end_sequence"],
+            "interval_count": len(intervals), "continuous_range": len(intervals) == 1,
             "start_tick": detail["start_tick"],
             "statuses": [detail["left_status"], detail["right_status"]],
+            "overlap_intervals": [
+                {"start_sequence": row["start_sequence"], "end_sequence": row["end_sequence"],
+                 "start_tick": row["start_tick"],
+                 "statuses_at_start": [row["left_status"], row["right_status"]]}
+                for row in intervals
+            ],
         }
         if scope[0] == "social_request_revision":
             public["actor_id"] = _show(scope[1])
@@ -730,17 +740,19 @@ def _audit(evidence_directory: Path, max_examples: int) -> dict[str, Any]:
                            "request_binding": "unknown"})
             unbound_overlaps.append(public)
 
-    def interval_for_pair(scope_key: tuple[str, ...], plan_ids: set[str]) -> bool:
+    def interval_for_pair(
+        scope_key: tuple[str, ...], plan_ids: set[str], review_sequences: set[int],
+    ) -> bool:
         return any(
-            row["scope"] == scope_key
-            and {row["left"], row["right"]}.issubset(plan_ids)
-            for row in overlap_intervals.values()
+            row["scope"] == scope_key and {row["left"], row["right"]}.issubset(plan_ids)
+            and any(row["start_sequence"] <= sequence <= row["end_sequence"] for sequence in review_sequences)
+            for rows in overlap_intervals.values() for row in rows
         )
 
     def pair_overlapped(scope_key: tuple[str, ...], plan_ids: set[str]) -> bool:
         return any(
             row["scope"] == scope_key and {row["left"], row["right"]}.issubset(plan_ids)
-            for row in overlap_intervals.values()
+            for rows in overlap_intervals.values() for row in rows
         )
 
     # Pairwise duplicate and one-effect classifications stay tied to exact
@@ -822,7 +834,7 @@ def _audit(evidence_directory: Path, max_examples: int) -> dict[str, Any]:
         request_scope = ("social_request_revision", key[2], key[0], str(key[1]))
         concurrent = any(
             row["scope"] == request_scope and {row["left"], row["right"]}.issubset(set(plan_ids))
-            for row in overlap_intervals.values()
+            for rows in overlap_intervals.values() for row in rows
         )
         duplicate_effect_groups.append({
             "kind": "reply", "classification": "duplicate_reply_deliveries_linked_to_overlapping_plans"
@@ -878,7 +890,7 @@ def _audit(evidence_directory: Path, max_examples: int) -> dict[str, Any]:
         request_scope = ("social_request_revision", key[2], key[0], str(key[1]))
         concurrent = any(
             row["scope"] == request_scope and {row["left"], row["right"]}.issubset(plan_ids)
-            for row in overlap_intervals.values()
+            for rows in overlap_intervals.values() for row in rows
         )
         transfer_events = {
             acceptance["event_id"]: acceptance
@@ -954,9 +966,10 @@ def _audit(evidence_directory: Path, max_examples: int) -> dict[str, Any]:
             "same_request_revision_groups": [
                 {"request_id": _show(key[0]), "request_revision": key[1],
                  "plan_ids": [_show(value) for value in sorted({row["plan_id"] for row in values if row["plan_id"]})],
-                 "active_overlap_observed": interval_for_pair(
+                 "active_overlap_at_ready_review_sequence": interval_for_pair(
                      ("social_request_revision", actor, key[0], str(key[1])),
                      {row["plan_id"] for row in values if row["plan_id"]},
+                     {row["sequence"] for row in values},
                  )}
                 for key, values in sorted(by_exact.items())
                 if len({row["plan_id"] for row in values if row["plan_id"]}) > 1
