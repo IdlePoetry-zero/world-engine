@@ -124,6 +124,43 @@ def material_changes(before, after):
     return dict(sorted(counts.items()))
 
 
+def inspect_report_failures(state, goals):
+    """Distinguish a missing topic from using the observation instead of its inspection receipt."""
+    inspections = defaultdict(list)
+    for record in state["knowledge"]:
+        if record.get("topic_inspection") and len(record.get("source_refs", [])) == 1:
+            inspections[(record["owner_id"], record["source_refs"][0])].append(record)
+    counts = Counter()
+    for plan in state["npc_plans"]:
+        if not (plan.get("last_failure") or "").startswith("speech_topic_unavailable:"):
+            continue
+        index = plan["current_step"]
+        if index >= len(plan["steps"]):
+            continue
+        step = plan["steps"][index]
+        if step["capability_id"] != "world.action.speak.v1":
+            continue
+        arguments = step["arguments"]
+        reports = [
+            condition for gid in plan["goal_ids"] for goal in (goals.get(gid, {}),)
+            if goal.get("title") == "Report a completed inspection"
+            for condition in goal.get("conditions", []) if condition["kind"] == "report_topic_inspection"
+        ]
+        if not reports:
+            continue
+        counts["blocked_report_plans"] += 1
+        matched = [
+            c for c in reports if c["evidence_id"] == arguments.get("topic_record_id")
+            and c["target_id"] in arguments.get("target_ids", [])
+        ]
+        if matched:
+            counts["step_targets_recipient_with_original_observation"] += 1
+            if any(r["received_tick"] <= plan["created_tick"]
+                   for c in matched for r in inspections[(plan["actor_id"], c["evidence_id"])]):
+                counts["actor_already_had_separate_inspection_receipt"] += 1
+    return dict(counts)
+
+
 def audit(directory):
     evidence = json.loads((directory / "evidence.json").read_text(encoding="utf-8"))
     db = sqlite3.connect((directory / "world-engine.db").resolve().as_uri() + "?mode=ro", uri=True)
@@ -288,6 +325,7 @@ def audit(directory):
                 "choices": choices, "blockers": failures[actor_id],
             }
         return {
+            "inspection_report_failures": inspect_report_failures(after, goals_by_id),
             "individual_plan_receipts": person_activity, "social_requests": requests,
             "active_end_npcs_without_plan_in_window": sorted(after["entities"][p]["name"] for p in people - plan_actors.keys()),
             "world_id":evidence["world_id"], "pack":evidence["pack"], "head":head,"hash":digest,
