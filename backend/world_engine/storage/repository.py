@@ -2791,9 +2791,9 @@ class WorldRepository:
                         session, world, branch, leased_job, command, typed_events, npc_meeting_decision, state,
                     )
                 validate_private_gift_batch(
-                    typed_events, world_id=world_id, branch_id=branch_id, command_id=command.command_id,
-                    actor_id=command.actor_id, ruleset_version=world.ruleset_version,
-                    command_type=command.command_type, command_payload=command.payload,
+                    validation_events, world_id=world_id, branch_id=branch_id, command_id=command.command_id,
+                    actor_id=validation_actor_id, ruleset_version=world.ruleset_version,
+                    command_type=validation_command_type, command_payload=validation_command_payload,
                     day_seconds=state.calendar.day_seconds,
                 )
                 if command.command_type == NPC_GIFT_REPLY_COMMAND:
@@ -6135,9 +6135,9 @@ class WorldRepository:
                         )
                     validate_private_gift_batch(
                         events, world_id=world_id, branch_id=branch.branch_id, command_id=first.command_id,
-                        actor_id=first.actor_id, ruleset_version=first.ruleset_version,
-                        command_type=None if restored else command.command_type,
-                        command_payload=None if restored else command.payload_json,
+                        actor_id=replay_actor_id, ruleset_version=first.ruleset_version,
+                        command_type=replay_command_type,
+                        command_payload=replay_command_payload,
                         day_seconds=state.calendar.day_seconds,
                     )
                     validate_meeting_reflection_batch(

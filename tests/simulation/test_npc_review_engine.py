@@ -144,6 +144,9 @@ def test_standing_review_can_propose_a_resource_question_before_the_recorded_rat
         row.model_copy(update={"due_tick": 0}) if row.id == schedule.id else row
         for row in state.scheduled_events
     ]
+    # Retain every other genesis schedule (including institutional reviews);
+    # this fixture only moves the selected resident's review occurrence.
+    assert {row.id for row in scheduled_events} == {row.id for row in state.scheduled_events}
     state = WorldState.model_validate(state.model_dump(mode="python") | {
         "entities": {**state.entities, actor_id: updated_actor},
         "resources": {

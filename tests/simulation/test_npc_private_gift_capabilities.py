@@ -14,6 +14,7 @@ from world_engine.simulation.npc_capabilities import (
     capability_id_for_action,
     preflight_npc_plan_step,
 )
+from world_engine.simulation.npc_plan_validation import _action_command
 
 
 WORLD_ID = UUID(int=970)
@@ -118,6 +119,16 @@ def test_npc_private_gift_offer_and_accept_use_rule_receipts_and_real_fifo_trans
     assert offer_event.transfer is None
     assert offer_event.offer.status == "pending"
     assert offer_event.offer.quantity == Decimal("1.25")
+    assert _action_command((offer_event,), GIVER_ID) == (
+        "action.offer_private_gift",
+        {
+            "kind": "offer_private_gift",
+            "recipient_id": str(RECIPIENT_ID),
+            "resource_id": RESOURCE_ID,
+            "quantity": "1.25",
+            "expires_at_tick": offer_event.offer.expires_at_tick,
+        },
+    )
     assert offer.resolution.outcome.details == {
         "gift_id": str(offer_event.offer.gift_id),
         "status": "pending",
@@ -150,6 +161,15 @@ def test_npc_private_gift_offer_and_accept_use_rule_receipts_and_real_fifo_trans
     assert accepted_event.transfer is not None
     assert accepted_event.transfer.quantity == Decimal("1.25")
     assert accepted_event.transfer.from_account_id == SOURCE_ACCOUNT_ID
+    assert _action_command((accepted_event,), RECIPIENT_ID) == (
+        "action.resolve_private_gift",
+        {
+            "kind": "resolve_private_gift",
+            "gift_id": str(offer_event.offer.gift_id),
+            "expected_revision": 1,
+            "operation": "accept",
+        },
+    )
     assert acceptance.state_hash_before == acceptance.state_hash_after == state_hash(offered_state)
     settled = apply_event(offered_state, accepted_event)
     assert settled.resources[SOURCE_ACCOUNT_ID].balance == Decimal("0.75")

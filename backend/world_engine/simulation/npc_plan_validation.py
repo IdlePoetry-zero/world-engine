@@ -31,6 +31,7 @@ from world_engine.domain.npc_plan_review_events import NpcPlanReviewResolvedEven
 from world_engine.domain.relationship_invitation_events import RelationInvitationChangedEvent
 from world_engine.domain.promise_events import PromiseItemReturnedEvent, RelationshipPromiseRecordedEvent
 from world_engine.domain.promise_trust_events import PromiseItemReturnedWithTrustEvent
+from world_engine.domain.private_gifts import PrivateGiftChangedEvent
 from world_engine.domain.reducers import state_hash
 from world_engine.domain.travel_journey_events import TravelJourneyChangedEvent
 from world_engine.rules.engine import RuleEngine
@@ -394,6 +395,28 @@ def _action_command(
     events: tuple[DomainEvent, ...],
     actor_id: UUID,
 ) -> tuple[str | None, JsonObject | None]:
+    gifts = [event for event in events if isinstance(event, PrivateGiftChangedEvent)]
+    if gifts:
+        if len(gifts) != 1 or len(events) != 1:
+            raise InvalidEvent("One NPC plan step cannot combine private gift transitions with other rule events.")
+        event = gifts[0]
+        if event.actor_id != actor_id or event.requested_by is not None:
+            raise InvalidEvent("NPC private gift steps must be direct acts by the planned actor.")
+        offer = event.offer
+        if event.operation == "offer":
+            return "action.offer_private_gift", {
+                "kind": "offer_private_gift",
+                "recipient_id": str(offer.recipient_id),
+                "resource_id": offer.resource_id,
+                "quantity": str(offer.quantity),
+                "expires_at_tick": offer.expires_at_tick,
+            }
+        return "action.resolve_private_gift", {
+            "kind": "resolve_private_gift",
+            "gift_id": str(offer.gift_id),
+            "expected_revision": event.expected_revision,
+            "operation": event.operation,
+        }
     if len(events) == 1 and isinstance(events[0], RelationshipPromiseRecordedEvent):
         pledge = events[0].promise
         if pledge.promisor_id != actor_id:
