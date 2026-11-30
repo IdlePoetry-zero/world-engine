@@ -21,12 +21,16 @@ def merge_generated_goal_candidates(
     Some short-lived choices, such as replying to a private message, have IDs
     stable for one evidence/revision window. A retried review can therefore
     rediscover a goal already persisted by an earlier accepted review. Reuse
-    that exact active record rather than placing a duplicate ID in a scratch
-    ``WorldState`` or emitting a second creation event.
+    an exact active record, and omit an exact record that has since left the
+    active state, rather than placing a duplicate ID in a scratch ``WorldState``
+    or emitting a second creation event.
 
-    An existing ID is reusable only when every field except the creation and
-    update ticks matches the freshly derived candidate. This keeps deterministic
-    IDs from turning into aliases for an unrelated or modified goal.
+    Records may differ from the freshly derived candidate only in lifecycle
+    fields (revision, status, progress, evidence, and timestamps). An exact
+    active record is returned unchanged so its progress is retained; a matching
+    paused or terminal record is omitted. Immutable goal content is still
+    checked for every status, so deterministic IDs cannot alias another
+    person's or another opportunity's goal.
     """
     existing_by_id = {goal.id: goal for goal in state.goals}
     merged: list[GoalRecord] = []
@@ -41,13 +45,20 @@ def merge_generated_goal_candidates(
             merged.append(candidate)
             additions.append(candidate)
             continue
-        if (
-            existing.status != "active"
-            or existing.model_copy(update={
-                "created_tick": candidate.created_tick,
-                "updated_tick": candidate.updated_tick,
-            }) != candidate
-        ):
+        same_immutable_goal = existing.model_copy(update={
+            "revision": candidate.revision,
+            "status": candidate.status,
+            "progress": candidate.progress,
+            "evidence_refs": candidate.evidence_refs,
+            "created_tick": candidate.created_tick,
+            "updated_tick": candidate.updated_tick,
+        })
+        if same_immutable_goal != candidate:
             raise ValueError("a generated NPC goal ID collides with a different stored goal")
-        merged.append(existing)
+        if existing.status == "active":
+            merged.append(existing)
+            continue
+        # A terminal or paused choice must not be revived by regenerating its
+        # deterministic ID. Other choices from the same opportunity remain
+        # eligible and can still be answered, deferred, or rejected.
     return tuple(merged), tuple(additions)

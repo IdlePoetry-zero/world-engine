@@ -4,7 +4,7 @@ import json
 from decimal import Decimal
 from time import monotonic
 from types import SimpleNamespace
-from uuid import uuid4
+from uuid import uuid4, uuid5
 
 import pytest
 
@@ -17,7 +17,9 @@ from world_engine.domain.components import (
     VisibilityScope,
 )
 from world_engine.domain.models import AccessScope, ResourceAccount, WorldEntity, WorldState
-from world_engine.domain.npc_plans import NpcPlanStep
+from world_engine.domain.npc_goal_candidates import merge_generated_goal_candidates
+from world_engine.domain.npc_plans import NpcPlan, NpcPlanStep
+from world_engine.domain.reducers import state_hash
 from world_engine.domain.errors import InvalidEvent
 from world_engine.domain.npc_plan_review import (
     NPC_CURRENT_RESPONSE_SCHEDULE_POLICY,
@@ -33,7 +35,7 @@ from world_engine.domain.npc_social_response import (
 from world_engine.domain.social_requests import SocialRequestRecord
 from world_engine.adapters.models import RoleTask
 from world_engine.simulation import SimulationEngine, WorldAdvancePlan
-from world_engine.simulation.contracts import SimulationContext
+from world_engine.simulation.contracts import DecisionResponse, SimulationContext
 
 
 def _question_state(message: str, *, gifts_enabled: bool = True, stock: Decimal = Decimal("2")):
@@ -146,6 +148,131 @@ def test_material_question_can_offer_only_matching_owned_stock_voluntarily():
     assert not npc_social_response_plan_matches(
         state, responder_id, request.request_id, request.revision, {gift_goal.id}, [wrong_item],
     )
+
+
+def test_completed_optional_gift_goal_is_not_regenerated_and_reply_choices_remain_available():
+    state, responder_id, requester_id, request = _question_state("Could you give me your handbook?")
+    initial_goals = build_npc_social_response_goals(state, responder_id, request.request_id, request.revision)
+    gift_goal = next(
+        goal for goal in initial_goals
+        if goal.conditions[0].capability_id == "world.action.offer_private_gift.v1"
+    )
+    original_answer_goal = next(
+        goal for goal in initial_goals if goal.conditions[0].argument_key == "reply_to_memory_id"
+    ).model_copy(update={
+        "revision": 3, "progress": 40, "evidence_refs": [uuid4()],
+        "created_tick": 10, "updated_tick": 10,
+    })
+    completed_gift_goal = gift_goal.model_copy(update={
+        "revision": 2,
+        "status": "succeeded",
+        "progress": 100,
+        "evidence_refs": [uuid4()],
+        "created_tick": 10,
+        "updated_tick": 10,
+    })
+    request = request.model_copy(update={"updated_tick": 20, "response_opportunity_tick": 20})
+    state = state.model_copy(update={
+        "current_tick": 20,
+        "goals": [completed_gift_goal, original_answer_goal],
+        "social_requests": [request],
+    })
+
+    regenerated = build_npc_social_response_goals(
+        state, responder_id, request.request_id, request.revision,
+    )
+    merged, additions = merge_generated_goal_candidates(state, regenerated)
+    assert {goal.id for goal in merged} == {goal.id for goal in regenerated if goal.id != gift_goal.id}
+    assert {goal.conditions[0].capability_id for goal in merged} == {"world.action.speak.v1"}
+    assert {goal.id for goal in additions} == {goal.id for goal in merged} - {original_answer_goal.id}
+    assert next(goal for goal in merged if goal.id == original_answer_goal.id) == original_answer_goal
+    assert all(goal.id != gift_goal.id for goal in merged)
+
+    answer_goal = next(
+        goal for goal in merged if goal.conditions[0].argument_key == "reply_to_memory_id"
+    )
+    defer_goal = next(
+        goal for goal in merged if goal.conditions[0].argument_key == "dialogue_question_memory_id"
+    )
+    answer = NpcPlanStep(
+        capability_id="world.action.speak.v1",
+        arguments={
+            "target_ids": [str(requester_id)],
+            "reply_to_memory_id": str(request.question_memory_id),
+            "utterance": "I can tell you about it.",
+        },
+    )
+    wait = NpcPlanStep(
+        capability_id="world.action.speak.v1",
+        arguments={
+            "target_ids": [str(requester_id)],
+            "dialogue_action": "defer_question",
+            "dialogue_question_memory_id": str(request.question_memory_id),
+            "dialogue_defer_until_tick": state.current_tick + 1,
+        },
+    )
+    assert npc_social_response_plan_matches(
+        state, responder_id, request.request_id, request.revision, {answer_goal.id}, [answer],
+    )
+    assert npc_social_response_plan_matches(
+        state, responder_id, request.request_id, request.revision, {defer_goal.id}, [wait],
+    )
+
+    world_id, branch_id = uuid4(), uuid4()
+    schedule = schedule_npc_social_request_response(state, world_id, request)
+    assert schedule is not None and schedule.due_tick == state.current_tick
+    scheduled_state = state.model_copy(update={"scheduled_events": [schedule]})
+    context = SimulationContext(
+        world_id=world_id, branch_id=branch_id, command_id=uuid4(),
+        state_version=4, world_seed="completed-social-choice",
+    )
+    engine = SimulationEngine()
+    pending = engine.plan_window(
+        scheduled_state, WorldAdvancePlan(started_tick=20, target_tick=21), context,
+    )
+    decision_request, = [row for row in pending.decision_requests if row.actor_id == responder_id]
+    accepted_answer = NpcPlan(
+        plan_id=uuid5(
+            decision_request.request_id,
+            f"npc.plan.v1:{responder_id}:{decision_request.state_version}",
+        ),
+        actor_id=responder_id, goal_ids=[original_answer_goal.id], revision=1, status="ready",
+        created_tick=20, updated_tick=20, next_review_tick=20, steps=[answer], current_step=0,
+        reason="Answer the still-pending private question.",
+    )
+    response = DecisionResponse(
+        request_id=decision_request.request_id, state_version=decision_request.state_version,
+        at_tick=decision_request.at_tick, source="model", option_id="plan",
+        npc_planning_status="ready", npc_plan=accepted_answer,
+        npc_plan_state_hash=state_hash(scheduled_state), npc_model_call_id="completed-choice-regression",
+    )
+    resolution = engine.plan_window(
+        scheduled_state, WorldAdvancePlan(started_tick=20, target_tick=21),
+        context.model_copy(update={"decision_responses": (response,)}),
+    )
+    assert {event.type for event in resolution.events} >= {
+        "core.npc_plan_created.v1", "core.npc_plan_review_resolved.v1",
+    }
+    assert any(
+        event.type == "core.npc_plan_created.v1" and event.plan.goal_ids == [original_answer_goal.id]
+        for event in resolution.events
+    )
+
+    for changed_terminal_goal in (
+        completed_gift_goal.model_copy(update={"title": "A different goal"}),
+        completed_gift_goal.model_copy(update={"owner_id": uuid4()}),
+        completed_gift_goal.model_copy(update={
+            "conditions": [completed_gift_goal.conditions[0].model_copy(update={"target_id": uuid4()})],
+        }),
+    ):
+        changed_state = state.model_copy(update={"goals": [changed_terminal_goal]})
+        with pytest.raises(ValueError, match="collides with a different stored goal"):
+            merge_generated_goal_candidates(
+                changed_state,
+                build_npc_social_response_goals(
+                    changed_state, responder_id, request.request_id, request.revision,
+                ),
+            )
 
 
 def test_stale_social_opportunity_is_recomputed_only_under_current_response_policy():
