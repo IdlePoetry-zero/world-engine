@@ -98,6 +98,12 @@ def schedule_npc_social_request_response(
     if (request.response_owner_id is None or request.status not in {"pending", "countered", "deferred"}
             or request.response_owner_id == state.player_id or request.due_tick < state.current_tick):
         return None
+    from .npc_social_response import npc_social_response_plan_block_reason
+
+    if npc_social_response_plan_block_reason(
+        state, request.response_owner_id, request.request_id, request.revision,
+    ) is not None:
+        return None
     from .social_requests import social_response_opportunity_tick
 
     due_tick = request.response_opportunity_tick
@@ -126,18 +132,27 @@ def schedule_npc_social_request_response(
     if existing.status == "queued":
         old_id = existing.payload.get("social_request_id")
         old_request = next((row for row in state.social_requests if str(row.request_id) == old_id), None)
-        if (old_request is not None
-                and old_request.revision == existing.payload.get("social_request_revision")
-                and old_request.response_owner_id == actor.id
-                and old_request.status in {"pending", "countered", "deferred"}
-                and old_request.due_tick >= state.current_tick):
+        old_revision = existing.payload.get("social_request_revision")
+        old_request_is_current = bool(
+            old_request is not None
+            and old_request.revision == old_revision
+            and old_request.response_owner_id == actor.id
+            and old_request.status in {"pending", "countered", "deferred"}
+            and old_request.due_tick >= state.current_tick
+        )
+        if old_request_is_current:
             validate_npc_plan_review_schedule(state, existing, namespace_id)
+            old_plan_block_reason = npc_social_response_plan_block_reason(
+                state, actor.id, old_request.request_id, old_revision,
+            )
             old_due = existing.due_tick
-            if old_request.request_id == request.request_id and old_request.revision == request.revision:
+            if old_plan_block_reason is None and (
+                old_request.request_id == request.request_id and old_request.revision == request.revision
+            ):
                 return None if (old_due == due_tick and existing.payload == payload) else existing.model_copy(update={
                     "revision": existing.revision + 1, "due_tick": due_tick, "payload": payload,
                 })
-            if old_due <= due_tick:
+            if old_plan_block_reason is None and old_due <= due_tick:
                 return None
     completed_runs = existing.completed_runs if existing is not None else 0
     max_runs = completed_runs + 1
@@ -163,11 +178,16 @@ def reconcile_npc_social_request_reviews(state: WorldState, namespace_id: UUID) 
               and row.payload.get("actor_id") is not None),
         ) if isinstance(actor_id, UUID) and actor_id != state.player_id
     }
+    from .npc_social_response import npc_social_response_plan_block_reason
+
     for actor_id in sorted(relevant_actors, key=str):
         candidates = [
             row for row in state.social_requests
             if row.response_owner_id == actor_id and row.status in {"pending", "countered", "deferred"}
             and row.due_tick >= state.current_tick
+            and npc_social_response_plan_block_reason(
+                state, actor_id, row.request_id, row.revision,
+            ) is None
         ]
         ranked = []
         for request in candidates:

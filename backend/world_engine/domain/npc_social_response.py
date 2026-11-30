@@ -16,6 +16,74 @@ from .social_requests import (
 )
 
 
+NPC_SINGLE_ACTIVE_RESPONSE_POLICY = "npc_single_active_response_v1"
+NPC_SOCIAL_RESPONSE_ACTIVE_PLAN_REASON = "npc_response_plan_already_active"
+NPC_SOCIAL_RESPONSE_RETRY_PENDING_REASON = "npc_response_retry_pending"
+NPC_SOCIAL_RESPONSE_PLAN_DEFER_REASONS = frozenset({
+    NPC_SOCIAL_RESPONSE_ACTIVE_PLAN_REASON,
+    NPC_SOCIAL_RESPONSE_RETRY_PENDING_REASON,
+})
+
+
+def npc_social_response_goal_ids(
+    state: WorldState, actor_id: UUID, request_id: UUID, expected_revision: int,
+) -> frozenset[UUID]:
+    """Return every choice ID that can answer this exact live request revision.
+
+    Choice IDs share one request/revision namespace. This intentionally includes
+    alternatives that are not currently selectable (for example, a gift after
+    inventory changed), so an answer plan and a gift plan still count as the
+    same outstanding response decision.
+    """
+    if type(expected_revision) is not int or expected_revision < 1:
+        return frozenset()
+    request = next((row for row in state.social_requests if row.request_id == request_id), None)
+    if (
+        request is None or request.revision != expected_revision
+        or request.response_owner_id != actor_id
+        or request.status not in {"pending", "countered", "deferred"}
+    ):
+        return frozenset()
+    choices = ("answer", "defer", "offer_private_gift") if request.dialogue_kind == "question" else (
+        "request_response",
+    )
+    return frozenset(
+        uuid5(request_id, f"npc.social_response_goal.v1:{expected_revision}:{choice}")
+        for choice in choices
+    )
+
+
+def npc_social_response_plans(
+    state: WorldState, actor_id: UUID, request_id: UUID, expected_revision: int,
+):
+    """Find persisted plans for any choice of the exact same private response."""
+    goal_ids = npc_social_response_goal_ids(state, actor_id, request_id, expected_revision)
+    if not goal_ids:
+        return ()
+    return tuple(
+        plan for plan in state.npc_plans
+        if plan.actor_id == actor_id and goal_ids.intersection(plan.goal_ids)
+    )
+
+
+def npc_social_response_plan_block_reason(
+    state: WorldState, actor_id: UUID, request_id: UUID, expected_revision: int,
+) -> str | None:
+    """Keep one live decision per exact request while allowing due retries."""
+    if state.metadata.get(NPC_SINGLE_ACTIVE_RESPONSE_POLICY) is not True:
+        return None
+    plans = npc_social_response_plans(state, actor_id, request_id, expected_revision)
+    if any(plan.status in {"ready", "running"} for plan in plans):
+        return NPC_SOCIAL_RESPONSE_ACTIVE_PLAN_REASON
+    if any(
+        plan.status == "blocked" and plan.next_review_tick is not None
+        and plan.next_review_tick > state.current_tick
+        for plan in plans
+    ):
+        return NPC_SOCIAL_RESPONSE_RETRY_PENDING_REASON
+    return None
+
+
 def current_social_response_request(
     state: WorldState, actor_id: UUID, request_id: UUID, expected_revision: int,
 ) -> tuple[SocialRequestRecord, UUID, UUID] | None:

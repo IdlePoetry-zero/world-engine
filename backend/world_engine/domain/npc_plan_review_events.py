@@ -315,6 +315,25 @@ def apply_npc_plan_review_resolved(
                 )
             )
         )
+        from .npc_social_response import (
+            NPC_SINGLE_ACTIVE_RESPONSE_POLICY,
+            NPC_SOCIAL_RESPONSE_PLAN_DEFER_REASONS,
+            npc_social_response_plan_block_reason,
+        )
+
+        response_plan_defer = parsed.reason in NPC_SOCIAL_RESPONSE_PLAN_DEFER_REASONS
+        if response_plan_defer:
+            social_request_id = schedule.payload.get("social_request_id")
+            if (
+                state.metadata.get(NPC_SINGLE_ACTIVE_RESPONSE_POLICY) is not True
+                or social_request_id is None
+                or parsed.source != "policy" or parsed.outcome != "defer"
+                or npc_social_response_plan_block_reason(
+                    state, parsed.actor_id, UUID(str(social_request_id)),
+                    schedule.payload.get("social_request_revision"),
+                ) != parsed.reason
+            ):
+                raise InvalidEvent("A response-plan deferral requires the exact active or not-yet-due response plan.")
         if parsed.outcome == "skipped":
             if parsed.plan_id is not None or parsed.source != "policy":
                 raise InvalidEvent("A skipped review can only be a policy result without a plan.")
@@ -341,7 +360,7 @@ def apply_npc_plan_review_resolved(
         )
         updated = _apply_scheduled_event_completion(state, completion, npc_review_validated=True)
         social_request_id = schedule.payload.get("social_request_id")
-        if social_request_id is not None and parsed.outcome != "ready":
+        if social_request_id is not None and parsed.outcome != "ready" and not response_plan_defer:
             request = next((row for row in updated.social_requests
                             if str(row.request_id) == str(social_request_id)), None)
             if (request is not None and request.response_owner_id == parsed.actor_id

@@ -195,6 +195,13 @@ def _validate_review_batch(
             if created[0].actor_id != actor_id:
                 raise InvalidEvent("A ready NPC review cannot create a plan for another actor.")
             proposed_plan = created[0].plan
+            if proposed_plan.social_response_request_id is not None:
+                # The scheduler binds the response to its private request after
+                # the model has proposed a plan. Rebuild that original proposal;
+                # the exact engine replay below must reproduce both stored fields.
+                proposed_plan = proposed_plan.model_copy(update={
+                    "social_response_request_id": None, "social_response_revision": None,
+                })
         else:
             if created or review.plan_id is not None:
                 raise InvalidEvent("A non-ready NPC review cannot create or reference a plan.")

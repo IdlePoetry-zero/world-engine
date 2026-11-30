@@ -3550,6 +3550,21 @@ class SimulationEngine:
                 skip_reason = "npc_review_actor_unavailable"
             elif request.actor_id in context.externally_controlled_actor_ids:
                 skip_reason = "npc_review_actor_user_controlled"
+            elif social_response_review:
+                from world_engine.domain.npc_social_response import (
+                    NPC_SINGLE_ACTIVE_RESPONSE_POLICY,
+                    npc_social_response_plan_block_reason,
+                )
+
+                if state.metadata.get(NPC_SINGLE_ACTIVE_RESPONSE_POLICY) is True:
+                    try:
+                        social_request_id = UUID(str(review_schedule.payload["social_request_id"]))
+                        social_request_revision = review_schedule.payload["social_request_revision"]
+                        skip_reason = npc_social_response_plan_block_reason(
+                            state, request.actor_id, social_request_id, social_request_revision,
+                        )
+                    except (TypeError, ValueError):
+                        skip_reason = "npc_social_response_schedule_invalid"
             elif not any(goal.owner_id == request.actor_id and goal.status == "active"
                          and goal.created_tick <= state.current_tick
                          and (goal.deadline is None or goal.deadline >= state.current_tick)
@@ -3686,7 +3701,12 @@ class SimulationEngine:
                 goal=generated_goal,
             ))
         if response is None:
-            outcome = "defer" if policy_reason == "npc_review_existing_plan_in_progress" else "skipped"
+            from world_engine.domain.npc_social_response import NPC_SOCIAL_RESPONSE_PLAN_DEFER_REASONS
+
+            outcome = "defer" if (
+                policy_reason == "npc_review_existing_plan_in_progress"
+                or policy_reason in NPC_SOCIAL_RESPONSE_PLAN_DEFER_REASONS
+            ) else "skipped"
             source, call_id, proposed = "policy", None, None
             reason = policy_reason or "npc_review_skipped"
         else:
@@ -3707,6 +3727,39 @@ class SimulationEngine:
                     set(proposed.goal_ids), proposed.steps,
                 ):
                     raise StaleDecisionResponse("The plan does not answer the exact current private message.")
+                from world_engine.domain.npc_social_response import (
+                    NPC_SINGLE_ACTIVE_RESPONSE_POLICY,
+                    npc_social_response_goal_ids,
+                    npc_social_response_plan_matches,
+                )
+
+                response_binding = None
+                if state.metadata.get(NPC_SINGLE_ACTIVE_RESPONSE_POLICY) is True:
+                    if social_request_id is not None:
+                        response_binding = (UUID(str(social_request_id)), social_request_revision)
+                    else:
+                        matches = [
+                            (row.request_id, row.revision)
+                            for row in state.social_requests
+                            if row.response_owner_id == request.actor_id
+                            and npc_social_response_goal_ids(
+                                state, request.actor_id, row.request_id, row.revision,
+                            ).intersection(proposed.goal_ids)
+                        ]
+                        if len(matches) > 1:
+                            raise StaleDecisionResponse("The plan ambiguously targets more than one private response.")
+                        if matches:
+                            response_binding = matches[0]
+                            if not npc_social_response_plan_matches(
+                                state, request.actor_id, response_binding[0], response_binding[1],
+                                set(proposed.goal_ids), proposed.steps,
+                            ):
+                                raise StaleDecisionResponse("The plan does not match the live private response target.")
+                if response_binding is not None:
+                    proposed = proposed.model_copy(update={
+                        "social_response_request_id": response_binding[0],
+                        "social_response_revision": response_binding[1],
+                    })
                 selected_ids = set(proposed.goal_ids)
                 selected_candidate_goals = tuple(
                     goal for goal in generated_goals
@@ -3746,9 +3799,27 @@ class SimulationEngine:
                 if (preflight.status == "rejected"
                         and state.metadata.get(NPC_RECORD_PREFLIGHT_FAILURE_POLICY) is not True):
                     raise StaleDecisionResponse("The proposed NPC plan's first step is no longer feasible.")
-                social_response_review = "social_request_id" in scheduled.payload
+                social_response_review = (
+                    "social_request_id" in scheduled.payload
+                    or proposed.social_response_request_id is not None
+                )
+                response_goal_ids = set()
+                if proposed.social_response_request_id is not None:
+                    response_goal_ids = set(npc_social_response_goal_ids(
+                        state, request.actor_id,
+                        proposed.social_response_request_id,
+                        proposed.social_response_revision,
+                    ))
                 for old in state.npc_plans:
-                    if (not social_response_review and old.actor_id == request.actor_id and old.status == "blocked"):
+                    replace_due_response_retry = (
+                        social_response_review
+                        and bool(response_goal_ids.intersection(old.goal_ids))
+                        and old.status == "blocked"
+                        and old.next_review_tick is not None
+                        and old.next_review_tick <= state.current_tick
+                    )
+                    if (old.actor_id == request.actor_id and old.status == "blocked"
+                            and (not social_response_review or replace_due_response_retry)):
                         cancelled = old.model_copy(update={
                             "revision": old.revision + 1, "status": "cancelled", "updated_tick": state.current_tick,
                             "next_review_tick": None, "active_execution": None,

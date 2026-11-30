@@ -210,9 +210,10 @@ async def test_unavailable_npc_planner_records_policy_defer_and_bounded_retry(pe
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("single_active_response", [False, True])
 @pytest.mark.parametrize("response_kind", ["answer", "answer_commitment", "defer_question"])
 async def test_leased_goal_less_social_review_can_answer_or_defer_one_visible_question(
-    tmp_path, response_kind,
+    tmp_path, response_kind, single_active_response,
 ):
     scope = AccessScope(tenant_id=uuid4(), user_id=uuid4())
     database = Database(f"sqlite:///{(tmp_path / f'npc-social-{response_kind}.sqlite').as_posix()}")
@@ -221,7 +222,7 @@ async def test_leased_goal_less_social_review_can_answer_or_defer_one_visible_qu
     world_id, player_id, responder_id, asker_id, place_id = (uuid4() for _ in range(5))
     state = WorldState(
         player_id=player_id,
-        metadata={NPC_GOAL_CHOICE_IGNITION_POLICY: True},
+        metadata={NPC_GOAL_CHOICE_IGNITION_POLICY: True, "npc_single_active_response_v1": single_active_response},
         entities={
             player_id: WorldEntity(id=player_id, kind="character", name="Traveler"),
             responder_id: WorldEntity(id=responder_id, kind="character", name="Rin", location_id=place_id),
@@ -251,6 +252,7 @@ async def test_leased_goal_less_social_review_can_answer_or_defer_one_visible_qu
     for event in result.events:
         state = apply_event(state, event)
     question = next(row for row in state.social_requests if row.dialogue_kind == "question")
+    original_question_revision = question.revision
     question_memory = next(row for row in state.knowledge if row.id == question.question_memory_id)
     assert not state.goals
     assert not state.npc_plans
@@ -421,6 +423,11 @@ async def test_leased_goal_less_social_review_can_answer_or_defer_one_visible_qu
         assert queued.due_tick > view.state.current_tick
     standing_after = next(row for row in view.state.scheduled_events if row.id == standing_review.id)
     assert standing_after == standing_review
+    if single_active_response:
+        assert any(plan.social_response_request_id == question.request_id
+                   and plan.social_response_revision == original_question_revision for plan in view.state.npc_plans)
+        replay = repository.replay(scope, world_id, created.branch.branch_id, from_genesis=True)
+        assert replay.state_hash == view.state_hash
     assert any(
         event.type == "core.npc_plan_created.v1"
         for event in repository.list_events(scope, world_id, created.branch.branch_id).events

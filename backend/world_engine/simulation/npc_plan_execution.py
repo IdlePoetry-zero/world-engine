@@ -172,6 +172,13 @@ def build_npc_plan_execution_transition(
             state, context, before_hash, outcome="invalid_plan", plan=plan,
             reason_code="npc_plan_actor_missing",
         )
+    response_invalidation = _social_response_invalidation(state, plan)
+    if response_invalidation is not None:
+        reason_code, reason = response_invalidation
+        return _revise_terminal(
+            state, plan, context, before_hash,
+            status="cancelled", reason_code=reason_code, reason=reason,
+        )
     goals_by_id = {goal.id: goal for goal in state.goals}
     if any(
         goal_id not in goals_by_id or goals_by_id[goal_id].owner_id != plan.actor_id
@@ -314,6 +321,72 @@ def build_npc_plan_execution_transition(
         reason_code="npc_capability_status_unrecognized",
         preflight=preflight,
     )
+
+
+def _social_response_invalidation(state: WorldState, plan: NpcPlan) -> tuple[str, str] | None:
+    """Cancel a bound response step before it can write an obsolete action."""
+    request_id = plan.social_response_request_id
+    revision = plan.social_response_revision
+    if request_id is None:
+        return None
+    if revision is None:
+        return (
+            "npc_social_response_binding_invalid",
+            "npc_social_response_binding_invalid: the plan has no bound request revision.",
+        )
+
+    request = next((row for row in state.social_requests if row.request_id == request_id), None)
+    if request is None or request.revision != revision:
+        actual = "missing" if request is None else str(request.revision)
+        return (
+            "npc_social_response_request_revision_changed",
+            f"npc_social_response_request_revision_changed: expected revision {revision}, found {actual}.",
+        )
+    if (
+        request.response_owner_id != plan.actor_id
+        or request.status not in {"pending", "countered", "deferred"}
+    ):
+        return (
+            "npc_social_response_request_no_longer_pending",
+            "npc_social_response_request_no_longer_pending: the bound message no longer awaits this actor.",
+        )
+    if request.due_tick < state.current_tick:
+        return (
+            "npc_social_response_request_expired",
+            f"npc_social_response_request_expired: deadline {request.due_tick} preceded tick {state.current_tick}.",
+        )
+
+    from world_engine.domain.npc_social_response import (
+        _co_located_visible_people,
+        npc_social_response_goal_ids,
+        npc_social_response_plan_matches,
+    )
+
+    expected_goal_ids = npc_social_response_goal_ids(state, plan.actor_id, request_id, revision)
+    linked_goals = [goal for goal in state.goals if goal.id in plan.goal_ids]
+    if (
+        len(plan.goal_ids) != 1 or not expected_goal_ids.intersection(plan.goal_ids)
+        or len(linked_goals) != 1 or linked_goals[0].status != "active"
+        or linked_goals[0].deadline is not None and linked_goals[0].deadline < state.current_tick
+    ):
+        return (
+            "npc_social_response_goal_no_longer_actionable",
+            "npc_social_response_goal_no_longer_actionable: the bound response choice has already been settled or expired.",
+        )
+    if not npc_social_response_plan_matches(
+        state, plan.actor_id, request_id, revision, set(plan.goal_ids), plan.steps,
+    ):
+        return (
+            "npc_social_response_target_no_longer_actionable",
+            "npc_social_response_target_no_longer_actionable: the stored action no longer matches the live private message.",
+        )
+    counterpart_id = request.requester_id if request.recipient_id == plan.actor_id else request.recipient_id
+    if not _co_located_visible_people(state, plan.actor_id, counterpart_id):
+        return (
+            "npc_social_response_counterpart_unavailable",
+            "npc_social_response_counterpart_unavailable: the other participant is no longer in the visible scene.",
+        )
+    return None
 
 
 def _termination_cause(

@@ -225,6 +225,10 @@ class NpcPlan(NpcPlanModel):
     created_tick: Tick
     updated_tick: Tick
     next_review_tick: Tick | None = None
+    social_response_request_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    social_response_revision: StrictInt | None = Field(
+        default=None, ge=1, le=_MAX_REVISION, exclude_if=lambda value: value is None,
+    )
     steps: list[NpcPlanStep] = Field(min_length=1, max_length=MAX_NPC_PLAN_STEPS)
     current_step: StrictInt = Field(ge=0, le=MAX_NPC_PLAN_STEPS)
     attempts: StrictInt = Field(default=0, ge=0, le=_MAX_REVISION)
@@ -248,6 +252,12 @@ class NpcPlan(NpcPlanModel):
         if len(value) != len(set(value)):
             raise ValueError("NPC plan evidence_refs must be unique")
         return value
+
+    @model_validator(mode="after")
+    def social_response_binding_is_complete(self) -> NpcPlan:
+        if (self.social_response_request_id is None) != (self.social_response_revision is None):
+            raise ValueError("NPC social response plans must bind both request ID and revision")
+        return self
 
     @model_validator(mode="after")
     def lifecycle_shape_is_valid(self) -> NpcPlan:
@@ -413,6 +423,7 @@ def _apply_plan_payload(
     state: WorldState, plans: list[NpcPlan], *, review_schedule: ScheduledEventRecord | None = None,
     goals: list[GoalRecord] | None = None, social_requests: list[SocialRequestRecord] | None = None,
     relations: list[RelationRecord] | None = None,
+    scheduled_events: list[ScheduledEventRecord] | None = None,
 ) -> WorldState:
     from .models import WorldState as RuntimeWorldState
 
@@ -427,6 +438,8 @@ def _apply_plan_payload(
         updates["scheduled_events"] = [
             review_schedule if row.id == review_schedule.id else row for row in state.scheduled_events
         ]
+    if scheduled_events is not None:
+        updates["scheduled_events"] = scheduled_events
     # Serialize the replacement once, then validate the entire graph. This
     # intermediate representation is never used as the persisted hash.
     projected = state.model_copy(update=updates)
@@ -453,6 +466,7 @@ def apply_npc_plan_created(
             raise ValueError("A new NPC plan must have no attempts, failure, or completion evidence")
         _validate_plan_time(plan, state.current_tick, creating=True)
         _validate_actor_and_goals(state, plan, mode="create")
+        _validate_social_response_plan_creation(state, plan)
         if any(existing.plan_id == plan.plan_id for existing in state.npc_plans):
             raise ValueError("NPC plan ID already exists")
         if plan.next_review_tick is None or plan.next_review_tick < state.current_tick:
@@ -465,6 +479,54 @@ def apply_npc_plan_created(
         raise InvalidEvent(f"NPC plan creation is invalid: {exc}") from exc
 
 
+def _validate_social_response_plan_creation(state: WorldState, plan: NpcPlan) -> None:
+    from .npc_social_response import (
+        NPC_SINGLE_ACTIVE_RESPONSE_POLICY,
+        npc_social_response_goal_ids,
+        npc_social_response_plan_block_reason,
+        npc_social_response_plan_matches,
+        npc_social_response_plans,
+    )
+
+    policy_enabled = state.metadata.get(NPC_SINGLE_ACTIVE_RESPONSE_POLICY) is True
+    if plan.social_response_request_id is None:
+        if policy_enabled and any(
+            npc_social_response_goal_ids(state, plan.actor_id, request.request_id, request.revision)
+            .intersection(plan.goal_ids)
+            for request in state.social_requests
+            if request.response_owner_id == plan.actor_id
+        ):
+            raise ValueError("A plan using a private response goal must bind its request ID and revision")
+        return
+
+    request_id = plan.social_response_request_id
+    revision = plan.social_response_revision
+    assert revision is not None
+    matching_goal_ids = npc_social_response_goal_ids(state, plan.actor_id, request_id, revision)
+    if (
+        len(plan.goal_ids) != 1 or not matching_goal_ids.intersection(plan.goal_ids)
+        or not npc_social_response_plan_matches(
+            state, plan.actor_id, request_id, revision, set(plan.goal_ids), plan.steps,
+        )
+    ):
+        raise ValueError("NPC plan does not match its bound private response request and revision")
+
+    if not policy_enabled:
+        return
+    block_reason = npc_social_response_plan_block_reason(state, plan.actor_id, request_id, revision)
+    if block_reason == "npc_response_plan_already_active":
+        raise ValueError("The same private response already has a ready or running plan")
+    if block_reason == "npc_response_retry_pending":
+        raise ValueError("The same private response has a blocked plan whose retry is not due")
+
+    existing = npc_social_response_plans(state, plan.actor_id, request_id, revision)
+    # A due failed plan may be replaced by a fresh review. The host's review
+    # path cancels that old blocked revision in the same transaction.
+    if any(item.status == "blocked" and item.next_review_tick is not None
+           and item.next_review_tick <= state.current_tick for item in existing):
+        raise ValueError("A due blocked private response plan must be revised before replacement")
+
+
 def _validate_plan_revision(previous: NpcPlan, revised: NpcPlan, expected_revision: int) -> None:
     if previous.revision != expected_revision:
         raise ValueError("NPC plan expected_revision does not match stored state")
@@ -472,6 +534,10 @@ def _validate_plan_revision(previous: NpcPlan, revised: NpcPlan, expected_revisi
         raise ValueError("NPC plan revision must increment exactly once")
     if revised.plan_id != previous.plan_id or revised.actor_id != previous.actor_id:
         raise ValueError("NPC plan ID and actor are immutable")
+    if (revised.social_response_request_id, revised.social_response_revision) != (
+        previous.social_response_request_id, previous.social_response_revision,
+    ):
+        raise ValueError("NPC social response request binding is immutable")
     if revised.created_tick != previous.created_tick:
         raise ValueError("NPC plan created_tick is immutable")
     if previous.status in _TERMINAL_STATUSES:
@@ -618,11 +684,23 @@ def apply_npc_plan_revised(
             if (revised.current_step != previous.current_step + 1 or review_schedule is None
                     or review_schedule.due_tick != event.goal_followup_review_tick):
                 raise ValueError("Goal follow-up review does not match the actor schedule")
-        return _apply_plan_payload(
+        updated = _apply_plan_payload(
             state, plans, review_schedule=review_schedule, goals=goals,
             social_requests=social_requests,
             relations=relations,
         )
+        if (
+            revised.social_response_request_id is not None
+            and revised.status in _TERMINAL_STATUSES
+        ):
+            from .npc_plan_review import reconcile_npc_social_request_reviews
+
+            scheduled_events = reconcile_npc_social_request_reviews(updated, event.world_id)
+            if scheduled_events != updated.scheduled_events:
+                updated = _apply_plan_payload(
+                    updated, list(updated.npc_plans), scheduled_events=scheduled_events,
+                )
+        return updated
     except InvalidEvent:
         raise
     except Exception as exc:

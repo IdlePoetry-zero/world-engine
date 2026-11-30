@@ -21,6 +21,7 @@ from world_engine.domain.npc_goal_candidates import merge_generated_goal_candida
 from world_engine.domain.npc_plans import NpcPlan, NpcPlanStep
 from world_engine.domain.reducers import apply_event, state_hash
 from world_engine.domain.errors import InvalidEvent
+from world_engine.domain.npc_plan_events import NpcPlanCreatedEvent, npc_plan_event_id
 from world_engine.domain.npc_plan_review import (
     NPC_CURRENT_RESPONSE_SCHEDULE_POLICY,
     reconcile_npc_social_request_reviews,
@@ -29,10 +30,16 @@ from world_engine.domain.npc_plan_review import (
 )
 from world_engine.domain.private_gifts import PrivateGiftChangedEvent
 from world_engine.domain.npc_social_response import (
+    NPC_SINGLE_ACTIVE_RESPONSE_POLICY,
+    NPC_SOCIAL_RESPONSE_ACTIVE_PLAN_REASON,
+    NPC_SOCIAL_RESPONSE_RETRY_PENDING_REASON,
     build_npc_social_response_goals,
     npc_social_response_plan_matches,
+    npc_social_response_plan_block_reason,
 )
 from world_engine.domain.social_requests import SocialRequestRecord
+from world_engine.domain.private_gifts import plan_private_gift_resolution
+from world_engine.simulation.npc_plan_execution import build_npc_plan_execution_transition
 from world_engine.adapters.models import RoleTask
 from world_engine.simulation import SimulationEngine, WorldAdvancePlan
 from world_engine.simulation.contracts import DecisionResponse, SimulationContext
@@ -111,6 +118,130 @@ def _question_state(message: str, *, gifts_enabled: bool = True, stock: Decimal 
         social_requests=[request],
     )
     return state, responder_id, requester_id, request
+
+
+def _add_question(state, responder_id, *, message="Could you answer my question?"):
+    requester_id = uuid4()
+    request_id, memory_id = uuid4(), uuid4()
+    actor = state.entities[responder_id]
+    requester_name = f"Contact {str(requester_id)[:8]}"
+    memory = KnowledgeRecord(
+        id=memory_id,
+        owner_id=requester_id,
+        holder_id=responder_id,
+        subject_id=requester_id,
+        claim=f"{requester_name} privately said to {actor.name}: 「{message}」",
+        received_tick=state.current_tick,
+        kind="memory",
+        speech_act="question",
+        visibility=VisibilityScope(policy="subject_ids", subject_ids=[requester_id, responder_id]),
+    )
+    request = SocialRequestRecord(
+        request_id=request_id,
+        requester_id=requester_id,
+        recipient_id=responder_id,
+        dialogue_kind="question",
+        question_memory_id=memory_id,
+        response_anchor_memory_id=memory_id,
+        status="pending",
+        proposed_tick=state.current_tick,
+        updated_tick=state.current_tick,
+        due_tick=state.current_tick + 7 * state.calendar.day_seconds,
+        response_opportunity_tick=state.current_tick,
+        response_owner_id=responder_id,
+        deferred_until_tick=None,
+        latest_memory_id=memory_id,
+        revision=1,
+    )
+    entities = dict(state.entities)
+    entities[requester_id] = WorldEntity(
+        id=requester_id, kind="character", name=requester_name,
+        location_id=actor.location_id,
+    )
+    return state.model_copy(update={
+        "entities": entities,
+        "knowledge": [*state.knowledge, memory],
+        "social_requests": [*state.social_requests, request],
+    }), requester_id, request
+
+
+def _response_plan(
+    state, actor_id, request, goal_id, step, *, bind=True, plan_id=None,
+):
+    return NpcPlan(
+        plan_id=plan_id or uuid4(),
+        actor_id=actor_id,
+        goal_ids=[goal_id],
+        revision=1,
+        status="ready",
+        created_tick=state.current_tick,
+        updated_tick=state.current_tick,
+        next_review_tick=state.current_tick,
+        social_response_request_id=request.request_id if bind else None,
+        social_response_revision=request.revision if bind else None,
+        steps=[step],
+        current_step=0,
+        reason="A bounded private response.",
+    )
+
+
+def _create_plan_event(plan, *, world_id=None, branch_id=None):
+    command_id = uuid4()
+    return NpcPlanCreatedEvent(
+        event_id=npc_plan_event_id(command_id, "test.rules.1", "created", plan.plan_id, 1),
+        world_id=world_id or uuid4(),
+        branch_id=branch_id or uuid4(),
+        command_id=command_id,
+        actor_id=plan.actor_id,
+        ruleset_version="test.rules.1",
+        plan=plan,
+    )
+
+
+def _modern_food_response_state():
+    state, responder_id, requester_id, request = _question_state(
+        "Could you give me 15 units of food?", stock=Decimal("40"),
+    )
+    current_tick = 1_000_800
+    actor = state.entities[responder_id]
+    inventory = InventoryComponent.model_validate(actor.components["inventory"])
+    source_lot = inventory.lots[0]
+    food_lot = source_lot.model_copy(update={
+        "resource_id": "modern.food", "quantity": Decimal("40"),
+    })
+    food_account = state.resources[source_lot.account_id].model_copy(update={
+        "resource_id": "modern.food", "balance": Decimal("40"),
+    })
+    actor = actor.model_copy(update={
+        "components": {
+            **actor.components,
+            "inventory": inventory.model_copy(update={"lots": [food_lot]}).model_dump(mode="json"),
+        },
+    })
+    request = request.model_copy(update={
+        "proposed_tick": current_tick,
+        "updated_tick": current_tick,
+        "due_tick": 1_605_600,
+        "response_opportunity_tick": current_tick,
+    })
+    memory = next(row for row in state.knowledge if row.id == request.question_memory_id).model_copy(update={
+        "received_tick": current_tick,
+    })
+    state = state.model_copy(update={
+        "current_tick": current_tick,
+        "metadata": {
+            **state.metadata,
+            "resource_catalog": {"modern.food": "food"},
+            "npc_private_gift_choices_v1": True,
+            NPC_CURRENT_RESPONSE_SCHEDULE_POLICY: True,
+            NPC_SINGLE_ACTIVE_RESPONSE_POLICY: True,
+        },
+        "entities": {**state.entities, responder_id: actor},
+        "resources": {**state.resources, source_lot.account_id: food_account},
+        "knowledge": [memory],
+        "social_requests": [request],
+    })
+    return state, responder_id, requester_id, request, source_lot.account_id
 
 
 def test_material_question_can_offer_only_matching_owned_stock_voluntarily():
@@ -309,6 +440,270 @@ def test_stale_social_opportunity_is_recomputed_only_under_current_response_poli
     )
     assert resolution.outcome == "decision_required"
     assert resolution.decision_requests[0].kind == "npc.plan_review"
+
+
+def test_one_active_response_plan_does_not_rearm_for_the_same_request_or_hide_another_request():
+    state, responder_id, requester_a, request_a = _question_state("Could you answer my first question?")
+    state, requester_b, request_b = _add_question(state, responder_id)
+    world_id, branch_id = uuid4(), uuid4()
+    state = state.model_copy(update={
+        "metadata": {
+            **state.metadata,
+            NPC_CURRENT_RESPONSE_SCHEDULE_POLICY: True,
+            NPC_SINGLE_ACTIVE_RESPONSE_POLICY: True,
+        },
+    })
+    wake_a = schedule_npc_social_request_response(state, world_id, request_a)
+    assert wake_a is not None
+    goals_a = build_npc_social_response_goals(state, responder_id, request_a.request_id, request_a.revision)
+    answer_a = next(goal for goal in goals_a if goal.conditions[0].argument_key == "reply_to_memory_id")
+    answer_step_a = NpcPlanStep(capability_id="world.action.speak.v1", arguments={
+        "target_ids": [str(requester_a)],
+        "reply_to_memory_id": str(request_a.question_memory_id),
+        "utterance": "I can answer your first question.",
+    })
+    active_plan = _response_plan(state, responder_id, request_a, answer_a.id, answer_step_a)
+    state = state.model_copy(update={
+        "goals": [answer_a], "npc_plans": [active_plan], "scheduled_events": [wake_a],
+    })
+
+    scheduled = reconcile_npc_social_request_reviews(state, world_id)
+    wake, = scheduled
+    assert wake.payload["social_request_id"] == str(request_b.request_id)
+    assert npc_social_response_plan_block_reason(
+        state, responder_id, request_a.request_id, request_a.revision,
+    ) == NPC_SOCIAL_RESPONSE_ACTIVE_PLAN_REASON
+    assert schedule_npc_social_request_response(state, world_id, request_a) is None
+    replacement = schedule_npc_social_request_response(state, world_id, request_b)
+    assert replacement is not None
+    assert replacement.payload["social_request_id"] == str(request_b.request_id)
+    assert requester_b != requester_a
+
+    blocked = active_plan.model_copy(update={
+        "revision": 2, "status": "blocked", "attempts": 1,
+        "last_failure": "npc_reference_not_known: the contact moved.",
+        "next_review_tick": state.current_tick + 120,
+    })
+    blocked_state = state.model_copy(update={"npc_plans": [blocked]})
+    assert npc_social_response_plan_block_reason(
+        blocked_state, responder_id, request_a.request_id, request_a.revision,
+    ) == NPC_SOCIAL_RESPONSE_RETRY_PENDING_REASON
+    due_state = blocked_state.model_copy(update={
+        "current_tick": blocked.next_review_tick,
+        "social_requests": [request_a],
+        "scheduled_events": [],
+    })
+    assert npc_social_response_plan_block_reason(
+        due_state, responder_id, request_a.request_id, request_a.revision,
+    ) is None
+    rearmed, = reconcile_npc_social_request_reviews(due_state, world_id)
+    assert rearmed.payload["social_request_id"] == str(request_a.request_id)
+    assert rearmed.due_tick >= due_state.current_tick
+
+
+def test_social_response_review_defers_while_its_plan_is_active_and_rearms_an_interleaved_request():
+    state, responder_id, requester_a, request_a = _question_state("Could you answer my first question?")
+    state, _requester_b, request_b = _add_question(state, responder_id)
+    world_id, branch_id = uuid4(), uuid4()
+    state = state.model_copy(update={
+        "metadata": {
+            **state.metadata,
+            NPC_CURRENT_RESPONSE_SCHEDULE_POLICY: True,
+            NPC_SINGLE_ACTIVE_RESPONSE_POLICY: True,
+        },
+    })
+    wake_a = schedule_npc_social_request_response(state, world_id, request_a)
+    assert wake_a is not None
+    goals_a = build_npc_social_response_goals(state, responder_id, request_a.request_id, request_a.revision)
+    answer_a = next(goal for goal in goals_a if goal.conditions[0].argument_key == "reply_to_memory_id")
+    answer_step_a = NpcPlanStep(capability_id="world.action.speak.v1", arguments={
+        "target_ids": [str(requester_a)],
+        "reply_to_memory_id": str(request_a.question_memory_id),
+        "utterance": "I can answer your first question.",
+    })
+    state = state.model_copy(update={"goals": [answer_a], "scheduled_events": [wake_a]})
+    state = apply_event(state, _create_plan_event(
+        _response_plan(state, responder_id, request_a, answer_a.id, answer_step_a), world_id=world_id,
+    ))
+    context = SimulationContext(
+        world_id=world_id, branch_id=branch_id, command_id=uuid4(),
+        state_version=0, world_seed="active-social-response-review",
+    )
+    resolution = SimulationEngine().plan_window(
+        state, WorldAdvancePlan(started_tick=state.current_tick, target_tick=state.current_tick + 1), context,
+    )
+    review, = [event for event in resolution.events if event.type == "core.npc_plan_review_resolved.v1"]
+    assert review.outcome == "defer"
+    assert review.reason == NPC_SOCIAL_RESPONSE_ACTIVE_PLAN_REASON
+    assert not any(event.type == "core.npc_plan_created.v1" for event in resolution.events)
+
+    committed = state
+    for event in resolution.events:
+        committed = apply_event(committed, event)
+    assert next(row for row in committed.social_requests if row.request_id == request_a.request_id).status == "pending"
+    next_schedule = reconcile_npc_social_request_reviews(committed, world_id)
+    queued, = [row for row in next_schedule if row.status == "queued"]
+    assert queued.payload["social_request_id"] == str(request_b.request_id)
+
+
+def test_plan_creation_serializes_one_request_revision_and_blocks_alternative_choices_only():
+    state, responder_id, requester_a, request_a = _question_state("Could you give me your handbook?")
+    state, requester_b, request_b = _add_question(state, responder_id)
+    world_id = uuid4()
+    state = state.model_copy(update={
+        "metadata": {
+            **state.metadata,
+            NPC_SINGLE_ACTIVE_RESPONSE_POLICY: True,
+        },
+    })
+    goals_a = build_npc_social_response_goals(state, responder_id, request_a.request_id, request_a.revision)
+    answer_a = next(goal for goal in goals_a if goal.conditions[0].argument_key == "reply_to_memory_id")
+    gift_a = next(goal for goal in goals_a if goal.conditions[0].capability_id == "world.action.offer_private_gift.v1")
+    goals_b = build_npc_social_response_goals(state, responder_id, request_b.request_id, request_b.revision)
+    answer_b = next(goal for goal in goals_b if goal.conditions[0].argument_key == "reply_to_memory_id")
+    state = state.model_copy(update={"goals": [answer_a, gift_a, answer_b]})
+
+    answer_step_a = NpcPlanStep(capability_id="world.action.speak.v1", arguments={
+        "target_ids": [str(requester_a)],
+        "reply_to_memory_id": str(request_a.question_memory_id),
+        "utterance": "I can answer your question.",
+    })
+    plan_a = _response_plan(state, responder_id, request_a, answer_a.id, answer_step_a)
+    state = apply_event(state, _create_plan_event(plan_a, world_id=world_id))
+
+    answer_step_b = NpcPlanStep(capability_id="world.action.speak.v1", arguments={
+        "target_ids": [str(requester_b)],
+        "reply_to_memory_id": str(request_b.question_memory_id),
+        "utterance": "I can answer your other question.",
+    })
+    plan_b = _response_plan(state, responder_id, request_b, answer_b.id, answer_step_b)
+    state = apply_event(state, _create_plan_event(plan_b, world_id=world_id))
+    assert {plan.social_response_request_id for plan in state.npc_plans} == {
+        request_a.request_id, request_b.request_id,
+    }
+
+    gift_step = NpcPlanStep(capability_id="world.action.offer_private_gift.v1", arguments={
+        "recipient_id": str(requester_a), "resource_id": "core.book", "quantity": "1",
+    })
+    alternative_plan = _response_plan(state, responder_id, request_a, gift_a.id, gift_step)
+    with pytest.raises(InvalidEvent, match="same private response already has a ready or running plan"):
+        apply_event(state, _create_plan_event(alternative_plan, world_id=world_id))
+
+
+def test_modern_food_gift_payload_creates_one_offer_and_preserves_inventory_through_acceptance():
+    state, responder_id, requester_id, request, source_account_id = _modern_food_response_state()
+    world_id, branch_id = uuid4(), uuid4()
+    goals = build_npc_social_response_goals(state, responder_id, request.request_id, request.revision)
+    gift_goal = next(goal for goal in goals if goal.conditions[0].capability_id == "world.action.offer_private_gift.v1")
+    answer_goal = next(goal for goal in goals if goal.conditions[0].argument_key == "reply_to_memory_id")
+    state = state.model_copy(update={"goals": [gift_goal, answer_goal]})
+    gift_step = NpcPlanStep(capability_id="world.action.offer_private_gift.v1", arguments={
+        "recipient_id": str(requester_id), "resource_id": "modern.food", "quantity": "15",
+    })
+    plan = _response_plan(state, responder_id, request, gift_goal.id, gift_step)
+    state = apply_event(state, _create_plan_event(plan, world_id=world_id, branch_id=branch_id))
+
+    duplicate_answer = _response_plan(state, responder_id, request, answer_goal.id, NpcPlanStep(
+        capability_id="world.action.speak.v1", arguments={
+            "target_ids": [str(requester_id)],
+            "reply_to_memory_id": str(request.question_memory_id),
+            "utterance": "I can tell you about the food.",
+        },
+    ))
+    with pytest.raises(InvalidEvent, match="same private response already has a ready or running plan"):
+        apply_event(state, _create_plan_event(duplicate_answer, world_id=world_id, branch_id=branch_id))
+
+    context = SimulationContext(
+        world_id=world_id, branch_id=branch_id, command_id=uuid4(),
+        command_actor_id=uuid4(), state_version=7, world_seed="modern-food-response-payload",
+        ruleset_version="1.0.0",
+    )
+    transition = build_npc_plan_execution_transition(state, plan.plan_id, context)
+    assert transition.outcome == "step_completed", (transition.reason_code, transition.reason)
+    offers = [event for event in transition.events if isinstance(event, PrivateGiftChangedEvent)]
+    assert len(offers) == 1
+    offer_event, = offers
+    assert offer_event.operation == "offer"
+    assert offer_event.offer.resource_id == "modern.food"
+    assert offer_event.offer.quantity == Decimal("15")
+    assert offer_event.offer.giver_id == responder_id and offer_event.offer.recipient_id == requester_id
+
+    offered = state
+    for event in transition.events:
+        offered = apply_event(offered, event)
+    assert len(offered.private_gifts) == 1
+    assert offered.resources[source_account_id].balance == Decimal("40")
+    assert offered.social_requests[0].status == "pending"
+    social_wake, = [row for row in offered.scheduled_events if row.payload.get("social_request_id") == str(request.request_id)]
+    assert social_wake.status == "queued"
+    merged_goals, _additions = merge_generated_goal_candidates(
+        offered,
+        build_npc_social_response_goals(offered, responder_id, request.request_id, request.revision),
+    )
+    assert {goal.id for goal in merged_goals} == {answer_goal.id, next(
+        goal.id for goal in goals if goal.conditions[0].argument_key == "dialogue_question_memory_id"
+    )}
+
+    stale_repeat = _response_plan(offered, responder_id, request, gift_goal.id, gift_step)
+    with pytest.raises(InvalidEvent, match="NPC plan goals must remain active and pursuable"):
+        apply_event(offered, _create_plan_event(stale_repeat, world_id=world_id, branch_id=branch_id))
+
+    gift = offered.private_gifts[0]
+    accept = plan_private_gift_resolution(
+        offered,
+        world_id=world_id,
+        branch_id=branch_id,
+        command_id=uuid4(),
+        actor_id=requester_id,
+        ruleset_version="1.0.0",
+        gift_id=gift.gift_id,
+        expected_revision=gift.revision,
+        operation="accept",
+    )
+    received = apply_event(offered, accept)
+    assert received.resources[source_account_id].balance == Decimal("25")
+    destination_account = received.resources[accept.transfer.to_account_id]
+    assert destination_account.balance == Decimal("15")
+    assert destination_account.resource_id == "modern.food"
+    assert sum(
+        account.balance for account in received.resources.values()
+        if account.account_type == "holder" and account.resource_id == "modern.food"
+        and account.owner_id in {responder_id, requester_id}
+    ) == Decimal("40")
+
+
+def test_bound_gift_plan_is_cancelled_before_offer_if_request_revision_changes():
+    state, responder_id, requester_id, request, source_account_id = _modern_food_response_state()
+    world_id, branch_id = uuid4(), uuid4()
+    goals = build_npc_social_response_goals(state, responder_id, request.request_id, request.revision)
+    gift_goal = next(goal for goal in goals if goal.conditions[0].capability_id == "world.action.offer_private_gift.v1")
+    state = state.model_copy(update={"goals": [gift_goal]})
+    gift_step = NpcPlanStep(capability_id="world.action.offer_private_gift.v1", arguments={
+        "recipient_id": str(requester_id), "resource_id": "modern.food", "quantity": "15",
+    })
+    plan = _response_plan(state, responder_id, request, gift_goal.id, gift_step)
+    state = apply_event(state, _create_plan_event(plan, world_id=world_id, branch_id=branch_id))
+    changed_request = request.model_copy(update={"revision": request.revision + 1})
+    stale = state.model_copy(update={"social_requests": [changed_request]})
+    context = SimulationContext(
+        world_id=world_id, branch_id=branch_id, command_id=uuid4(),
+        command_actor_id=uuid4(), state_version=8, world_seed="stale-modern-food-response",
+        ruleset_version="1.0.0",
+    )
+
+    transition = build_npc_plan_execution_transition(stale, plan.plan_id, context)
+
+    assert transition.outcome == "cancelled"
+    assert transition.reason_code == "npc_social_response_request_revision_changed"
+    assert not any(isinstance(event, PrivateGiftChangedEvent) for event in transition.events)
+    invalidation, = [event for event in transition.events if event.type == "core.npc_plan_revised.v1"]
+    assert invalidation.plan.status == "cancelled"
+    assert "expected revision 1, found 2" in invalidation.plan.last_failure
+    after = stale
+    for event in transition.events:
+        after = apply_event(after, event)
+    assert not after.private_gifts
+    assert after.resources[source_account_id].balance == Decimal("40")
 
 
 def test_question_without_owned_resource_reference_empty_stock_and_legacy_pack_do_not_create_gift_choices():
