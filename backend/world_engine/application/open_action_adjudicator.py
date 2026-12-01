@@ -39,9 +39,10 @@ from world_engine.domain.components import (
     SkillsComponent,
 )
 from world_engine.domain.investigation import entity_visible_to_actor
-from world_engine.domain.macro_evolution import MacroStateComponent
+from world_engine.domain.macro_evolution import project_public_macro_state
 from world_engine.domain.models import AccessScope, WorldEntity, WorldState
 from world_engine.domain.open_actions import RELATION_LABEL_DISPLAY
+from world_engine.domain.travel_journeys import active_travel_journey
 from world_engine.rules.contracts import OpenActionIntent
 
 
@@ -102,7 +103,7 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
     location = state.entities.get(actor.location_id) if actor.location_id is not None else None
 
     inventory_balances: dict[str, str] = {}
-    for account in state.resource_accounts.values():
+    for account in state.resources.values():
         if account.owner_id == actor.id and account.account_type == "holder" and account.balance > 0:
             inventory_balances[account.resource_id] = str(account.balance)
 
@@ -117,7 +118,9 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
     attributes_summary: dict[str, Any] = {}
     if actor.components.get("attributes") is not None:
         try:
-            attributes_summary = AttributesComponent.model_validate(actor.components["attributes"]).values
+            attributes_summary = AttributesComponent.model_validate(
+                actor.components["attributes"],
+            ).model_dump(mode="json")["values"]
         except Exception:
             pass
 
@@ -166,8 +169,9 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
         {
             "id": str(g.id),
             "title": g.title,
-            "horizon": g.horizon,
             "priority": g.priority,
+            "deadline_tick": g.deadline,
+            "progress": g.progress,
         }
         for g in state.goals
         if g.owner_id == actor.id and g.status == "active"
@@ -183,31 +187,26 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
             return []
 
     macro_atmosphere: dict[str, Any] | None = None
-    if location is not None and location.components.get("macro_state") is not None:
-        try:
-            macro = MacroStateComponent.model_validate(location.components["macro_state"])
-            macro_atmosphere = {
-                "prosperity": macro.prosperity,
-                "order": macro.order,
-                "tension": macro.tension,
-                "cultural_shift": macro.cultural_shift,
-                "active_clocks": [
-                    {
-                        "title": c.title,
-                        "category": c.category,
-                        "progress": f"{c.progress}/{c.segments}",
-                        "consequence": c.consequence_summary,
-                    }
-                    for c in macro.clocks
-                    if c.status == "active"
-                ],
-                "world_scars": [
-                    {"title": s.title, "summary": s.summary}
-                    for s in macro.world_scars[-5:]
-                ],
-            }
-        except Exception:
-            pass
+    public_macro = None
+    if (
+        location is not None
+        and active_travel_journey(state, actor.id) is None
+        and entity_visible_to_actor(state, actor.id, location.id)
+    ):
+        public_macro = project_public_macro_state(location.components.get("macro_state"))
+    if public_macro is not None:
+        macro_atmosphere = {
+            **{
+                key: public_macro[key]
+                for key in ("prosperity", "order", "tension", "cultural_shift")
+                if key in public_macro
+            },
+            "active_clocks": public_macro["clocks"],
+            "world_scars": [
+                {"title": scar["title"], "summary": scar["summary"]}
+                for scar in public_macro["world_scars"]
+            ],
+        }
 
     local_people: list[dict[str, Any]] = []
     local_items: list[dict[str, Any]] = []
@@ -215,7 +214,7 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
         for entity in state.entities.values():
             if entity.id == actor.id or entity.status != "active" or entity.location_id != location.id:
                 continue
-            if not entity_visible_to_actor(state, actor.id, entity):
+            if not entity_visible_to_actor(state, actor.id, entity.id):
                 continue
             entry: dict[str, Any] = {
                 "id": str(entity.id),
@@ -227,13 +226,13 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
             }
             if entity.kind in {"character", "person"}:
                 rel = next(
-                    (r for r in state.relations if r.from_id == entity.id and r.to_id == actor.id),
+                    (r for r in state.relations if r.from_id == actor.id and r.to_id == entity.id),
                     None,
                 )
                 if rel is not None:
                     entry["relation_label"] = rel.label or "acquaintance"
                     entry["relation_label_zh"] = RELATION_LABEL_DISPLAY.get(rel.label, rel.label or "熟人")
-                    entry["relation_towards_actor"] = {k: str(v) for k, v in rel.dimensions.items()}
+                    entry["relation_towards_other"] = {k: str(v) for k, v in rel.dimensions.items()}
                 else:
                     entry["relation_label"] = "stranger"
                     entry["relation_label_zh"] = "陌生人"
@@ -241,10 +240,22 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
             else:
                 local_items.append(entry)
 
+    def _known_to_actor(rec: Any) -> bool:
+        if (
+            rec.holder_id != actor.id
+            or rec.received_tick > state.current_tick
+            or (rec.valid_from_tick is not None and rec.valid_from_tick > state.current_tick)
+            or rec.visibility.policy == "author_only"
+        ):
+            return False
+        if rec.visibility.policy == "subject_ids" and actor.id not in rec.visibility.subject_ids:
+            return False
+        return True
+
     recent_memories = [
         {"summary": rec.summary or rec.claim[:120], "claim": rec.claim, "tick": rec.received_tick}
         for rec in state.knowledge
-        if rec.owner_id == actor.id
+        if _known_to_actor(rec)
     ][-8:]
 
     return {

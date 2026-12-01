@@ -41,8 +41,28 @@ const actorStatusLabels: Record<string, string> = {
 const relationLabels: Record<string, string> = {
   familiarity: '熟悉度', trust: '信任', affinity: '亲近', respect: '尊重', fear: '畏惧', resentment: '怨恨',
 }
+const relationTypeLabels: Record<string, string> = {
+  stranger: '陌生人', acquaintance: '熟人', colleague: '同事', neighbor: '邻里', friend: '好友',
+  close_friend: '挚友', romantic_interest: '暧昧对象', partner: '爱人', family: '家人',
+  rival: '竞争对手', disliked: '看不顺眼', enemy: '仇敌',
+}
 const routineLabels: Record<string, string> = {
   rest: '休息', work: '工作', study: '学习', socialize: '社交',
+}
+const macroMetricLabels = {
+  prosperity: '繁荣', order: '治安', tension: '张力', cultural_shift: '思潮变化',
+} as const
+const macroClockCategoryLabels: Record<string, string> = {
+  economy: '经济', order_and_security: '秩序与安全', faction_power: '派系势力',
+  culture_and_ideology: '文化与理念', ecology_and_anomaly: '生态与异象', infrastructure: '基础设施',
+}
+
+type MacroClockView = { title: string; category?: string; progress: number; segments: number }
+type WorldScarView = { title: string; summary: string; applied_tick?: string | number }
+type MacroStateView = {
+  metrics: { label: string; value: number }[]
+  clocks: MacroClockView[]
+  worldScars: WorldScarView[]
 }
 
 export type SceneDraftSource = { kind: 'opportunity' | 'investigation' | 'person'; id: string }
@@ -90,6 +110,8 @@ export function PlaySceneCard({ state, loading, viewError, stage, canPrepareActi
   const caseFiles = state?.case_files ?? []
   const placeName = place?.name?.trim() || '未命名地点'
   const description = publicText(place?.components?.public_description)
+  const playerMood = innerMood(player)
+  const macro = place ? macroStateView(place.components?.macro_state) : undefined
   const currentStage = place && stage?.placeId === place.id ? stage : undefined
   const byId = new Map([...(player && place ? [player] : []), ...cast].map((person) => [person.id, person]))
   const outgoingRelations = new Map((state?.relations ?? []).filter((relation) => relation.from_id === player?.id).map((relation) => [relation.to_id, relation]))
@@ -120,6 +142,7 @@ export function PlaySceneCard({ state, loading, viewError, stage, canPrepareActi
       {available && player && <div className="play-scene-player">
         <Icon name="user" size={16} />
         <span>扮演 <strong>{player.name?.trim() || '未命名人物'}</strong></span>
+        {playerMood && <small className="play-scene-mood">心境 · {playerMood}</small>}
         <small>{actorStatusLabels[player.status ?? ''] ?? '状态未知'}</small>
       </div>}
       {available && traveling && <div className="play-scene-travel">
@@ -138,6 +161,29 @@ export function PlaySceneCard({ state, loading, viewError, stage, canPrepareActi
       </button>}
       <div id={detailsId} className={'play-scene-detail' + (expanded ? ' is-expanded' : '')}>
         {available && description && <p className="play-scene-description">{description}</p>}
+        {available && place && macro && <section className="play-scene-section play-scene-macro" aria-label="地区变化">
+          <h3><Icon name="spark" size={16} />地区变化</h3>
+          {macro.metrics.length > 0 && <dl className="play-scene-macro-metrics">
+            {macro.metrics.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}/100</dd></div>)}
+          </dl>}
+          {macro.clocks.length > 0 && <div className="play-scene-macro-list">
+            <strong>进行中的进程</strong>
+            <SceneList label="进程" items={macro.clocks} render={(clock, index) => <article key={`${clock.title}:${index}`} className="play-scene-macro-entry">
+              <strong>{clock.title}</strong>
+              <span>{clock.category ? `${macroClockCategoryLabels[clock.category] ?? clock.category} · ` : ''}进度 {clock.progress}/{clock.segments}</span>
+            </article>} />
+          </div>}
+          {macro.worldScars.length > 0 && <div className="play-scene-macro-list">
+            <strong>已留下的世界伤痕</strong>
+            <SceneList label="伤痕" items={macro.worldScars} render={(scar, index) => {
+              const appliedDate = formatDate(scar.applied_tick)
+              return <article key={`${scar.title}:${index}`} className="play-scene-macro-entry">
+                <strong>{scar.title}</strong><span>{scar.summary}</span>
+                {appliedDate && <small>{appliedDate}</small>}
+              </article>
+            }} />
+          </div>}
+        </section>}
         {available && localObservations.length > 0 && <section className="play-scene-section" aria-label="当地近况">
           <h3><Icon name="eye" size={16} />当地近况</h3>
           <SceneList label="可观察的变化" items={localObservations} render={(item) => (
@@ -199,7 +245,7 @@ export function PlaySceneCard({ state, loading, viewError, stage, canPrepareActi
   </aside>
 }
 
-function SceneList<T>({ label, items, render }: { label: string; items: readonly T[]; render: (item: T) => React.ReactNode }) {
+function SceneList<T>({ label, items, render }: { label: string; items: readonly T[]; render: (item: T, index: number) => React.ReactNode }) {
   const previewCount = 2
   return <div className="play-scene-list">
     {items.slice(0, previewCount).map(render)}
@@ -260,7 +306,9 @@ function ScenePerson({ person, relation, state, formatDate, canTalk, onPrepareDr
 }) {
   const name = person.name?.trim()
   const role = publicText(person.components?.public_role)
+  const mood = innerMood(person)
   const dimensions = Object.entries(relation?.dimensions ?? {})
+  const relationType = publicText(relation?.label_display) || relationTypeLabels[relation?.label ?? '']
   const schedule = state?.scene_npc_readback?.[person.id]?.public_schedule ?? []
   const knownChanges = state?.scene_npc_readback?.[person.id]?.known_changes ?? []
   const lastContact = formatDate(state?.scene_npc_readback?.[person.id]?.last_contact_tick)
@@ -275,7 +323,7 @@ function ScenePerson({ person, relation, state, formatDate, canTalk, onPrepareDr
   return <article className="play-scene-person">
     <div className="play-scene-person-row">
       <span className="play-scene-initial" aria-hidden="true">{initials(name ?? '未')}</span>
-      <span><strong>{name || '未命名人物'}</strong>{role && <small>{role}</small>}</span>
+      <span><strong>{name || '未命名人物'}</strong>{role && <small>{role}</small>}{relationType && <small className="play-scene-person-relation">关系 · {relationType}</small>}{mood && <small className="play-scene-person-mood">心境 · {mood}</small>}</span>
       {name && person.status === 'active' && <button type="button" className="play-scene-talk" aria-label={`与${name}交谈`} disabled={!canTalk} onClick={() => onPrepareDraft({ mode: 'roleplay', text: `我向「${name}」开口：“你好。”`, source: { kind: 'person', id: person.id } })}><Icon name="message" size={15} />交谈</button>}
     </div>
     {(schedule.length > 0 || knownChanges.length > 0 || promises.length > 0 || meetings.length > 0 || lastContact) && <details className="play-scene-relation play-scene-person-readback">
@@ -308,9 +356,44 @@ function ScenePerson({ person, relation, state, formatDate, canTalk, onPrepareDr
     {dimensions.length > 0 && <details className="play-scene-relation">
       <summary>我对{name || '这位人物'}的关系记录</summary>
       <dl>{dimensions.map(([dimension, value]) => <div key={dimension}><dt>{relationLabels[dimension] ?? dimension}</dt><dd>{value}</dd></div>)}</dl>
-      {relation?.label && <p>{relation.label}</p>}
     </details>}
   </article>
+}
+
+function innerMood(person?: CharacterEntity) {
+  const innerState = person?.components?.inner_state
+  if (!innerState || typeof innerState !== 'object' || Array.isArray(innerState)) return ''
+  return publicText((innerState as Record<string, unknown>).mood)
+}
+
+function macroStateView(value: unknown): MacroStateView | undefined {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
+  const macro = value as Record<string, unknown>
+  const metrics = Object.entries(macroMetricLabels).flatMap(([key, label]) => {
+    const metric = macro[key]
+    return typeof metric === 'number' && Number.isSafeInteger(metric) && metric >= 0 && metric <= 100 ? [{ label, value: metric }] : []
+  })
+  const clocks = Array.isArray(macro.clocks) ? macro.clocks.flatMap((value): MacroClockView[] => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return []
+    const clock = value as Record<string, unknown>
+    if (typeof clock.title !== 'string' || !clock.title.trim() || typeof clock.progress !== 'number' || typeof clock.segments !== 'number'
+      || !Number.isSafeInteger(clock.progress) || !Number.isSafeInteger(clock.segments) || clock.progress < 0
+      || clock.segments <= 0 || clock.progress > clock.segments) return []
+    return [{ title: clock.title, category: typeof clock.category === 'string' ? clock.category : undefined,
+      progress: clock.progress, segments: clock.segments }]
+  }) : []
+  const worldScars = Array.isArray(macro.world_scars) ? macro.world_scars.flatMap((value): WorldScarView[] => {
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return []
+    const scar = value as Record<string, unknown>
+    if (typeof scar.title !== 'string' || !scar.title.trim() || typeof scar.summary !== 'string' || !scar.summary.trim()) return []
+    const appliedTick = typeof scar.applied_tick === 'string' || typeof scar.applied_tick === 'number' ? scar.applied_tick : undefined
+    return [{ title: scar.title, summary: scar.summary, applied_tick: appliedTick }]
+  }).sort((left, right) => {
+    const leftTick = exactTick(left.applied_tick)
+    const rightTick = exactTick(right.applied_tick)
+    return leftTick === null || rightTick === null ? 0 : leftTick > rightTick ? -1 : leftTick < rightTick ? 1 : 0
+  }) : []
+  return metrics.length || clocks.length || worldScars.length ? { metrics, clocks, worldScars } : undefined
 }
 
 function formatSceneClock(seconds: number) {

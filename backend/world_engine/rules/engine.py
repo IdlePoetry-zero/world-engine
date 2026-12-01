@@ -2494,9 +2494,12 @@ class RuleEngine:
         advance_clock: bool = True,
     ) -> RuleResolution:
         duration = intent.duration_seconds
-        issue = self._duration_issue(state, actor, duration)
-        if issue is not None:
-            return self._rejected(context, *issue)
+        if advance_clock:
+            issue = self._duration_issue(state, actor, duration)
+            if issue is not None:
+                return self._rejected(context, *issue)
+        elif state.current_tick + duration > 2**63 - 1:
+            return self._rejected(context, "tick_overflow", "The action duration exceeds the world clock range.")
         location_id = actor.location_id
         location = state.entities.get(location_id) if location_id is not None else None
         if location is None or location.kind not in {"place", "location"} or location.status != "active":
@@ -2606,8 +2609,8 @@ class RuleEngine:
             else intent.on_failure
         )
 
-        end_tick = state.current_tick + duration
-        record_tick = end_tick if advance_clock else state.current_tick
+        end_tick = state.current_tick + duration if advance_clock else state.current_tick
+        record_tick = end_tick
         resolved_event_id = self._event_id(context, "open_action.resolved")
         visible_subjects = sorted({str(actor.id), *(str(pid) for pid in intent.participant_ids)})
         resolved_event = OpenActionResolvedEvent(
@@ -2626,7 +2629,8 @@ class RuleEngine:
             skill_id=intent.skill_id,
             attribute_id=intent.attribute_id,
             started_tick=state.current_tick,
-            resolved_tick=end_tick,
+            resolved_tick=record_tick,
+            logical_duration_seconds=None if advance_clock else duration,
             chance_percent=chance,
             roll=roll.value,
             roll_digest=roll.digest,
@@ -2695,7 +2699,7 @@ class RuleEngine:
                         update={
                             "experience": next_xp,
                             "level": next_level,
-                            "last_practiced_tick": end_tick,
+                            "last_practiced_tick": record_tick,
                         }
                     )
                     changed_any = True
@@ -2758,8 +2762,11 @@ class RuleEngine:
                     )
                 )
 
-        # Merge time-based need decay with any bounded open-action need shifts into one atomic replacement.
-        needs_event, deprivation = self._time_need_effects(state, actor, duration, context)
+        # A no-clock NPC beat carries only logical duration; passive time costs are settled by the world clock.
+        needs_event, deprivation = (
+            self._time_need_effects(state, actor, duration, context)
+            if advance_clock else (None, None)
+        )
         if chosen.need_shifts and actor.components.get("needs") is not None:
             try:
                 base_needs = (
@@ -2786,7 +2793,7 @@ class RuleEngine:
                     updates[shift.need_key] = current_need.model_copy(
                         update={
                             "value": clamped,
-                            **({"last_satisfied_tick": end_tick} if shift.delta > 0 else {}),
+                            **({"last_satisfied_tick": record_tick} if shift.delta > 0 else {}),
                         }
                     )
                 if updates:
@@ -2810,7 +2817,10 @@ class RuleEngine:
             events.append(needs_event)
         if deprivation is not None:
             events.append(deprivation)
-        life_event = self._lifespan_event(state, actor, duration, context, events)
+        life_event = (
+            self._lifespan_event(state, actor, duration, context, events)
+            if advance_clock else None
+        )
         if life_event is not None:
             events.append(life_event)
 
@@ -5651,7 +5661,7 @@ class RuleEngine:
                 remaining[key] = amount - taken
                 if taken < lot.quantity:
                     lots.append(
-                        lot.model_copy(update={"quantity": lot.quantity - taken, "revision": lot.revision + 1})
+                        lot.model_copy(update={"quantity": lot.quantity - taken})
                     )
         shortages = {key: amount for key, amount in remaining.items() if amount > 0}
         if shortages:

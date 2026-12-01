@@ -14,6 +14,7 @@ from uuid import uuid5
 
 from world_engine.domain.components import NpcInnerStateComponent
 from world_engine.domain.macro_evolution import (
+    MACRO_INDICATORS,
     MacroProgressClock,
     MacroStateComponent,
     build_macro_evolution_schedule,
@@ -44,6 +45,8 @@ def attach_living_world_v2(
     scheduled = list(state.scheduled_events)
     existing_schedule_ids = {s.id for s in scheduled}
     day_seconds = state.calendar.day_seconds
+    player = entities.get(state.player_id)
+    starting_place = player.location_id if player else None
 
     # 1. Select up to `spotlight_limit` active non-player characters for spotlight LLM freedom.
     npcs = [
@@ -51,6 +54,12 @@ def attach_living_world_v2(
         if e.kind in {"character", "person"} and e.status == "active" and e.id != state.player_id
     ]
     npcs.sort(key=lambda e: str(e.id))
+    # Include one local face when available, keeping the remaining slots world-wide.
+    if starting_place is not None:
+        local = next((npc for npc in npcs if npc.location_id == starting_place and not npc.components.get("hidden")), None)
+        if local is not None:
+            npcs.remove(local)
+            npcs.insert(0, local)
     for idx, npc in enumerate(npcs[:spotlight_limit]):
         components = dict(npc.components)
         if "inner_state" not in components:
@@ -80,7 +89,7 @@ def attach_living_world_v2(
         e for e in entities.values()
         if e.kind in {"place", "location"} and e.status == "active"
     ]
-    places.sort(key=lambda e: str(e.id))
+    places.sort(key=lambda e: (e.id != starting_place, str(e.id)))
     pack_id = str(state.metadata.get("pack_id") or "")
     for idx, place in enumerate(places[:3]):
         components = dict(place.components)
@@ -108,7 +117,8 @@ def attach_living_world_v2(
                 tension=25,
                 cultural_shift=10,
                 clocks=(starter_clock,),
-                world_scars=(),
+                public_indicators=MACRO_INDICATORS,
+                public_clock_ids=(starter_clock.clock_id,),
                 revision=1,
             ).model_dump(mode="json")
             entities[place.id] = place.model_copy(update={"components": components})

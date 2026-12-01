@@ -6,6 +6,7 @@ import pytest
 from world_engine.application.visibility import ProjectionError, project_event, project_player_state
 from world_engine.application.actions import action_scene
 from world_engine.domain.components import HistoricalEvidenceArtifact
+from world_engine.domain.macro_evolution import MACRO_INDICATORS, MacroProgressClock, MacroStateComponent, WorldScarRecord
 from world_engine.domain.models import WorldEntity, WorldState
 
 
@@ -211,6 +212,119 @@ def test_daily_routine_is_not_visible_in_player_or_present_character_projection(
 
     assert "daily_routine" not in view["entities"]["p"]["components"]
     assert "daily_routine" not in view["entities"]["n"]["components"]
+
+
+def test_living_world_projection_limits_mood_relationship_and_macro_facts_to_visible_scope():
+    world = state()
+    world["entities"]["p"]["components"]["inner_state"] = {
+        "mood": "心情平和", "active_whim": "private whim", "life_pursuit": "private pursuit",
+        "recent_action_tags": ["private.tag"],
+    }
+    world["entities"]["n"]["components"]["inner_state"] = {
+        "mood": "有些紧张", "active_whim": "private whim", "life_pursuit": "private pursuit",
+        "recent_action_tags": ["private.tag"],
+    }
+    world["entities"]["far"]["components"]["inner_state"] = {"mood": "远方心情"}
+    world["entities"]["hidden"]["location_id"] = "town"
+    world["entities"]["hidden"]["components"]["inner_state"] = {"mood": "未观测的情绪"}
+    world["entities"]["remote"] = {
+        "id": "remote", "kind": "place", "name": "远处地点",
+        "components": {"macro_state": MacroStateComponent(
+            prosperity=99,
+            public_indicators=("prosperity",),
+        ).model_dump(mode="json")},
+    }
+    world["entities"]["p"]["components"]["known_places"] = ["remote"]
+    active_clock = MacroProgressClock(
+        clock_id=uuid4(), title="公开的基础设施变化", category="infrastructure",
+        progress=2, segments=6, consequence_summary="这段内容在时钟触发前不得显示。",
+    )
+    resolved_clock = MacroProgressClock(
+        clock_id=uuid4(), title="已经平息的钟", category="economy", progress=0,
+        segments=4, status="resolved", consequence_summary="不应出现在活动列表。",
+    )
+    scars = tuple(
+        WorldScarRecord(scar_id=uuid4(), title=f"旧伤痕 {index}", summary=f"公开历史 {index}", applied_tick=index)
+        for index in range(6)
+    )
+    world["entities"]["town"]["components"]["macro_state"] = MacroStateComponent(
+        prosperity=1,
+        order=2,
+        tension=3,
+        cultural_shift=4,
+        clocks=(active_clock, resolved_clock),
+        world_scars=scars,
+        public_indicators=MACRO_INDICATORS,
+        public_clock_ids=(active_clock.clock_id, resolved_clock.clock_id),
+        public_scar_ids=tuple(scar.scar_id for scar in scars),
+    ).model_dump(mode="json")
+    world["relations"] = [
+        {"id": "player-relation", "from_id": "p", "to_id": "n", "label": "friend", "dimensions": {"affinity": 4}},
+        {"id": "npc-relation", "from_id": "n", "to_id": "p", "label": "enemy", "dimensions": {"resentment": 80}},
+    ]
+    before = deepcopy(world)
+
+    view = project_player_state(world, "p")
+
+    assert view["entities"]["p"]["components"]["inner_state"] == {"mood": "心情平和"}
+    assert view["entities"]["n"]["components"]["inner_state"] == {"mood": "有些紧张"}
+    assert "far" not in view["entities"] and "hidden" not in view["entities"]
+    relation, = view["relations"]
+    assert relation["label"] == "friend" and relation["label_display"] == "好友"
+    macro = view["entities"]["town"]["components"]["macro_state"]
+    assert (macro["prosperity"], macro["order"], macro["tension"], macro["cultural_shift"]) == (1, 2, 3, 4)
+    assert macro["clocks"] == [{
+        "clock_id": str(active_clock.clock_id), "title": "公开的基础设施变化", "category": "infrastructure",
+        "progress": 2, "segments": 6,
+    }]
+    assert "consequence_summary" not in str(macro)
+    assert [scar["title"] for scar in macro["world_scars"]] == [f"旧伤痕 {index}" for index in range(1, 6)]
+    assert [scar["applied_tick"] for scar in macro["world_scars"]] == [str(index) for index in range(1, 6)]
+    assert "macro_state" not in view["entities"]["remote"]["components"]
+    assert world == before
+
+
+def test_hidden_mood_and_legacy_or_in_transit_macro_state_fail_closed():
+    world = state()
+    world["entities"]["hidden"]["location_id"] = "town"
+    world["entities"]["hidden"]["components"]["inner_state"] = {"mood": "未观测的情绪"}
+    legacy_macro = MacroStateComponent(prosperity=99, clocks=(MacroProgressClock(
+        clock_id=uuid4(), title="作者未公开的进程", category="infrastructure", progress=2,
+        segments=4, consequence_summary="作者内容不得透出。",
+    ),)).model_dump(mode="json")
+    world["entities"]["town"]["components"]["macro_state"] = legacy_macro
+
+    view = project_player_state(world, "p")
+    assert "hidden" not in view["entities"]
+    assert "macro_state" not in view["entities"]["town"]["components"]
+
+    world["knowledge"] = [{
+        "id": "observation", "owner_id": "p", "subject_id": "hidden", "kind": "observation",
+        "claim": "我看见了此人。", "received_tick": 0,
+    }]
+    observed = project_player_state(world, "p")
+    assert observed["entities"]["hidden"]["components"]["inner_state"] == {"mood": "未观测的情绪"}
+
+    actor_id, place_id, destination_id = (uuid4() for _ in range(3))
+    traveling_state = {
+        "current_tick": 5,
+        "entities": {
+            str(actor_id): {"id": str(actor_id), "kind": "character", "name": "旅人", "location_id": str(place_id), "components": {}},
+            str(place_id): {"id": str(place_id), "kind": "place", "name": "出发地", "components": {
+                "macro_state": MacroStateComponent(
+                    public_indicators=("prosperity",),
+                ).model_dump(mode="json"),
+            }},
+            str(destination_id): {"id": str(destination_id), "kind": "place", "name": "目的地", "components": {}},
+        },
+        "travel_journeys": [{
+            "journey_id": str(uuid4()), "actor_id": str(actor_id), "route_id": str(uuid4()),
+            "from_place_id": str(place_id), "to_place_id": str(destination_id),
+            "departed_tick": 0, "arrival_tick": 10,
+        }],
+    }
+    traveling_view = project_player_state(traveling_state, str(actor_id))
+    assert "macro_state" not in traveling_view["entities"][str(place_id)]["components"]
 
 
 def test_study_skills_are_projected_for_only_the_selected_actor_and_fail_closed():

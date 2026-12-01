@@ -14,7 +14,7 @@ from uuid import UUID
 
 from world_engine.agents import AgentKnowledge, AgentVisibleEntity
 from world_engine.domain.components import (
-    GovernanceComponent, KnowledgeRecord, LifeComponent, MarketComponent, SkillsComponent,
+    GovernanceComponent, KnowledgeRecord, LifeComponent, MarketComponent, NpcInnerStateComponent, SkillsComponent,
 )
 from world_engine.domain.errors import InvalidEvent
 from world_engine.domain.leadership_ballots import vacant_leadership_office_holder
@@ -33,6 +33,8 @@ from world_engine.domain.shipment_relief_events import ShipmentReliefDistributed
 from world_engine.domain.private_gifts import PrivateGiftChangedEvent, PrivateGiftOffer
 from world_engine.domain.travel_journey_events import TravelJourneyChangedEvent
 from world_engine.domain.travel_journeys import TravelJourney
+from world_engine.domain.macro_evolution import project_public_macro_state
+from world_engine.domain.open_actions import RELATION_LABEL_DISPLAY
 from world_engine.domain.waypoint_opportunity_events import (
     WAYPOINT_OPPORTUNITY_DECISION_RECORDED_EVENT_TYPE, WaypointOpportunityDecisionRecordedEvent,
 )
@@ -327,6 +329,11 @@ def project_player_state(state: dict[str, Any], actor_id: str) -> dict[str, Any]
     if location:
         known_places.add(location)
     tick = int(state.get("current_tick", 0))
+    active_travel = next((
+        own for value in state.get("travel_journeys", [])
+        if (own := _travel_for_actor(value, actor_id)) is not None and own["status"] == "in_transit"
+    ), None)
+    traveling = active_travel is not None
     observed_entities = {
         item.get("subject_id") for item in state.get("knowledge", [])
         if _owned_knowledge_is_eligible(item, actor_id, tick) and item.get("kind") == "observation"
@@ -354,6 +361,24 @@ def project_player_state(state: dict[str, Any], actor_id: str) -> dict[str, Any]
             for key, value in entity.get("components", {}).items()
             if key in allowed
         }
+        if (own or present) and entity.get("kind") in {"character", "person"}:
+            raw_inner_state = entity.get("components", {}).get("inner_state")
+            if raw_inner_state is not None:
+                try:
+                    mood = NpcInnerStateComponent.model_validate(raw_inner_state).mood
+                except (TypeError, ValueError):
+                    pass
+                else:
+                    # Only the observable mood crosses the projection boundary.
+                    entry["components"]["inner_state"] = {"mood": mood}
+        if (
+            not traveling
+            and entity_id == location
+            and entity.get("kind") in {"place", "location"}
+        ):
+            public_macro = project_public_macro_state(entity.get("components", {}).get("macro_state"))
+            if public_macro is not None:
+                entry["components"]["macro_state"] = public_macro
         capabilities = entry["components"].get("capabilities")
         if isinstance(capabilities, dict):
             capabilities.pop("combat_death_protection", None)
@@ -371,13 +396,17 @@ def project_player_state(state: dict[str, Any], actor_id: str) -> dict[str, Any]
         for item in state.get("goals", [])
         if _owned(item, actor_id)
     ]
-    relations = [
-        {key: deepcopy(item[key]) for key in (
+    relations = []
+    for item in state.get("relations", []):
+        if item.get("from_id") != actor_id:
+            continue
+        relation = {key: deepcopy(item[key]) for key in (
             "id", "from_id", "to_id", "dimensions", "label", "evidence_refs"
         ) if key in item}
-        for item in state.get("relations", [])
-        if item.get("from_id") == actor_id
-    ]
+        label = item.get("label")
+        if isinstance(label, str) and label:
+            relation["label_display"] = RELATION_LABEL_DISPLAY.get(label, label)
+        relations.append(relation)
     resources = {
         account_id: {key: deepcopy(account[key]) for key in (
             "resource_id", "balance", "owner_id", "name"
@@ -558,10 +587,7 @@ def project_player_state(state: dict[str, Any], actor_id: str) -> dict[str, Any]
         "relationship_disclosure_options": _relationship_disclosure_options(
             state, actor_id, projected_entities, tick,
         ),
-        "own_active_travel": next((
-            own for value in state.get("travel_journeys", [])
-            if (own := _travel_for_actor(value, actor_id)) is not None and own["status"] == "in_transit"
-        ), None),
+        "own_active_travel": active_travel,
         "available_case_anchors": _case_anchors(entities, actor, observed_entities),
         "case_files": [
             {key: deepcopy(case[key]) for key in (
@@ -590,7 +616,6 @@ def project_player_state(state: dict[str, Any], actor_id: str) -> dict[str, Any]
             "pack_id", "public_title", "public_description"
         ) if key in state.get("metadata", {})},
     }
-    traveling = result["own_active_travel"] is not None
     if not traveling and location in projected_entities and state.get("ambient_events"):
         local_observations = [
             {

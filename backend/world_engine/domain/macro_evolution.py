@@ -9,7 +9,7 @@ a world over years and decades.
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Annotated, Literal
+from typing import TYPE_CHECKING, Annotated, Any, Literal
 from uuid import UUID, uuid4, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
@@ -37,6 +37,8 @@ MacroClockCategory = Literal[
 ]
 MacroClockStatus = Literal["active", "resolved", "triggered"]
 MacroTagToken = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_.:-]+$")]
+MacroIndicatorName = Literal["prosperity", "order", "tension", "cultural_shift"]
+MACRO_INDICATORS: tuple[MacroIndicatorName, ...] = ("prosperity", "order", "tension", "cultural_shift")
 
 
 class _MacroModel(BaseModel):
@@ -81,6 +83,17 @@ class MacroStateComponent(_MacroModel):
     cultural_shift: StrictInt = Field(default=0, ge=0, le=100)
     clocks: tuple[MacroProgressClock, ...] = Field(default=(), max_length=MAX_CLOCKS_PER_REGION)
     world_scars: tuple[WorldScarRecord, ...] = Field(default=(), max_length=MAX_WORLD_SCARS_PER_REGION)
+    # These IDs/field names are reducer-owned publication metadata. Public views
+    # always read their values from the authoritative state above.
+    public_indicators: tuple[MacroIndicatorName, ...] = Field(
+        default=(), max_length=4, exclude_if=lambda value: not value,
+    )
+    public_clock_ids: tuple[UUID, ...] = Field(
+        default=(), max_length=MAX_CLOCKS_PER_REGION, exclude_if=lambda value: not value,
+    )
+    public_scar_ids: tuple[UUID, ...] = Field(
+        default=(), max_length=MAX_WORLD_SCARS_PER_REGION, exclude_if=lambda value: not value,
+    )
     revision: StrictInt = Field(default=1, ge=1)
     last_event_id: UUID | None = None
 
@@ -129,6 +142,62 @@ def apply_macro_evolution_to_component(
         if raw_component is not None
         else MacroStateComponent()
     )
+    updated_values = _apply_macro_change(current, event)
+    public_indicators = set(current.public_indicators)
+    public_clock_ids = set(current.public_clock_ids)
+    public_scar_ids = set(current.public_scar_ids)
+    if event.visibility.get("policy") == "public":
+        # A public upsert explicitly publishes that clock. A tick only remains
+        # public when the clock was already public; its truth comes from the
+        # reducer's authoritative after-state, never an independently advanced copy.
+        if event.upsert_clock is not None:
+            public_clock_ids.add(event.upsert_clock.clock_id)
+        if event.new_scar is not None and any(
+            scar.scar_id == event.new_scar.scar_id and scar == event.new_scar
+            for scar in updated_values["world_scars"]
+        ):
+            public_scar_ids.add(event.new_scar.scar_id)
+        # A scar created by an actually triggered clock is public only when this
+        # event itself is public. It is taken from the real reducer result.
+        if event.new_scar is None and any(
+            scar.scar_id == event.event_id for scar in updated_values["world_scars"]
+        ):
+            public_scar_ids.add(event.event_id)
+    else:
+        for name, delta in (
+            ("prosperity", event.prosperity_delta),
+            ("order", event.order_delta),
+            ("tension", event.tension_delta),
+            ("cultural_shift", event.cultural_shift_delta),
+        ):
+            if delta:
+                public_indicators.discard(name)
+        if event.clock_tick_id is not None:
+            public_clock_ids.discard(event.clock_tick_id)
+        if event.upsert_clock is not None:
+            public_clock_ids.discard(event.upsert_clock.clock_id)
+
+    # Eviction from the bounded authoritative history also evicts publication.
+    current_clock_ids = {clock.clock_id for clock in updated_values["clocks"]}
+    current_scar_ids = {scar.scar_id for scar in updated_values["world_scars"]}
+    public_clock_ids.intersection_update(current_clock_ids)
+    public_scar_ids.intersection_update(current_scar_ids)
+
+    updated = MacroStateComponent(
+        **updated_values,
+        public_indicators=tuple(name for name in MACRO_INDICATORS if name in public_indicators),
+        public_clock_ids=tuple(sorted(public_clock_ids, key=str)),
+        public_scar_ids=tuple(sorted(public_scar_ids, key=str)),
+        revision=current.revision + 1,
+        last_event_id=event.event_id,
+    )
+    return updated.model_dump(mode="json")
+
+
+def _apply_macro_change(
+    current: MacroStateComponent, event: MacroEvolutionRecordedEvent,
+) -> dict[str, object]:
+    """Apply one event to the authoritative macro values."""
     clocks = list(current.clocks)
     scars = list(current.world_scars)
 
@@ -174,17 +243,61 @@ def apply_macro_evolution_to_component(
     if len(scars) > MAX_WORLD_SCARS_PER_REGION:
         scars = scars[-MAX_WORLD_SCARS_PER_REGION:]
 
-    updated = MacroStateComponent(
-        prosperity=max(0, min(100, current.prosperity + event.prosperity_delta)),
-        order=max(0, min(100, current.order + event.order_delta)),
-        tension=max(0, min(100, current.tension + event.tension_delta)),
-        cultural_shift=max(0, min(100, current.cultural_shift + event.cultural_shift_delta)),
-        clocks=tuple(clocks),
-        world_scars=tuple(scars),
-        revision=current.revision + 1,
-        last_event_id=event.event_id,
-    )
-    return updated.model_dump(mode="json")
+    return {
+        "prosperity": max(0, min(100, current.prosperity + event.prosperity_delta)),
+        "order": max(0, min(100, current.order + event.order_delta)),
+        "tension": max(0, min(100, current.tension + event.tension_delta)),
+        "cultural_shift": max(0, min(100, current.cultural_shift + event.cultural_shift_delta)),
+        "clocks": tuple(clocks),
+        "world_scars": tuple(scars),
+    }
+
+
+def project_public_macro_state(raw_component: object | None) -> dict[str, Any] | None:
+    """Project only explicitly published facts from the authoritative macro state.
+
+    Legacy components without publication metadata fail closed. Active clocks omit
+    their consequence summary; it becomes public only if the reducer records a scar.
+    """
+    if raw_component is None:
+        return None
+    try:
+        component = MacroStateComponent.model_validate(raw_component)
+    except (TypeError, ValueError):
+        return None
+    public_indicators = set(component.public_indicators)
+    clocks = [
+        {
+            "clock_id": str(clock.clock_id),
+            "title": clock.title,
+            "category": clock.category,
+            "progress": clock.progress,
+            "segments": clock.segments,
+        }
+        for clock in component.clocks
+        if clock.clock_id in component.public_clock_ids and clock.status == "active"
+    ]
+    scars = [
+        {
+            "scar_id": str(scar.scar_id),
+            "title": scar.title,
+            "summary": scar.summary,
+            "applied_tick": str(scar.applied_tick),
+        }
+        for scar in component.world_scars
+        if scar.scar_id in component.public_scar_ids
+    ][-5:]
+    if not public_indicators and not clocks and not scars:
+        return None
+    return {
+        **{
+            indicator: getattr(component, indicator)
+            for indicator in MACRO_INDICATORS
+            if indicator in public_indicators
+        },
+        "clocks": clocks,
+        "world_scars": scars,
+    }
 
 
 def build_macro_evolution_schedule(

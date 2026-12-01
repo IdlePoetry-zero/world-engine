@@ -189,7 +189,7 @@ async def invoke_macro_evolution_beat(operations, repository, scope, lease, job,
             "id": str(region.id),
             "name": region.name or str(region.id),
             "description": region.components.get("public_description"),
-            "macro_state": macro.model_dump(mode="json"),
+            "macro_state": macro.model_dump(mode="json", exclude={"public_indicators", "public_clock_ids", "public_scar_ids"}),
             "sample_residents": local_residents,
         },
     }

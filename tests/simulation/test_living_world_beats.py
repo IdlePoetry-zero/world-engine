@@ -6,6 +6,7 @@ from world_engine.content.living_world_presets import attach_living_world_v2
 from world_engine.domain.macro_evolution import (
     MACRO_EVOLUTION_BEAT_HANDLER,
     MacroEvolutionRecordedEvent,
+    project_public_macro_state,
 )
 from world_engine.domain.models import WorldState
 from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER, OpenActionResolvedEvent
@@ -58,6 +59,9 @@ def test_attach_living_world_v2_wires_inner_state_clocks_and_schedules():
     assert world.entities[npc_id].components["inner_state"]["life_pursuit"]
     assert "macro_state" in world.entities[place_id].components
     assert len(world.entities[place_id].components["macro_state"]["clocks"]) == 1
+    public_macro = project_public_macro_state(world.entities[place_id].components["macro_state"])
+    assert public_macro is not None and public_macro["clocks"][0]["title"]
+    assert "consequence_summary" not in str(public_macro)
     handlers = {s.handler_id for s in world.scheduled_events}
     assert LIVING_NPC_BEAT_HANDLER in handlers
     assert MACRO_EVOLUTION_BEAT_HANDLER in handlers

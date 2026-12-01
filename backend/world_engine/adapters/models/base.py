@@ -75,13 +75,22 @@ class _PooledClientHandle:
         return self
 
     async def __aexit__(self, exc_type, exc, tb) -> None:
+        await self.aclose()
+
+    @property
+    def _trust_env(self) -> bool:
+        return self._client.trust_env
+
+    async def aclose(self) -> None:
+        # The adapter owns the pool; this handle owns only its request headers.
         self._headers = None
-        return None
 
     def _merge_kwargs(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+        if self._headers is None:
+            raise RuntimeError("The provider request handle is closed.")
         merged = dict(kwargs)
         extra_headers = merged.pop("headers", None)
-        merged["headers"] = {**(self._headers or {}), **(extra_headers or {})}
+        merged["headers"] = {**self._headers, **(extra_headers or {})}
         merged.setdefault("timeout", self._timeout)
         return merged
 

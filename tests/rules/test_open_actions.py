@@ -45,6 +45,12 @@ def _open_world_state():
                         "needs": {"rest": {"value": 60}, "social": {"value": 40}},
                         "skills": {"skills": {"skill.mechanics": {"level": "40", "experience": 100}}},
                         "attributes": {"values": {"attribute.dexterity": 10}},
+                        "inventory": {"lots": [{
+                            "lot_id": str(uuid4()),
+                            "account_id": str(parts_holder_id),
+                            "resource_id": "electronic_parts",
+                            "quantity": "2",
+                        }]},
                     },
                 },
                 str(landlord_id): {
@@ -72,7 +78,7 @@ def _open_world_state():
                     },
                 },
             },
-            "resource_accounts": {
+            "resources": {
                 str(parts_holder_id): {
                     "resource_id": "electronic_parts",
                     "balance": "2",
@@ -175,7 +181,8 @@ def test_open_action_repair_appliance_consumes_parts_updates_tags_xp_trust_and_r
         replayed = apply_event(replayed, event)
     assert state_hash(after) == state_hash(replayed)
 
-    assert after.resource_accounts[parts_holder_id].balance == Decimal("1")
+    assert after.resources[parts_holder_id].balance == Decimal("1")
+    assert after.entities[actor_id].components["inventory"]["lots"][0]["quantity"] == "1"
     assert after.entities[radio_id].components["open_state_tags"]["tags"] == ["repaired", "working"]
     assert after.entities[actor_id].components["skills"]["skills"]["skill.mechanics"]["experience"] == 120
     landlord_rel = next(r for r in after.relations if r.from_id == landlord_id and r.to_id == actor_id)

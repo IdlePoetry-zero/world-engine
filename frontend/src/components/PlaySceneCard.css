@@ -85,6 +85,7 @@
 .play-scene-player > span { min-width: 0; overflow-wrap: anywhere; }
 .play-scene-player strong { color: var(--scene-ink); }
 .play-scene-player small { margin-left: auto; padding: 2px 6px; color: var(--scene-green); background: #e1e7d9; border-radius: 4px; font-size: 13px; }
+.play-scene-player .play-scene-mood { margin-left: 0; color: var(--scene-muted); background: transparent; padding-inline: 0; }
 .play-scene-description, .play-scene-empty { margin: 0; color: var(--scene-muted); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
 .play-scene-description { white-space: pre-line; }
 
@@ -157,6 +158,8 @@
 .play-scene-person-row { display: flex; align-items: center; gap: 8px; }
 .play-scene-person-row > span:nth-child(2) { min-width: 0; flex: 1; display: grid; gap: 2px; font-size: 12px; overflow-wrap: anywhere; }
 .play-scene-person-row small { color: var(--scene-muted); font-size: 13px; }
+.play-scene-person-row .play-scene-person-relation { color: var(--scene-green); }
+.play-scene-person-row .play-scene-person-mood { color: var(--scene-green); }
 .play-scene-initial { display: grid; place-items: center; flex: none; width: 29px; height: 29px; color: #355043; background: #e3e3d2; border-radius: 50%; font: 12px var(--scene-serif); }
 .play-scene-talk { flex: none; min-height: 30px; }
 .play-scene-relation { margin: 3px 0 0 37px; color: var(--scene-muted); font-size: 13px; overflow-wrap: anywhere; }
@@ -168,6 +171,15 @@
 .play-scene-person-readback ul { margin: 3px 0 7px; padding-inline-start: 14px; }
 .play-scene-person-readback li { margin-block: 2px; line-height: 1.5; }
 .play-scene-person-readback li small { display: block; font: inherit; color: var(--scene-muted); }
+.play-scene-macro-metrics { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 12px; margin: 0; font-size: 12px; }
+.play-scene-macro-metrics > div { display: flex; justify-content: space-between; gap: 7px; }
+.play-scene-macro-metrics dt { color: var(--scene-muted); }
+.play-scene-macro-metrics dd { margin: 0; font-variant-numeric: tabular-nums; }
+.play-scene-macro-list { display: grid; gap: 4px; margin-top: 9px; font-size: 12px; }
+.play-scene-macro-list > strong { color: var(--scene-green); }
+.play-scene-macro-list .play-scene-list { margin-top: 2px; }
+.play-scene-macro-entry { display: grid; gap: 2px; padding: 7px 8px; background: #fcf7ea; border: 1px solid var(--scene-paper-line); border-radius: 4px; overflow-wrap: anywhere; }
+.play-scene-macro-entry > span, .play-scene-macro-entry > small { color: var(--scene-muted); font-size: 12px; }
 
 .scene-play .scene-story { min-height: 580px; }
 .scene-play .scene-story .conversation-head { min-height: 60px; padding: 0 19px; border-color: var(--scene-paper-line); }

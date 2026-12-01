@@ -410,17 +410,25 @@ def test_attack_with_weapon_applies_hit_and_damage_bonuses_and_replays_cleanly()
     holder_id = str(uuid4())
     sink_id = str(uuid4())
     payload = state.model_dump(mode="json")
-    payload["resource_accounts"][holder_id] = {
+    payload["resources"][holder_id] = {
         "resource_id": weapon_id,
         "balance": "2",
         "owner_id": str(actor_id),
         "account_type": "holder",
     }
-    payload["resource_accounts"][sink_id] = {
+    payload["resources"][sink_id] = {
         "resource_id": weapon_id,
         "balance": "0",
         "owner_id": None,
         "account_type": "consumption_sink",
+    }
+    payload["entities"][str(actor_id)]["components"]["inventory"] = {
+        "lots": [{
+            "lot_id": str(uuid4()),
+            "account_id": holder_id,
+            "resource_id": weapon_id,
+            "quantity": "2",
+        }],
     }
     armed_state = WorldState.model_validate(payload)
     actor = armed_state.entities[actor_id]
@@ -460,4 +468,5 @@ def test_attack_with_weapon_applies_hit_and_damage_bonuses_and_replays_cleanly()
     )
     after = _replay(armed_state, result.events)
     assert after.entities[opponent_id].components["health"]["current"] == 1000 - armed_damage
-    assert after.resource_accounts[UUID(holder_id)].balance == 1
+    assert after.resources[UUID(holder_id)].balance == 1
+    assert after.entities[actor_id].components["inventory"]["lots"][0]["quantity"] == "1"

@@ -1,14 +1,31 @@
 from __future__ import annotations
 
 import json
+from datetime import datetime, timezone
 from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
 
-from world_engine.adapters.models.contracts import ModelRequest, RoleTask, TraceContext
+from world_engine.adapters.models import (
+    CallTrace,
+    CostRecord,
+    DataPolicy,
+    DepthProfile,
+    FinishReason,
+    ModelRequest,
+    ModelResult,
+    ProviderKind,
+    ProviderUsage,
+    RoleTask,
+    SpeedProfile,
+    TraceContext,
+)
+from world_engine.application.living_world_host import invoke_living_npc_beat
 from world_engine.application.open_action_adjudicator import OpenActionAdjudicator
+from world_engine.domain.components import KnowledgeRecord, VisibilityScope
 from world_engine.domain.models import AccessScope, WorldState
+from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER
 
 
 class _StubModels:
@@ -94,3 +111,243 @@ async def test_open_action_adjudicator_builds_valid_model_request_and_trace_cont
     res_group = await adjudicator.propose_group_scene_action(scope, state, npc_id, trace=trace)
     assert res_group.decision == "execute"
     assert models.requests[-1].role_task is RoleTask.SOCIAL_ADJUDICATION
+
+
+class _OfflineModelOperations:
+    def __init__(self, payload: dict) -> None:
+        self.payload = payload
+        self.requests: list[ModelRequest] = []
+
+    async def generate(self, scope: AccessScope, request: ModelRequest) -> ModelResult:
+        assert isinstance(request, ModelRequest)
+        self.requests.append(request)
+        now = datetime.now(timezone.utc)
+        usage = ProviderUsage()
+        return ModelResult(
+            normalized_output=self.payload,
+            provider_usage=usage,
+            estimated_usage=None,
+            cost=CostRecord(),
+            finish_reason=FinishReason.STOP,
+            provider_request_id="offline-contract-test",
+            requested_model="offline-test-model",
+            reported_model=None,
+            timings={"total_seconds": 0.001},
+            validation={"requested": True, "valid": True, "validator": "jsonschema"},
+            call_trace=CallTrace(
+                request_id=request.trace_context.request_id,
+                parent_trace=request.trace_context.parent_trace,
+                world_id=request.trace_context.world_id,
+                branch_id=request.trace_context.branch_id,
+                job_id=request.trace_context.job_id,
+                role_task=request.role_task,
+                speed_profile=request.profile.speed,
+                depth_profile=request.profile.depth,
+                data_policy=request.data_policy,
+                provider_id="offline-test",
+                provider_kind=ProviderKind.OLLAMA,
+                requested_model="offline-test-model",
+                reported_model=None,
+                started_at=now,
+                ended_at=now,
+                queue_seconds=0.0,
+                first_token_seconds=None,
+                validation_seconds=0.0,
+                attempts=(),
+                finish_reason=FinishReason.STOP,
+                usage=usage,
+            ),
+        )
+
+
+def _living_npc_beat_state():
+    place_id, player_id, npc_id, local_person_id = (uuid4() for _ in range(4))
+    schedule_id = uuid4()
+    tick = 120
+    state = WorldState.model_validate(
+        {
+            "current_tick": tick,
+            "player_id": str(player_id),
+            "metadata": {"pack_id": "modern_city", "title": "Opening NPC Test"},
+            "entities": {
+                str(place_id): {
+                    "id": str(place_id),
+                    "kind": "place",
+                    "name": "老街书店",
+                    "components": {"place": {"place_type": "site", "routes": []}},
+                },
+                str(player_id): {
+                    "id": str(player_id),
+                    "kind": "character",
+                    "name": "玩家",
+                },
+                str(npc_id): {
+                    "id": str(npc_id),
+                    "kind": "character",
+                    "name": "林默",
+                    "location_id": str(place_id),
+                    "components": {"attributes": {"values": {"focus": "1.25"}}},
+                },
+                str(local_person_id): {
+                    "id": str(local_person_id),
+                    "kind": "character",
+                    "name": "苏青",
+                    "location_id": str(place_id),
+                },
+            },
+            "relations": [
+                {
+                    "id": str(uuid4()),
+                    "from_id": str(npc_id),
+                    "to_id": str(local_person_id),
+                    "label": "friend",
+                    "dimensions": {"affinity": 71},
+                },
+                {
+                    "id": str(uuid4()),
+                    "from_id": str(local_person_id),
+                    "to_id": str(npc_id),
+                    "label": "enemy",
+                    "dimensions": {"affinity": -60},
+                },
+            ],
+            "goals": [
+                {
+                    "id": str(uuid4()),
+                    "owner_id": str(npc_id),
+                    "title": "整理一份值得分享的书单",
+                    "priority": 73,
+                    "deadline": tick + 3600,
+                    "status": "active",
+                },
+            ],
+            "knowledge": [
+                {
+                    "id": str(uuid4()),
+                    "holder_id": str(npc_id),
+                    "claim": "NPC knows this current fact.",
+                    "summary": "Current known memory",
+                    "received_tick": tick,
+                    "valid_from_tick": tick,
+                    "kind": "memory",
+                    "visibility": {"policy": "subject_ids", "subject_ids": [str(npc_id)]},
+                },
+                {
+                    "id": str(uuid4()),
+                    "holder_id": str(npc_id),
+                    "claim": "AUTHOR ONLY MEMORY SENTINEL",
+                    "received_tick": tick,
+                    "kind": "memory",
+                    "visibility": {"policy": "author_only"},
+                },
+                {
+                    "id": str(uuid4()),
+                    "holder_id": str(npc_id),
+                    "claim": "FUTURE VALIDITY MEMORY SENTINEL",
+                    "received_tick": tick,
+                    "valid_from_tick": tick + 1,
+                    "kind": "memory",
+                    "visibility": {"policy": "private"},
+                },
+                {
+                    "id": str(uuid4()),
+                    "owner_id": str(npc_id),
+                    "holder_id": str(local_person_id),
+                    "claim": "OTHER PERSON KNOWS THIS SENTINEL",
+                    "received_tick": tick,
+                    "kind": "memory",
+                    "visibility": {"policy": "private"},
+                },
+            ],
+            "scheduled_events": [
+                {
+                    "id": str(schedule_id),
+                    "due_tick": tick,
+                    "phase": "decision",
+                    "handler_id": LIVING_NPC_BEAT_HANDLER,
+                    "handler_version": "1",
+                    "payload": {"actor_id": str(npc_id), "allow_group_scene": False},
+                },
+            ],
+        }
+    )
+    # Normal WorldState validation rejects future receipts. Keep a forged
+    # snapshot here to verify the context builder also defends this boundary.
+    future_receipt = KnowledgeRecord(
+        id=uuid4(),
+        holder_id=npc_id,
+        claim="FUTURE RECEIPT MEMORY SENTINEL",
+        received_tick=tick + 1,
+        kind="memory",
+        visibility=VisibilityScope(policy="private"),
+    )
+    state = state.model_copy(update={"knowledge": [*state.knowledge, future_receipt]})
+    return state, npc_id, local_person_id, schedule_id
+
+
+@pytest.mark.asyncio
+async def test_living_npc_host_sends_json_safe_actor_context_and_consumes_model_result_contract():
+    state, npc_id, local_person_id, schedule_id = _living_npc_beat_state()
+    user_id, tenant_id, world_id, branch_id, job_id = (uuid4() for _ in range(5))
+    scope = AccessScope(tenant_id=tenant_id, user_id=user_id, correlation_id=uuid4())
+    intent = {
+        "kind": "open_action",
+        "category": "social_gathering",
+        "action_summary": "和苏青交流最近读到的书",
+        "duration_seconds": 1800,
+        "difficulty": "trivial",
+        "participant_ids": [str(local_person_id)],
+        "on_success": {"resulting_mood": "轻松愉快"},
+    }
+    operations = _OfflineModelOperations(
+        {"decision": "execute", "reason": "林默想分享书单。", "intent": intent},
+    )
+    view = SimpleNamespace(
+        world=SimpleNamespace(owner_id=user_id),
+        branch=SimpleNamespace(state_version=4),
+        state=state,
+        state_hash="a" * 64,
+    )
+
+    class Repository:
+        def read_world(self, scope, requested_world_id, requested_branch_id):
+            assert (requested_world_id, requested_branch_id) == (world_id, branch_id)
+            return view
+
+        def world_actor_control_ids(self, scope, requested_world_id):
+            assert requested_world_id == world_id
+            return frozenset()
+
+    lease = SimpleNamespace(world_id=world_id, branch_id=branch_id, job_id=job_id)
+    job = SimpleNamespace(job_id=job_id)
+    decision = SimpleNamespace(
+        request_id=uuid4(),
+        kind=LIVING_NPC_BEAT_HANDLER,
+        causal_subject_id=schedule_id,
+        state_version=4,
+        at_tick=state.current_tick,
+    )
+
+    response = await invoke_living_npc_beat(
+        operations, Repository(), scope, lease, job, decision,
+    )
+
+    assert response.source == "model"
+    assert response.living_npc_decision == "execute"
+    assert response.living_npc_intent is not None
+    assert len(operations.requests) == 1
+    request = operations.requests[0]
+    assert request.role_task is RoleTask.NPC_DECISION
+    model_input = json.loads(request.messages[-1].content)
+    context = model_input["scene_context"]
+    local_person = next(person for person in context["co_located_people"] if person["id"] == str(local_person_id))
+    assert local_person["relation_label"] == "friend"
+    assert local_person["relation_towards_other"] == {"affinity": "71"}
+    assert "relation_towards_actor" not in local_person
+    assert context["actor"]["goals"][0]["title"] == "整理一份值得分享的书单"
+    assert context["actor"]["goals"][0]["deadline_tick"] == state.current_tick + 3600
+    assert context["actor"]["attributes"]["focus"] == "1.25"
+    claims = {memory["claim"] for memory in context["recent_memories"]}
+    assert "NPC knows this current fact." in claims
+    assert not any("SENTINEL" in claim for claim in claims)
+    assert "OTHER PERSON KNOWS THIS SENTINEL" not in claims

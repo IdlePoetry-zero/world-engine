@@ -12,6 +12,7 @@ export type CreateWorldDraft = {
   seed?: number
   population_mode: 'natural' | 'sustained'
   npc_autonomy_mode: 'off' | 'limited_v1' | 'diverse_v1'
+  enable_living_world_v2?: true
 }
 
 const packVersionDescriptions: Record<string, string> = {
@@ -61,6 +62,7 @@ export function CreateWorldDialog({ packs, packStatus, onRetryPacks, onClose, on
   const [seed, setSeed] = useState('')
   const [populationMode, setPopulationMode] = useState<'natural' | 'sustained'>('natural')
   const [npcAutonomyMode, setNpcAutonomyMode] = useState<'off' | 'limited_v1' | 'diverse_v1'>('off')
+  const [livingWorldV2Enabled, setLivingWorldV2Enabled] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const key = useRef(crypto.randomUUID())
@@ -88,6 +90,7 @@ export function CreateWorldDialog({ packs, packStatus, onRetryPacks, onClose, on
         ...(parsedSeed === undefined ? {} : { seed: parsedSeed }),
         population_mode: populationMode,
         npc_autonomy_mode: npcAutonomyMode,
+        ...(livingWorldV2Enabled ? { enable_living_world_v2: true as const } : {}),
       }, key.current)
     }
     catch (reason) { setError(reason instanceof Error ? reason.message : '创建请求失败，请重试。') }
@@ -123,6 +126,12 @@ export function CreateWorldDialog({ packs, packStatus, onRetryPacks, onClose, on
           </fieldset> : null}
           <label className="field-label" htmlFor="world-title">世界名称</label><input id="world-title" data-dialog-initial-focus value={title} onChange={(event) => updateDraft(() => setTitle(event.target.value))} placeholder="例如：雾港之后" maxLength={80} required />
           <label className="field-label" htmlFor="player-name">你的角色名</label><input id="player-name" value={playerName} onChange={(event) => updateDraft(() => setPlayerName(event.target.value))} placeholder="角色在世界里的名字" maxLength={60} required />
+          <label className="living-world-v2-toggle" htmlFor="living-world-v2-create">
+            <span>启用 Living World v2</span>
+            <input id="living-world-v2-create" type="checkbox" checked={livingWorldV2Enabled} disabled={submitting}
+              onChange={(event) => updateDraft(() => setLivingWorldV2Enabled(event.target.checked))} />
+          </label>
+          <p className="living-world-v2-help">默认关闭。启用后，本新世界会加入 NPC 自主行动与地区长期演化。</p>
           <details className="world-creation-options">
             <summary>高级设定 · v{selectedVersion}</summary>
             {selectedPack && availableVersions.length > 1 && <>

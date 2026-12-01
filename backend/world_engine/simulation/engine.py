@@ -3691,7 +3691,9 @@ class SimulationEngine:
         if response is not None:
             if response.living_npc_state_hash != state_hash(state):
                 raise StaleDecisionResponse("The living NPC beat response does not match the current state.")
-            if response.living_npc_decision == "execute" and response.living_npc_intent is not None:
+            if response.living_npc_decision == "execute":
+                if response.living_npc_intent is None:
+                    raise StaleDecisionResponse("An execute decision must include its validated open-action intent.")
                 try:
                     intent = OpenActionIntent.model_validate(response.living_npc_intent)
                     rule_ctx = RuleContext(
@@ -3708,10 +3710,23 @@ class SimulationEngine:
                         )
                     else:
                         res = self.rule_engine.evaluate(state, intent, rule_ctx)
-                    if res.outcome.status != "rejected":
-                        events.extend(e for e in res.events if not isinstance(e, TimeAdvancedEvent))
-                except Exception:
-                    pass
+                except Exception as exc:
+                    raise StaleDecisionResponse("The living NPC action could not be validated or evaluated.") from exc
+                if res.outcome.status == "rejected":
+                    return self._empty(
+                        state,
+                        context,
+                        outcome="rule_required",
+                        reason=res.outcome.code,
+                        interruption=Interruption(
+                            kind="rule_required",
+                            tick=state.current_tick,
+                            reason_code=res.outcome.code,
+                            subject_id=actor_id,
+                            reference_id=schedule.id,
+                        ),
+                    )
+                events.extend(e for e in res.events if not isinstance(e, TimeAdvancedEvent))
         events.append(
             ScheduledEventCompletedEvent(
                 event_id=self._event_id(context, state.current_tick, f"scheduled.completed:{schedule.id}"),

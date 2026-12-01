@@ -57,6 +57,47 @@ def create(client, key="creation-1", title="Integration"):
     })
 
 
+@pytest.mark.parametrize("import_archive", [False, True], ids=["catalog", "archive"])
+def test_living_world_creation_option_is_bound_to_genesis_and_retry(service, import_archive):
+    client, application, session, _ = service
+    scope = AccessScope(tenant_id=UUID(session.tenant_id), user_id=UUID(session.principal_id))
+    fields = {"pack_id": "fixture", "title": "Living town", "player_name": "Traveler"}
+    archive = write_world_pack(
+        manifest=WorldPackManifest(pack_id="test.town", version="1.0.0", title="Living town"),
+        template={"scenario": application.catalog.build_world("fixture", "Living town", "Traveler").state.model_dump(mode="json")},
+    )
+    digest = client.post(
+        "/api/v1/packs/import/preview", headers={"Content-Type": "application/zip"}, content=archive,
+    ).raise_for_status().json()["archive_sha256"]
+
+    def submit(key, enabled):
+        headers = {"Idempotency-Key": key}
+        if import_archive:
+            headers.update({"Content-Type": "application/zip", "X-World-Pack-Sha256": digest})
+            if enabled is not None:
+                headers["X-Enable-Living-World-V2"] = str(enabled).lower()
+            return client.post("/api/v1/packs/import", headers=headers, content=archive)
+        options = {} if enabled is None else {"enable_living_world_v2": enabled}
+        return client.post("/api/v1/worlds", headers=headers, json=fields | options)
+
+    legacy = submit("legacy", None).raise_for_status().json()
+    assert submit("legacy", False).raise_for_status().json()["duplicate"]
+    assert submit("legacy", True).status_code == 409
+    legacy_state = application.repository.read_world(scope, UUID(legacy["world_id"])).state
+    assert not legacy_state.scheduled_events
+    enabled = submit("enabled", True).raise_for_status().json()
+    assert submit("enabled", True).raise_for_status().json()["duplicate"]
+    assert submit("enabled", False).status_code == 409
+    world_id, branch_id = UUID(enabled["world_id"]), UUID(enabled["active_branch_id"])
+    view = application.repository.read_world(scope, world_id, branch_id)
+    assert {s.handler_id for s in view.state.scheduled_events} == {"world.living_npc_beat", "world.macro_evolution_beat"}
+    place = view.state.entities[view.state.entities[view.state.player_id].location_id]
+    assert place.components["macro_state"]["clocks"]
+    assert application.repository.replay(scope, world_id, branch_id, from_genesis=True).state_hash == view.state_hash
+    if import_archive:
+        assert client.get(f"/api/v1/worlds/{world_id}/source-world-pack").raise_for_status().content == archive
+
+
 def test_authored_pack_preview_binds_export_to_changes_and_reimports(service):
     client, application, _, _ = service
     authored = {

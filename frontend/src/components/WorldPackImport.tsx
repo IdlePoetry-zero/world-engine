@@ -13,6 +13,7 @@ export function WorldPackImport({ connecting, onImported }: { connecting: boolea
   const [preview, setPreview] = useState<WorldPackPreview | null>(null)
   const [openingId, setOpeningId] = useState('')
   const [playerSetup, setPlayerSetup] = useState<WorldPackPlayerSetup>({})
+  const [livingWorldV2Enabled, setLivingWorldV2Enabled] = useState(false)
   const openings = preview?.story_openings ?? []
   const selectedOpening = openings.find((opening) => opening.opening_id === openingId)
   const playerProfiles = selectedOpening?.player_profiles
@@ -35,6 +36,7 @@ export function WorldPackImport({ connecting, onImported }: { connecting: boolea
     setPreview(null)
     setOpeningId('')
     setPlayerSetup({})
+    setLivingWorldV2Enabled(false)
     setResult(null)
     const problem = file?.size === 0 ? '请选择非空的 ZIP 文件。'
       : file && file.size > MAX_WORLD_PACK_BYTES ? '世界包 ZIP 不能超过 16 MiB。'
@@ -77,19 +79,20 @@ export function WorldPackImport({ connecting, onImported }: { connecting: boolea
       description: description || undefined,
     } : undefined
     const openingKey = selectedOpening ? `${digest}/${selectedOpening.opening_id}` : digest
-    const selectionKey = setup ? JSON.stringify([openingKey, setup]) : openingKey
+    const selectionKey = JSON.stringify([openingKey, setup ?? null, livingWorldV2Enabled])
     importPending.current = true
     setImporting(true)
     setFailure('')
     try {
       const key = pendingImportKeys.get(selectionKey) ?? crypto.randomUUID()
       pendingImportKeys.set(selectionKey, key)
-      const imported = await api.importWorldPack(archive, digest, key, selectedOpening?.opening_id, setup)
+      const imported = await api.importWorldPack(archive, digest, key, selectedOpening?.opening_id, setup, livingWorldV2Enabled)
       if (pendingImportKeys.get(selectionKey) === key) pendingImportKeys.delete(selectionKey)
       setResult(imported)
       setPreview(null)
       setOpeningId('')
       setPlayerSetup({})
+      setLivingWorldV2Enabled(false)
       setArchive(null)
       if (input.current) input.current.value = ''
     } catch (reason) {
@@ -118,6 +121,12 @@ export function WorldPackImport({ connecting, onImported }: { connecting: boolea
           <input id="world-pack-archive" ref={input} type="file" accept=".zip,application/zip" disabled={importing}
             onChange={(event) => selectArchive(event.currentTarget.files?.[0])} />
         </label>
+        <label className="living-world-v2-toggle" htmlFor="living-world-v2-import">
+          <span>导入后启用 Living World v2</span>
+          <input id="living-world-v2-import" type="checkbox" checked={livingWorldV2Enabled} disabled={importing}
+            onChange={(event) => setLivingWorldV2Enabled(event.currentTarget.checked)} />
+        </label>
+        <p className="living-world-v2-help">默认关闭。此选项只影响确认导入后的新世界，不参与兼容性预览。</p>
         <div className="character-create-actions">
           <button className="button button-secondary" type="submit" disabled={!archive || connecting || previewing || importing}>
             {previewing ? '正在检查兼容性…' : '预览世界包'}

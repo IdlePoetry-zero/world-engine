@@ -250,7 +250,7 @@ class WorldPackApplication:
 
     def import_world(
         self, scope: AccessScope, data: bytes, archive_hash: str, idempotency_key: str, opening_id: str | None = None,
-        player_setup: OpeningPlayerSetup | None = None,
+        player_setup: OpeningPlayerSetup | None = None, *, enable_living_world_v2: bool = False,
     ) -> dict:
         digest = hashlib.sha256(data).hexdigest()
         if digest != archive_hash:
@@ -258,9 +258,10 @@ class WorldPackApplication:
         world_id = uuid5(_IMPORT_NAMESPACE, f"{scope.tenant_id}:{scope.user_id}:{idempotency_key}")
         repository = self.worlds.repository
         setup_values = player_setup.model_dump(mode="json", exclude_none=True) if player_setup else {}
+        creation_options = (setup_values | {"enable_living_world_v2": True}) if enable_living_world_v2 else setup_values
         setup_digest = hashlib.sha256(json.dumps(
-            setup_values, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
-        ).encode("utf-8")).hexdigest() if setup_values else None
+            creation_options, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        ).encode("utf-8")).hexdigest() if creation_options else None
 
         def confirmation(duplicate: bool) -> dict:
             view = repository.read_world(scope, world_id)
@@ -288,14 +289,19 @@ class WorldPackApplication:
         metadata.pop("creation_payload_hash", None)
         metadata.pop(_PLAYER_SETUP_DIGEST, None)
         if setup_digest is not None:
+            metadata[_PLAYER_SETUP_DIGEST] = setup_digest
+        if setup_values:
             selected = next((item for item in prepared.openings if item["opening_id"] == opening_id), {})
             initial = _setup_opening_player(initial, player_setup, selected.get("player_profiles", []))
-            metadata[_PLAYER_SETUP_DIGEST] = setup_digest
         if opening_id is None:
             metadata.pop(STORY_OPENING_METADATA, None)
         metadata["world_pack_archive_sha256"] = digest
         try:
             state = _bind_npc_review_schedules(initial, world_id).model_copy(update={"metadata": metadata})
+            if enable_living_world_v2:
+                from world_engine.content.living_world_presets import attach_living_world_v2
+
+                state = attach_living_world_v2(state)
         except InvalidEvent as exc:
             raise ApplicationFailure("WORLD_PACK_INCOMPATIBLE", str(exc), status_code=422) from exc
         world = draft.model_copy(update={

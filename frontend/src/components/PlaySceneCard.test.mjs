@@ -19,14 +19,21 @@ const projection = {
   player_id: 'player',
   calendar: { day_seconds: 72_000, year_days: 360 },
   entities: {
-    player: { id: 'player', kind: 'character', name: '行者', location_id: 'market', status: 'active' },
-    clerk: { id: 'clerk', kind: 'character', name: '店员', location_id: 'market', status: 'active' },
-    distant: { id: 'distant', kind: 'character', name: '远方的人', location_id: 'station', status: 'active' },
-    market: { id: 'market', kind: 'place', name: '市集' },
-    station: { id: 'station', kind: 'place', name: '车站' },
+    player: { id: 'player', kind: 'character', name: '行者', location_id: 'market', status: 'active', components: { inner_state: { mood: '心怀期待' } } },
+    clerk: { id: 'clerk', kind: 'character', name: '店员', location_id: 'market', status: 'active', components: { inner_state: { mood: '有些疲惫' } } },
+    distant: { id: 'distant', kind: 'character', name: '远方的人', location_id: 'station', status: 'active', components: { inner_state: { mood: '远方心境' } } },
+    market: { id: 'market', kind: 'place', name: '市集', components: { macro_state: {
+      prosperity: 62, order: 48, tension: 31, cultural_shift: 12,
+      clocks: [{ title: '河堤修缮', category: 'infrastructure', progress: 2, segments: 6, consequence_summary: '未来可能发生的事' }],
+      world_scars: [{ title: '旧桥坍塌', summary: '市集往来的桥梁已坍塌。', applied_tick: '72300' }],
+    } } },
+    station: { id: 'station', kind: 'place', name: '车站', components: { macro_state: { clocks: [{ title: '不应显示的远方进程', progress: 1, segments: 4 }] } } },
   },
   resources: {},
-  relations: [],
+  relations: [
+    { from_id: 'player', to_id: 'clerk', label: 'close_friend', label_display: '挚友' },
+    { from_id: 'player', to_id: 'distant', label: 'enemy', label_display: '远方仇敌' },
+  ],
   knowledge: [],
   goals: [
     { id: 'active', title: '找到失物', status: 'active' },
@@ -63,19 +70,27 @@ function render(state, props = {}) {
   }))
 }
 
-test('scene displays current cast, opportunities, investigation and goals with world-calendar times', () => {
+test('scene displays only known local mood, relationship labels and macro history', () => {
   const html = render(projection)
   for (const text of ['市集', '与店员交谈', '摊位打烊前询价', '准备交谈', '往返至少半小时',
     '可能在打烊前留下报价', '世界历第 1 年第 2 日 00:05:00', '未签名的便条',
-    '建立私人案卷', '编辑调查行动', '找到失物', '车站', '1 日 10 分钟']) assert.ok(html.includes(text), text)
+    '建立私人案卷', '编辑调查行动', '找到失物', '车站', '1 日 10 分钟',
+    '心境 · 心怀期待', '心境 · 有些疲惫', '繁荣', '62/100',
+    '河堤修缮', '进度 2/6', '旧桥坍塌', '市集往来的桥梁已坍塌。']) assert.ok(html.includes(text), text)
+  assert.ok(html.includes('关系 · 挚友'))
   assert.ok(!html.includes('远方的人'))
+  assert.ok(!html.includes('远方心境'))
+  assert.ok(!html.includes('远方仇敌'))
+  assert.ok(!html.includes('不应显示的远方进程'))
+  assert.ok(!html.includes('未来可能发生的事'))
   assert.ok(!html.includes('归还借书'))
 })
 
 test('unavailable projection suppresses every actionable entry', () => {
   const html = render(projection, { viewError: true })
   assert.match(html, /当前分支的场景暂时无法读取/)
-  for (const text of ['市集', '建立私人案卷', '摊位打烊前询价', '找到失物', '车站']) assert.ok(!html.includes(text), text)
+  for (const text of ['市集', '建立私人案卷', '摊位打烊前询价', '找到失物', '车站',
+    '心怀期待', '有些疲惫', '挚友', '地区变化', '河堤修缮', '旧桥坍塌']) assert.ok(!html.includes(text), text)
 })
 
 test('older projections have usable empty states, and projecting an existing case links to its journal', () => {
@@ -94,6 +109,8 @@ test('travel shows the known destination and arrival without showing previous lo
   })
   assert.match(traveling, /前往车站.*世界历第 1 年第 2 日 00:10:00/s)
   assert.match(traveling, /查看行程进度/)
+  assert.ok(!traveling.includes('河堤修缮'))
+  assert.ok(!traveling.includes('旧桥坍塌'))
   assert.doesNotMatch(traveling, /店员|建立私人案卷|可走路线/)
 })
 

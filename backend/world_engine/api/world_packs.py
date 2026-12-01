@@ -112,6 +112,7 @@ def world_pack_router(service: WorldPackApplication, scope, authoring=None):
         x_world_pack_sha256: Annotated[str, Header(pattern=r"^[a-f0-9]{64}$")],
         x_story_opening: Annotated[str | None, Header(pattern=STORY_OPENING_ID_PATTERN)] = None,
         x_player_setup: Annotated[str | None, Header(max_length=4096)] = None,
+        x_enable_living_world_v2: Annotated[bool, Header()] = False,
     ):
         identity = scope(request)
         try:
@@ -120,7 +121,7 @@ def world_pack_router(service: WorldPackApplication, scope, authoring=None):
             raise ApplicationFailure("PLAYER_SETUP_INVALID", "请核对开局角色的资料。", status_code=422) from error
         data = await _archive_body(request)
         return wire(await run_in_threadpool(service.import_world, identity, data, x_world_pack_sha256, idempotency_key,
-                                            x_story_opening, setup))
+                                            x_story_opening, setup, enable_living_world_v2=x_enable_living_world_v2))
 
     @router.get("/worlds/{world_id}/source-world-pack")
     def download_author_source_package(request: Request, world_id: UUID):

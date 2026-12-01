@@ -214,6 +214,12 @@ class OpenActionResolvedEvent(_OpenActionModel):
     attribute_id: ResourceName | None = None
     started_tick: StrictInt = Field(ge=-(2**63), le=2**63 - 1)
     resolved_tick: StrictInt = Field(ge=-(2**63), le=2**63 - 1)
+    logical_duration_seconds: StrictInt | None = Field(
+        default=None,
+        ge=MIN_OPEN_ACTION_DURATION,
+        le=MAX_OPEN_ACTION_DURATION,
+        exclude_if=lambda value: value is None,
+    )
     chance_percent: StrictInt = Field(ge=5, le=95)
     roll: StrictInt = Field(ge=1, le=100)
     roll_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
@@ -229,7 +235,12 @@ class OpenActionResolvedEvent(_OpenActionModel):
 
     @model_validator(mode="after")
     def open_action_is_coherent(self) -> OpenActionResolvedEvent:
-        duration = self.resolved_tick - self.started_tick
+        if self.logical_duration_seconds is not None:
+            if self.resolved_tick != self.started_tick:
+                raise ValueError("logical-duration open actions must use one world-time boundary")
+            duration = self.logical_duration_seconds
+        else:
+            duration = self.resolved_tick - self.started_tick
         if duration < MIN_OPEN_ACTION_DURATION or duration > MAX_OPEN_ACTION_DURATION:
             raise ValueError("open action duration must fall within bounded limits")
         if self.actor_id in self.participant_ids or len(self.participant_ids) != len(set(self.participant_ids)):

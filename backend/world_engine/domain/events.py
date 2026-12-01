@@ -30,6 +30,8 @@ from .investigation_cases import (
 )
 from .errors import InvalidEvent
 from .environmental_source_events import EnvironmentalSourceAccountOpenedEvent
+from .macro_evolution import MACRO_EVOLUTION_EVENT_TYPE, MacroEvolutionRecordedEvent
+from .open_actions import OPEN_ACTION_EVENT_TYPE, OpenActionResolvedEvent
 from .npc_plan_events import NpcPlanCreatedEvent, NpcPlanRevisedEvent
 from .npc_plan_review_events import NpcPlanReviewResolvedEvent, NpcPlanReviewScheduledEvent
 from .npc_meeting_attendance import (
@@ -146,6 +148,8 @@ EVENT_TYPES: dict[str, type] = {
     "core.resource_transferred.v1": ResourceTransferredEvent,
     "core.time_advanced.v1": TimeAdvancedEvent,
     "core.component_replaced.v1": ComponentReplacedEvent,
+    MACRO_EVOLUTION_EVENT_TYPE: MacroEvolutionRecordedEvent,
+    OPEN_ACTION_EVENT_TYPE: OpenActionResolvedEvent,
     "core.author_component_revised.v1": AuthorComponentRevisedEvent,
     "core.kinship_link_recorded.v1": KinshipLinkRecordedEvent,
     "core.kinship_link_ended.v1": KinshipLinkEndedEvent,

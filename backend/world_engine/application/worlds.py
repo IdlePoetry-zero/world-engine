@@ -82,6 +82,7 @@ class WorldApplication:
         seed: int | None = None, population_mode: Literal["natural", "sustained"] = "natural",
         pack_version: str | None = None,
         npc_autonomy_mode: Literal["off", "limited_v1", "diverse_v1"] = "off",
+        enable_living_world_v2: bool = False,
     ) -> dict[str, Any]:
         if not idempotency_key or len(idempotency_key) > 200:
             raise ValueError("A bounded idempotency key is required.")
@@ -93,6 +94,8 @@ class WorldApplication:
         if pack_version is not None:
             generation_options["pack_version"] = pack_version
         creation_options = generation_options.copy()
+        if enable_living_world_v2:
+            creation_options["enable_living_world_v2"] = True
         if npc_autonomy_mode != "off":
             creation_options["npc_autonomy_mode"] = npc_autonomy_mode
         payload = json.dumps(
@@ -149,6 +152,10 @@ class WorldApplication:
             from world_engine.content.npc_autonomy_opening import add_standing_npc_reviews
 
             initial_state = add_standing_npc_reviews(initial_state, world_id=world_id)
+        if enable_living_world_v2:
+            from world_engine.content.living_world_presets import attach_living_world_v2
+
+            initial_state = attach_living_world_v2(initial_state)
         initial = initial_state.model_dump(mode="python")
         initial["metadata"] = {**initial["metadata"], "creation_payload_hash": payload_hash}
         new_world = NewWorld(

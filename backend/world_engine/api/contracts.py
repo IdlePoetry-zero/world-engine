@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Literal
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 from world_engine.adapters.models.contracts import Capability
 from world_engine.application.action_drafts import CreditResolutionSelection, DraftControl
 from world_engine.application.work_chat import RoutineWorkScheduleRequest
@@ -44,6 +44,7 @@ class CreateWorldRequest(RequestModel):
     seed: Annotated[int, Field(strict=True, ge=-(2**53 - 1), le=2**53 - 1)] | None = None
     population_mode: Literal["natural", "sustained"] = "natural"
     npc_autonomy_mode: Literal["off", "limited_v1", "diverse_v1"] = "off"
+    enable_living_world_v2: StrictBool = False
 
 
 class MessageRequest(RequestModel):

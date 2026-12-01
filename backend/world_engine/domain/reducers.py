@@ -974,8 +974,8 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
             raise InvalidEvent("Open action event id must be bound to its command.")
         if event.policy_version != OPEN_ACTION_POLICY:
             raise InvalidEvent("Open action policy version is not registered.")
-        if state.current_tick != event.started_tick:
-            raise InvalidEvent("Open action must resolve from its recorded world-time boundary.")
+        if state.current_tick != event.resolved_tick:
+            raise InvalidEvent("Open action must resolve at its recorded resolution boundary.")
         actor = state.entities.get(event.actor_id)
         location = state.entities.get(event.location_id)
         if (

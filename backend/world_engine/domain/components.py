@@ -1180,7 +1180,6 @@ class ScheduledEventRecord(ComponentModel):
         return self
 
 
-@dataclass(frozen=True, slots=True)
 class NpcInnerStateComponent(ComponentModel):
     """Lightweight reducer-owned inner state driving human-like NPC continuity."""
 
@@ -1209,6 +1208,7 @@ class OpenStateTagsComponent(ComponentModel):
         return value
 
 
+@dataclass(frozen=True, slots=True)
 class ComponentSpec:
     schema: Any
     entity_kinds: frozenset[str]

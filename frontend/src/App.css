@@ -80,6 +80,9 @@
 .section-kicker span { margin-left: 8px; color: #b2cfba; }
 .page-intro { margin: 7px 0 0; color: #8fa19a; font-size: 12px; }
 .field-label { display: flex; align-items: center; gap: 7px; margin: 17px 0 7px; color: #b7c8bf; font-size: 12px; }
+.living-world-v2-toggle { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-top: 12px; padding: 10px; color: #b8c8bc; background: rgba(204,224,207,.035); border: 1px solid rgba(204,224,207,.08); border-radius: 4px; font-size: 12px; cursor: pointer; }
+.living-world-v2-toggle input { width: 16px; height: 16px; flex: none; margin: 0; padding: 0; accent-color: #8fb695; }
+.living-world-v2-help { margin: 6px 0 0; color: #768a7e; font-size: 12px; line-height: 1.6; }
 .optional-label { color: #758981; font-size: 12px; }
 input, textarea, select { color: #dce7e1; background: #13211f; border: 1px solid rgba(199, 219, 205, .13); border-radius: 5px; }
 input, select { height: 39px; padding: 0 11px; }

@@ -254,7 +254,7 @@ def create_app(
         return wire(worlds.create_world(
             scope(request), body.pack_id, body.title, body.player_name, idempotency_key,
             seed=body.seed, population_mode=body.population_mode, pack_version=body.pack_version,
-            npc_autonomy_mode=body.npc_autonomy_mode,
+            npc_autonomy_mode=body.npc_autonomy_mode, enable_living_world_v2=body.enable_living_world_v2,
         ))
 
     @app.get("/api/v1/worlds/{world_id}/view")

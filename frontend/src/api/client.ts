@@ -417,7 +417,7 @@ export type MarketOffersView = {
   currency_resource_id: string | null
   offers: MarketOfferQuote[]
 }
-export type RelationView = { id?: string; from_id: string; to_id: string; dimensions?: Record<string, string | number>; label?: string; evidence_refs?: string[] }
+export type RelationView = { id?: string; from_id: string; to_id: string; dimensions?: Record<string, string | number>; label?: string; label_display?: string; evidence_refs?: string[] }
 export type PlayerKnowledgeView = {
   id: string
   claim: string
@@ -1151,12 +1151,13 @@ export const api = {
   previewWorldPack: (archive: File, signal: AbortSignal) => request<WorldPackPreview>('/packs/import/preview', {
     method: 'POST', body: archive, signal, headers: { 'Content-Type': 'application/zip' },
   }, false),
-  importWorldPack: (archive: File, previewDigest: string, idempotencyKey: string, openingId?: string, playerSetup?: WorldPackPlayerSetup) => request<WorldPackImportResult>('/packs/import', {
+  importWorldPack: (archive: File, previewDigest: string, idempotencyKey: string, openingId?: string, playerSetup?: WorldPackPlayerSetup, enableLivingWorldV2 = false) => request<WorldPackImportResult>('/packs/import', {
     method: 'POST', body: archive,
     headers: {
       'Content-Type': 'application/zip',
       'X-World-Pack-Sha256': previewDigest,
       'Idempotency-Key': idempotencyKey,
+      ...(enableLivingWorldV2 ? { 'X-Enable-Living-World-V2': 'true' } : {}),
       ...(openingId ? { 'X-Story-Opening': openingId } : {}),
       ...(playerSetup ? { 'X-Player-Setup': encodeURIComponent(JSON.stringify(playerSetup)) } : {}),
     },
@@ -1169,7 +1170,11 @@ export const api = {
     seed?: number
     population_mode?: 'natural' | 'sustained'
     npc_autonomy_mode?: 'off' | 'limited_v1' | 'diverse_v1'
-  }, idempotencyKey: string = crypto.randomUUID()) => post<World>('/worlds', body, idempotencyKey),
+    enable_living_world_v2?: boolean
+  }, idempotencyKey: string = crypto.randomUUID()) => {
+    const { enable_living_world_v2, ...draft } = body
+    return post<World>('/worlds', enable_living_world_v2 ? { ...draft, enable_living_world_v2: true } : draft, idempotencyKey)
+  },
   worldView: (worldId: string, branchId?: string, mode: 'player' | 'author' = 'player') => {
     const query = new URLSearchParams({ mode })
     if (branchId) query.set('branch_id', branchId)
