@@ -14,6 +14,14 @@ from world_engine.domain.ambient_events import (
     ambient_agenda_author_ids, ambient_event_id, ambient_participants, ambient_policy_result, ambient_roll,
     validate_ambient_follow_up, validate_ambient_proposal,
 )
+from world_engine.domain.macro_evolution import (
+    MACRO_EVOLUTION_BEAT_HANDLER,
+    MACRO_EVOLUTION_BEAT_VERSION,
+)
+from world_engine.domain.open_actions import (
+    LIVING_NPC_BEAT_HANDLER,
+    LIVING_NPC_BEAT_VERSION,
+)
 from world_engine.domain.components import (
     GovernanceComponent, InventoryComponent, LifeComponent, NeedPressureComponent, NeedsComponent, ScheduledEventRecord,
     leadership_office_ids_held_by,
@@ -3528,6 +3536,10 @@ class SimulationEngine:
     ) -> SimulationResolution:
         if request.kind == AMBIENT_EVENT_HANDLER:
             return self._ambient_decision_gate(state, context, request, continuation)
+        if request.kind == LIVING_NPC_BEAT_HANDLER:
+            return self._living_npc_beat_gate(state, context, request, continuation)
+        if request.kind == MACRO_EVOLUTION_BEAT_HANDLER:
+            return self._macro_evolution_beat_gate(state, context, request, continuation)
         response = self._matching_response(context, request)
         if request.kind == "npc.plan_review" and response is None:
             actor = state.entities.get(request.actor_id)
@@ -3652,6 +3664,116 @@ class SimulationEngine:
         return self._resolved(
             state, context, resolution, outcome="advanced" if continuation is not None else "completed",
             boundary="ambient_event_resolved", interruption=None, continuation=continuation,
+            accepted_decisions=(response,) if response is not None else (),
+        )
+
+    def _living_npc_beat_gate(self, state, context, request, continuation):
+        from world_engine.domain.gameplay_events import ScheduledEventCompletedEvent
+        from world_engine.domain.models import TimeAdvancedEvent
+        from world_engine.rules.contracts import OpenActionIntent, RuleContext
+
+        schedule = next(item for item in state.scheduled_events if item.id == request.causal_subject_id)
+        actor_id = UUID(str(schedule.payload["actor_id"]))
+        response = self._matching_response(context, request)
+        if response is None:
+            actor = state.entities.get(actor_id)
+            if (
+                actor is not None
+                and actor.status == "active"
+                and actor_id != state.player_id
+                and actor_id not in context.externally_controlled_actor_ids
+            ):
+                return self._empty(
+                    state, context, outcome="decision_required", reason=request.reason_code,
+                    decision_requests=(request,),
+                )
+        events = []
+        if response is not None:
+            if response.living_npc_state_hash != state_hash(state):
+                raise StaleDecisionResponse("The living NPC beat response does not match the current state.")
+            if response.living_npc_decision == "execute" and response.living_npc_intent is not None:
+                try:
+                    intent = OpenActionIntent.model_validate(response.living_npc_intent)
+                    rule_ctx = RuleContext(
+                        world_id=context.world_id,
+                        branch_id=context.branch_id,
+                        command_id=context.command_id,
+                        actor_id=actor_id,
+                        ruleset_version=context.ruleset_version,
+                    )
+                    res = self.rule_engine.evaluate(state, intent, rule_ctx)
+                    if res.outcome.status != "rejected":
+                        # Keep clock aligned with the scheduled boundary to prevent overshooting peer due events.
+                        events.extend(e for e in res.events if not isinstance(e, TimeAdvancedEvent))
+                except Exception:
+                    pass
+        events.append(
+            ScheduledEventCompletedEvent(
+                event_id=self._event_id(context, state.current_tick, f"scheduled.completed:{schedule.id}"),
+                scheduled_event_id=schedule.id,
+                expected_revision=schedule.revision,
+            )
+        )
+        resolution = RuleResolution(
+            events=events,
+            elapsed_ticks=0,
+            ruleset_version=context.ruleset_version,
+            outcome=RuleOutcome(
+                status="succeeded",
+                code="living_npc_beat_resolved",
+                message="A spotlight NPC autonomous beat was settled.",
+            ),
+        )
+        return self._resolved(
+            state, context, resolution, outcome="advanced" if continuation is not None else "completed",
+            boundary="living_npc_beat_resolved", interruption=None, continuation=continuation,
+            accepted_decisions=(response,) if response is not None else (),
+        )
+
+    def _macro_evolution_beat_gate(self, state, context, request, continuation):
+        from world_engine.domain.gameplay_events import ScheduledEventCompletedEvent
+
+        schedule = next(item for item in state.scheduled_events if item.id == request.causal_subject_id)
+        region_id = UUID(str(schedule.payload["region_id"]))
+        response = self._matching_response(context, request)
+        if response is None:
+            region = state.entities.get(region_id)
+            if region is not None and region.status == "active":
+                return self._empty(
+                    state, context, outcome="decision_required", reason=request.reason_code,
+                    decision_requests=(request,),
+                )
+        events = []
+        if response is not None:
+            if response.macro_evolution_state_hash != state_hash(state):
+                raise StaleDecisionResponse("The macro evolution response does not match the current state.")
+            if (
+                response.macro_evolution_decision == "record"
+                and response.macro_evolution_event is not None
+                and response.macro_evolution_event.region_id == region_id
+                and response.macro_evolution_event.recorded_tick == state.current_tick
+            ):
+                events.append(response.macro_evolution_event)
+        events.append(
+            ScheduledEventCompletedEvent(
+                event_id=self._event_id(context, state.current_tick, f"scheduled.completed:{schedule.id}"),
+                scheduled_event_id=schedule.id,
+                expected_revision=schedule.revision,
+            )
+        )
+        resolution = RuleResolution(
+            events=events,
+            elapsed_ticks=0,
+            ruleset_version=context.ruleset_version,
+            outcome=RuleOutcome(
+                status="succeeded",
+                code="macro_evolution_beat_resolved",
+                message="A regional macro evolution beat was settled.",
+            ),
+        )
+        return self._resolved(
+            state, context, resolution, outcome="advanced" if continuation is not None else "completed",
+            boundary="macro_evolution_beat_resolved", interruption=None, continuation=continuation,
             accepted_decisions=(response,) if response is not None else (),
         )
 
@@ -4059,6 +4181,26 @@ class SimulationEngine:
                 title="Review a regional event opportunity", reason_code="ambient_event_due",
                 options=(DecisionOption(option_id="ambient", label="Propose a compatible world situation"),),
                 evidence_ids=(scheduled.id,),
+            )
+        if (scheduled.handler_id, scheduled.handler_version) == (LIVING_NPC_BEAT_HANDLER, LIVING_NPC_BEAT_VERSION):
+            actor_id = UUID(str(scheduled.payload["actor_id"]))
+            request_id = self._event_id(context, state.current_tick, f"living-npc-beat:{scheduled.id}")
+            return DecisionRequest(
+                request_id=request_id, kind=LIVING_NPC_BEAT_HANDLER, actor_id=actor_id,
+                causal_subject_id=scheduled.id, at_tick=state.current_tick, state_version=context.state_version,
+                title="Spotlight key NPC autonomous living beat", reason_code="living_npc_beat_due",
+                options=(DecisionOption(option_id="living_npc", label="Propose a freeform NPC or group action"),),
+                evidence_ids=(scheduled.id, actor_id),
+            )
+        if (scheduled.handler_id, scheduled.handler_version) == (MACRO_EVOLUTION_BEAT_HANDLER, MACRO_EVOLUTION_BEAT_VERSION):
+            region_id = UUID(str(scheduled.payload["region_id"]))
+            request_id = self._event_id(context, state.current_tick, f"macro-evolution-beat:{scheduled.id}")
+            return DecisionRequest(
+                request_id=request_id, kind=MACRO_EVOLUTION_BEAT_HANDLER,
+                causal_subject_id=scheduled.id, at_tick=state.current_tick, state_version=context.state_version,
+                title="Monthly regional macro evolution assessment", reason_code="macro_evolution_beat_due",
+                options=(DecisionOption(option_id="macro_evolution", label="Evaluate regional clocks and scars"),),
+                evidence_ids=(scheduled.id, region_id),
             )
         if scheduled.handler_id == "npc.goal_review":
             from world_engine.domain.npc_plan_review import (

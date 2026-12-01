@@ -1,0 +1,297 @@
+"""Authorized async worker hosts for spotlight key-NPC beats and macro evolution beats.
+
+Both hosts mirror `ambient_event_host.py`:
+- Read the exact leased checkpoint from `repository` off the event loop (`asyncio.to_thread`).
+- Verify `state_version`, `current_tick`, owner identity, and schedule identity before calling LLM.
+- Return a state-hash-pinned `DecisionResponse` so `SimulationEngine` can deterministically
+  validate and commit the resulting events under the active branch lease.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import json
+from typing import Any, Literal
+from uuid import UUID, uuid5
+
+from pydantic import BaseModel, ConfigDict, Field, StrictInt
+
+from world_engine.adapters.models import ChatMessage, ModelRequest, RoleTask, TraceContext
+from world_engine.application.open_action_adjudicator import (
+    OpenActionAdjudicator,
+    build_open_action_context,
+)
+from world_engine.domain.macro_evolution import (
+    MACRO_EVOLUTION_BEAT_HANDLER,
+    MacroClockCategory,
+    MacroEvolutionRecordedEvent,
+    MacroProgressClock,
+    MacroStateComponent,
+)
+from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER
+from world_engine.simulation.contracts import DecisionResponse
+from world_engine.simulation.engine import StaleDecisionResponse
+
+
+class _MacroProposalEnvelope(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
+
+    decision: Literal["record", "defer"]
+    reason: str = Field(min_length=1, max_length=320)
+    prosperity_delta: StrictInt = Field(default=0, ge=-25, le=25)
+    order_delta: StrictInt = Field(default=0, ge=-25, le=25)
+    tension_delta: StrictInt = Field(default=0, ge=-25, le=25)
+    cultural_shift_delta: StrictInt = Field(default=0, ge=-25, le=25)
+    new_clock_title: str | None = Field(default=None, min_length=1, max_length=120)
+    new_clock_category: MacroClockCategory | None = None
+    new_clock_segments: StrictInt = Field(default=6, ge=4, le=12)
+    new_clock_consequence: str | None = Field(default=None, min_length=1, max_length=320)
+    clock_tick_id: UUID | None = None
+    clock_tick_delta: StrictInt = Field(default=0, ge=-3, le=3)
+
+
+_MACRO_PROPOSAL_SCHEMA = _MacroProposalEnvelope.model_json_schema()
+
+_MACRO_DIRECTOR_SYSTEM_PROMPT = (
+    "你是世界引擎的宏观演化导演（Macro Evolution Director）。\n"
+    "请结合该地区当前的宏观四维状态（繁荣/治安/张力/思潮）、活跃进程钟、历史世界伤痕、本地居民和组织情况，"
+    "评估过去一个周期内真实发生的缓慢结构变化：\n"
+    "1. 进程钟（Progress Clock）是双向动态的：若有人持续维护或条件好转，可用负数 clock_tick_delta（如 -1）回退进度；"
+    "若放任不管或矛盾累积，可用正数（如 +1）推进进度；填满格数将触发不可逆的世界伤痕。\n"
+    "2. 若当前没有活跃进程钟但地区存在潜在矛盾或新机遇，可提议 1 个新的进程钟（填写 new_clock_title/category/consequence）。\n"
+    "3. 若这段时间一切平稳无显著变化，返回 decision='defer'。\n"
+    "严格遵守：不得虚构不存在的 clock_tick_id，数值变动保持温和真实。"
+)
+
+
+async def invoke_living_npc_beat(operations, repository, scope, lease, job, decision) -> DecisionResponse:
+    view, controlled = await asyncio.gather(
+        asyncio.to_thread(repository.read_world, scope, lease.world_id, lease.branch_id),
+        asyncio.to_thread(repository.world_actor_control_ids, scope, lease.world_id),
+    )
+    if (
+        view.world.owner_id != scope.user_id
+        or job.job_id != lease.job_id
+        or decision.kind != LIVING_NPC_BEAT_HANDLER
+        or (view.branch.state_version, view.state.current_tick) != (decision.state_version, decision.at_tick)
+    ):
+        raise StaleDecisionResponse("The living NPC beat no longer matches its authorized checkpoint.")
+    schedule = next((row for row in view.state.scheduled_events if row.id == decision.causal_subject_id), None)
+    if schedule is None or schedule.handler_id != LIVING_NPC_BEAT_HANDLER or schedule.due_tick != decision.at_tick:
+        raise StaleDecisionResponse("The living NPC beat has no current schedule.")
+    actor_id = UUID(str(schedule.payload["actor_id"]))
+    actor = view.state.entities.get(actor_id)
+    if (
+        actor is None
+        or actor.status != "active"
+        or actor_id == view.state.player_id
+        or actor_id in controlled
+    ):
+        return DecisionResponse(
+            request_id=decision.request_id,
+            state_version=decision.state_version,
+            at_tick=decision.at_tick,
+            source="policy",
+            option_id="living_npc",
+            explanation="Actor unavailable or user-controlled.",
+            living_npc_decision="defer",
+            living_npc_state_hash=view.state_hash,
+        )
+
+    context = build_open_action_context(view.state, actor_id)
+    allow_group = bool(schedule.payload.get("allow_group_scene", True))
+    use_group_scene = allow_group and len(context["co_located_people"]) >= 1 and (schedule.completed_runs % 2 == 1)
+    adjudicator = OpenActionAdjudicator(operations)
+    trace = TraceContext(
+        request_id=str(decision.request_id),
+        world_id=str(lease.world_id),
+        branch_id=str(lease.branch_id),
+        job_id=str(lease.job_id),
+        actor_id=str(actor_id),
+    )
+    try:
+        if use_group_scene:
+            envelope = await adjudicator.propose_group_scene_action(
+                scope, view.state, actor_id, trace=trace,
+            )
+        else:
+            envelope = await adjudicator.propose_key_npc_action(
+                scope, view.state, actor_id, trace=trace,
+            )
+    except Exception:
+        return DecisionResponse(
+            request_id=decision.request_id,
+            state_version=decision.state_version,
+            at_tick=decision.at_tick,
+            source="policy",
+            option_id="living_npc",
+            explanation="Model unavailable for living NPC beat; deferred safely.",
+            living_npc_decision="defer",
+            living_npc_state_hash=view.state_hash,
+        )
+
+    return DecisionResponse(
+        request_id=decision.request_id,
+        state_version=decision.state_version,
+        at_tick=decision.at_tick,
+        source="model",
+        option_id="living_npc",
+        explanation=envelope.reason,
+        living_npc_decision=envelope.decision,
+        living_npc_intent=(
+            envelope.intent.model_dump(mode="json")
+            if envelope.decision == "execute" and envelope.intent is not None
+            else None
+        ),
+        living_npc_state_hash=view.state_hash,
+    )
+
+
+async def invoke_macro_evolution_beat(operations, repository, scope, lease, job, decision) -> DecisionResponse:
+    view = await asyncio.to_thread(repository.read_world, scope, lease.world_id, lease.branch_id)
+    if (
+        view.world.owner_id != scope.user_id
+        or job.job_id != lease.job_id
+        or decision.kind != MACRO_EVOLUTION_BEAT_HANDLER
+        or (view.branch.state_version, view.state.current_tick) != (decision.state_version, decision.at_tick)
+    ):
+        raise StaleDecisionResponse("The macro evolution beat no longer matches its authorized checkpoint.")
+    schedule = next((row for row in view.state.scheduled_events if row.id == decision.causal_subject_id), None)
+    if schedule is None or schedule.handler_id != MACRO_EVOLUTION_BEAT_HANDLER or schedule.due_tick != decision.at_tick:
+        raise StaleDecisionResponse("The macro evolution beat has no current schedule.")
+    region_id = UUID(str(schedule.payload["region_id"]))
+    region = view.state.entities.get(region_id)
+    if region is None or region.status != "active":
+        return DecisionResponse(
+            request_id=decision.request_id,
+            state_version=decision.state_version,
+            at_tick=decision.at_tick,
+            source="policy",
+            option_id="macro_evolution",
+            explanation="Region inactive; deferred.",
+            macro_evolution_decision="defer",
+            macro_evolution_state_hash=view.state_hash,
+        )
+
+    raw_macro = region.components.get("macro_state")
+    macro = MacroStateComponent.model_validate(raw_macro) if raw_macro is not None else MacroStateComponent()
+    local_residents = [
+        {"name": e.name or str(e.id), "role": e.components.get("public_role")}
+        for e in view.state.entities.values()
+        if e.status == "active" and e.location_id == region.id and e.kind in {"character", "person"}
+    ][:12]
+    prompt_payload: dict[str, Any] = {
+        "world": {
+            "pack_id": view.state.metadata.get("pack_id"),
+            "title": view.state.metadata.get("title"),
+            "current_tick": view.state.current_tick,
+        },
+        "region": {
+            "id": str(region.id),
+            "name": region.name or str(region.id),
+            "description": region.components.get("public_description"),
+            "macro_state": macro.model_dump(mode="json"),
+            "sample_residents": local_residents,
+        },
+    }
+    request = ModelRequest(
+        role=RoleTask.SOCIAL_ADJUDICATION,
+        messages=[
+            ChatMessage("system", _MACRO_DIRECTOR_SYSTEM_PROMPT),
+            ChatMessage("user", json.dumps(prompt_payload, ensure_ascii=False)),
+        ],
+        output_schema=_MACRO_PROPOSAL_SCHEMA,
+        trace=TraceContext(
+            request_id=str(decision.request_id),
+            world_id=str(lease.world_id),
+            branch_id=str(lease.branch_id),
+            job_id=str(lease.job_id),
+        ),
+    )
+    try:
+        raw_res = await operations.generate(scope, request)
+        normalized = getattr(raw_res, "normalized_output", None)
+        if normalized is not None:
+            proposal = _MacroProposalEnvelope.model_validate(normalized)
+        else:
+            raw_text = str(getattr(raw_res, "text", "") or "").strip()
+            if raw_text.startswith("```"):
+                lines = raw_text.splitlines()
+                if len(lines) >= 3 and lines[-1].strip() == "```":
+                    raw_text = "\n".join(lines[1:-1]).strip()
+            proposal = _MacroProposalEnvelope.model_validate_json(raw_text)
+    except Exception:
+        return DecisionResponse(
+            request_id=decision.request_id,
+            state_version=decision.state_version,
+            at_tick=decision.at_tick,
+            source="policy",
+            option_id="macro_evolution",
+            explanation="Model unavailable for macro evolution beat; deferred safely.",
+            macro_evolution_decision="defer",
+            macro_evolution_state_hash=view.state_hash,
+        )
+
+    if proposal.decision != "record":
+        return DecisionResponse(
+            request_id=decision.request_id,
+            state_version=decision.state_version,
+            at_tick=decision.at_tick,
+            source="model",
+            option_id="macro_evolution",
+            explanation=proposal.reason,
+            macro_evolution_decision="defer",
+            macro_evolution_state_hash=view.state_hash,
+        )
+
+    upsert_clock = None
+    if proposal.new_clock_title and proposal.new_clock_category and proposal.new_clock_consequence:
+        upsert_clock = MacroProgressClock(
+            clock_id=uuid5(schedule.id, f"clock:{schedule.completed_runs}:{proposal.new_clock_title}"),
+            title=proposal.new_clock_title,
+            category=proposal.new_clock_category,
+            progress=1,
+            segments=proposal.new_clock_segments,
+            consequence_summary=proposal.new_clock_consequence,
+        )
+    valid_clock_ids = {c.clock_id for c in macro.clocks if c.status == "active"}
+    tick_id = proposal.clock_tick_id if proposal.clock_tick_id in valid_clock_ids else None
+    tick_delta = proposal.clock_tick_delta if tick_id is not None else 0
+
+    try:
+        event = MacroEvolutionRecordedEvent(
+            event_id=uuid5(schedule.id, f"macro:{lease.branch_id}:{schedule.completed_runs}"),
+            region_id=region.id,
+            recorded_tick=view.state.current_tick,
+            prosperity_delta=proposal.prosperity_delta,
+            order_delta=proposal.order_delta,
+            tension_delta=proposal.tension_delta,
+            cultural_shift_delta=proposal.cultural_shift_delta,
+            upsert_clock=upsert_clock,
+            clock_tick_id=tick_id,
+            clock_tick_delta=tick_delta,
+            reason=proposal.reason,
+        )
+    except Exception:
+        return DecisionResponse(
+            request_id=decision.request_id,
+            state_version=decision.state_version,
+            at_tick=decision.at_tick,
+            source="policy",
+            option_id="macro_evolution",
+            explanation="Macro proposal had no valid state delta; deferred.",
+            macro_evolution_decision="defer",
+            macro_evolution_state_hash=view.state_hash,
+        )
+
+    return DecisionResponse(
+        request_id=decision.request_id,
+        state_version=decision.state_version,
+        at_tick=decision.at_tick,
+        source="model",
+        option_id="macro_evolution",
+        explanation=proposal.reason,
+        macro_evolution_decision="record",
+        macro_evolution_event=event,
+        macro_evolution_state_hash=view.state_hash,
+    )

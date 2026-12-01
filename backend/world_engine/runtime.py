@@ -40,6 +40,8 @@ from world_engine.application.media_authorization import RepositoryMediaAuthoriz
 from world_engine.application.media_jobs import MediaJobWorker
 from world_engine.application.simulation_jobs import SimulationJobs
 from world_engine.domain.ambient_events import AMBIENT_EVENT_HANDLER
+from world_engine.domain.macro_evolution import MACRO_EVOLUTION_BEAT_HANDLER
+from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER
 from world_engine.rules.contracts import ACTION_INTENT_ADAPTER, RuleContext
 from world_engine.rules.engine import RuleEngine
 from world_engine.domain.models import AccessScope
@@ -119,6 +121,14 @@ async def _invoke_worker_model_decision(operations, repository, scope, lease, jo
         from world_engine.application.ambient_event_host import invoke_ambient_event
 
         return await invoke_ambient_event(operations, repository, scope, lease, job, decision)
+    if decision.kind == LIVING_NPC_BEAT_HANDLER:
+        from world_engine.application.living_world_host import invoke_living_npc_beat
+
+        return await invoke_living_npc_beat(operations, repository, scope, lease, job, decision)
+    if decision.kind == MACRO_EVOLUTION_BEAT_HANDLER:
+        from world_engine.application.living_world_host import invoke_macro_evolution_beat
+
+        return await invoke_macro_evolution_beat(operations, repository, scope, lease, job, decision)
     if decision.kind == "npc.reflection":
         from world_engine.application.model_decisions import invoke_npc_reflection
 

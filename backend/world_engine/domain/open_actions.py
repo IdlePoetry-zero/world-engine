@@ -13,7 +13,7 @@ from __future__ import annotations
 from decimal import Decimal
 from hashlib import sha256
 from typing import TYPE_CHECKING, Annotated, Literal
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
@@ -23,6 +23,7 @@ from .components import (
     NpcInnerStateComponent,
     OpenStateTagsComponent,
     ResourceName,
+    ScheduledEventRecord,
     SkillsComponent,
 )
 from .json_types import JsonObject
@@ -34,6 +35,8 @@ if TYPE_CHECKING:
 OPEN_ACTION_POLICY = "open.action.v1"
 OPEN_ACTION_EVENT_TYPE = "core.open_action_resolved.v1"
 OPEN_ACTION_ROLL_LABEL = "open.action"
+LIVING_NPC_BEAT_HANDLER = "world.living_npc_beat"
+LIVING_NPC_BEAT_VERSION = "1.0.0"
 
 MIN_OPEN_ACTION_DURATION = 60
 MAX_OPEN_ACTION_DURATION = 28_800  # 8 world hours
@@ -347,3 +350,34 @@ def apply_inner_state_update(
         revision=next_revision,
         last_event_id=event_id,
     ).model_dump(mode="json")
+
+
+def build_living_npc_beat_schedule(
+    state: WorldState,
+    actor_id: UUID,
+    *,
+    first_tick: int,
+    check_every_days: int = 3,
+    allow_group_scene: bool = True,
+    max_runs: int = 100_000,
+) -> ScheduledEventRecord:
+    """Create a low-frequency spotlight beat schedule for one key NPC."""
+    actor = state.entities.get(actor_id)
+    if actor is None or actor.kind not in {"character", "person"}:
+        raise ValueError("Living NPC beat requires a registered character entity")
+    interval = state.calendar.day_seconds * max(1, check_every_days)
+    return ScheduledEventRecord(
+        id=uuid5(actor_id, f"{LIVING_NPC_BEAT_HANDLER}:{LIVING_NPC_BEAT_VERSION}"),
+        due_tick=first_tick,
+        phase="decision",
+        priority=-5,
+        handler_id=LIVING_NPC_BEAT_HANDLER,
+        handler_version=LIVING_NPC_BEAT_VERSION,
+        repeat_ticks=interval,
+        max_runs=max_runs,
+        payload={
+            "actor_id": str(actor_id),
+            "allow_group_scene": allow_group_scene,
+            "check_every_days": max(1, check_every_days),
+        },
+    )

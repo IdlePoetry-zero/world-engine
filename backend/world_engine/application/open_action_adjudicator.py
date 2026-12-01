@@ -285,6 +285,18 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
     }
 
 
+def _parse_adjudication_response(response: Any) -> OpenActionAdjudicationEnvelope:
+    normalized = getattr(response, "normalized_output", None)
+    if normalized is not None:
+        return OpenActionAdjudicationEnvelope.model_validate(normalized)
+    text = str(getattr(response, "text", "") or "").strip()
+    if text.startswith("```"):
+        lines = text.splitlines()
+        if len(lines) >= 3 and lines[-1].strip() == "```":
+            text = "\n".join(lines[1:-1]).strip()
+    return OpenActionAdjudicationEnvelope.model_validate_json(text)
+
+
 class OpenActionAdjudicator:
     """Bridge freeform LLM adjudication/decisions into bounded OpenActionIntent proposals."""
 
@@ -317,7 +329,7 @@ class OpenActionAdjudicator:
             trace=trace,
         )
         response = await self.models.generate(scope, request)
-        return OpenActionAdjudicationEnvelope.model_validate_json(response.text)
+        return _parse_adjudication_response(response)
 
     async def propose_key_npc_action(
         self,
@@ -348,7 +360,7 @@ class OpenActionAdjudicator:
             trace=trace,
         )
         response = await self.models.generate(scope, request)
-        return OpenActionAdjudicationEnvelope.model_validate_json(response.text)
+        return _parse_adjudication_response(response)
 
     async def propose_group_scene_action(
         self,
@@ -380,4 +392,4 @@ class OpenActionAdjudicator:
             trace=trace,
         )
         response = await self.models.generate(scope, request)
-        return OpenActionAdjudicationEnvelope.model_validate_json(response.text)
+        return _parse_adjudication_response(response)

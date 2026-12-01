@@ -9,15 +9,21 @@ a world over years and decades.
 
 from __future__ import annotations
 
-from typing import Annotated, Literal
-from uuid import UUID, uuid4
+from typing import TYPE_CHECKING, Annotated, Literal
+from uuid import UUID, uuid4, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
 from .json_types import JsonObject
 
+if TYPE_CHECKING:
+    from .components import ScheduledEventRecord
+    from .models import WorldState
+
 
 MACRO_EVOLUTION_EVENT_TYPE = "core.macro_evolution_recorded.v1"
+MACRO_EVOLUTION_BEAT_HANDLER = "world.macro_evolution_beat"
+MACRO_EVOLUTION_BEAT_VERSION = "1.0.0"
 MAX_CLOCKS_PER_REGION = 12
 MAX_WORLD_SCARS_PER_REGION = 32
 
@@ -179,3 +185,34 @@ def apply_macro_evolution_to_component(
         last_event_id=event.event_id,
     )
     return updated.model_dump(mode="json")
+
+
+def build_macro_evolution_schedule(
+    state: WorldState,
+    region_id: UUID,
+    *,
+    first_tick: int,
+    check_every_days: int = 30,
+    max_runs: int = 100_000,
+) -> ScheduledEventRecord:
+    """Create a monthly/quarterly macro evolution beat schedule for one region/place."""
+    from .components import ScheduledEventRecord
+
+    region = state.entities.get(region_id)
+    if region is None or region.kind not in {"place", "location"}:
+        raise ValueError("Macro evolution beat requires a registered place or region entity")
+    interval = state.calendar.day_seconds * max(1, check_every_days)
+    return ScheduledEventRecord(
+        id=uuid5(region_id, f"{MACRO_EVOLUTION_BEAT_HANDLER}:{MACRO_EVOLUTION_BEAT_VERSION}"),
+        due_tick=first_tick,
+        phase="decision",
+        priority=-15,
+        handler_id=MACRO_EVOLUTION_BEAT_HANDLER,
+        handler_version=MACRO_EVOLUTION_BEAT_VERSION,
+        repeat_ticks=interval,
+        max_runs=max_runs,
+        payload={
+            "region_id": str(region_id),
+            "check_every_days": max(1, check_every_days),
+        },
+    )
