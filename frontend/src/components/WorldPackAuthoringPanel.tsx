@@ -1,5 +1,6 @@
 import { useRef, useState, type ChangeEvent } from 'react'
 import {
+  api,
   ApiError,
   exportAuthorWorldPack,
   previewAuthorWorldPack,
@@ -7,8 +8,11 @@ import {
   type WorldPackAuthoringPreview,
 } from '../api/client'
 import { errorMessage } from '../utils'
+import { serializeAppLocation } from '../appLocation'
 import { Icon } from './Icon'
 import './WorldPackAuthoringPanel.css'
+import type { WorldState } from '../api/client'
+import { WorldPackComposer } from './WorldPackComposer'
 
 const SAMPLE_SOURCE = JSON.stringify({
   manifest: {
@@ -29,7 +33,7 @@ const SAMPLE_SOURCE = JSON.stringify({
 type ParsedSource = { draft: WorldPackAuthoringDraft | null; error: string | null }
 type FieldDiagnostic = { path: string; message: string }
 
-export function WorldPackAuthoringPanel() {
+export function WorldPackAuthoringPanel({ state }: { state?: WorldState } = {}) {
   const [source, setSource] = useState(SAMPLE_SOURCE)
   const [sourceFileName, setSourceFileName] = useState('')
   const [preview, setPreview] = useState<WorldPackAuthoringPreview | null>(null)
@@ -38,11 +42,14 @@ export function WorldPackAuthoringPanel() {
   const [exporting, setExporting] = useState(false)
   const [readingSource, setReadingSource] = useState(false)
   const fileInput = useRef<HTMLInputElement>(null)
+  const [trialAutonomy, setTrialAutonomy] = useState(false)
+  const trialKey = useRef(crypto.randomUUID())
   const parsed = parseAuthoringSource(source)
   const archiveVerified = Boolean(preview?.can_export && preview.roundtrip_verified && isSha256(preview.archive_sha256))
   const busy = previewing || exporting || readingSource
 
   function changeSource(value: string) {
+    trialKey.current = crypto.randomUUID()
     setSource(value)
     setPreview(null)
     setFailure(null)
@@ -86,7 +93,7 @@ export function WorldPackAuthoringPanel() {
     }
   }
 
-  async function downloadArchive() {
+  async function downloadArchive(play = false) {
     if (!parsed.draft || !preview || !archiveVerified || busy) return
     setFailure(null)
     setExporting(true)
@@ -100,7 +107,15 @@ export function WorldPackAuthoringPanel() {
         setPreview(null)
         throw new Error('下载文件摘要与已验证预览不一致，文件未保存。请重新预览。')
       }
-      saveBlob(archive, archiveFilename(preview.manifest))
+      if (play) {
+        const file = new File([archive], archiveFilename(preview.manifest), { type: 'application/zip' })
+        const check = await api.previewWorldPack(file, new AbortController().signal)
+        if (!check.can_import || check.archive_sha256 !== actualDigest) throw new Error(check.blockers.join('；') || '开局无法导入，请重新验证。')
+        const world = await api.importWorldPack(file, actualDigest, trialKey.current, check.story_openings?.[0]?.opening_id, undefined, trialAutonomy)
+        window.location.assign(serializeAppLocation({ page: 'play', worldId: world.world_id, branchId: world.active_branch_id }, window.location.href))
+      } else {
+        saveBlob(archive, archiveFilename(preview.manifest))
+      }
     } catch (reason) {
       if (reason instanceof ApiError && reason.code?.includes('PREVIEW_MISMATCH')) setPreview(null)
       setFailure({ message: errorMessage(reason), diagnostics: fieldDiagnostics(reason) })
@@ -113,16 +128,18 @@ export function WorldPackAuthoringPanel() {
     <div className="author-revision-heading">
       <div>
         <h3 id="world-pack-authoring-heading">制作世界包</h3>
-        <p>编辑清单与模板 JSON。预览会校验并回读归档；下载时再次核对同一摘要。</p>
+        <p>设置开局后可预览人物、地点与规则的兼容报告，再下载或进入试玩。</p>
       </div>
       <Icon name="archive" size={18} />
     </div>
 
     <div className="world-pack-authoring-notice">
       <strong>来源由你选择</strong>
-      <p>只使用此编辑器中的 JSON；不会把当前分支的存档事实自动打包。下载后可在「世界库 → 导入世界包」预览并导入为新世界。</p>
+      <p>表单可提取当前分支的人物与地图，也可载入你自己的角色卡和世界书。请在导出前复核公开范围及素材授权。</p>
     </div>
 
+    <WorldPackComposer state={state} busy={busy} onApply={draft => changeSource(JSON.stringify(draft, null, 2))} />
+    <details><summary>高级 JSON 来源与编辑</summary>
     <div className="world-pack-authoring-source-actions">
       <label className="author-simple-field" htmlFor="world-pack-authoring-file">
         <span>选择 JSON 文件 <small>manifest 与 template 的组合对象</small></span>
@@ -147,6 +164,7 @@ export function WorldPackAuthoringPanel() {
       {parsed.error ?? 'JSON 格式有效；字段、背景版本与引用尚待服务端验证。'}
     </p>
 
+    </details>
     <div className="character-create-actions world-pack-authoring-actions">
       <button className="button button-secondary" type="button" disabled={!parsed.draft || busy} onClick={() => void makePreview()}>
         {previewing ? '正在校验并回读…' : '预览并验证'}
@@ -154,6 +172,11 @@ export function WorldPackAuthoringPanel() {
       <button className="button button-primary" type="button" disabled={!archiveVerified || busy} onClick={() => void downloadArchive()}>
         {exporting ? '正在下载并校验…' : '下载已验证 ZIP'}
       </button>
+      <label><input type="checkbox" checked={trialAutonomy} disabled={busy} onChange={e => {
+        trialKey.current = crypto.randomUUID()
+        setTrialAutonomy(e.target.checked)
+      }} />试玩启用人物与地区自治（推进时间时可能调用模型）</label>
+      <button className="button button-secondary" type="button" disabled={!archiveVerified || busy} onClick={() => void downloadArchive(true)}>以第一个开局创建独立试玩存档</button>
     </div>
 
     {failure && <div className="character-create-error world-pack-authoring-error" role="alert">

@@ -31,6 +31,13 @@ class ProviderKind(str, Enum):
     OLLAMA = "ollama"
     ANTHROPIC = "anthropic"
 
+ENV_CREDENTIAL_ENDPOINTS = {
+    "WORLD_ENGINE_DEEPSEEK_API_KEY": (ProviderKind.DEEPSEEK, "api.deepseek.com"),
+    "WORLD_ENGINE_OPENAI_API_KEY": (ProviderKind.OPENAI_COMPATIBLE, "api.openai.com"),
+    "WORLD_ENGINE_ANTHROPIC_API_KEY": (ProviderKind.ANTHROPIC, "api.anthropic.com"),
+}
+
+
 class RoleTask(str, Enum):
     INTENT = "intent"
     GM_ANSWER = "gm_answer"
@@ -235,13 +242,14 @@ class ProviderConfig:
             raise ValueError("base_url cannot contain userinfo, query parameters, or a fragment")
         if port is not None and not 1 <= port <= 65535:
             raise ValueError("base_url port is out of range")
-        if self.secret_ref == "env:WORLD_ENGINE_DEEPSEEK_API_KEY" and (
-            self.kind is not ProviderKind.DEEPSEEK
+        binding = ENV_CREDENTIAL_ENDPOINTS.get((self.secret_ref or "").removeprefix("env:"))
+        if binding is not None and (
+            self.kind is not binding[0]
             or parsed.scheme != "https"
-            or hostname != "api.deepseek.com"
+            or hostname != binding[1]
             or port not in {None, 443}
         ):
-            raise ValueError("the built-in DeepSeek credential requires the official HTTPS endpoint")
+            raise ValueError("the built-in provider credential requires the official HTTPS endpoint")
         host = hostname.rstrip(".").lower()
         try:
             is_loopback = ipaddress.ip_address(host).is_loopback

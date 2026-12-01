@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import type { RefObject } from 'react'
 import { api, ApiError, type AuthorCharacterResult, type AuthorEntityResult, type AuthorLeadershipBallot, type AuthorWorkAssignment, type CharacterEntity, type World, type WorldView } from '../api/client'
 import { errorMessage, worldStatusLabel } from '../utils'
 import { InlineState, PageEmpty } from '../components/States'
@@ -12,6 +13,10 @@ import { WorldBookImport } from '../components/WorldBookImport'
 import { WorldPackAuthoringPanel } from '../components/WorldPackAuthoringPanel'
 import { Icon, type IconName } from '../components/Icon'
 import type { Notice } from '../App'
+import { filterEditorEntities } from '../editorEntitySearch'
+import { formatWorldRelativeTick, parseExactWorldTick } from '../worldTime'
+import type { ReactNode } from 'react'
+import './EditorPage.css'
 
 type EditorTab = 'world' | 'people' | 'places' | 'organizations'
 type EntityTab = Exclude<EditorTab, 'world'>
@@ -69,6 +74,7 @@ export function EditorPage({ world, branchId, onSelectWorld, onNotice }: { world
   const [createCharacterOpen, setCreateCharacterOpen] = useState(false)
   const [createEntityKind, setCreateEntityKind] = useState<AuthorEntityKind | null>(null)
   const [reloadKey, setReloadKey] = useState(0)
+  const revisionPanelRef = useRef<HTMLDivElement>(null)
   const vacancyCommand = useRef<{ scope: string; id: string } | null>(null)
   const ballotCancellationCommands = useRef(new Map<string, string>())
   const [projection, setProjection] = useState<{ key: string; view: WorldView | null; loading: boolean; error: string | null }>({ key: '', view: null, loading: true, error: null })
@@ -125,6 +131,11 @@ export function EditorPage({ world, branchId, onSelectWorld, onNotice }: { world
   }, [worldId, branchForView, reloadKey])
 
   const reloadProjection = () => setReloadKey((key) => key + 1)
+  const focusRevisionPanel = () => {
+    const panel = revisionPanelRef.current
+    panel?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    panel?.focus({ preventScroll: true })
+  }
   const commandIdForVacancyScope = (scope: string) => {
     if (vacancyCommand.current?.scope !== scope) vacancyCommand.current = { scope, id: crypto.randomUUID() }
     return vacancyCommand.current.id
@@ -166,9 +177,9 @@ export function EditorPage({ world, branchId, onSelectWorld, onNotice }: { world
     <div className="editor-toolbar">
       <div className="editor-world-select"><span className="mini-world-mark"><Icon name="orbit" size={15} /></span><span><strong>{world.title}</strong><small>{world.world_id}</small></span></div>
       <div className="editor-tabs" role="group" aria-label="作者档案范围">{tabs.map((item) => <button key={item.id} type="button" className={tab === item.id ? 'active' : ''} aria-pressed={tab === item.id} onClick={() => { setTab(item.id); setCreateEntityKind(null) }}><Icon name={item.icon} size={13} />{item.label}{item.id !== 'world' && <span>{groupedEntities[item.id].length}</span>}</button>)}</div>
-      <button className="button button-secondary button-small" onClick={() => document.querySelector('.author-revision-panel')?.scrollIntoView({ behavior: 'smooth', block: 'center' })} disabled={!view}><Icon name="edit" size={14} />编辑组件</button>
+      <button className="button button-secondary button-small" onClick={focusRevisionPanel} disabled={!view}><Icon name="edit" size={14} />编辑组件</button>
     </div>
-    {loading ? <div className="editor-loading" role="status"><Icon name="spinner" />读取作者投影…</div> : error ? <InlineState icon="alert" title="无法打开作者档案" description={error} action={<button className="button button-secondary button-small" onClick={reloadProjection}>重试作者投影</button>} /> : !view ? <InlineState icon="book" title="作者投影为空" description="服务端未返回当前分支的档案数据。" /> : tab === 'world' ? <WorldOverview world={world} view={view} entities={entities} people={people} places={places} organizations={organizations} onNotice={onNotice} onCommitted={reloadProjection} commandIdForVacancyScope={commandIdForVacancyScope} commandIdForBallotCancellation={commandIdForBallotCancellation} /> : <>
+    {loading ? <div className="editor-loading" role="status"><Icon name="spinner" />读取作者投影…</div> : error ? <InlineState icon="alert" title="无法打开作者档案" description={error} action={<button className="button button-secondary button-small" onClick={reloadProjection}>重试作者投影</button>} /> : !view ? <InlineState icon="book" title="作者投影为空" description="服务端未返回当前分支的档案数据。" /> : tab === 'world' ? <WorldOverview world={world} view={view} entities={entities} people={people} places={places} organizations={organizations} revisionPanelRef={revisionPanelRef} onNotice={onNotice} onCommitted={reloadProjection} commandIdForVacancyScope={commandIdForVacancyScope} commandIdForBallotCancellation={commandIdForBallotCancellation} /> : <>
       <EntityWorkspace
         tab={tab}
         entities={currentEntities}
@@ -181,6 +192,7 @@ export function EditorPage({ world, branchId, onSelectWorld, onNotice }: { world
         playerId={view.state.player_id}
         daySeconds={view.state.calendar?.day_seconds ?? 86_400}
         queuedNpcReview={queuedNpcReview}
+        revisionPanelRef={revisionPanelRef}
         canRehearseNpc={canRehearseNpc}
         canScheduleNpcReview={Boolean(canRehearseNpc)}
         hasActiveNpcGoal={Boolean(view.state.goals?.some((goal) => {
@@ -224,13 +236,14 @@ export function EditorPage({ world, branchId, onSelectWorld, onNotice }: { world
   </section>
 }
 
-function WorldOverview({ world, view, entities, people, places, organizations, onNotice, onCommitted, commandIdForVacancyScope, commandIdForBallotCancellation }: {
+function WorldOverview({ world, view, entities, people, places, organizations, revisionPanelRef, onNotice, onCommitted, commandIdForVacancyScope, commandIdForBallotCancellation }: {
   world: World
   view: WorldView
   entities: CharacterEntity[]
   people: CharacterEntity[]
   places: CharacterEntity[]
   organizations: CharacterEntity[]
+  revisionPanelRef: RefObject<HTMLDivElement | null>
   onNotice: (notice: Notice) => void
   onCommitted: () => void
   commandIdForVacancyScope: (scope: string) => string
@@ -248,14 +261,14 @@ function WorldOverview({ world, view, entities, people, places, organizations, o
         <ReadField label="世界名称" value={view.world.title} />
         <ReadField label="存档状态" value={worldStatusLabel(view.world.status)} />
         <ReadField label="当前分支" value={view.branch.label || view.branch.branch_id} />
-        <ReadField label="世界时间" value={view.branch.current_tick} />
+        <ReadField label="世界时间" value={<bdi title={`精确 tick ${view.branch.current_tick}`}>{formatWorldRelativeTick(parseExactWorldTick(view.branch.current_tick), view.state.calendar?.day_seconds ?? 0, view.state.calendar?.year_days ?? 0)}</bdi>} />
         <ReadField label="历法" value={view.state.calendar?.name ?? view.state.calendar?.calendar_id ?? '投影未提供'} />
         <ReadField label="规则版本" value={view.world.ruleset_version ?? '投影未提供'} />
       </div>
       <div className="metadata-panel"><div className="metadata-heading"><span>作者备注与基础描述</span><span>作者投影</span></div>{view.state.metadata && Object.keys(view.state.metadata).length ? <pre>{JSON.stringify(view.state.metadata, null, 2)}</pre> : <p>服务端没有返回可展示的元数据。</p>}</div>
       <WorldBookImport key={`world-book-${view.branch.branch_id}-${view.branch.state_version}`} worldId={world.world_id} branchId={view.branch.branch_id} stateVersion={view.branch.state_version} entries={view.state.world_book_entries} onNotice={onNotice} onCommitted={onCommitted} />
-      <WorldPackAuthoringPanel />
-      <AuthorRevisionEditor key={`world-${view.branch.branch_id}-${view.branch.state_version}`} worldId={world.world_id} branchId={view.branch.branch_id} stateVersion={view.branch.state_version} entities={entities} playerId={view.state.player_id} daySeconds={view.state.calendar?.day_seconds ?? 86_400} onNotice={onNotice} onCommitted={onCommitted} />
+      <WorldPackAuthoringPanel state={view.state} />
+      <div ref={revisionPanelRef} tabIndex={-1} className="author-revision-anchor"><AuthorRevisionEditor key={`world-${view.branch.branch_id}-${view.branch.state_version}`} worldId={world.world_id} branchId={view.branch.branch_id} stateVersion={view.branch.state_version} entities={entities} playerId={view.state.player_id} daySeconds={view.state.calendar?.day_seconds ?? 86_400} onNotice={onNotice} onCommitted={onCommitted} /></div>
       <LegacyVacancySettlement
         key={`vacancy-settlement:${world.world_id}:${view.branch.branch_id}:${view.branch.state_version}`}
         worldId={world.world_id}
@@ -451,7 +464,7 @@ function safeBallotRevision(value: number | string): number | null {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
 }
 
-function EntityWorkspace({ tab, entities, referenceEntities, selectedEntity, locationsById, worldId, branchId, stateVersion, playerId, daySeconds, queuedNpcReview, canRehearseNpc, canScheduleNpcReview, hasActiveNpcGoal, onSelect, onNotice, onCommitted, onCreateCharacter, onCreatePlace, onCreateOrganization }: {
+function EntityWorkspace({ tab, entities, referenceEntities, selectedEntity, locationsById, worldId, branchId, stateVersion, playerId, daySeconds, queuedNpcReview, canRehearseNpc, canScheduleNpcReview, hasActiveNpcGoal, revisionPanelRef, onSelect, onNotice, onCommitted, onCreateCharacter, onCreatePlace, onCreateOrganization }: {
   tab: EntityTab
   entities: CharacterEntity[]
   referenceEntities: CharacterEntity[]
@@ -463,6 +476,7 @@ function EntityWorkspace({ tab, entities, referenceEntities, selectedEntity, loc
   playerId?: string
   daySeconds: number
   queuedNpcReview?: Record<string, unknown>
+  revisionPanelRef: RefObject<HTMLDivElement | null>
   canRehearseNpc: boolean
   canScheduleNpcReview: boolean
   hasActiveNpcGoal: boolean
@@ -474,13 +488,20 @@ function EntityWorkspace({ tab, entities, referenceEntities, selectedEntity, loc
   onCreateOrganization: () => void
 }) {
   const label = scopeLabel(tab)
+  const [entityQuery, setEntityQuery] = useState('')
+  const filteredEntities = filterEditorEntities(entities, entityQuery)
+  const selectedEntityHidden = Boolean(selectedEntity && !filteredEntities.some((entity) => entity.id === selectedEntity.id))
   const canCreateCharacter = tab === 'people' && locationsById.size > 0
   return <div className="people-editor-layout entity-editor-layout">
     <aside className="people-index entity-index">
       <div className="people-index-heading"><div><span className="panel-overline">{tab === 'people' ? 'CAST' : tab === 'places' ? 'GEOGRAPHY' : 'POLITIES & ORGANIZATIONS'}</span><h2>{label}</h2></div><div className="people-index-actions"><span>{entities.length}</span>{tab === 'people' && <button className="button button-secondary button-small" onClick={onCreateCharacter} disabled={!canCreateCharacter}><Icon name="plus" size={13} />新增人物</button>}{tab === 'places' && <button className="button button-secondary button-small" type="button" onClick={onCreatePlace}><Icon name="plus" size={13} />新增地点</button>}{tab === 'organizations' && <button className="button button-secondary button-small" type="button" onClick={onCreateOrganization}><Icon name="plus" size={13} />新增势力或组织</button>}</div></div>
-      {entities.length ? <div className="entity-index-list">{entities.map((entity) => <button key={entity.id} className={`people-index-item ${selectedEntity?.id === entity.id ? 'selected' : ''}`} onClick={() => onSelect(entity.id)} aria-pressed={selectedEntity?.id === entity.id}>
-        <span className="entity-kind-avatar"><Icon name={tabIcon(tab)} size={14} /></span><span><strong>{entity.name || '未命名实体'}</strong><small>{entityStatusLabel(entity.status) || entityKindLabel(entity.kind) || entity.kind}</small></span><Icon name="chevron" size={15} />
-      </button>)}</div> : <div className="entity-scope-empty"><Icon name={tabIcon(tab)} size={18} /><strong>当前投影没有{label}</strong><span>作者视图未返回对应实体；此处不会生成示例内容。</span></div>}
+      {entities.length ? <>
+        <label className="entity-search-field"><span>搜索{label} · {filteredEntities.length}/{entities.length}</span><input type="search" aria-label={`按名称或标识搜索${label}`} value={entityQuery} onChange={(event) => setEntityQuery(event.target.value)} placeholder="名称、完整标识或类型" /></label>
+        {selectedEntityHidden && selectedEntity && <p className="entity-search-note" role="status">当前选中：{selectedEntity.name || selectedEntity.id}。详情仍显示在右侧；清除搜索可返回列表。</p>}
+        {filteredEntities.length ? <div className="entity-index-list">{filteredEntities.map((entity) => <button key={entity.id} type="button" className={`people-index-item ${selectedEntity?.id === entity.id ? 'selected' : ''}`} onClick={() => onSelect(entity.id)} aria-pressed={selectedEntity?.id === entity.id}>
+          <span className="entity-kind-avatar"><Icon name={tabIcon(tab)} size={14} /></span><span><strong>{entity.name || '未命名实体'}</strong><small>{entityStatusLabel(entity.status) || entityKindLabel(entity.kind) || entity.kind}</small></span><Icon name="chevron" size={15} />
+        </button>)}</div> : <div className="entity-scope-empty" role="status"><strong>没有符合搜索条件的{label}</strong><span>搜索会匹配名称、完整标识、类型和状态。</span></div>}
+      </> : <div className="entity-scope-empty"><Icon name={tabIcon(tab)} size={18} /><strong>当前投影没有{label}</strong><span>作者视图未返回对应实体；此处不会生成示例内容。</span></div>}
       {tab === 'people' && !locationsById.size && <p className="character-location-note">作者投影没有可选地点，因此不能创建人物。</p>}
     </aside>
     {selectedEntity ? <article className="person-profile entity-profile">
@@ -499,7 +520,7 @@ function EntityWorkspace({ tab, entities, referenceEntities, selectedEntity, loc
         destinations={[...locationsById.values()].filter((place) => place.status === 'active' && place.id !== selectedEntity.location_id)} hasActiveGoal={hasActiveNpcGoal}
         onCommitted={() => { onNotice({ kind: 'success', text: '自主目标复审已安排。' }); onCommitted() }} />}
       {canRehearseNpc && <NpcRehearsalPanel key={`${branchId}:${selectedEntity.id}:${stateVersion}`} worldId={worldId} branchId={branchId} stateVersion={stateVersion} actorId={selectedEntity.id} />}
-      <AuthorRevisionEditor key={`${selectedEntity.id}-${stateVersion}`} worldId={worldId} branchId={branchId} stateVersion={stateVersion} entities={[selectedEntity]} referenceEntities={referenceEntities} playerId={playerId} daySeconds={daySeconds} onNotice={onNotice} onCommitted={onCommitted} />
+      <div ref={revisionPanelRef} tabIndex={-1} className="author-revision-anchor"><AuthorRevisionEditor key={`${selectedEntity.id}-${stateVersion}`} worldId={worldId} branchId={branchId} stateVersion={stateVersion} entities={[selectedEntity]} referenceEntities={referenceEntities} playerId={playerId} daySeconds={daySeconds} onNotice={onNotice} onCommitted={onCommitted} /></div>
     </article> : <div className="person-profile-empty"><Icon name={tabIcon(tab)} size={22} /><strong>没有可打开的{label}</strong><span>实体详情只会在服务端返回后显示。</span></div>}
   </div>
 }
@@ -543,7 +564,7 @@ function entityKindLabel(kind: string) { return entityKindLabels[kind] }
 function displayEntityReference(id: string, entities: Map<string, CharacterEntity>) { const entity = entities.get(id); return entity?.name ? `${entity.name} · ${id}` : id }
 function humanize(key: string) { return key.replaceAll('_', ' ') }
 
-function ReadField({ label, value }: { label: string; value: string | number }) { return <div className="read-field"><span>{label}</span><strong>{value}</strong></div> }
+function ReadField({ label, value }: { label: string; value: ReactNode }) { return <div className="read-field"><span>{label}</span><strong>{value}</strong></div> }
 function ProjectionStat({ label, value, caption }: { label: string; value: number | string; caption: string }) { return <div className="projection-stat"><span>{label}</span><strong>{typeof value === 'number' ? value.toLocaleString('zh-HK') : value}</strong><small>{caption}</small></div> }
 
 function isNamedPerson(entity: CharacterEntity) {

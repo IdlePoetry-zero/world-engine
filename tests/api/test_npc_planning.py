@@ -14,6 +14,7 @@ from world_engine.adapters.models import RoleTask, SpeedProfile, DepthProfile
 from world_engine.adapters.models.errors import ProviderError, ProviderErrorCode
 from world_engine.api.contracts import MessageRequest, QualityProfile
 from world_engine.content import ContentCatalog
+from world_engine.content.living_world_presets import attach_living_world_v2
 from world_engine.content.npc_autonomy_opening import (
     NPC_AUTONOMY_PROFILE_KEY,
     NPC_AUTONOMY_LIMITED_PROFILE,
@@ -29,6 +30,7 @@ from world_engine.domain.npc_plan_review import NPC_PLAN_REVIEW_HANDLER_ID
 from world_engine.domain.npc_plans import NPC_SHARED_EXPLORATION_POLICY, NpcPlan, NpcPlanStep
 from world_engine.domain.private_gifts import PrivateGiftChangedEvent
 from world_engine.domain.reducers import apply_event, state_hash
+from world_engine.application.visibility import project_player_state
 import world_engine.application.npc_planning as npc_planning_module
 from world_engine.application.npc_planning import (
     NpcPlanningApplication,
@@ -1056,10 +1058,24 @@ def test_private_gift_context_is_scoped_to_pending_participant_choices(full_stat
         "gift_id": str(uuid4()), "recipient_id": str(uuid4()), "can_accept": False,
         "can_decline": False, "can_withdraw": False,
     }
+    unrelated_terminal = unrelated | {"status": "accepted", "resolved_tick": "12", "revision": 2}
     pending = npc_planning_module._planning_private_gifts(
-        {"own_private_gifts": [terminal, unrelated, incoming]}, limit=16,
+        {"own_private_gifts": [terminal, unrelated, incoming]}, actor_id=actor_id, limit=16,
     )
     assert pending == [{key: value for key, value in incoming.items()}]
+    outcomes = npc_planning_module._planning_private_gift_outcomes(
+        {"own_private_gifts": [terminal, unrelated_terminal, incoming]}, actor_id=actor_id, limit=16,
+    )
+    assert outcomes == [{
+        key: terminal[key]
+        for key in (
+            "gift_id", "giver_id", "recipient_id", "resource_id", "quantity",
+            "offered_tick", "resolved_tick", "revision", "status",
+        )
+        if key in terminal
+    } | {"transfer_confirmed": True, "actual_quantity": terminal["quantity"]}]
+    gift_risk = npc_planning_module._planning_gift_risk(full_state, actor)
+    assert any(row["resource_id"] == water_id and row["need"] == "water" for row in gift_risk)
 
     request = npc_planning_module._model_request(
         _request(actor_id),
@@ -1068,6 +1084,8 @@ def test_private_gift_context_is_scoped_to_pending_participant_choices(full_stat
             "actor": {"id": str(actor_id), "name": actor.name},
             "known_view": {
                 "own_promises": [], "own_private_gifts": pending,
+                "own_recent_private_gift_outcomes": outcomes,
+                "own_gift_risk": gift_risk,
                 "own_inventory": owned_stock, "entities": {},
             },
             "active_goals": [],
@@ -1079,8 +1097,12 @@ def test_private_gift_context_is_scoped_to_pending_participant_choices(full_stat
     assert "world.action.offer_private_gift.v1" in system_prompt
     assert "world.action.resolve_private_gift.v1" in system_prompt
     assert "can_accept=true" in system_prompt and "FIFO" in system_prompt
+    assert "own_recent_private_gift_outcomes" in system_prompt and "transfer_confirmed=true" in system_prompt
+    assert "own_gift_risk" in system_prompt and "不是固定储备禁令" in system_prompt
     model_context = json.loads(request.messages[1].content)
     assert model_context["known_view"]["own_private_gifts"] == pending
+    assert model_context["known_view"]["own_recent_private_gift_outcomes"] == outcomes
+    assert model_context["known_view"]["own_gift_risk"] == gift_risk
     capability_ids = {
         action["properties"]["capability_id"]["const"]
         for action in request.output_schema["oneOf"][0]["properties"]["steps"]["items"]["oneOf"]
@@ -1088,6 +1110,195 @@ def test_private_gift_context_is_scoped_to_pending_participant_choices(full_stat
     assert {
         "world.action.offer_private_gift.v1", "world.action.resolve_private_gift.v1",
     }.issubset(capability_ids)
+
+
+@pytest.mark.parametrize("pack_id", ["low_magic_feudal", "modern_city", "long_life_cultivation"])
+def test_npc_planner_receives_pack_questions_and_its_own_living_intention(pack_id: str):
+    state = attach_living_world_v2(
+        ContentCatalog().build_world(pack_id, "Planner profile test", "Player").state,
+        spotlight_limit=2,
+    )
+    actor = next(
+        entity for entity in sorted(state.entities.values(), key=lambda row: str(row.id))
+        if entity.kind in {"character", "person"} and entity.id != state.player_id
+        and "inner_state" in entity.components
+    )
+    profile = npc_planning_module._living_world_profile_context(state)
+    inner = npc_planning_module._planning_inner_state(actor)
+
+    assert profile is not None and profile["regional_questions"] and profile["growth_tracks"]
+    assert inner is not None and inner["life_pursuit"]
+    assert inner["life_pursuit"] in state.metadata["living_world_profile"]["life_pursuits"]
+    assert set(profile["special_ability_policy_ids"]) == set(
+        state.metadata["living_world_profile"]["special_ability_policy_ids"]
+    )
+
+
+@pytest.mark.asyncio
+async def test_pack_profile_and_private_inner_state_reach_npc_planner_prompt():
+    state = attach_living_world_v2(
+        ContentCatalog().build_world("long_life_cultivation", "Planner prompt test", "Player").state,
+        spotlight_limit=2,
+    )
+    actor = next(
+        entity for entity in sorted(state.entities.values(), key=lambda row: str(row.id))
+        if entity.kind in {"character", "person"} and entity.id != state.player_id
+        and "inner_state" in entity.components
+    )
+    state, _goal_id = _with_goal(state, actor.id)
+    models = FakeModels({"kind": "defer", "reason": "I will decide after more observation."})
+
+    await NpcPlanningApplication(models).propose(
+        _scope(), _request(actor.id), state, actor.id, state_version=7, ruleset_version="2.6.0",
+    )
+
+    context = json.loads(models.calls[0][1].messages[1].content)
+    system_prompt = models.calls[0][1].messages[0].content
+    profile = context["known_view"]["living_world_profile"]
+    inner = context["known_view"]["own_inner_state"]
+    assert profile["regional_questions"] and profile["growth_tracks"]
+    assert profile["special_ability_policy_ids"] == state.metadata["living_world_profile"]["special_ability_policy_ids"]
+    assert inner["life_pursuit"] == actor.components["inner_state"]["life_pursuit"]
+    assert "不是人物已完成的经历、既定剧情或必选任务" in system_prompt
+    assert "可因新经历而改变想法" in system_prompt
+
+
+@pytest.mark.asyncio
+async def test_npc_planner_uses_only_own_receipt_grounded_job_application_history(full_state: WorldState):
+    actor_id, other_id = map(UUID, full_state.metadata["content_index"]["other_resident_ids"][:2])
+    state, _active_goal_id = _with_goal(full_state, actor_id)
+    own_posting_id, other_posting_id = uuid4(), uuid4()
+
+    def completed_application(owner_id: UUID, posting_id: UUID) -> GoalRecord:
+        return GoalRecord(
+            id=uuid4(), owner_id=owner_id, title="Consider a registered work posting",
+            status="succeeded", priority=42, created_tick=state.current_tick, updated_tick=state.current_tick,
+            evidence_refs=[uuid4()],
+            conditions=[GoalCondition(
+                kind="npc_action_completed", subject_id=owner_id,
+                capability_id="world.action.take_job.v1", argument_key="posting_id",
+                argument_value=str(posting_id),
+            )],
+        )
+
+    own_goal = completed_application(actor_id, own_posting_id)
+    other_goal = completed_application(other_id, other_posting_id)
+    own_decline = GoalRecord(
+        id=uuid4(), owner_id=actor_id, title="Consider another registered posting",
+        status="abandoned", priority=42, created_tick=state.current_tick, updated_tick=state.current_tick,
+        private_closure_kind="work_application_declined",
+        private_closure_note="I am staying near my family this month.",
+        evidence_refs=[uuid4()],
+        conditions=[GoalCondition(
+            kind="npc_action_completed", subject_id=actor_id,
+            capability_id="world.action.take_job.v1", argument_key="posting_id",
+            argument_value=str(uuid4()),
+        )],
+    )
+    other_decline = GoalRecord(
+        id=uuid4(), owner_id=other_id, title="Another resident's private refusal",
+        status="abandoned", priority=42, created_tick=state.current_tick, updated_tick=state.current_tick,
+        private_closure_kind="work_application_declined",
+        private_closure_note="OTHER_RESIDENT_PRIVATE_REASON_SENTINEL",
+        conditions=[GoalCondition(
+            kind="npc_action_completed", subject_id=other_id,
+            capability_id="world.action.take_job.v1", argument_key="posting_id",
+            argument_value=str(uuid4()),
+        )],
+    )
+    state = state.model_copy(update={"goals": [*state.goals, own_goal, other_goal, own_decline, other_decline]})
+    models = FakeModels({"kind": "defer", "reason": "I have not decided on another task."})
+
+    await NpcPlanningApplication(models).propose(
+        _scope(), _request(actor_id), state, actor_id, state_version=7,
+    )
+
+    context = json.loads(models.calls[0][1].messages[1].content)
+    outcomes = context["known_view"]["own_work_application_outcomes"]
+    accepted_row = next(row for row in outcomes if row["goal_id"] == str(own_goal.id))
+    assert accepted_row == {
+        "goal_id": str(own_goal.id),
+        "posting_id": str(own_posting_id),
+        "posting_title": own_goal.title,
+        "outcome": "accepted",
+        "recorded_goal_status": "succeeded",
+        "recorded_choice": "apply",
+        "deadline_tick": None,
+        "evidence_refs": [str(own_goal.evidence_refs[0])],
+        "current_blockers": [],
+    }
+    own_decline_row = next(row for row in outcomes if row["goal_id"] == str(own_decline.id))
+    assert own_decline_row["outcome"] == "declined"
+    assert own_decline_row["recorded_choice"] == "decline"
+    assert own_decline_row["decline_reason"] == "I am staying near my family this month."
+    assert all(row["goal_id"] != str(other_decline.id) for row in outcomes)
+    system_prompt = models.calls[0][1].messages[0].content
+    assert "accepted 和其证据只证明已申请" in system_prompt
+    assert "current_blockers 是当前可观察的阻碍，不证明人物拒绝" in system_prompt
+    assert str(other_posting_id) not in json.dumps(context)
+    assert "OTHER_RESIDENT_PRIVATE_REASON_SENTINEL" not in json.dumps(context)
+
+
+@pytest.mark.asyncio
+async def test_npc_planner_can_explicitly_decline_its_own_work_notice(full_state: WorldState):
+    actor_id = UUID(full_state.metadata["content_index"]["other_resident_ids"][0])
+    state, _ = _with_goal(full_state, actor_id)
+    posting_id = uuid4()
+    goal = GoalRecord(
+        id=uuid4(), owner_id=actor_id, title="Consider a workshop posting",
+        description="A local workshop invitation is available to consider.",
+        priority=42, created_tick=state.current_tick, updated_tick=state.current_tick,
+        conditions=[GoalCondition(
+            kind="npc_action_completed", subject_id=actor_id,
+            capability_id="world.action.take_job.v1", argument_key="posting_id",
+            argument_value=str(posting_id),
+        )],
+    )
+    state = state.model_copy(update={"goals": [*state.goals, goal]})
+    models = FakeModels({
+        "kind": "decline_work_application",
+        "goal_id": str(goal.id),
+        "reason": "The evening hours conflict with caring for my child.",
+    })
+
+    proposal = await NpcPlanningApplication(models).propose(
+        _scope(), _request(actor_id), state, actor_id, state_version=7,
+    )
+
+    assert proposal.status == "declined"
+    assert proposal.declined_goal_id == goal.id
+    assert proposal.decline_reason == "The evening hours conflict with caring for my child."
+    output_schema = models.calls[0][1].output_schema
+    decline_option = next(option for option in output_schema["oneOf"]
+                          if option["properties"]["kind"].get("const") == "decline_work_application")
+    assert decline_option["required"] == ["kind", "goal_id"]
+    assert str(goal.id) in decline_option["properties"]["goal_id"]["enum"]
+    assert "reason 可省略" in models.calls[0][1].messages[0].content
+
+
+@pytest.mark.asyncio
+async def test_npc_planner_cannot_decline_another_persons_work_notice(full_state: WorldState):
+    actor_id, other_id = map(UUID, full_state.metadata["content_index"]["other_resident_ids"][:2])
+    state, _ = _with_goal(full_state, actor_id)
+    other_goal = GoalRecord(
+        id=uuid4(), owner_id=other_id, title="Another resident's job notice",
+        created_tick=state.current_tick, updated_tick=state.current_tick,
+        conditions=[GoalCondition(
+            kind="npc_action_completed", subject_id=other_id,
+            capability_id="world.action.take_job.v1", argument_key="posting_id",
+            argument_value=str(uuid4()),
+        )],
+    )
+    state = state.model_copy(update={"goals": [*state.goals, other_goal]})
+    models = FakeModels({"kind": "decline_work_application", "goal_id": str(other_goal.id)})
+
+    proposal = await NpcPlanningApplication(models).propose(
+        _scope(), _request(actor_id), state, actor_id, state_version=7,
+    )
+
+    assert proposal.status == "invalid"
+    assert proposal.error_code == "npc_plan_goal_not_available"
+    assert str(other_goal.id) not in json.dumps(models.calls[0][1].output_schema)
 
 
 @pytest.mark.asyncio
@@ -1211,6 +1422,19 @@ async def test_npc_planner_can_offer_and_accept_a_private_gift_through_registere
     source_account_id = gift.source_account_id
     assert settled.resources[source_account_id].balance == offered_state.resources[source_account_id].balance - quantity
     assert settled.private_gifts[0].status == "accepted"
+    giver_projection = project_player_state(settled.model_dump(mode="json"), str(giver.id))
+    recipient_projection = project_player_state(settled.model_dump(mode="json"), str(recipient_id))
+    outsider_projection = project_player_state(settled.model_dump(mode="json"), str(state.player_id))
+    for actor_id, projection in ((giver.id, giver_projection), (recipient_id, recipient_projection)):
+        outcome, = npc_planning_module._planning_private_gift_outcomes(
+            projection, actor_id=actor_id, limit=16,
+        )
+        assert outcome["gift_id"] == str(gift.gift_id)
+        assert outcome["status"] == "accepted" and outcome["transfer_confirmed"] is True
+        assert outcome["actual_quantity"] == format(quantity, "f")
+    assert not npc_planning_module._planning_private_gift_outcomes(
+        outsider_projection, actor_id=state.player_id, limit=16,
+    )
 
 
 @pytest.mark.asyncio

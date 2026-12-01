@@ -31,7 +31,7 @@ const projection = {
   },
   resources: {},
   relations: [
-    { from_id: 'player', to_id: 'clerk', label: 'close_friend', label_display: '挚友' },
+    { from_id: 'player', to_id: 'clerk', label: 'close_friend', label_display: '挚友', dimensions: { gratitude: 6 } },
     { from_id: 'player', to_id: 'distant', label: 'enemy', label_display: '远方仇敌' },
   ],
   knowledge: [],
@@ -78,12 +78,47 @@ test('scene displays only known local mood, relationship labels and macro histor
     '心境 · 心怀期待', '心境 · 有些疲惫', '繁荣', '62/100',
     '河堤修缮', '进度 2/6', '旧桥坍塌', '市集往来的桥梁已坍塌。']) assert.ok(html.includes(text), text)
   assert.ok(html.includes('关系 · 挚友'))
+  assert.ok(html.includes('感激'))
   assert.ok(!html.includes('远方的人'))
   assert.ok(!html.includes('远方心境'))
   assert.ok(!html.includes('远方仇敌'))
   assert.ok(!html.includes('不应显示的远方进程'))
   assert.ok(!html.includes('未来可能发生的事'))
   assert.ok(!html.includes('归还借书'))
+  assert.ok(!html.includes('当前状态'))
+})
+
+test('scene status only shows the player’s relevant health, low needs and owned resources', () => {
+  const state = {
+    ...projection,
+    entities: {
+      ...projection.entities,
+      player: {
+        ...projection.entities.player,
+        components: {
+          inner_state: { mood: '心怀期待' },
+          health: {
+            current: 21,
+            maximum: 24,
+            injuries: [{ injury_id: 'injury-1', injury_type: 'sprain', severity: 2, treated: false, description: '脚踝扭伤' }],
+            conditions: [],
+          },
+          needs: {
+            food: { value: 12, desired: 80, critical_below: 20 },
+            water: { value: 79, desired: 80, critical_below: 20 },
+          },
+        },
+      },
+    },
+    resources: {
+      personal: { resource_id: 'coin', balance: '18', owner_id: 'player' },
+      other: { resource_id: 'private_gem', balance: '99', owner_id: 'clerk' },
+    },
+  }
+  const html = render(state)
+  for (const text of ['当前状态', '健康 21/24', '脚踝扭伤', '食物 · 12/100 · 已到临界值', 'coin · 18']) assert.ok(html.includes(text), text)
+  assert.ok(!html.includes('饮水 · 79/100'))
+  assert.ok(!html.includes('private_gem'))
 })
 
 test('unavailable projection suppresses every actionable entry', () => {
@@ -129,4 +164,15 @@ test('a present character shows public hours, the player’s own promises and da
   assert.match(html, /通常的公开作息.*市集.*工作.*每 2 日 08:00 起.*持续 1 小时/s)
   assert.match(html, /与我的约定.*替店员找回钥匙.*我获知的近况.*<q>班次已经调整。<\/q>.*世界历第 1 年第 2 日 00:05:00/s)
   assert.doesNotMatch(html, /远方消息/)
+})
+
+test('player recap uses projected memories and excludes distant entity tags', () => {
+  const copy = structuredClone(projection)
+  copy.entities.market.components.open_state_tags = { tags: ['working'] }
+  copy.entities.station.components.open_state_tags = { tags: ['unknown_remote'] }
+  copy.knowledge.push({ id: 'receipt', summary: '我听见修好的钟再次报时。', received_tick: '72300' })
+  const html = render(copy)
+  assert.match(html, /working/)
+  assert.match(html, /修好的钟/)
+  assert.doesNotMatch(html, /unknown_remote/)
 })

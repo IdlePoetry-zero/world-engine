@@ -1,6 +1,7 @@
 import { useState } from 'react'
 import { type CharacterEntity, type OwnSafeConductTreaty, type SafeConductProposalOption } from '../api/client'
 import { Icon } from './Icon'
+import { exactRevisionText } from '../revision'
 
 const statusLabels: Record<string, string> = {
   pending: '待回应',
@@ -30,7 +31,7 @@ export function SafeConductPanel({
   loading: boolean
   viewError: string | null
   canPrepareAction: boolean
-  onPrepareAction: (text: string) => void
+  onPrepareAction: (text: string, action?: import('../api/client').SceneRecordAction) => void
 }) {
   const [expiresAtTick, setExpiresAtTick] = useState('')
   const [counterExpiresAtTicks, setCounterExpiresAtTicks] = useState<Record<string, string>>({})
@@ -89,11 +90,14 @@ export function SafeConductPanel({
               type="button"
               className="button button-secondary button-small"
               onClick={() => onPrepareAction(
-                `我明确提出一条路线的跨势力通行协定：提议方 ${option.proposer_organization_id}，对方 ${option.recipient_organization_id}；从 ${option.from_place_id} 沿路线 ${option.route_id} 前往 ${option.to_place_id}，到期时间为绝对世界 tick ${parsedExpiry}。`,
+                `提出 ${option.proposer_name} 与 ${option.recipient_name} 之间的通行协定`,
+                { kind: 'propose_safe_conduct', proposer_organization_id: option.proposer_organization_id,
+                  recipient_organization_id: option.recipient_organization_id, from_place_id: option.from_place_id,
+                  route_id: option.route_id, expires_at_tick: parsedExpiry! },
               )}
               disabled={!canPrepareAction || parsedExpiry === null}
-              aria-label={`把 ${option.proposer_name} 与 ${option.recipient_name} 的通行协定提议填入输入框`}
-              title={!canPrepareAction ? '清空输入框或等待当前请求完成后再操作' : parsedExpiry === null ? '先输入晚于当前时间的绝对到期 tick' : '填入行动草稿；编辑后再发送'}
+              aria-label={`预览 ${option.proposer_name} 与 ${option.recipient_name} 的通行协定提议`}
+              title={!canPrepareAction ? '清空待处理草稿或等待当前请求完成后再操作' : parsedExpiry === null ? '先输入晚于当前时间的绝对到期 tick' : '核对到期时间后预览提议'}
             >准备提议</button>
           </article>)}
         </div>
@@ -111,7 +115,7 @@ export function SafeConductPanel({
             const roleLabel = treaty.represents_proposer && treaty.represents_recipient
               ? '你代表双方'
               : treaty.represents_proposer ? '你代表提议方' : treaty.represents_recipient ? '你代表对方' : '相关协定'
-            const revision = exactPositiveInteger(treaty.revision)
+            const revision = exactRevisionText(treaty.revision)
             const resolvable = canPrepareAction && revision !== null
             const counterExpiryInput = counterExpiresAtTicks[treaty.treaty_id] ?? ''
             const counterExpiryTick = validCounterTick(counterExpiryInput, currentTick, treaty.expires_at_tick)
@@ -152,10 +156,10 @@ export function SafeConductPanel({
                   <button
                     type="button"
                     className="button button-secondary button-small"
-                    onClick={() => onPrepareAction(`我代表对方提出通行协定 ${treaty.treaty_id} 的期限反提案，版本 ${revision}，缩短至世界绝对时刻 ${counterExpiryTick} 秒。`)}
+                    onClick={() => onPrepareAction('提出通行协定期限反提案', { kind: 'resolve_safe_conduct', treaty_id: treaty.treaty_id, expected_revision: revision!, operation: 'counter', counter_expires_at_tick: counterExpiryTick! })}
                     disabled={!resolvable || counterExpiryTick === null}
-                    aria-label={`把通行协定 ${treaty.treaty_id} 的期限反提案填入输入框`}
-                    title={canPrepareAction ? '只填入期限反提案草稿；编辑后再发送' : '清空输入框或等待当前请求完成后再操作'}
+                    aria-label={`预览通行协定 ${treaty.treaty_id} 的期限反提案`}
+                    title={canPrepareAction ? '预览完整期限反提案；核对后确认' : '清空待处理草稿或等待当前请求完成后再操作'}
                   >准备期限反提案</button>
                 </div>
               </>}
@@ -164,9 +168,9 @@ export function SafeConductPanel({
                 <button
                   type="button"
                   className="button button-secondary button-small"
-                  onClick={() => onPrepareAction(`请本通行协定 ${treaty.treaty_id} 的对方代表独立回应，协定版本 ${revision}。由对方自行决定。`)}
+                  onClick={() => onPrepareAction('请求对方代表自行决定是否回应通行协定', { kind: 'request_safe_conduct_response', treaty_id: treaty.treaty_id, expected_revision: revision! })}
                   disabled={!resolvable}
-                  aria-label="把请求对方代表独立回应的行动填入输入框"
+                  aria-label="预览请求对方代表独立回应通行协定"
                   title={canPrepareAction ? '只请求对方自行回应，不替对方选择批准或拒绝' : '清空输入框或等待当前请求完成后再操作'}
                 >请求对方独立回应</button>
               </div>}
@@ -175,16 +179,16 @@ export function SafeConductPanel({
                 {treaty.can_ratify === true && !treaty.expired && <button
                   type="button"
                   className="button button-secondary button-small"
-                  onClick={() => onPrepareAction(`我代表对方势力明确批准通行协定 ${treaty.treaty_id}，版本 ${revision}。`)}
+                  onClick={() => onPrepareAction('批准通行协定', { kind: 'resolve_safe_conduct', treaty_id: treaty.treaty_id, expected_revision: revision!, operation: 'ratify' })}
                   disabled={!resolvable}
-                  title={canPrepareAction ? '填入 ratify 行动草稿；发送后由规则核验' : '清空输入框或等待当前请求完成后再操作'}
+                  title={canPrepareAction ? '核对当前协定后预览批准操作' : '清空待处理草稿或等待当前请求完成后再操作'}
                 >准备批准</button>}
                 <button
                   type="button"
                   className="button button-secondary button-small"
-                  onClick={() => onPrepareAction(`我代表对方势力明确拒绝通行协定 ${treaty.treaty_id}，版本 ${revision}。`)}
+                  onClick={() => onPrepareAction('拒绝通行协定', { kind: 'resolve_safe_conduct', treaty_id: treaty.treaty_id, expected_revision: revision!, operation: 'decline' })}
                   disabled={!resolvable}
-                  title={canPrepareAction ? '填入拒绝行动草稿；发送后由规则核验' : '清空输入框或等待当前请求完成后再操作'}
+                  title={canPrepareAction ? '核对当前协定后预览拒绝操作' : '清空待处理草稿或等待当前请求完成后再操作'}
                 >准备拒绝</button>
               </div>}
 
@@ -192,9 +196,9 @@ export function SafeConductPanel({
                 <button
                   type="button"
                   className="button button-secondary button-small"
-                  onClick={() => onPrepareAction(`我代表提议方明确接受通行协定 ${treaty.treaty_id} 的期限反提案，版本 ${revision}。`)}
+                  onClick={() => onPrepareAction('接受期限反提案', { kind: 'resolve_safe_conduct', treaty_id: treaty.treaty_id, expected_revision: revision!, operation: 'accept_counter' })}
                   disabled={!resolvable}
-                  title={canPrepareAction ? '填入接受期限反提案的行动草稿；发送后由规则核验' : '清空输入框或等待当前请求完成后再操作'}
+                  title={canPrepareAction ? '核对期限反提案后预览接受操作' : '清空待处理草稿或等待当前请求完成后再操作'}
                 >准备接受期限反提案</button>
               </div>}
 
@@ -202,9 +206,9 @@ export function SafeConductPanel({
                 <button
                   type="button"
                   className="button button-secondary button-small"
-                  onClick={() => onPrepareAction(`我代表提议方势力明确撤回通行协定 ${treaty.treaty_id}，版本 ${revision}。`)}
+                  onClick={() => onPrepareAction('撤回通行协定', { kind: 'resolve_safe_conduct', treaty_id: treaty.treaty_id, expected_revision: revision!, operation: 'withdraw' })}
                   disabled={!resolvable}
-                  title={canPrepareAction ? '填入撤回行动草稿；发送后由规则核验' : '清空输入框或等待当前请求完成后再操作'}
+                  title={canPrepareAction ? '核对当前协定后预览撤回操作' : '清空待处理草稿或等待当前请求完成后再操作'}
                 >准备撤回</button>
               </div>}
 
@@ -212,16 +216,16 @@ export function SafeConductPanel({
                 <button
                   type="button"
                   className="button button-secondary button-small"
-                  onClick={() => onPrepareAction(`我代表当前一方明确撤销已生效的通行协定 ${treaty.treaty_id}，版本 ${revision}。`)}
+                  onClick={() => onPrepareAction('撤销通行协定', { kind: 'resolve_safe_conduct', treaty_id: treaty.treaty_id, expected_revision: revision!, operation: 'revoke' })}
                   disabled={!resolvable}
-                  title={canPrepareAction ? '填入撤销行动草稿；发送后由规则核验当前代表权限' : '清空输入框或等待当前请求完成后再操作'}
+                  title={canPrepareAction ? '核对当前协定后预览撤销操作' : '清空待处理草稿或等待当前请求完成后再操作'}
                 >准备撤销</button>
               </div>}
             </article>
           })}
         </div>
       </section>}
-      {treatiesAvailable && treaties.length > 0 && <p className="shipment-empty">只有已生效且未到期的协定提供该方向路线许可；按钮只填入草稿，不会自动批准或推进世界。</p>}
+      {treatiesAvailable && treaties.length > 0 && <p className="shipment-empty">这些按钮会生成带当前版本的结构化预览；只有确认后规则才会处理，不会替任何一方选择回应。</p>}
     </>}
   </details>
 }
@@ -269,11 +273,6 @@ function validFutureTick(value: string, currentTick: string): string | null {
   } catch {
     return null
   }
-}
-
-function exactPositiveInteger(value: string | number): string | null {
-  if (typeof value === 'string') return /^[1-9]\d*$/.test(value) ? value : null
-  return Number.isSafeInteger(value) && value > 0 ? String(value) : null
 }
 
 function validCounterTick(value: string, currentTick: string, originalExpiry: string | number): string | null {

@@ -495,6 +495,15 @@ def test_chartered_clinic_can_register_its_named_open_service_site_without_remot
     assert remote_staff_review.reason == "no_conditions_met"
     assert remote_staff_review.service_provision is None
 
+    vacant_member = remote_staff_state.entities[authorized_member].model_copy(update={"status": "dead"})
+    vacant_state = remote_staff_state.model_copy(update={
+        "entities": {**remote_staff_state.entities, authorized_member: vacant_member},
+    })
+    vacant_review = evaluate_organizational_strategy_review(vacant_state, strategy, 1)
+    assert vacant_review.reason == "no_current_authority"
+    assert vacant_review.authorized_actor_id is None
+    assert vacant_review.service_provision is None
+
     member = remote_staff_state.entities[authorized_member].model_copy(update={"location_id": site.id})
     staffed_state = remote_staff_state.model_copy(update={
         "entities": {**remote_staff_state.entities, authorized_member: member},

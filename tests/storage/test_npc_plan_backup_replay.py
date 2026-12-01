@@ -170,7 +170,7 @@ def _event_context_rows(repository, world_id):
 
 @pytest.mark.parametrize("first_restore_streaming", [False, True])
 def test_actual_npc_plan_transaction_survives_genesis_and_two_restore_cycles(
-    tmp_path, first_restore_streaming,
+    tmp_path, first_restore_streaming, monkeypatch,
 ):
     scope = AccessScope(tenant_id=uuid4(), user_id=uuid4())
     databases = [
@@ -183,7 +183,15 @@ def test_actual_npc_plan_transaction_survives_genesis_and_two_restore_cycles(
     try:
         world_id, branch_id, source_head = _run_leased_route(source, scope)
         source_event_contexts = _event_context_rows(source, world_id)
-        source_genesis = source.replay(scope, world_id, branch_id, from_genesis=True)
+        from world_engine.storage import npc_plan_replay
+
+        with monkeypatch.context() as patcher:
+            patcher.setattr(
+                npc_plan_replay,
+                "_parse_source_event",
+                lambda _record: pytest.fail("repository replay should reuse its already-parsed event batch"),
+            )
+            source_genesis = source.replay(scope, world_id, branch_id, from_genesis=True)
         assert source_genesis.state_hash == source_head.state_hash
 
         journey = source_head.state.travel_journeys[0]

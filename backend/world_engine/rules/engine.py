@@ -101,6 +101,7 @@ from world_engine.domain.work_shift_events import WorkShiftPaidEvent, work_shift
 from world_engine.domain.components import (
     AttributesComponent,
     CapabilitiesComponent,
+    CombatCoverComponent,
     CombatEncounterComponent,
     DailyRoutineComponent,
     GoalRecord,
@@ -153,6 +154,7 @@ from world_engine.domain.investigation import (
     assessment_text,
     compare_evidence_sources,
     entity_visible_to_actor,
+    known_observation,
     validate_disclosure_record,
     validate_assessment_record,
 )
@@ -192,6 +194,7 @@ from world_engine.domain.gameplay_events import (
     BackgroundRoutineAdvancedEvent,
     BackgroundRoutineAgentExpectation,
     BackgroundRoutineNeedExpectation,
+    CombatCoverResolvedEvent,
     ComponentReplacedEvent,
     ConsumedResourceFlow,
     CombatExchangeResolvedEvent,
@@ -248,17 +251,24 @@ from world_engine.domain.inventory import allocate_fifo_lots
 from world_engine.domain.combat import (
     COMBAT_ATTACK_POLICY,
     COMBAT_ATTACK_POLICY_V1,
+    COMBAT_ATTACK_POLICY_COVER,
     COMBAT_ATTACK_ROLL_LABEL,
+    COMBAT_COVER_DURATION,
+    COMBAT_COVER_WINDOW,
     COMBAT_EXCHANGE_DURATION,
     active_combat_opponent,
     combat_attack_chance,
+    combat_cover_for_exchange,
+    combat_covered_attack_chance,
     combat_damage,
     combat_death_protection_enabled,
 )
+from world_engine.domain.relationship_policy import settle_relationship_change
 from world_engine.domain.open_actions import (
     OPEN_ACTION_POLICY,
     OPEN_ACTION_ROLL_LABEL,
     OpenActionResolvedEvent,
+    OpenRelationshipSettlement,
     open_action_chance,
     open_action_outcome,
 )
@@ -306,6 +316,7 @@ from .contracts import (
     WorkShiftIntent,
     BackgroundAgentChoice,
     AttackIntent,
+    CoverAllyIntent,
     ConsumeIntent,
     DiscloseRelationshipPartnershipIntent,
     ExploreIntent,
@@ -1140,6 +1151,8 @@ class RuleEngine:
             return self._safe_conduct_change(state, action, context)
         if isinstance(action, (OfferCombatTruceIntent, ResolveCombatTruceIntent)):
             return self._combat_truce_change(state, action, context)
+        if isinstance(action, CoverAllyIntent):
+            return self._cover_ally(state, actor, action, context)
         if isinstance(action, AttackIntent):
             return self._attack(state, actor, action, context)
         if isinstance(action, TreatInjuryIntent):
@@ -2527,6 +2540,11 @@ class RuleEngine:
                     return self._rejected(context, "open_action_target_unavailable", "State tag targets must be active and co-located.")
                 if target.components.get("hidden") is True and target.id not in observed:
                     return self._rejected(context, "open_action_target_unseen", "State tag target is not visible to this character.")
+            pair_dimensions = [(s.target_id, s.dimension) for s in branch.relation_shifts]
+            if len(set(pair_dimensions)) != len(pair_dimensions):
+                return self._rejected(context, "open_action_duplicate_relation", "Each participant dimension can be assessed once per outcome.")
+            if any(change.target_id not in intent.participant_ids for change in (*branch.relation_shifts, *branch.relation_labels)):
+                return self._rejected(context, "open_action_relation_nonparticipant", "Only an actual participant can have a personal response.")
             for shift in branch.relation_shifts:
                 target = state.entities.get(shift.target_id)
                 if (
@@ -2551,6 +2569,13 @@ class RuleEngine:
                     return self._rejected(context, "open_action_relation_target_unavailable", "Relation label targets must be active co-located characters.")
                 if target.components.get("hidden") is True and target.id not in observed:
                     return self._rejected(context, "open_action_relation_target_unseen", "Relation label target is not visible to this character.")
+                if target.id == state.player_id:
+                    return self._rejected(context, "open_action_player_relation_choice", "Only the player may choose their own relationship label.")
+                if label_shift.new_label == "partner" and not any(
+                    partnership.status == "active" and {partnership.proposer_id, partnership.partner_id} == {actor.id, target.id}
+                    for partnership in state.relationship_partnerships
+                ):
+                    return self._rejected(context, "open_action_partnership_unconfirmed", "A partner label requires a mutually accepted partnership.")
             return None
 
         for branch in (intent.on_success, intent.on_partial, intent.on_failure):
@@ -2636,6 +2661,7 @@ class RuleEngine:
             roll_digest=roll.digest,
             outcome=outcome,
             applied_tag_changes=chosen.tag_changes,
+            track_tag_witnesses=True if chosen.tag_changes else None,
             applied_need_shifts=chosen.need_shifts,
             applied_relation_shifts=chosen.relation_shifts,
             applied_relation_labels=chosen.relation_labels,
@@ -2719,13 +2745,30 @@ class RuleEngine:
                     )
 
         # Apply bounded relation dimension shifts on directed relations involving co-located targets.
+        settlements = []
+        applied_shifts = []
         for idx, shift in enumerate(chosen.relation_shifts):
             relation = known_rel_by_target.get(shift.target_id)
             if relation is None:
                 continue
             prev_val = relation.dimensions.get(shift.dimension)
-            base_num = int(prev_val) if prev_val is not None else 0
-            next_val = max(-100, min(100, base_num + shift.delta))
+            # A model label or asserted difficulty does not certify a key relationship event.
+            # Material outcomes keep their own registered receipt and policy.
+            # An incidental skill gain or small expenditure doesn't turn the same
+            # daily contact into a new class of relationship evidence.
+            routine = intent.category if intent.category in {"daily_life", "social_gathering"} else None
+            ordinal = relation.open_routine_counts.get(f"{routine}.{shift.dimension}", 0) + 1 if routine else None
+            settlement = settle_relationship_change(
+                prev_val if prev_val is not None else 0, shift.delta, routine_occurrence=ordinal,
+            )
+            settlements.append(OpenRelationshipSettlement(
+                target_id=shift.target_id, dimension=shift.dimension, proposed_delta=shift.delta,
+                before=settlement.current_score, after=settlement.resulting_score, reason=settlement.outcome, routine_occurrence=ordinal,
+            ))
+            if not settlement.applied_delta:
+                continue
+            applied_shifts.append(shift)
+            next_val = settlement.resulting_score
             events.append(
                 RelationDimensionChangedEvent(
                     event_id=self._event_id(context, f"open_action.relation.{idx}"),
@@ -2733,10 +2776,17 @@ class RuleEngine:
                     dimension=shift.dimension,
                     expected_previous=prev_val,
                     value=next_val,
+                    open_routine_key=routine,
                     evidence_refs=[resolved_event_id],
                     visibility={"policy": "subject_ids", "subject_ids": sorted((str(actor.id), str(shift.target_id)))},
                 )
             )
+
+        if settlements:
+            index = events.index(resolved_event)
+            events[index] = resolved_event.model_copy(update={
+                "relationship_settlements": tuple(settlements), "applied_relation_shifts": tuple(applied_shifts),
+            })
 
         # Record scoped witness memories for actor + co-located participants only.
         if chosen.witness_memory:
@@ -4787,6 +4837,132 @@ class RuleEngine:
             events=[event],
         )
 
+    def _cover_ally(
+        self, state: WorldState, actor: WorldEntity, intent: CoverAllyIntent, context: RuleContext,
+    ) -> RuleResolution:
+        duration = COMBAT_COVER_DURATION
+        issue = self._duration_issue(state, actor, duration)
+        if issue is not None:
+            return self._rejected(context, *issue)
+        protected = state.entities.get(intent.protected_id)
+        if (
+            protected is None
+            or protected.kind not in {"character", "person"}
+            or protected.status != "active"
+            or actor.id == protected.id
+            or actor.location_id is None
+            or protected.location_id != actor.location_id
+        ):
+            return self._rejected(
+                context, "combat_cover_target_unavailable",
+                "Cover must name another active character at your current location.",
+            )
+        if active_combat_opponent(state, actor) is not None:
+            return self._rejected(
+                context, "combat_cover_actor_engaged",
+                "A character already engaged in combat cannot cover another participant.",
+            )
+        if protected.components.get("hidden") is True and protected.id not in _observed_entities(state, actor.id):
+            return self._rejected(context, "combat_cover_target_unseen", "The character has not been discovered.")
+        pair = active_combat_opponent(state, protected)
+        if pair is None:
+            return self._rejected(
+                context, "combat_cover_encounter_unavailable",
+                "Cover requires a character already in an active co-located encounter.",
+            )
+        encounter, opponent = pair
+        if opponent.id == actor.id or opponent.id == protected.id:
+            return self._rejected(
+                context, "combat_cover_actor_participant",
+                "A combat participant cannot protect themself or the opposing combatant this way.",
+            )
+        if opponent.components.get("hidden") is True and opponent.id not in _observed_entities(state, actor.id):
+            return self._rejected(context, "combat_cover_threat_unseen", "The encounter's opponent has not been discovered.")
+
+        resolved_tick = state.current_tick + duration
+        previous_cover: CombatCoverComponent | None = None
+        raw_cover = protected.components.get("combat_cover")
+        if raw_cover is not None:
+            try:
+                previous_cover = CombatCoverComponent.model_validate(raw_cover)
+            except (TypeError, ValueError):
+                return self._rejected(context, "combat_cover_state_invalid", "The character's cover record is invalid.")
+            if (
+                previous_cover.active
+                and previous_cover.encounter_id == encounter.encounter_id
+                and previous_cover.opponent_id == opponent.id
+                and previous_cover.expires_tick >= resolved_tick
+            ):
+                return self._rejected(
+                    context, "combat_cover_already_active",
+                    "This participant already has cover in the current encounter.",
+                )
+
+        for candidate in state.entities.values():
+            if candidate.id == protected.id:
+                continue
+            raw_candidate_cover = candidate.components.get("combat_cover")
+            if raw_candidate_cover is None:
+                continue
+            try:
+                candidate_cover = CombatCoverComponent.model_validate(raw_candidate_cover)
+            except (TypeError, ValueError):
+                continue
+            if (
+                not candidate_cover.active
+                or candidate_cover.protector_id != actor.id
+                or candidate_cover.expires_tick < resolved_tick
+            ):
+                continue
+            candidate_pair = active_combat_opponent(state, candidate)
+            if (
+                candidate_pair is not None
+                and candidate_pair[0].encounter_id == candidate_cover.encounter_id
+                and candidate_pair[1].id == candidate_cover.opponent_id
+                and candidate.location_id == actor.location_id
+            ):
+                return self._rejected(
+                    context, "combat_cover_actor_busy",
+                    "A character can cover only one active encounter participant at a time.",
+                )
+
+        event = CombatCoverResolvedEvent(
+            event_id=self._event_id(context, "combat.cover"),
+            world_id=context.world_id,
+            branch_id=context.branch_id,
+            command_id=context.command_id,
+            ruleset_version=context.ruleset_version,
+            actor_id=actor.id,
+            protected_id=protected.id,
+            opponent_id=opponent.id,
+            encounter_id=encounter.encounter_id,
+            location_id=actor.location_id,
+            expected_cover_revision=previous_cover.revision if previous_cover is not None else None,
+            started_tick=state.current_tick,
+            resolved_tick=resolved_tick,
+            expires_tick=resolved_tick + COMBAT_COVER_WINDOW,
+            visibility={
+                "policy": "subject_ids",
+                "subject_ids": sorted((str(actor.id), str(protected.id), str(opponent.id))),
+            },
+        )
+        return self._resolution(
+            state,
+            context,
+            status="succeeded",
+            code="combat_cover_registered",
+            message="You take cover beside the participant. Their opponent is less likely to hit them once for the next five minutes.",
+            details={
+                "protected_id": str(protected.id),
+                "opponent_id": str(opponent.id),
+                "encounter_id": str(encounter.encounter_id),
+                "hit_chance_penalty_percent": 25,
+                "expires_tick": event.expires_tick,
+            },
+            elapsed_ticks=duration,
+            events=[event],
+        )
+
     def _private_gift_change(
         self,
         state: WorldState,
@@ -5030,6 +5206,23 @@ class RuleEngine:
         target_health = self._health(target)
         if target_health is None:
             return self._rejected(context, "target_has_no_health", "The target has no registered health component.")
+        if actor_encounter is not None:
+            encounter_id = actor_encounter[0].encounter_id
+            exchange_number = actor_encounter[0].exchange_count + 1
+        else:
+            encounter_id = uuid5(context.command_id, f"{context.ruleset_version}:combat.encounter")
+            exchange_number = 1
+        try:
+            active_cover = combat_cover_for_exchange(
+                state,
+                target,
+                attacker_id=actor.id,
+                encounter_id=encounter_id,
+                location_id=actor.location_id,
+                started_tick=state.current_tick,
+            )
+        except (TypeError, ValueError):
+            return self._rejected(context, "combat_cover_state_invalid", "The target's cover record is invalid.")
         inventory_event: ComponentReplacedEvent | None = None
         consumed: ResourceConsumedEvent | None = None
         if intent.weapon_resource_id is not None:
@@ -5057,8 +5250,14 @@ class RuleEngine:
                     )
                 ],
             )
-        attack_policy = COMBAT_ATTACK_POLICY if intent.weapon_resource_id is not None else COMBAT_ATTACK_POLICY_V1
+        attack_policy = (
+            COMBAT_ATTACK_POLICY_COVER
+            if active_cover is not None
+            else COMBAT_ATTACK_POLICY if intent.weapon_resource_id is not None else COMBAT_ATTACK_POLICY_V1
+        )
         chance = combat_attack_chance(actor, target, weapon_resource_id=intent.weapon_resource_id)
+        if active_cover is not None:
+            chance = combat_covered_attack_chance(chance)
         roll = self._roll(context, COMBAT_ATTACK_ROLL_LABEL, 100)
         hit = roll.value <= chance
         roll = roll.model_copy(update={"outcome": "hit" if hit else "miss"})
@@ -5076,12 +5275,6 @@ class RuleEngine:
             if target.components.get("combat_encounter") is not None
             else None
         )
-        if actor_encounter is not None:
-            encounter_id = actor_encounter[0].encounter_id
-            exchange_number = actor_encounter[0].exchange_count + 1
-        else:
-            encounter_id = uuid5(context.command_id, f"{context.ruleset_version}:combat.encounter")
-            exchange_number = 1
         exchange_event = CombatExchangeResolvedEvent(
             event_id=self._event_id(context, "combat.exchange"),
             world_id=context.world_id,
@@ -6262,9 +6455,7 @@ class RuleEngine:
 def _observed_entities(state: WorldState, actor_id: UUID) -> set[UUID]:
     return {
         record.subject_id for record in state.knowledge
-        if record.subject_id is not None and actor_id in {record.holder_id, record.owner_id}
-        and record.kind == "observation" and record.received_tick <= state.current_tick
-        and (record.valid_from_tick is None or record.valid_from_tick <= state.current_tick)
+        if record.subject_id is not None and known_observation(record, actor_id, state.current_tick)
     }
 
 

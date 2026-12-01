@@ -4,15 +4,27 @@ from uuid import UUID, uuid4, uuid5
 
 import pytest
 
+from world_engine.application.actions import action_scene
+from world_engine.domain.combat import (
+    COMBAT_ATTACK_POLICY_COVER,
+    COMBAT_ATTACK_POLICY_V1,
+    COMBAT_ATTACK_ROLL_LABEL,
+    combat_attack_chance,
+    combat_covered_attack_chance,
+    combat_roll_digest,
+    combat_roll_value,
+)
+from world_engine.domain.components import CombatCoverComponent
 from world_engine.domain.combat_validation import validate_combat_batch
 from world_engine.domain.errors import InvalidEvent
 from world_engine.domain.gameplay_events import (
+    CombatCoverResolvedEvent,
     CombatExchangeResolvedEvent,
     CombatRetreatResolvedEvent,
     DamageAppliedEvent,
     MovementCompletedEvent,
 )
-from world_engine.domain.models import TimeAdvancedEvent, WorldState
+from world_engine.domain.models import TimeAdvancedEvent, WorldEntity, WorldState
 from world_engine.domain.reducers import apply_event
 from world_engine.rules import RuleContext, RuleEngine
 
@@ -87,6 +99,16 @@ def _replay(state: WorldState, events):
     for event in events:
         current = apply_event(current, event)
     return current
+
+
+def _local_character(ident: UUID, location_id: UUID, name: str) -> WorldEntity:
+    return WorldEntity(
+        id=ident,
+        kind="character",
+        name=name,
+        location_id=location_id,
+        components={"health": {"current": 1000, "maximum": 1000}},
+    )
 
 
 def test_attack_persists_the_seeded_exchange_and_symmetric_encounter_state():
@@ -242,6 +264,156 @@ def test_follow_up_attack_advances_the_same_encounter_and_ordinary_move_is_rejec
     assert after_second.entities[actor_id].components["combat_encounter"]["exchange_count"] == 2
     assert after_second.entities[opponent_id].components["combat_encounter"]["exchange_count"] == 2
     assert after_second.entities[actor_id].location_id == location_id
+
+
+def test_cover_is_one_shot_bound_to_its_encounter_and_has_a_real_effect():
+    state, location_id, _, _, actor_id, target_id = _state()
+    other_actor_id, other_target_id, protector_id = uuid4(), uuid4(), uuid4()
+    state = state.model_copy(update={
+        "entities": {
+            **state.entities,
+            other_actor_id: _local_character(other_actor_id, location_id, "Cato"),
+            other_target_id: _local_character(other_target_id, location_id, "Dara"),
+            protector_id: _local_character(protector_id, location_id, "Eli"),
+        },
+    })
+    engine = RuleEngine()
+    first = engine.evaluate(state, {"kind": "attack", "target_id": str(target_id)},
+                            _context(actor_id, UUID(int=10)))
+    engaged = _replay(state, first.events)
+    other = engine.evaluate(engaged, {"kind": "attack", "target_id": str(other_target_id)},
+                            _context(other_actor_id, UUID(int=11)))
+    engaged = _replay(engaged, other.events)
+
+    scene = action_scene(engaged.model_dump(mode="json"), str(protector_id), authoritative=engaged)
+    choices = scene.get("combat_cover_options")
+    assert choices is not None
+    assert {row["protected_id"] for row in choices["targets"]} == {
+        str(actor_id), str(target_id), str(other_actor_id), str(other_target_id),
+    }
+    selected = next(row for row in choices["targets"] if row["protected_id"] == str(target_id))
+    command_id = UUID(int=12)
+    context = _context(protector_id, command_id)
+    intent = {"kind": "cover_ally", "protected_id": str(target_id)}
+    cover = engine.evaluate(engaged, intent, context)
+    assert cover.outcome.code == "combat_cover_registered"
+    assert cover.elapsed_ticks == 10
+    event = next(row for row in cover.events if isinstance(row, CombatCoverResolvedEvent))
+    assert event.encounter_id == UUID(engaged.entities[target_id].components["combat_encounter"]["encounter_id"])
+    assert event.opponent_id == actor_id
+    validate_combat_batch(
+        cover.events,
+        world_id=context.world_id,
+        branch_id=context.branch_id,
+        command_id=command_id,
+        ruleset_version=context.ruleset_version,
+        actor_id=protector_id,
+        command_type="action.cover_ally",
+        command_payload=intent,
+        state=engaged,
+    )
+    covered = _replay(engaged, cover.events)
+    active_cover = CombatCoverComponent.model_validate(covered.entities[target_id].components["combat_cover"])
+    assert active_cover.active
+    assert active_cover.protector_id == protector_id
+    assert active_cover.placed_tick == covered.current_tick
+    assert active_cover.expires_tick == covered.current_tick + 300
+    assert selected["opponent_id"] == str(actor_id)
+
+    # An attack in a different active pair at the same location keeps its old policy.
+    unrelated_base = combat_attack_chance(covered.entities[other_actor_id], covered.entities[other_target_id])
+    unrelated = engine.evaluate(
+        covered,
+        {"kind": "attack", "target_id": str(other_target_id)},
+        _context(other_actor_id, UUID(int=13)),
+    )
+    unrelated_exchange = next(row for row in unrelated.events if isinstance(row, CombatExchangeResolvedEvent))
+    assert unrelated_exchange.policy_version == COMBAT_ATTACK_POLICY_V1
+    assert unrelated_exchange.chance_percent == unrelated_base
+    after_unrelated = _replay(covered, unrelated.events)
+    assert after_unrelated.entities[target_id].components["combat_cover"]["active"] is True
+
+    base_chance = combat_attack_chance(after_unrelated.entities[actor_id], after_unrelated.entities[target_id])
+    covered_chance = combat_covered_attack_chance(base_chance)
+    roll_command = next(
+        UUID(int=1000 + number) for number in range(100_000)
+        if covered_chance < combat_roll_value(combat_roll_digest(
+            world_id=UUID(int=1), branch_id=UUID(int=2), command_id=UUID(int=1000 + number),
+            ruleset_version="1.0.0", label=COMBAT_ATTACK_ROLL_LABEL,
+        ), 100) <= base_chance
+    )
+    targeted = engine.evaluate(
+        after_unrelated,
+        {"kind": "attack", "target_id": str(target_id)},
+        _context(actor_id, roll_command),
+    )
+    targeted_exchange = next(row for row in targeted.events if isinstance(row, CombatExchangeResolvedEvent))
+    assert targeted_exchange.policy_version == COMBAT_ATTACK_POLICY_COVER
+    assert targeted_exchange.chance_percent == covered_chance
+    assert targeted_exchange.outcome == "miss"
+    after_targeted = _replay(after_unrelated, targeted.events)
+    assert after_targeted.entities[target_id].components["health"]["current"] == 1000
+    assert after_targeted.entities[target_id].components["combat_cover"]["active"] is False
+
+    next_attack = engine.evaluate(
+        after_targeted,
+        {"kind": "attack", "target_id": str(target_id)},
+        _context(actor_id, UUID(int=200000)),
+    )
+    next_exchange = next(row for row in next_attack.events if isinstance(row, CombatExchangeResolvedEvent))
+    assert next_exchange.policy_version == COMBAT_ATTACK_POLICY_V1
+    assert next_exchange.chance_percent == base_chance
+
+
+def _covered_active_encounter(command_offset: int = 0):
+    state, location_id, destination_id, route_id, actor_id, opponent_id = _state()
+    protector_id = uuid4()
+    state = state.model_copy(update={
+        "entities": {
+            **state.entities,
+            protector_id: _local_character(protector_id, location_id, "Mira"),
+        },
+    })
+    engine = RuleEngine()
+    attack = engine.evaluate(state, {"kind": "attack", "target_id": str(opponent_id)},
+                             _context(actor_id, UUID(int=30 + command_offset)))
+    engaged = _replay(state, attack.events)
+    cover = engine.evaluate(engaged, {"kind": "cover_ally", "protected_id": str(opponent_id)},
+                            _context(protector_id, UUID(int=31 + command_offset)))
+    covered = _replay(engaged, cover.events)
+    return engine, covered, location_id, destination_id, route_id, actor_id, opponent_id, protector_id
+
+
+def test_truce_acceptance_clears_the_matching_cover():
+    engine, covered, _location, _destination, _route, actor, opponent, _protector = _covered_active_encounter(0)
+    last_event_id = UUID(covered.entities[actor].components["combat_encounter"]["last_event_id"])
+    offer = engine.evaluate(
+        covered, {"kind": "offer_combat_truce", "expected_last_event_id": str(last_event_id)},
+        _context(actor, UUID(int=32)),
+    )
+    offered = _replay(covered, offer.events)
+    offer_id = offer.events[0].resulting_offer.offer_id
+    acceptance = engine.evaluate(
+        offered, {"kind": "resolve_combat_truce", "offer_id": str(offer_id), "operation": "accept"},
+        _context(opponent, UUID(int=33)),
+    )
+    after = _replay(offered, acceptance.events)
+    assert after.entities[opponent].components["combat_encounter"]["status"] == "resolved"
+    assert after.entities[opponent].components["combat_cover"]["active"] is False
+
+
+def test_retreat_clears_the_matching_cover_when_movement_resolves_the_encounter():
+    engine, covered, _location, destination, route, actor, opponent, _protector = _covered_active_encounter(2)
+    retreat = engine.evaluate(
+        covered,
+        {"kind": "retreat", "destination_id": str(destination), "route_id": str(route)},
+        _context(actor, UUID(int=34)),
+    )
+    after = _replay(covered, retreat.events)
+    assert after.entities[actor].location_id == destination
+    assert after.entities[actor].components["combat_encounter"]["status"] == "retreated"
+    assert after.entities[opponent].components["combat_encounter"]["status"] == "retreated"
+    assert after.entities[opponent].components["combat_cover"]["active"] is False
 
 
 def test_retreat_uses_the_existing_route_and_closes_the_active_encounter():

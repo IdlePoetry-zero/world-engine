@@ -165,6 +165,8 @@ class RoutingModels:
         if request.role_task is RoleTask.INTENT:
             text = request.messages[-1].content
             output = {"intent": self.routes[text], "explanation": "请按已知范围处理。"}
+        elif request.role_task is RoleTask.GM_ANSWER:
+            output = {"answer": "这是一个假设问题。", "references": []}
         elif request.role_task is RoleTask.AUTHOR_ASSIST:
             output = {"answer": "这条设定建议仍待作者在编辑器中审核。", "references": []}
         else:
@@ -176,6 +178,29 @@ class RoutingModels:
 class NeverActionModel:
     async def generate(self, _scope, _request):
         raise AssertionError("a read-only/clarification route must not invoke the action planner")
+
+
+class StaticActionProposalModel:
+    def __init__(self, output):
+        self.output = output
+        self.requests = []
+
+    async def generate(self, _scope, request):
+        self.requests.append(request)
+        Draft202012Validator(dict(request.output_schema)).validate(self.output)
+        return SimpleNamespace(normalized_output=self.output)
+
+
+class RecordingOpenActionAdjudicator:
+    def __init__(self, *, decision="defer", intent=None, reason="自由动作暂缓。"):
+        self.decision = decision
+        self.intent = intent
+        self.reason = reason
+        self.calls = []
+
+    async def adjudicate_player_action(self, scope, state, actor_id, player_input, *, trace):
+        self.calls.append((scope, state, actor_id, player_input, trace))
+        return SimpleNamespace(decision=self.decision, intent=self.intent, reason=self.reason)
 
 
 class ProposalModel:
@@ -215,11 +240,12 @@ class RecordingRuleEngine(RuleEngine):
         return resolution
 
 
-def _service(case, conversation_models, action_models, engine):
+def _service(case, conversation_models, action_models, engine, *, open_action_adjudicator=None):
     repository = case["repository"]
     operations = OperationsStore(case["operations_path"])
     actions = RulesActionDispatcher(
         repository, action_models, engine, ACTION_INTENT_ADAPTER, RuleContext,
+        open_action_adjudicator=open_action_adjudicator,
     )
     return ConversationApplication(
         WorldApplication(repository, None),
@@ -252,6 +278,91 @@ async def test_classifier_routes_hidden_archive_edit_to_author_and_array_choice_
     assert clarification_result["kind"] == "clarification"
     assert clarification_result["world_effect"] is False
     assert routes.calls == [RoleTask.INTENT, RoleTask.AUTHOR_ASSIST, RoleTask.INTENT]
+    assert _snapshot(case) == before
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "proposal",
+    [
+        {
+            "action": None,
+            "clarification": "请先说明你要办理哪一个班次。",
+            "classification": "missing_detail",
+        },
+        # Old action-planner integrations still validate and receive a safe
+        # clarification when they omit the new classification field.
+        {"action": None, "clarification": "请先说明你要办理哪一个班次。"},
+    ],
+)
+async def test_work_without_a_selected_shift_clarifies_without_freeform_fallback_or_job(
+    authority_case, proposal,
+):
+    case = authority_case
+    before = _snapshot(case)
+    text = "去工作，但我还没选班次。"
+    routes = RoutingModels({text: "action"})
+    action_model = StaticActionProposalModel(proposal)
+    adjudicator = RecordingOpenActionAdjudicator(decision="execute")
+    service = _service(case, routes, action_model, RuleEngine(), open_action_adjudicator=adjudicator)
+
+    result = await service.send(case["identity"], _message(case, text=text, mode="auto"))
+
+    assert result["kind"] == "clarification"
+    assert result["world_effect"] is False
+    assert result["content"] == "请先说明你要办理哪一个班次。"
+    assert len(action_model.requests) == 1
+    assert routes.calls == [RoleTask.INTENT]
+    assert adjudicator.calls == []
+    assert case["repository"].list_jobs(case["identity"], case["world_id"], case["branch_id"]) == []
+    assert _snapshot(case) == before
+
+
+@pytest.mark.asyncio
+async def test_clear_unsupported_action_uses_open_action_adjudicator_once(authority_case):
+    case = authority_case
+    before = _snapshot(case)
+    text = "修理這台未被固定行動模板涵蓋的收音機。"
+    routes = RoutingModels({text: "action"})
+    action_model = StaticActionProposalModel({
+        "action": None,
+        "clarification": "這項明確行動不屬於固定行動模板。",
+        "classification": "unsupported",
+    })
+    adjudicator = RecordingOpenActionAdjudicator(reason="缺少可核實的修理條件，暫不執行。")
+    service = _service(case, routes, action_model, RuleEngine(), open_action_adjudicator=adjudicator)
+
+    result = await service.send(case["identity"], _message(case, text=text, mode="auto"))
+
+    assert result["kind"] == "clarification"
+    assert result["world_effect"] is False
+    assert len(action_model.requests) == 1
+    assert routes.calls == [RoleTask.INTENT]
+    assert len(adjudicator.calls) == 1
+    assert adjudicator.calls[0][3] == text
+    assert adjudicator.calls[0][4].world_id == str(case["world_id"])
+    assert adjudicator.calls[0][4].branch_id == str(case["branch_id"])
+    assert adjudicator.calls[0][4].parent_trace is not None
+    assert case["repository"].list_jobs(case["identity"], case["world_id"], case["branch_id"]) == []
+    assert _snapshot(case) == before
+
+
+@pytest.mark.asyncio
+async def test_hypothetical_work_question_does_not_reach_action_planner_or_fallback(authority_case):
+    case = authority_case
+    before = _snapshot(case)
+    text = "如果我去工作呢？"
+    routes = RoutingModels({text: "hypothetical"})
+    adjudicator = RecordingOpenActionAdjudicator(decision="execute")
+    service = _service(case, routes, NeverActionModel(), RuleEngine(), open_action_adjudicator=adjudicator)
+
+    result = await service.send(case["identity"], _message(case, text=text, mode="auto"))
+
+    assert result["kind"] == "hypothetical"
+    assert result["world_effect"] is False
+    assert routes.calls == [RoleTask.INTENT, RoleTask.GM_ANSWER]
+    assert adjudicator.calls == []
+    assert case["repository"].list_jobs(case["identity"], case["world_id"], case["branch_id"]) == []
     assert _snapshot(case) == before
 
 

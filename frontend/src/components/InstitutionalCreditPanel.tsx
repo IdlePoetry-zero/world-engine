@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import type { InstitutionalCreditContext, InstitutionalCreditContract, InstitutionalCreditCounterparty, InstitutionalCreditInstitution, InstitutionalFinanceContext, InstitutionalFinanceCurrency, InstitutionalFinanceOrganization } from '../api/client'
+import type { InstitutionalCreditContext, InstitutionalCreditContract, InstitutionalCreditCounterparty, InstitutionalCreditInstitution, InstitutionalFinanceContext, InstitutionalFinanceCurrency, InstitutionalFinanceOrganization, SceneRecordAction } from '../api/client'
 import { Icon } from './Icon'
 import type { SceneCreditAction } from '../api/client'
 
@@ -35,7 +35,7 @@ export function InstitutionalCreditPanel({
   projectionLoading: boolean
   canPrepareAction: boolean
   canPrepareQuery: boolean
-  onPrepareAction: (text: string) => void
+  onPrepareAction: (text: string, action?: SceneRecordAction) => void
   onPrepareQuery: (text: string) => void
   onPreviewResolution: (action: SceneCreditAction, label: string) => void
 }) {
@@ -55,13 +55,13 @@ export function InstitutionalCreditPanel({
   const counterparties = credit.visible_credit_counterparties
   const contracts = credit.institutional_credit_contracts
   const lenderOptions = institutions.filter((institution) => counterparties.some((row) => row.represented_organization_id === institution.organization_id && row.shared_currency_resource_ids.length > 0))
-  const selectedLender = lenderOptions.find((row) => row.organization_id === lenderId) ?? lenderOptions[0]
+  const selectedLender = lenderOptions.find((row) => row.organization_id === lenderId)
   const lenderCounterparties = selectedLender
     ? counterparties.filter((row) => row.represented_organization_id === selectedLender.organization_id && row.shared_currency_resource_ids.length > 0)
     : []
-  const selectedCounterparty = lenderCounterparties.find((row) => row.counterparty_organization_id === counterpartyId) ?? lenderCounterparties[0]
+  const selectedCounterparty = lenderCounterparties.find((row) => row.counterparty_organization_id === counterpartyId)
   const currencies = selectedCounterparty?.shared_currency_resource_ids ?? []
-  const selectedCurrency = currencies.includes(currencyId) ? currencyId : currencies[0] ?? ''
+  const selectedCurrency = currencies.includes(currencyId) ? currencyId : ''
   const currentTick = parseTick(credit.snapshot_tick)
   const principal = parsePositiveMinor(principalInput)
   const total = totalInput.trim() === '' ? null : parsePositiveMinor(totalInput)
@@ -81,9 +81,18 @@ export function InstitutionalCreditPanel({
 
   const prepareOffer = () => {
     if (!canPrepareOffer || !selectedLender || !selectedCounterparty || !selectedCurrency || principal === null || acceptedThrough === null || maturity === null) return
-    const totalClause = total === null ? '' : `应还总额 ${total}。`
     onPrepareAction(
-      `请提出借款方案，出借方机构 ID ${selectedLender.organization_id}，借方机构 ID ${selectedCounterparty.counterparty_organization_id}，币种 ${selectedCurrency}。本金 ${principal}。接受截止于世界第 ${acceptedThrough} 秒。到期于世界第 ${maturity} 秒。${totalClause}`,
+      `向${selectedCounterparty.counterparty_name?.trim() || '所选借方机构'}提出 ${principal} 最小单位的借款方案`,
+      {
+        kind: 'offer_institutional_credit',
+        lender_organization_id: selectedLender.organization_id,
+        borrower_organization_id: selectedCounterparty.counterparty_organization_id,
+        currency_resource_id: selectedCurrency,
+        principal_minor: String(principal),
+        total_repayable_minor: total === null ? null : String(total),
+        accepted_through_tick: String(acceptedThrough),
+        maturity_tick: String(maturity),
+      },
     )
   }
 
@@ -130,25 +139,28 @@ export function InstitutionalCreditPanel({
 
       <section aria-label="新借款方案">
         <header className="shipment-card-heading safe-conduct-section-heading"><strong>准备借款方案</strong><small>{counterparties.length} 个可见对手方</small></header>
-        {selectedLender && selectedCounterparty && currencies.length > 0 ? <article className="shipment-card">
+        {lenderOptions.length > 0 ? <article className="shipment-card">
           <label className="safe-conduct-expiry">
             <span>出借机构</span>
-            <select value={selectedLender.organization_id} onChange={(event) => { setLenderId(event.target.value); setCounterpartyId(''); setCurrencyId('') }} disabled={!canPrepareAction}>
+            <select value={selectedLender?.organization_id ?? ''} onChange={(event) => { setLenderId(event.target.value); setCounterpartyId(''); setCurrencyId('') }} disabled={!canPrepareAction}>
+              <option value="">请选择出借机构</option>
               {lenderOptions.map((institution) => <option key={institution.organization_id} value={institution.organization_id}>{institution.name?.trim() || institution.organization_id}</option>)}
             </select>
           </label>
           <label className="safe-conduct-expiry">
             <span>借方机构</span>
-            <select value={selectedCounterparty.counterparty_organization_id} onChange={(event) => { setCounterpartyId(event.target.value); setCurrencyId('') }} disabled={!canPrepareAction}>
+            <select value={selectedCounterparty?.counterparty_organization_id ?? ''} onChange={(event) => { setCounterpartyId(event.target.value); setCurrencyId('') }} disabled={!canPrepareAction || !selectedLender}>
+              <option value="">请选择借方机构</option>
               {lenderCounterparties.map((counterparty) => <option key={counterparty.counterparty_organization_id} value={counterparty.counterparty_organization_id}>{counterparty.counterparty_name?.trim() || counterparty.counterparty_organization_id}</option>)}
             </select>
           </label>
           <label className="safe-conduct-expiry">
             <span>共同登记币种资源 ID</span>
-            <select value={selectedCurrency} onChange={(event) => setCurrencyId(event.target.value)} disabled={!canPrepareAction}>
+            <select value={selectedCurrency} onChange={(event) => setCurrencyId(event.target.value)} disabled={!canPrepareAction || !selectedCounterparty}>
+              <option value="">请选择币种</option>
               {currencies.map((currency) => <option key={currency} value={currency}>{currency}</option>)}
             </select>
-            {selectedCounterparty.shared_currency_resource_ids_truncated && <small>该对手方的共同币种列表已截断。</small>}
+            {selectedCounterparty?.shared_currency_resource_ids_truncated && <small>该对手方的共同币种列表已截断。</small>}
           </label>
           <ExactIntegerField label="本金（最小货币单位）" value={principalInput} onChange={setPrincipalInput} disabled={!canPrepareAction} placeholder="正整数，不超过 30 位" />
           <ExactIntegerField label="应还总额（可选，最小货币单位）" value={totalInput} onChange={setTotalInput} disabled={!canPrepareAction} placeholder="留空表示仅偿还本金" />
@@ -161,9 +173,9 @@ export function InstitutionalCreditPanel({
           {maturity === MAX_TICK && <p className="shipment-empty" role="alert">到期世界秒必须低于最大有符号值，为逾期登记保留后续时刻。</p>}
           {acceptedThrough !== null && maturity !== null && currentTick !== null && !offerDatesAreValid && maturity !== MAX_TICK && <p className="shipment-empty" role="alert">请确认接受截止世界秒不早于快照时刻，且早于到期世界秒。</p>}
           <div className="promise-actions">
-            <button type="button" className="button button-secondary button-small" onClick={prepareOffer} disabled={!canPrepareOffer} title={canPrepareAction ? '只填入行动草稿；编辑后再发送' : '角色当前不能准备行动'}>准备提出方案</button>
+            <button type="button" className="button button-secondary button-small" onClick={prepareOffer} disabled={!canPrepareOffer} title={canPrepareAction ? '核对双方、币种与条款后预览借款方案' : '角色当前不能准备行动'}>预览借款方案</button>
           </div>
-          <p className="author-revision-help">方案只会填入行动草稿，不会提交或划拨资金。引擎会再次核验签署权、条款与资金。</p>
+          <p className="author-revision-help">预览只列出你选择的借贷双方与条款；确认后才会提交方案，不会自动划拨资金。</p>
         </article> : <p className="shipment-empty" role="status">没有同时具备可代表出借机构、可见对手方和共同登记币种的方案选项。</p>}
       </section>
 
@@ -242,7 +254,7 @@ function TreasuryReserveDraft({ organizationId, currency, canPrepareAction, onPr
   organizationId: string
   currency: InstitutionalFinanceCurrency
   canPrepareAction: boolean
-  onPrepareAction: (text: string) => void
+  onPrepareAction: (text: string, action?: SceneRecordAction) => void
 }) {
   const [amountInput, setAmountInput] = useState('')
   const treasuryIsKnown = currency.treasury_balance_minor !== null
@@ -272,13 +284,16 @@ function TreasuryReserveDraft({ organizationId, currency, canPrepareAction, onPr
       <div className="promise-actions">
         <button type="button" className="button button-secondary button-small" disabled={!canPrepare} onClick={() => {
           if (!canPrepare || enteredAmount === null) return
-          onPrepareAction(`请从机构 ${organizationId} 的储备调入财库 ${enteredAmount} ${currency.currency_resource_id}。`)
-        }} title={canPrepareAction ? '只填入行动草稿；编辑并确认后再发送' : '角色当前不能准备行动'}>准备调入财库</button>
+          onPrepareAction(`从该机构储备调入 ${enteredAmount} ${currency.currency_resource_id} 最小单位`, {
+            kind: 'mobilize_treasury_reserve', organization_id: organizationId,
+            currency_resource_id: currency.currency_resource_id, amount_minor: String(enteredAmount),
+          })
+        }} title={canPrepareAction ? '核对组织、币种与金额后预览调入' : '角色当前不能准备行动'}>预览储备调入</button>
       </div>
     </div>
     {amountInput.trim() && enteredAmount === null && <p className="shipment-empty" role="alert">请输入最多 30 位的正整数最小货币单位。</p>}
     {enteredAmount !== null && reserveAmount !== null && !enteredAmountIsCovered && <p className="shipment-empty" role="alert">调入金额不能超过已登记同币种储备 {currency.reserve_cash_minor}。</p>}
-    <p className="author-revision-help">只填入调入行动草稿，由你检查并发送；不会自动偿还借款。</p>
+    <p className="author-revision-help">核对储备来源、币种和金额后预览；该操作不会自动偿还借款。</p>
   </div>
 }
 
@@ -301,7 +316,7 @@ function CreditContractCard({
   canPrepareQuery: boolean
   paymentInput: string
   onPaymentInput: (value: string) => void
-  onPrepareAction: (text: string) => void
+  onPrepareAction: (text: string, action?: SceneRecordAction) => void
   onPrepareQuery: (text: string) => void
   onPreviewResolution: (action: SceneCreditAction, label: string) => void
 }) {
@@ -316,7 +331,8 @@ function CreditContractCard({
   const proposedMaturity = parseTick(extensionMaturityInput.trim())
   const proposedAcceptThrough = parseTick(extensionAcceptThroughInput.trim())
   const extensionOptions = contract.extension_options ?? []
-  const selectedExtensionOrganization = extensionOptions.find((option) => option.organization_id === extensionOrganizationId) ?? extensionOptions[0]
+  const selectedExtensionOrganization = extensionOptions.find((option) => option.organization_id === extensionOrganizationId)
+  const extensionRevision = revision === MAX_TICK.toString() ? null : revision
   const extensionDeadlineValid = now !== null
     && originalMaturity !== null
     && proposedMaturity !== null
@@ -327,6 +343,7 @@ function CreditContractCard({
     && proposedAcceptThrough < proposedMaturity
   const canProposeExtension = canPrepareAction
     && (contract.status === 'active' || contract.status === 'overdue')
+    && extensionRevision !== null
     && selectedExtensionOrganization !== undefined
     && extensionDeadlineValid
   const borrower = institutions.find((institution) => institution.organization_id === contract.borrower_organization_id)
@@ -398,7 +415,7 @@ function CreditContractCard({
 
     {(contract.extensions?.length || contract.extensions_truncated) ? <section className="shipment-list" aria-label="借款展期记录">
       <header className="shipment-card-heading safe-conduct-section-heading"><strong>展期记录</strong><small>{contract.extensions?.length ?? 0} 项</small></header>
-      {contract.extensions?.map((extension) => <CreditExtensionCard key={extension.extension_id} extension={extension} snapshotTick={snapshotTick} currentOverdueTick={contract.overdue_at_tick} remainingTotalMinor={contract.remaining_total_minor} currencyResourceId={contract.currency_resource_id} creditId={contract.credit_id} canPrepareAction={canPrepareAction} onPrepareAction={onPrepareAction} institutions={institutions} />)}
+        {contract.extensions?.map((extension) => <CreditExtensionCard key={extension.extension_id} extension={extension} snapshotTick={snapshotTick} currentOverdueTick={contract.overdue_at_tick} remainingTotalMinor={contract.remaining_total_minor} currencyResourceId={contract.currency_resource_id} creditId={contract.credit_id} creditRevision={extensionRevision} canPrepareAction={canPrepareAction} onPrepareAction={onPrepareAction} institutions={institutions} />)}
       {contract.extensions_truncated && <p className="shipment-empty" role="status">仅显示最近的展期方案，较早记录可能未列出。</p>}
     </section> : null}
 
@@ -410,6 +427,7 @@ function CreditContractCard({
         <label>
           <span>提议机构</span>
           <select style={{ width: '100%', minWidth: 0 }} value={selectedExtensionOrganization?.organization_id ?? ''} onChange={(event) => setExtensionOrganizationId(event.target.value)} disabled={!canPrepareAction}>
+            <option value="">请选择提议机构</option>
             {extensionOptions.map((option) => <option key={option.organization_id} value={option.organization_id}>{option.name?.trim() || `机构 ID ${option.organization_id}`}</option>)}
           </select>
         </label>
@@ -420,24 +438,30 @@ function CreditContractCard({
       {(extensionAcceptThroughInput.trim() && proposedAcceptThrough === null) && <p className="shipment-empty" role="alert">接受截止须为 64 位有符号世界时刻整数秒。</p>}
       {proposedMaturity !== null && proposedAcceptThrough !== null && !extensionDeadlineValid && <p className="shipment-empty" role="alert">新到期时刻必须晚于原到期时刻和当前世界时刻；接受截止须不早于当前世界时刻且早于新到期时刻。</p>}
       <div className="promise-actions">
-        <button type="button" className="button button-secondary button-small" disabled={!canProposeExtension} title={canPrepareAction ? '只填入行动草稿；编辑并确认后再发送' : '角色当前不能准备行动'} onClick={() => {
+        <button type="button" className="button button-secondary button-small" disabled={!canProposeExtension} title={canPrepareAction ? '核对借款、提议机构与时间后预览展期' : '角色当前不能准备行动'} onClick={() => {
           if (!canProposeExtension || !selectedExtensionOrganization || proposedMaturity === null || proposedAcceptThrough === null) return
-          onPrepareAction(`我代表机构 ${selectedExtensionOrganization.organization_id} 提出借款 ${contract.credit_id} 的展期方案。新的到期时刻为世界第 ${proposedMaturity} 秒，接受截止于世界第 ${proposedAcceptThrough} 秒。`)
-        }}>准备提出展期</button>
+          onPrepareAction(`为借款 ${contract.credit_id} 提出展期方案`, {
+            kind: 'propose_credit_extension', credit_id: contract.credit_id,
+            organization_id: selectedExtensionOrganization.organization_id,
+            expected_revision: revision!, new_maturity_tick: String(proposedMaturity),
+            accept_through_tick: String(proposedAcceptThrough),
+          })
+        }}>预览展期方案</button>
       </div>
     </details>}
   </article>
 }
 
-function CreditExtensionCard({ extension, snapshotTick, currentOverdueTick, remainingTotalMinor, currencyResourceId, creditId, canPrepareAction, onPrepareAction, institutions }: {
+function CreditExtensionCard({ extension, snapshotTick, currentOverdueTick, remainingTotalMinor, currencyResourceId, creditId, creditRevision, canPrepareAction, onPrepareAction, institutions }: {
   extension: NonNullable<InstitutionalCreditContract['extensions']>[number]
   snapshotTick: string
   currentOverdueTick?: string | null
   remainingTotalMinor: string
   currencyResourceId: string
   creditId: string
+  creditRevision: string | null
   canPrepareAction: boolean
-  onPrepareAction: (text: string) => void
+  onPrepareAction: (text: string, action?: SceneRecordAction) => void
   institutions: InstitutionalCreditInstitution[]
 }) {
   const snapshot = parseTick(snapshotTick)
@@ -460,9 +484,9 @@ function CreditExtensionCard({ extension, snapshotTick, currentOverdueTick, rema
       {extension.status === 'accepted' && <div><dt>当前剩余应还</dt><dd>{formatMinor(remainingTotalMinor)} 最小单位 · {currencyResourceId}</dd></div>}
     </dl>
     {extension.status === 'accepted' && preservedOverdueTick != null && <p className="author-revision-help">接受展期后，既有逾期起点仍保留。</p>}
-    {extension.can_accept && <ResolutionButton label="准备接受展期" enabled={canPrepareAction} onClick={() => onPrepareAction(`我接受借款展期方案 ${extension.extension_id}。`)} />}
-    {extension.can_decline && <ResolutionButton label="准备拒绝展期" enabled={canPrepareAction} onClick={() => onPrepareAction(`我拒绝借款展期方案 ${extension.extension_id}。`)} />}
-    {extension.can_withdraw && <ResolutionButton label="准备撤回展期" enabled={canPrepareAction} onClick={() => onPrepareAction(`我撤回借款展期方案 ${extension.extension_id}。`)} />}
+    {extension.can_accept && <ResolutionButton label="预览接受展期" enabled={canPrepareAction && creditRevision !== null} onClick={() => creditRevision && onPrepareAction('接受借款展期方案', { kind: 'resolve_credit_extension', credit_id: creditId, extension_id: extension.extension_id, operation: 'accept', expected_revision: creditRevision })} />}
+    {extension.can_decline && <ResolutionButton label="预览拒绝展期" enabled={canPrepareAction && creditRevision !== null} onClick={() => creditRevision && onPrepareAction('拒绝借款展期方案', { kind: 'resolve_credit_extension', credit_id: creditId, extension_id: extension.extension_id, operation: 'decline', expected_revision: creditRevision })} />}
+    {extension.can_withdraw && <ResolutionButton label="预览撤回展期" enabled={canPrepareAction && creditRevision !== null} onClick={() => creditRevision && onPrepareAction('撤回借款展期方案', { kind: 'resolve_credit_extension', credit_id: creditId, extension_id: extension.extension_id, operation: 'withdraw', expected_revision: creditRevision })} />}
     <p className="occupation-id">展期方案 ID · {extension.extension_id} · 借款 {creditId}</p>
   </article>
 }
@@ -496,7 +520,7 @@ function ExactIntegerField({
 }
 
 function ResolutionButton({ label, enabled, onClick }: { label: string; enabled: boolean; onClick: () => void }) {
-  return <div className="promise-actions"><button type="button" className="button button-secondary button-small" onClick={onClick} disabled={!enabled} title={enabled ? '只填入行动草稿；编辑后再发送' : '角色当前不能准备行动'}>{label}</button></div>
+  return <div className="promise-actions"><button type="button" className="button button-secondary button-small" onClick={onClick} disabled={!enabled} title={enabled ? '核对当前版本后预览' : '角色当前不能准备行动'}>{label}</button></div>
 }
 
 function normalizeCreditContext(value: unknown): NormalizedCreditContext | null {

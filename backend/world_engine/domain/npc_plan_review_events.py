@@ -7,9 +7,10 @@ from uuid import UUID, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, TypeAdapter, field_validator, model_validator
 
-from .components import ScheduledEventRecord
+from .components import GoalRecord, ScheduledEventRecord
 from .errors import InvalidEvent
 from .relationship_promises import PromiseReviewChoice
+from .npc_personal_initiative import work_application_posting_id
 from .npc_plan_review import (
     NPC_PLAN_REVIEW_HANDLER_ID,
     NPC_PLAN_REVIEW_HANDLER_VERSION,
@@ -28,7 +29,7 @@ if TYPE_CHECKING:
     from .models import WorldState
 
 NPC_PLAN_REVIEW_RESOLVED_EVENT_TYPE = "core.npc_plan_review_resolved.v1"
-NPC_PLAN_REVIEW_OUTCOMES = frozenset({"ready", "defer", "invalid", "skipped"})
+NPC_PLAN_REVIEW_OUTCOMES = frozenset({"ready", "defer", "declined", "invalid", "skipped"})
 _AUTHOR_ONLY = {"policy": "author_only"}
 _MIN_TICK = -(2**63)
 _MAX_TICK = 2**63 - 1
@@ -145,11 +146,15 @@ class NpcPlanReviewResolvedEvent(NpcPlanReviewEventModel):
     decision_request_id: UUID
     based_on_state_version: StrictInt = Field(ge=0, le=_MAX_REVISION)
     source: Literal["model", "policy"]
-    outcome: Literal["ready", "defer", "invalid", "skipped"]
+    outcome: Literal["ready", "defer", "declined", "invalid", "skipped"]
     plan_id: UUID | None = None
     social_response_request_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     social_response_revision: StrictInt | None = Field(default=None, ge=1, le=_MAX_REVISION, exclude_if=lambda value: value is None)
     promise_choice: PromiseReviewChoice | None = Field(default=None, exclude_if=lambda value: value is None)
+    declined_goal_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    decline_reason: Annotated[StrictStr, Field(min_length=1, max_length=1200)] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     model_call_id: Annotated[StrictStr, Field(min_length=1, max_length=128)] | None = None
     reason: Annotated[StrictStr, Field(min_length=1, max_length=80, pattern=_REASON_PATTERN)]
     decision_note: Annotated[StrictStr, Field(min_length=1, max_length=1200)] | None = None
@@ -186,6 +191,11 @@ class NpcPlanReviewResolvedEvent(NpcPlanReviewEventModel):
             raise ValueError("NPC plan review request ID must bind command, ruleset, schedule, and revision")
         if self.promise_choice is not None and self.outcome != "defer":
             raise ValueError("A recorded promise choice requires a deferred plan review.")
+        if self.outcome == "declined":
+            if self.source != "model" or self.declined_goal_id is None or self.reason != "npc_planning_declined":
+                raise ValueError("An explicit work refusal must be model-sourced and name its own application goal.")
+        elif self.declined_goal_id is not None or self.decline_reason is not None:
+            raise ValueError("Work refusal details are valid only for an explicit declined review.")
         if (self.outcome == "ready") != (self.plan_id is not None):
             raise ValueError("Only a ready NPC plan review may reference a plan_id")
         if (self.social_response_request_id is None) != (self.social_response_revision is None):
@@ -260,6 +270,24 @@ def _validate_ready_plan(state: WorldState, event: NpcPlanReviewResolvedEvent) -
     # The import validates the stored record schema without making this layer
     # responsible for capability registration or execution evidence lookup.
     NpcPlan.model_validate(plan.model_dump(mode="python"))
+
+
+def _declined_application_goal(state: WorldState, event: NpcPlanReviewResolvedEvent) -> GoalRecord:
+    if event.declined_goal_id is None:
+        raise InvalidEvent("An explicit work refusal must name its application goal.")
+    if "social_request_id" in next(
+        (row.payload for row in state.scheduled_events if row.id == event.scheduled_event_id), {},
+    ):
+        raise InvalidEvent("A private-message response review cannot decline a work application.")
+    goal = next((row for row in state.goals if row.id == event.declined_goal_id), None)
+    if (
+        goal is None or goal.owner_id != event.actor_id or goal.status != "active"
+        or goal.created_tick > event.at_tick
+        or goal.deadline is not None and goal.deadline < event.at_tick
+        or work_application_posting_id(goal) is None
+    ):
+        raise InvalidEvent("A work refusal must name this actor's own current application goal.")
+    return goal
 
 
 def apply_npc_plan_review_resolved(
@@ -369,6 +397,8 @@ def apply_npc_plan_review_resolved(
                 _validate_ready_plan(state, parsed)
             elif parsed.plan_id is not None:
                 raise InvalidEvent("Non-ready NPC plan review outcomes cannot reference a plan.")
+            if parsed.outcome == "declined":
+                _declined_application_goal(state, parsed)
 
         from .gameplay_events import ScheduledEventCompletedEvent
         from .reducers import _apply_scheduled_event_completion
@@ -384,6 +414,22 @@ def apply_npc_plan_review_resolved(
             visibility=dict(_AUTHOR_ONLY),
         )
         updated = _apply_scheduled_event_completion(state, completion, npc_review_validated=True)
+        if parsed.outcome == "declined":
+            goal = _declined_application_goal(updated, parsed)
+            if parsed.event_id in goal.evidence_refs:
+                raise InvalidEvent("The same work refusal receipt cannot be attached twice.")
+            declined = goal.model_copy(update={
+                "status": "abandoned",
+                "evidence_refs": [*goal.evidence_refs, parsed.event_id],
+                "private_closure_kind": "work_application_declined",
+                "private_closure_note": parsed.decline_reason,
+                "updated_tick": state.current_tick,
+                "revision": goal.revision + 1,
+            })
+            goals = [declined if row.id == goal.id else row for row in updated.goals]
+            from .models import WorldState as RuntimeWorldState
+
+            updated = RuntimeWorldState.model_validate(updated.model_dump(mode="python") | {"goals": goals})
         social_request_id = schedule.payload.get("social_request_id")
         if social_request_id is not None and parsed.outcome != "ready" and not response_plan_defer:
             request = next((row for row in updated.social_requests

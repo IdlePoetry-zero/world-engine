@@ -1183,6 +1183,7 @@ from .gameplay_events import (
     BackgroundNeedsAdvancedEvent,
     BackgroundRoutineAdvancedEvent,
     BackgroundDeprivationResolvedEvent,
+    CombatCoverResolvedEvent,
     CombatExchangeResolvedEvent,
     CombatRetreatResolvedEvent,
     ComponentReplacedEvent,
@@ -1242,6 +1243,7 @@ type DomainEvent = Annotated[
     | MacroEvolutionRecordedEvent
     | CultivationBreakthroughResolvedEvent
     | CombatExchangeResolvedEvent
+    | CombatCoverResolvedEvent
     | CombatRetreatResolvedEvent
     | DamageAppliedEvent
     | HealthRestoredEvent

@@ -12,7 +12,7 @@ from uuid import UUID, uuid4, uuid5
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, StringConstraints, model_validator
 
 from .components import (
-    ExactDecimal, GoalCondition, KnowledgeRecord, ProvenanceReference, ResourceName,
+    ExactDecimal, GoalCondition, GovernanceComponent, KnowledgeRecord, ProvenanceReference, ResourceName,
     ScheduledEventRecord, SignedRelationValue, SkillsComponent, Tick, VisibilityScope,
 )
 from .errors import InvalidEvent
@@ -80,6 +80,23 @@ class StoryEnvironmentGate(_StoryModel):
     equals: StrictStr | StrictInt | StrictBool
 
 
+class StoryEntityStatusGate(_StoryModel):
+    """An exact status fact for a registered person, place, or organization."""
+
+    kind: Literal["entity_status"]
+    entity_id: UUID
+    status: Annotated[str, StringConstraints(min_length=1, max_length=64, pattern=r"^[a-z][a-z0-9_.-]*$")]
+
+
+class StoryOrganizationActiveMemberCountGate(_StoryModel):
+    """A bounded threshold against the current active roster of one governed body."""
+
+    kind: Literal["organization_active_member_count"]
+    organization_id: UUID
+    comparison: Literal["at_least", "at_most"]
+    threshold: Annotated[int, Field(strict=True, ge=0, le=100_000)]
+
+
 class StoryChallengeGate(_StoryModel):
     kind: Literal["challenge_passed"]
     actor_id: UUID
@@ -114,7 +131,8 @@ class StoryPromiseTrustGate(_StoryModel):
 
 StoryGate = Annotated[
     StoryGoalGate | StoryCapabilityGate | StorySkillGate | StoryKnowledgeGate | StoryPriorOutcomeGate
-    | StoryEnvironmentGate | StoryChallengeGate | StoryReportGate | StoryContestGate | StoryPromiseTrustGate,
+    | StoryEnvironmentGate | StoryEntityStatusGate | StoryOrganizationActiveMemberCountGate
+    | StoryChallengeGate | StoryReportGate | StoryContestGate | StoryPromiseTrustGate,
     Field(discriminator="kind"),
 ]
 
@@ -304,6 +322,27 @@ def _gate_passes(state: WorldState, gate: StoryGate) -> bool:
             return False
         value = place.components.get("place", {}).get("environment", {}).get(gate.field)
         return type(value) is type(gate.equals) and value == gate.equals
+    if isinstance(gate, StoryEntityStatusGate):
+        entity = state.entities.get(gate.entity_id)
+        return entity is not None and entity.status == gate.status
+    if isinstance(gate, StoryOrganizationActiveMemberCountGate):
+        organization = state.entities.get(gate.organization_id)
+        if organization is None or organization.status != "active":
+            return False
+        try:
+            governance = GovernanceComponent.model_validate(organization.components.get("governance", {}))
+        except (TypeError, ValueError):
+            return False
+        active_members = sum(
+            1 for member_id in governance.members
+            if (member := state.entities.get(member_id)) is not None
+            and member.kind in {"character", "person"} and member.status == "active"
+        )
+        return (
+            active_members >= gate.threshold
+            if gate.comparison == "at_least"
+            else active_members <= gate.threshold
+        )
     if isinstance(gate, StoryPromiseTrustGate):
         if not state.promise_trust:
             return False
@@ -685,6 +724,16 @@ def validate_story_state(state: WorldState) -> None:
         if key in reactions:
             gates.extend(reactions[key].when)
         for gate in gates:
+            if isinstance(gate, StoryEntityStatusGate) and gate.entity_id not in known_entities:
+                raise ValueError("Entity-status story gates must reference a registered entity.")
+            if isinstance(gate, StoryOrganizationActiveMemberCountGate):
+                organization = state.entities.get(gate.organization_id)
+                if (
+                    organization is None
+                    or organization.kind not in {"organization", "polity", "faction", "company", "government"}
+                    or "governance" not in organization.components
+                ):
+                    raise ValueError("Organization member-count story gates require a registered governed organization.")
             if isinstance(gate, StoryKnowledgeGate) and gate.record_id in dispatch_knowledge:
                 producer, recipient_id = dispatch_knowledge[gate.record_id]
                 if gate.actor_id != recipient_id:

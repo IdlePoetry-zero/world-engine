@@ -3851,16 +3851,39 @@ class SimulationEngine:
             ) else "skipped"
             source, call_id, proposed = "policy", None, None
             reason = policy_reason or "npc_review_skipped"
+            declined_goal_id, decline_reason = None, None
         else:
             if response.npc_planning_status is None or response.npc_plan_state_hash != state_hash(state):
                 raise StaleDecisionResponse("NPC plan proposal does not match the reviewed world snapshot.")
             outcome, source, call_id = response.npc_planning_status, response.source, response.npc_model_call_id
             proposed = response.npc_plan
+            declined_goal_id = response.npc_declined_goal_id
+            decline_reason = response.npc_decline_reason
             reason = (
                 response.npc_planning_policy_reason
                 or response.npc_planning_rejection
                 or f"npc_planning_{outcome}"
             )
+            if outcome == "declined":
+                from world_engine.domain.npc_personal_initiative import work_application_posting_id
+
+                if social_request_id is not None or declined_goal_id is None:
+                    raise StaleDecisionResponse("An explicit work refusal cannot answer a private-message review.")
+                declined_goal = next(
+                    (goal for goal in state.goals if goal.id == declined_goal_id),
+                    next((goal for goal in generated_goals if goal.id == declined_goal_id), None),
+                )
+                if (
+                    declined_goal is None or declined_goal.owner_id != request.actor_id
+                    or declined_goal.status != "active"
+                    or work_application_posting_id(declined_goal) is None
+                ):
+                    raise StaleDecisionResponse("An explicit work refusal must name this actor's current application goal.")
+                if not any(goal.id == declined_goal.id for goal in state.goals):
+                    events.append(GoalCreatedEvent(
+                        event_id=uuid5(request.request_id, f"npc.condition_goal.created:{declined_goal.id}"),
+                        goal=declined_goal,
+                    ))
             if proposed is not None:
                 if proposed.actor_id != request.actor_id or proposed.created_tick != state.current_tick:
                     raise StaleDecisionResponse("NPC plan proposal names a different actor or starting tick.")
@@ -4033,6 +4056,8 @@ class SimulationEngine:
             based_on_state_version=context.state_version, source=source, outcome=outcome,
             plan_id=proposed.plan_id if proposed is not None else None,
             promise_choice=response.promise_choice if response is not None else None,
+            declined_goal_id=declined_goal_id,
+            decline_reason=decline_reason,
             model_call_id=str(call_id) if call_id is not None else None,
             reason=reason,
             decision_note=(response.npc_planning_defer_reason if response is not None else None),

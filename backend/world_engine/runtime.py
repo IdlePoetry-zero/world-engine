@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from contextlib import asynccontextmanager
+from contextlib import AsyncExitStack, asynccontextmanager
 import asyncio
 from dataclasses import replace
 import logging
@@ -17,10 +17,11 @@ from uuid import uuid4
 from alembic import command
 from alembic.config import Config
 
-from world_engine.adapters.models.contracts import RoleTask
+from world_engine.adapters.models.contracts import ENV_CREDENTIAL_ENDPOINTS, RoleTask
+from world_engine.adapters.models.errors import ProviderError, ProviderErrorCode
 from world_engine.adapters.models.gateway import ModelGateway
 from world_engine.adapters.models.secrets import CompositeSecretResolver, EnvironmentSecretResolver
-from world_engine.adapters.credentials import WindowsCredentialStore
+from world_engine.adapters.credentials.native import system_credential_store
 from world_engine.api.app import create_app
 from world_engine.api.security import LocalSession
 from world_engine.application.operations import ModelOperations, OperationsStore
@@ -41,6 +42,7 @@ from world_engine.application.media_jobs import MediaJobWorker
 from world_engine.application.simulation_jobs import SimulationJobs
 from world_engine.domain.ambient_events import AMBIENT_EVENT_HANDLER
 from world_engine.domain.macro_evolution import MACRO_EVOLUTION_BEAT_HANDLER
+from world_engine.application.worker_lease import resolve_under_lease, safe_failure_trace
 from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER
 from world_engine.rules.contracts import ACTION_INTENT_ADAPTER, RuleContext
 from world_engine.rules.engine import RuleEngine
@@ -168,9 +170,9 @@ def build_application(*, data_directory: Path | None = None, catalog=None, port:
             catalog = ContentCatalog()
         store = OperationsStore(directory / "operations.db")
         initialize_model_settings(store, identity)
-        credentials = CredentialService(store, WindowsCredentialStore())
+        credentials = CredentialService(store, system_credential_store())
         gateway = ModelGateway(secret_resolver=CompositeSecretResolver([
-            EnvironmentSecretResolver({"WORLD_ENGINE_DEEPSEEK_API_KEY"}),
+            EnvironmentSecretResolver(ENV_CREDENTIAL_ENDPOINTS),
             AccountCredentialResolver(credentials, identity),
         ]), price_resolver=bundled_price)
         operations = ModelOperations(store, gateway)
@@ -247,10 +249,14 @@ def build_application(*, data_directory: Path | None = None, catalog=None, port:
                     )
                 except StorageBusy:
                     raise
-                except Exception:
+                except Exception as exc:
+                    timed_out = isinstance(exc, TimeoutError) or (
+                        isinstance(exc, ProviderError) and exc.code is ProviderErrorCode.TIMEOUT
+                    )
+                    reason = "MODEL_DECISION_TIMEOUT" if timed_out else "MODEL_DECISION_UNAVAILABLE"
                     try:
                         await asyncio.to_thread(worlds.repository.finish_job, lease, JobStatus.PAUSED,
-                                                result={"error": "MODEL_DECISION_UNAVAILABLE"})
+                                                result={"error": reason, "request_id": str(decision.request_id)})
                     except InvalidLease:
                         pass
                     raise
@@ -270,6 +276,7 @@ def build_application(*, data_directory: Path | None = None, catalog=None, port:
 
             async def run_jobs():
                 while not stop.is_set():
+                    lease = None
                     try:
                         lease = await asyncio.to_thread(
                             worlds.repository.claim_job, worker_id,
@@ -287,14 +294,21 @@ def build_application(*, data_directory: Path | None = None, catalog=None, port:
                                 and (pending[0].kind == "npc.plan_review" or pending[0].options)):
                                 lease = await asyncio.to_thread(worlds.repository.renew_job, lease, lease_seconds=120)
                                 renew_at = time.monotonic() + 60
-                                answer = await resolve_model_decision(lease, pending[0])
+                                lease, answer = await resolve_under_lease(
+                                    lease, pending[0], resolve_model_decision, worlds.repository.renew_job,
+                                )
                                 outcome = await advance_simulation(lease, model_decision=answer)
                             if getattr(outcome, "outcome", None) != "advanced":
                                 break
+                    except InvalidLease:
+                        logging.getLogger(__name__).info("Simulation worker lost lease job=%s", getattr(lease, "job_id", None))
                     except (Conflict, StorageBusy):
                         pass
                     except Exception as error:
-                        logging.getLogger(__name__).error("Simulation worker failure: %s", type(error).__name__)
+                        logging.getLogger(__name__).error(
+                            "Simulation worker failure job=%s type=%s frames=%s",
+                            getattr(lease, "job_id", None), type(error).__name__, safe_failure_trace(error),
+                        )
                     try:
                         await asyncio.wait_for(stop.wait(), timeout=0.5)
                     except TimeoutError:
@@ -318,14 +332,15 @@ def build_application(*, data_directory: Path | None = None, catalog=None, port:
                 yield
             finally:
                 stop.set()
-                if worker is not None:
-                    await worker
-                if media_task is not None:
-                    media_task.cancel()
-                    await asyncio.gather(media_task, return_exceptions=True)
-                await gateway.aclose()
-                database.dispose()
-                process_lock.close()
+                async with AsyncExitStack() as cleanup:
+                    cleanup.callback(process_lock.close)
+                    cleanup.callback(database.dispose)
+                    cleanup.push_async_callback(gateway.aclose)
+                    if media_task is not None:
+                        media_task.cancel()
+                        await asyncio.gather(media_task, return_exceptions=True)
+                    if worker is not None:
+                        await worker
 
         app.router.lifespan_context = lifespan
         return app

@@ -11,7 +11,7 @@ export function OccupationsPanel({
   loading: boolean
   viewError: string | null
   canPrepareAction: boolean
-  onPrepareAction: (text: string) => void
+  onPrepareAction: (text: string, action?: import('../api/client').SceneRecordAction) => void
 }) {
   const postingDataAvailable = Array.isArray(rawPostings)
   const assignmentDataAvailable = Array.isArray(rawAssignments)
@@ -63,10 +63,10 @@ export function OccupationsPanel({
                   <button
                     type="button"
                     className="button button-secondary button-small occupation-action"
-                    onClick={() => onPrepareAction(`我明确要入职岗位 ${posting.posting_id}`)}
+                    onClick={() => onPrepareAction('申请入职', { kind: 'take_job', posting_id: posting.posting_id })}
                     disabled={!canPrepareAction || !posting.posting_id}
-                    aria-label={`把申请岗位 ${posting.title || posting.posting_id} 的行动填入输入框`}
-                    title={canPrepareAction ? '填入行动草稿；发送后由规则引擎校验条件' : '清空输入框或等待当前请求完成后再操作'}
+                    aria-label={`预览申请岗位 ${posting.title || posting.posting_id}`}
+                    title={canPrepareAction ? '核对岗位条件后预览申请' : '清空待处理草稿或等待当前请求完成后再操作'}
                   >准备入职</button>
                 </article>
               })}
@@ -101,14 +101,14 @@ export function OccupationsPanel({
                     <button
                       type="button"
                       className="button button-secondary button-small occupation-action"
-                      onClick={() => onPrepareAction(`我明确要求完成一班工作，任职 ID 是 ${assignment.assignment_id}`)}
+                      onClick={() => onPrepareAction('完成一班工作', { kind: 'work_shift', assignment_id: assignment.assignment_id })}
                       disabled={!canPrepareAction || !assignment.work_shift.can_work_shift || !assignment.assignment_id}
-                      aria-label={`把完成 ${assignment.title || '当前岗位'} 一班工作的行动填入输入框`}
+                      aria-label={`预览完成 ${assignment.title || '当前岗位'} 一班工作`}
                       title={!assignment.work_shift.can_work_shift
                         ? '当前条件未满足，不能准备开工'
                         : canPrepareAction
-                          ? '填入行动草稿；发送后由规则引擎结算班次与报酬'
-                          : '清空输入框或等待当前请求完成后再操作'}
+                          ? '核对已登记班次后预览工作'
+                          : '清空待处理草稿或等待当前请求完成后再操作'}
                     >准备完成一班</button>
                     {!assignment.work_shift.can_work_shift && <p className="occupation-shift-note" role="status">当前条件未满足，暂不能开始班次。</p>}
                   </div>}
@@ -116,10 +116,10 @@ export function OccupationsPanel({
                   {active && assignment.assignment_id && <button
                     type="button"
                     className="button button-secondary button-small occupation-action"
-                    onClick={() => onPrepareAction(`我明确要从岗位 ${assignment.assignment_id} 辞职`)}
+                    onClick={() => onPrepareAction('辞去岗位', { kind: 'resign_job', assignment_id: assignment.assignment_id })}
                     disabled={!canPrepareAction}
-                    aria-label={`把从 ${assignment.title || '当前岗位'} 辞职的行动填入输入框`}
-                    title={canPrepareAction ? '填入行动草稿；发送后由规则引擎校验在任状态' : '清空输入框或等待当前请求完成后再操作'}
+                    aria-label={`预览从 ${assignment.title || '当前岗位'} 辞职`}
+                    title={canPrepareAction ? '核对在任岗位后预览辞职' : '清空待处理草稿或等待当前请求完成后再操作'}
                   >准备辞职</button>}
                 </article>
               })}

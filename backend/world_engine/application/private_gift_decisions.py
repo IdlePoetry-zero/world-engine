@@ -4,20 +4,9 @@ from __future__ import annotations
 
 import json
 from collections.abc import Mapping
-from typing import Literal
-from uuid import UUID
-
-from pydantic import Field
-
 from world_engine.adapters.models import ChatMessage, RoleTask
 from world_engine.domain.components import PersonalityComponent
-from world_engine.domain.models import ContractModel
-
-
-class RequestPrivateGiftReplyIntent(ContractModel):
-    kind: Literal["request_private_gift_reply"]
-    gift_id: UUID
-    expected_revision: int = Field(strict=True, ge=1)
+from world_engine.rules.contracts import RequestPrivateGiftReplyIntent
 
 
 GIFT_FEEDBACK = {

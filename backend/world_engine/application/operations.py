@@ -24,6 +24,7 @@ from world_engine.domain.errors import Conflict, NotFound
 from world_engine.domain.models import AccessScope
 from .errors import ApplicationFailure
 from .model_scheduler import DEFAULT_ADMISSION_SCHEDULER, EndpointAdmissionScheduler
+from .narrative_stream import generate_with_progress, stream_progress
 
 
 _NPC_REFLECTION_SCHEMA_REFS = frozenset({
@@ -531,7 +532,11 @@ class ModelOperations:
                 if deadline_at is not None and perf_counter() >= deadline_at:
                     raise TimeoutError
                 provider_started = True
-                result = await self.gateway.generate(config, request)
+                progress = stream_progress.get()
+                if progress is not None and request.role_task in {RoleTask.GM_ANSWER, RoleTask.NARRATION}:
+                    result = await generate_with_progress(self.gateway, config, request, progress)
+                else:
+                    result = await self.gateway.generate(config, request)
         except asyncio.CancelledError as error:
             trace = getattr(error, "call_trace", None)
             if queue_seconds is None:

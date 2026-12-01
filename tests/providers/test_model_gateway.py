@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import asyncio
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from decimal import Decimal
 
@@ -479,6 +480,73 @@ async def test_loopback_provider_disables_environment_proxy_inheritance():
     finally:
         await local_client.aclose()
         await remote_client.aclose()
+        await adapter.aclose()
+
+
+@pytest.mark.asyncio
+async def test_provider_client_pool_stays_bounded_and_closes_overflow_and_pool_entries():
+    adapter = OllamaAdapter()
+    config = ProviderConfig("ollama", ProviderKind.OLLAMA, "http://127.0.0.1:11434")
+
+    async def make_handle():
+        return adapter.new_client(config, TimeoutPolicy())
+
+    def make_handle_on_new_loop(_):
+        loop = asyncio.new_event_loop()
+        return loop, loop.run_until_complete(make_handle())
+
+    with ThreadPoolExecutor(max_workers=adapter.MAX_POOLED_CLIENTS) as pool:
+        loop_handles = list(pool.map(make_handle_on_new_loop, range(adapter.MAX_POOLED_CLIENTS)))
+    loops = [loop for loop, _handle in loop_handles]
+    handles = [handle for _loop, handle in loop_handles]
+
+    assert len(adapter._client_pool) == adapter.MAX_POOLED_CLIENTS
+    pooled_clients = tuple(adapter._client_pool.values())
+    assert all(not client.is_closed for client in pooled_clients)
+
+    # The test's event loop is a ninth distinct loop. It gets a one-shot
+    # client instead of growing the reusable pool or closing active clients.
+    overflow = adapter.new_client(config, TimeoutPolicy())
+    assert len(adapter._client_pool) == adapter.MAX_POOLED_CLIENTS
+    assert overflow._client not in pooled_clients
+    assert not overflow._client.is_closed
+    assert all(not client.is_closed for client in pooled_clients)
+
+    await overflow.aclose()
+    assert overflow._client.is_closed
+    await adapter.aclose()
+    assert adapter._client_pool == {}
+    assert all(client.is_closed for client in pooled_clients)
+
+    # Closing the pool is reusable: a later request gets one fresh pooled
+    # client, and adapter shutdown owns its final close.
+    fresh = adapter.new_client(config, TimeoutPolicy())
+    assert len(adapter._client_pool) == 1
+    fresh_client = fresh._client
+    await fresh.aclose()
+    assert not fresh_client.is_closed
+    await adapter.aclose()
+    assert fresh_client.is_closed
+
+    for loop in loops:
+        loop.close()
+
+
+@pytest.mark.asyncio
+async def test_provider_client_handle_reuses_same_loop_client():
+    adapter = OllamaAdapter()
+    config = ProviderConfig("ollama", ProviderKind.OLLAMA, "http://127.0.0.1:11434")
+    first = adapter.new_client(config, TimeoutPolicy())
+    second = adapter.new_client(config, TimeoutPolicy())
+    client = first._client
+
+    assert second._client is client
+    await first.aclose()
+    assert not client.is_closed
+    await second.aclose()
+    await adapter.aclose()
+    assert adapter._client_pool == {}
+    assert client.is_closed
 
 
 @pytest.mark.asyncio

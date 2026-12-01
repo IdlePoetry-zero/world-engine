@@ -12,8 +12,10 @@ from uuid import UUID
 
 from .combat import active_combat_opponent
 from .combat_truce import CombatTruceChangedEvent
+from .components import CombatCoverComponent
 from .errors import InvalidEvent
 from .gameplay_events import (
+    CombatCoverResolvedEvent,
     CombatExchangeResolvedEvent,
     CombatRetreatResolvedEvent,
     DamageAppliedEvent,
@@ -65,6 +67,55 @@ def validate_combat_batch(
                 or command_payload is not None and command_payload != expected_payload):
             raise InvalidEvent("Combat truce does not match its registered command proposal.")
         return
+    covers = [event for event in events if isinstance(event, CombatCoverResolvedEvent)]
+    if covers:
+        cover = covers[0]
+        if len(covers) != 1 or any(
+            isinstance(event, (CombatExchangeResolvedEvent, CombatRetreatResolvedEvent, CombatTruceChangedEvent))
+            for event in events
+        ):
+            raise InvalidEvent("One command batch may contain one cover action or one other combat action.")
+        if (
+            (cover.world_id, cover.branch_id, cover.command_id, cover.ruleset_version)
+            != (world_id, branch_id, command_id, ruleset_version)
+            or actor_id is not None and actor_id != cover.actor_id
+        ):
+            raise InvalidEvent("Combat cover event provenance does not match its command envelope.")
+        if command_type is not None and command_type != "action.cover_ally":
+            raise InvalidEvent("Combat cover must be committed by its registered action.")
+        if command_payload is not None and command_payload != {
+            "kind": "cover_ally", "protected_id": str(cover.protected_id),
+        }:
+            raise InvalidEvent("Combat cover does not match the command's registered participant choice.")
+        if state is not None:
+            actor = state.entities.get(cover.actor_id)
+            protected = state.entities.get(cover.protected_id)
+            opponent = state.entities.get(cover.opponent_id)
+            if (
+                actor is None or protected is None or opponent is None
+                or cover.started_tick != state.current_tick
+                or any(row.location_id != cover.location_id or row.status != "active"
+                       for row in (actor, protected, opponent))
+            ):
+                raise InvalidEvent("Combat cover participants or start tick do not match the command base state.")
+            pair = active_combat_opponent(state, protected)
+            if (
+                active_combat_opponent(state, actor) is not None
+                or pair is None or pair[0].encounter_id != cover.encounter_id or pair[1].id != opponent.id
+            ):
+                raise InvalidEvent("Combat cover does not match the exact active co-located encounter.")
+            raw_cover = protected.components.get("combat_cover")
+            current_revision = None
+            if raw_cover is not None:
+                try:
+                    current_revision = CombatCoverComponent.model_validate(raw_cover).revision
+                except Exception as exc:
+                    raise InvalidEvent("Combat cover base component is invalid.") from exc
+            if current_revision != cover.expected_cover_revision:
+                raise InvalidEvent("Combat cover compare-and-swap revision is stale.")
+        return
+    if command_type == "action.cover_ally":
+        raise InvalidEvent("A cover command requires one typed combat cover event.")
     if command_type in {
         "action.offer_combat_truce", "action.resolve_combat_truce", "action.request_combat_truce_response",
     }:

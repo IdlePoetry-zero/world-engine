@@ -108,7 +108,18 @@ _LONG_LIFE_POLICIES = (
 
 
 def cultivation_breakthrough_policies(state: WorldState) -> tuple[CultivationBreakthroughPolicy, ...]:
-    """Return fixed, versioned policy terms for the supported world background."""
+    """Return only fixed, versioned policies declared by pack content.
+
+    The pack-ID branch keeps old worlds readable; newly authored profiles carry
+    explicit policy IDs so a renamed or derivative pack can opt in deliberately.
+    """
+    raw_profile = state.metadata.get("living_world_profile")
+    if isinstance(raw_profile, dict):
+        declared = raw_profile.get("special_ability_policy_ids", ())
+        if not isinstance(declared, (list, tuple)):
+            return ()
+        declared_ids = set(declared)
+        return tuple(policy for policy in _LONG_LIFE_POLICIES if policy.policy_id in declared_ids)
     if state.metadata.get("pack_id") == "long_life_cultivation":
         return _LONG_LIFE_POLICIES
     return ()

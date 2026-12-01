@@ -1,4 +1,4 @@
-import { type CultivationBreakthroughOption } from '../api/client'
+import { type CultivationBreakthroughOption, type SceneRecordAction } from '../api/client'
 import { Icon } from './Icon'
 
 export function CultivationBreakthroughPanel({
@@ -8,7 +8,7 @@ export function CultivationBreakthroughPanel({
 }: {
   options: CultivationBreakthroughOption[]
   canPrepareAction: boolean
-  onPrepareAction: (text: string) => void
+  onPrepareAction: (text: string, action?: SceneRecordAction) => void
 }) {
   const validOptions = options.filter(isCultivationBreakthroughOption)
   const invalidCount = options.length - validOptions.length
@@ -40,11 +40,11 @@ export function CultivationBreakthroughPanel({
           <button
             type="button"
             className="button button-secondary button-small"
-            onClick={() => onPrepareAction(`请按突破策略 ${option.policy_id} 开始一次突破尝试。`)}
+            onClick={() => onPrepareAction(`尝试突破至${option.target_realm_name}`, { kind: 'attempt_cultivation_breakthrough', policy_id: option.policy_id })}
             disabled={!option.available || !canPrepareAction}
             aria-label={`准备突破至${option.target_realm_name}境`}
-            title={!option.available ? (option.blocked_reason?.trim() || '此策略当前不可用') : canPrepareAction ? '填入开始突破尝试的行动草稿；编辑后再发送' : '清空输入框或等待当前请求完成后再操作'}
-          >准备开始尝试</button>
+            title={!option.available ? (option.blocked_reason?.trim() || '此策略当前不可用') : canPrepareAction ? '核对突破策略后预览行动' : '清空待处理草稿或等待当前请求完成后再操作'}
+          >预览突破尝试</button>
         </div>
       </article>)}
     </div>

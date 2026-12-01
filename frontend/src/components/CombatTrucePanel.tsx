@@ -20,7 +20,7 @@ export function CombatTrucePanel({
   loading: boolean
   viewError: string | null
   canPrepareAction: boolean
-  onPrepareAction: (text: string) => void
+  onPrepareAction: (text: string, action?: import('../api/client').SceneRecordAction) => void
 }) {
   const optionProvided = rawOptions !== undefined && rawOptions !== null
   const option = isCombatTruceOptions(rawOptions) ? rawOptions : null
@@ -66,11 +66,11 @@ export function CombatTrucePanel({
             <button
               type="button"
               className="button button-secondary button-small"
-              onClick={() => onPrepareAction(`我明确提出停战，针对当前遭遇最后事件 ID ${option.expected_last_event_id}。`)}
+              onClick={() => onPrepareAction('向当前交战对手提出停战', { kind: 'offer_combat_truce', expected_last_event_id: option.expected_last_event_id })}
               disabled={!canPrepareAction}
               aria-label={`准备向 ${opponentName} 提出停战`}
-              title={canPrepareAction ? '填入停战行动草稿；编辑后再发送' : '清空输入框或等待当前请求完成后再操作'}
-            >准备提出停战</button>
+              title={canPrepareAction ? '核对当前遭遇后预览停战提议' : '清空待处理草稿或等待当前请求完成后再操作'}
+            >预览停战提议</button>
           </div>
         </>
         : option.proposed_by_self
@@ -80,10 +80,10 @@ export function CombatTrucePanel({
               <button
                 type="button"
                 className="button button-secondary button-small"
-                onClick={() => onPrepareAction(`请 NPC 对方自行决定是否回应停战提议 ${option.offer_id}，不指定接受或拒绝。`)}
+                onClick={() => onPrepareAction('请求对方自行决定是否回应停战提议', { kind: 'request_combat_truce_response', offer_id: option.offer_id! })}
                 disabled={!canPrepareAction}
                 aria-label={`请求 ${opponentName} 自行回应停战提议`}
-                title={canPrepareAction ? '只请求 NPC 自主决定，不替对方选择接受或拒绝' : '清空输入框或等待当前请求完成后再操作'}
+                title={canPrepareAction ? '请求模型征询 NPC；不替对方选择接受或拒绝' : '清空待处理草稿或等待当前请求完成后再操作'}
               >请求 NPC 自主回应</button>
             </div>}
           </>
@@ -93,16 +93,16 @@ export function CombatTrucePanel({
               <button
                 type="button"
                 className="button button-secondary button-small"
-                onClick={() => onPrepareAction(`我明确接受停战提议 ${option.offer_id}。`)}
+                onClick={() => option.offer_id && onPrepareAction('接受停战提议', { kind: 'resolve_combat_truce', offer_id: option.offer_id, operation: 'accept' })}
                 disabled={!canPrepareAction}
-                title={canPrepareAction ? '填入接受停战的行动草稿；编辑后再发送' : '清空输入框或等待当前请求完成后再操作'}
+                title={canPrepareAction ? '核对当前停战提议后预览接受' : '清空待处理草稿或等待当前请求完成后再操作'}
               >准备接受</button>
               <button
                 type="button"
                 className="button button-secondary button-small"
-                onClick={() => onPrepareAction(`我明确拒绝停战提议 ${option.offer_id}。`)}
+                onClick={() => option.offer_id && onPrepareAction('拒绝停战提议', { kind: 'resolve_combat_truce', offer_id: option.offer_id, operation: 'decline' })}
                 disabled={!canPrepareAction}
-                title={canPrepareAction ? '填入拒绝停战的行动草稿；编辑后再发送' : '清空输入框或等待当前请求完成后再操作'}
+                title={canPrepareAction ? '核对当前停战提议后预览拒绝' : '清空待处理草稿或等待当前请求完成后再操作'}
               >准备拒绝</button>
             </div>
           </>}
@@ -140,7 +140,7 @@ export function CombatTrucePanel({
     </section>}
     {!loading && !viewError && projectionAvailable && !truceDataAvailable && option && <p className="shipment-empty">当前投影未提供历史停战记录。</p>}
     {!loading && !viewError && projectionAvailable && !option && truceDataAvailable && validTruces.length === 0 && invalidCount === 0 && <p className="shipment-empty">当前没有正在交涉的停战提议或历史记录。</p>}
-    {!loading && !viewError && projectionAvailable && option && <p className="shipment-empty">所有按钮只会填入你选定的行动草稿；不会替对方决定回应。</p>}
+    {!loading && !viewError && projectionAvailable && option && <p className="shipment-empty">行动会先显示结构化预览；NPC 的停战回应由模型自行决定。</p>}
   </details>
 }
 

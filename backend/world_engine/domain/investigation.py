@@ -150,6 +150,16 @@ class VisibilityRecord(Protocol):
     valid_from_tick: int | None
 
 
+def known_observation(record: VisibilityRecord, actor_id: UUID, tick: int) -> bool:
+    visibility = getattr(record, "visibility", None)
+    policy = getattr(visibility, "policy", None)
+    return (record.kind == "observation" and actor_id in {record.owner_id, record.holder_id}
+            and policy != "author_only"
+            and (policy != "subject_ids" or actor_id in visibility.subject_ids)
+            and record.received_tick <= tick
+            and (record.valid_from_tick is None or record.valid_from_tick <= tick))
+
+
 class VisibilityState(Protocol):
     current_tick: int
     entities: Mapping[UUID, VisibilityEntity]
@@ -172,10 +182,7 @@ def entity_visible_to_actor(state: VisibilityState, actor_id: UUID, entity_id: U
         return False
     if entity.components.get("hidden") is True and not any(
         record.subject_id == entity.id
-        and actor_id in {record.owner_id, record.holder_id}
-        and record.kind == "observation"
-        and record.received_tick <= state.current_tick
-        and (record.valid_from_tick is None or record.valid_from_tick <= state.current_tick)
+        and known_observation(record, actor_id, state.current_tick)
         for record in state.knowledge
     ):
         return False

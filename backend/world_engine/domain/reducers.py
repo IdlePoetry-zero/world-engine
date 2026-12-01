@@ -131,6 +131,7 @@ from .gameplay_events import (
     BackgroundNeedsAdvancedEvent,
     BackgroundRoutineAdvancedEvent,
     BackgroundRoutineNeedExpectation,
+    CombatCoverResolvedEvent,
     ComponentReplacedEvent,
     CombatExchangeResolvedEvent,
     CombatRetreatResolvedEvent,
@@ -180,6 +181,7 @@ from .cultivation_breakthrough_events import CultivationBreakthroughResolvedEven
 from .components import (
     COMPONENT_REGISTRY,
     CapabilitiesComponent,
+    CombatCoverComponent,
     CombatEncounterComponent,
     HealthComponent,
     LifeComponent,
@@ -229,9 +231,14 @@ from .combat_truce import CombatTruceChangedEvent, plan_combat_truce
 from .combat import (
     COMBAT_ATTACK_POLICIES,
     COMBAT_ATTACK_POLICY,
+    COMBAT_ATTACK_POLICY_COVER,
+    COMBAT_COVER_DURATION,
+    COMBAT_COVER_WINDOW,
     COMBAT_EXCHANGE_DURATION,
     active_combat_opponent,
     combat_attack_chance,
+    combat_cover_for_exchange,
+    combat_covered_attack_chance,
     combat_damage,
     combat_death_protection_enabled,
 )
@@ -283,6 +290,29 @@ class LedgerPosting:
     account_id: UUID
     resource_id: str
     delta: Decimal
+
+
+def _close_combat_cover_for_encounter(
+    entity: WorldEntity, *, event_id: UUID, encounter_id: UUID,
+) -> WorldEntity:
+    raw = entity.components.get("combat_cover")
+    if raw is None:
+        return entity
+    try:
+        cover = CombatCoverComponent.model_validate(raw)
+    except Exception as exc:
+        raise InvalidEvent("Combat participant cover state is invalid.") from exc
+    if not cover.active or cover.encounter_id != encounter_id:
+        return entity
+    if cover.revision >= 2**63 - 1:
+        raise InvalidEvent("Combat cover component revision is exhausted.")
+    components = dict(entity.components)
+    components["combat_cover"] = cover.model_copy(update={
+        "revision": cover.revision + 1,
+        "active": False,
+        "last_event_id": event_id,
+    }).model_dump(mode="json")
+    return entity.model_copy(update={"components": components})
 
 
 def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -> WorldState:
@@ -1010,8 +1040,33 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
             components = dict(target.components)
             components["open_state_tags"] = apply_tag_change_to_component(
                 components.get("open_state_tags"), change, event.event_id,
+                witnesses=tuple(
+                    witness for witness in (event.actor_id, *event.participant_ids)
+                    if event.visibility.get("policy") == "public" or (
+                        event.visibility.get("policy") in {"participants", "subject_ids"}
+                        and str(witness) in event.visibility.get("subject_ids", ())
+                    )
+                ) if event.track_tag_witnesses else (),
             )
             entities[target.id] = target.model_copy(update={"components": components})
+
+        if event.relationship_settlements:
+            from .relationship_policy import settle_relationship_change
+
+            edges = {r.from_id: r for r in state.relations if r.to_id == actor.id}
+            for outcome in event.relationship_settlements:
+                edge = edges.get(outcome.target_id)
+                if edge is None or outcome.target_id not in event.participant_ids:
+                    raise InvalidEvent("Open relationship settlement requires a participating directed edge.")
+                ordinal = outcome.routine_occurrence
+                if ordinal is not None:
+                    key = f"{event.category}.{outcome.dimension}"
+                    if event.category not in {"daily_life", "social_gathering"} or edge.open_routine_counts.get(key, 0) + 1 != ordinal:
+                        raise InvalidEvent("Open relationship routine count differs from preceding receipts.")
+                verified = settle_relationship_change(edge.dimensions.get(outcome.dimension, 0), outcome.proposed_delta,
+                                                       routine_occurrence=ordinal)
+                if (outcome.before, outcome.after, outcome.reason) != (verified.current_score, verified.resulting_score, verified.outcome):
+                    raise InvalidEvent("Open relationship settlement differs from its bounded curve.")
 
         # Update actor's lightweight inner state (mood, active whim, recent action trail).
         actor_latest = entities[actor.id]
@@ -1064,6 +1119,108 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
         entities[region.id] = region.model_copy(update={"components": region_components})
         return _validated_state(state, {"entities": entities})
 
+    if isinstance(event, CombatCoverResolvedEvent):
+        try:
+            event = CombatCoverResolvedEvent.model_validate(event.model_dump(mode="python"))
+        except Exception as exc:
+            raise InvalidEvent(f"Combat cover failed registered-policy validation: {exc}") from exc
+        if event.event_id != uuid5(event.command_id, f"{event.ruleset_version}:combat.cover"):
+            raise InvalidEvent("Combat cover event ID must be bound to its command.")
+        actor = state.entities.get(event.actor_id)
+        protected = state.entities.get(event.protected_id)
+        opponent = state.entities.get(event.opponent_id)
+        if any(
+            entity is None or entity.kind not in {"character", "person"} or entity.status != "active"
+            for entity in (actor, protected, opponent)
+        ):
+            raise InvalidEvent("Combat cover participants must be active characters.")
+        if len({event.actor_id, event.protected_id, event.opponent_id}) != 3:
+            raise InvalidEvent("Combat cover requires a third party outside the active pair.")
+        if state.current_tick != event.resolved_tick or event.started_tick != state.current_tick - COMBAT_COVER_DURATION:
+            raise InvalidEvent("Combat cover must resolve at its recorded ten-second world-time boundary.")
+        if any(entity.location_id != event.location_id for entity in (actor, protected, opponent)):
+            raise InvalidEvent("Combat cover participants must remain together at the encounter location.")
+        if active_combat_opponent(state, actor) is not None:
+            raise InvalidEvent("A combat participant cannot act as a third-party cover provider.")
+        try:
+            pair = active_combat_opponent(state, protected)
+        except Exception as exc:
+            raise InvalidEvent("Combat cover target has invalid encounter state.") from exc
+        if pair is None or pair[0].encounter_id != event.encounter_id or pair[1].id != opponent.id:
+            raise InvalidEvent("Combat cover must bind to the target's exact active encounter.")
+        if any(
+            entity.components.get("hidden") is True
+            and not any(
+                record.subject_id == entity.id
+                and actor.id in {record.holder_id, record.owner_id}
+                and record.kind == "observation"
+                and record.received_tick <= event.started_tick
+                and (record.valid_from_tick is None or record.valid_from_tick <= event.started_tick)
+                for record in state.knowledge
+            )
+            for entity in (protected, opponent)
+        ):
+            raise InvalidEvent("A cover provider must have discovered the covered participant and its opponent.")
+
+        previous: CombatCoverComponent | None = None
+        raw_previous = protected.components.get("combat_cover")
+        if raw_previous is not None:
+            try:
+                previous = CombatCoverComponent.model_validate(raw_previous)
+            except Exception as exc:
+                raise InvalidEvent("Combat cover compare-and-swap component is invalid.") from exc
+        if (previous.revision if previous is not None else None) != event.expected_cover_revision:
+            raise InvalidEvent("Combat cover component revision is stale.")
+        if previous is not None and previous.revision >= 2**63 - 1:
+            raise InvalidEvent("Combat cover component revision is exhausted.")
+        if (
+            previous is not None
+            and previous.active
+            and previous.encounter_id == event.encounter_id
+            and previous.opponent_id == event.opponent_id
+            and previous.expires_tick >= event.resolved_tick
+        ):
+            raise InvalidEvent("An unexpired cover already protects this participant in this encounter.")
+        for candidate in state.entities.values():
+            if candidate.id == protected.id:
+                continue
+            raw_cover = candidate.components.get("combat_cover")
+            if raw_cover is None:
+                continue
+            try:
+                cover = CombatCoverComponent.model_validate(raw_cover)
+            except Exception:
+                continue
+            candidate_pair = active_combat_opponent(state, candidate)
+            if (
+                cover.active
+                and cover.protector_id == actor.id
+                and cover.expires_tick >= event.resolved_tick
+                and candidate.location_id == event.location_id
+                and candidate_pair is not None
+                and candidate_pair[0].encounter_id == cover.encounter_id
+                and candidate_pair[1].id == cover.opponent_id
+            ):
+                raise InvalidEvent("A cover provider may protect only one active participant at a time.")
+
+        cover = CombatCoverComponent(
+            revision=previous.revision + 1 if previous is not None else 1,
+            cover_event_id=event.event_id,
+            encounter_id=event.encounter_id,
+            protector_id=event.actor_id,
+            protected_id=event.protected_id,
+            opponent_id=event.opponent_id,
+            location_id=event.location_id,
+            placed_tick=event.resolved_tick,
+            expires_tick=event.expires_tick,
+            active=True,
+            last_event_id=event.event_id,
+        ).model_dump(mode="json")
+        updated = protected.model_copy(update={
+            "components": {**protected.components, "combat_cover": cover},
+        })
+        return _validated_state(state, {"entities": {**state.entities, protected.id: updated}})
+
     if isinstance(event, CombatExchangeResolvedEvent):
         try:
             event = CombatExchangeResolvedEvent.model_validate(event.model_dump(mode="python"))
@@ -1106,8 +1263,31 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
             raise InvalidEvent("This actor is restricted from combat.")
         if event.policy_version not in COMBAT_ATTACK_POLICIES:
             raise InvalidEvent("Combat chance does not match the current registered attack policy.")
-        weapon_for_policy = event.weapon_resource_id if event.policy_version == COMBAT_ATTACK_POLICY else None
-        expected_chance = combat_attack_chance(actor, target, weapon_resource_id=weapon_for_policy)
+        weapon_for_policy = (
+            event.weapon_resource_id
+            if event.policy_version in {COMBAT_ATTACK_POLICY, COMBAT_ATTACK_POLICY_COVER} else None
+        )
+        try:
+            active_cover = combat_cover_for_exchange(
+                state,
+                target,
+                attacker_id=actor.id,
+                encounter_id=event.encounter_id,
+                location_id=event.location_id,
+                started_tick=event.started_tick,
+            )
+        except (TypeError, ValueError) as exc:
+            raise InvalidEvent("Combat cover state is invalid.") from exc
+        if active_cover is not None:
+            if event.policy_version != COMBAT_ATTACK_POLICY_COVER:
+                raise InvalidEvent("An active cover must use the registered cover-aware attack policy.")
+            expected_chance = combat_covered_attack_chance(
+                combat_attack_chance(actor, target, weapon_resource_id=weapon_for_policy)
+            )
+        else:
+            if event.policy_version == COMBAT_ATTACK_POLICY_COVER:
+                raise InvalidEvent("The cover-aware attack policy requires an active matching cover.")
+            expected_chance = combat_attack_chance(actor, target, weapon_resource_id=weapon_for_policy)
         if event.chance_percent != expected_chance:
             raise InvalidEvent("Combat chance does not match the current registered attack policy.")
         if event.outcome == "hit":
@@ -1169,12 +1349,46 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
                 resolved_tick=(event.resolved_tick if event.encounter_status == "resolved" else None),
             ).model_dump(mode="json")
 
-        updated_actor = actor.model_copy(update={
-            "components": {**actor.components, "combat_encounter": next_component(actor_encounter, target.id)},
-        })
-        updated_target = target.model_copy(update={
-            "components": {**target.components, "combat_encounter": next_component(target_encounter, actor.id)},
-        })
+        def updated_participant(
+            participant: WorldEntity,
+            previous: CombatEncounterComponent | None,
+            other_id: UUID,
+        ) -> WorldEntity:
+            components = {
+                **participant.components,
+                "combat_encounter": next_component(previous, other_id),
+            }
+            raw_cover = participant.components.get("combat_cover")
+            if raw_cover is not None:
+                try:
+                    cover = CombatCoverComponent.model_validate(raw_cover)
+                except Exception as exc:
+                    raise InvalidEvent("Combat participant cover state is invalid.") from exc
+                same_encounter = (
+                    cover.protected_id == participant.id
+                    and cover.encounter_id == event.encounter_id
+                    and cover.opponent_id == other_id
+                    and cover.location_id == event.location_id
+                )
+                consumed = (
+                    participant.id == target.id
+                    and active_cover is not None
+                    and cover.cover_event_id == active_cover.cover_event_id
+                )
+                expired = cover.active and same_encounter and cover.expires_tick < event.started_tick
+                closed = cover.active and same_encounter and event.encounter_status == "resolved"
+                if consumed or expired or closed:
+                    if cover.revision >= 2**63 - 1:
+                        raise InvalidEvent("Combat cover component revision is exhausted.")
+                    components["combat_cover"] = cover.model_copy(update={
+                        "revision": cover.revision + 1,
+                        "active": False,
+                        "last_event_id": event.event_id,
+                    }).model_dump(mode="json")
+            return participant.model_copy(update={"components": components})
+
+        updated_actor = updated_participant(actor, actor_encounter, target.id)
+        updated_target = updated_participant(target, target_encounter, actor.id)
         return _validated_state(state, {"entities": {
             **state.entities,
             actor.id: updated_actor,
@@ -1207,6 +1421,9 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
                 "last_event_id": event.event_id, "last_outcome": "truce",
                 "resolved_tick": state.current_tick,
             }).model_dump(mode="json")
+            participant = _close_combat_cover_for_encounter(
+                participant, event_id=event.event_id, encounter_id=offer.encounter_id,
+            )
             entities[participant_id] = participant.model_copy(update={
                 "components": {**participant.components, "combat_encounter": closed},
             })
@@ -1319,6 +1536,12 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
         updated_opponent = opponent.model_copy(update={
             "components": {**opponent.components, "combat_encounter": close_encounter(opponent_encounter)},
         })
+        updated_actor = _close_combat_cover_for_encounter(
+            updated_actor, event_id=event.event_id, encounter_id=event.encounter_id,
+        )
+        updated_opponent = _close_combat_cover_for_encounter(
+            updated_opponent, event_id=event.event_id, encounter_id=event.encounter_id,
+        )
         return _validated_state(state, {"entities": {
             **state.entities,
             actor.id: updated_actor,
@@ -1894,10 +2117,21 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
                 or event.visibility != {"policy": "subject_ids", "subject_ids": sorted(map(str, (relation.from_id, relation.to_id)))}
             ):
                 raise InvalidEvent("Social familiarity requires its canonical private speech settlement.")
+        extra = {}
+        if event.open_routine_key is not None:
+            if event.social_policy_id is not None or len(event.evidence_refs) != 1 or event.dimension not in {
+                "familiarity", "affinity", "trust", "respect", "fear", "resentment", "gratitude",
+            }:
+                raise InvalidEvent("An open-action routine requires one source and a supported dimension.")
+            key = f"{event.open_routine_key}.{event.dimension}"
+            counts = dict(relation.open_routine_counts)
+            counts[key] = min(29, counts.get(key, 0) + 1)
+            extra["open_routine_counts"] = counts
         dimensions = {**relation.dimensions, event.dimension: event.value}
         evidence = list(dict.fromkeys([*relation.evidence_refs, *event.evidence_refs]))
         relations[index] = relation.model_copy(
             update={
+                **extra,
                 "dimensions": dimensions,
                 "evidence_refs": evidence,
                 "updated_tick": state.current_tick,
@@ -5641,21 +5875,26 @@ def _trusted_reducer_batch(
     *,
     prevalidated: bool = False,
     enabled: bool = True,
+    copy_input: bool = True,
 ) -> Iterator[WorldState]:
-    """Run reducer events against one detached state with incremental validation.
+    """Run reducer events with incremental validation and optional ownership transfer.
 
     The fast path is intentionally private. ``prevalidated=True`` is reserved
     for repository code holding an integrity-checked branch projection or a
     state produced by the reducer itself. The default path fully canonicalizes
     and validates arbitrary input before entering the batch. Every event still
     validates its changed records and runs the complete cross-record invariant
-    validator before its state can be observed by the next event.
+    validator before its state can be observed by the next event. ``copy_input``
+    defaults to an isolated deep copy; storage replay may disable it only for a
+    freshly decoded state whose ownership is exclusively held by that replay.
     """
     if not enabled:
         yield state
         return
+    if not copy_input and not prevalidated:
+        raise ValueError("An adopted reducer batch input must already be validated.")
     if prevalidated:
-        working = state.model_copy(deep=True)
+        working = state.model_copy(deep=True) if copy_input else state
     else:
         try:
             working = WorldState.model_validate_json(_strict_state_json(canonical_state_payload(state)))

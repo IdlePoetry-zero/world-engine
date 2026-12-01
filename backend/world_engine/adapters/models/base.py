@@ -2,12 +2,14 @@
 
 from __future__ import annotations
 
+import asyncio
 from abc import ABC, abstractmethod
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 import json
+from threading import Lock
 import time
 from typing import Any
 
@@ -66,10 +68,12 @@ class _PooledClientHandle:
         *,
         headers: dict[str, str],
         timeout: httpx.Timeout,
+        close_client: bool = False,
     ) -> None:
         self._client = client
         self._headers: dict[str, str] | None = headers
         self._timeout = timeout
+        self._close_client = close_client
 
     async def __aenter__(self) -> _PooledClientHandle:
         return self
@@ -82,8 +86,11 @@ class _PooledClientHandle:
         return self._client.trust_env
 
     async def aclose(self) -> None:
-        # The adapter owns the pool; this handle owns only its request headers.
+        # Pooled clients belong to the adapter. Overflow clients are one-shot
+        # and belong to this request handle.
         self._headers = None
+        if self._close_client and not self._client.is_closed:
+            await self._client.aclose()
 
     def _merge_kwargs(self, kwargs: dict[str, Any]) -> dict[str, Any]:
         if self._headers is None:
@@ -106,10 +113,13 @@ class _PooledClientHandle:
 
 class ProviderAdapter(ABC):
     kind: Any
+    MAX_POOLED_CLIENTS = 8
 
     def __init__(self, secret_resolver: SecretResolver | None = None, transport: httpx.AsyncBaseTransport | None = None) -> None:
         self._secret_resolver = secret_resolver
         self._transport = transport
+        self._client_pool: dict[tuple[asyncio.AbstractEventLoop | None, bool], httpx.AsyncClient] = {}
+        self._client_pool_lock = Lock()
 
     @abstractmethod
     async def discover(self, config: ProviderConfig, timeout: TimeoutPolicy) -> list[DiscoveredModel]: ...
@@ -142,8 +152,6 @@ class ProviderAdapter(ABC):
         return {"Authorization": f"Bearer {secret}"}
 
     def new_client(self, config: ProviderConfig, timeout: TimeoutPolicy, *, headers: Mapping[str, str] | None = None) -> Any:
-        import asyncio
-
         base_headers = {"Accept": "application/json", **(headers or {})}
         timeout_obj = httpx.Timeout(
             connect=timeout.connect_seconds,
@@ -162,36 +170,68 @@ class ProviderAdapter(ABC):
                 headers=base_headers,
             )
         try:
-            loop_id = id(asyncio.get_running_loop())
+            owner = asyncio.get_running_loop()
         except RuntimeError:
-            loop_id = 0
-        pool: dict[tuple[int, bool], httpx.AsyncClient] = getattr(self, "_client_pool", None)
-        if pool is None:
-            pool = {}
-            self._client_pool = pool
-        key = (loop_id, trust_env)
-        client = pool.get(key)
-        if client is None or client.is_closed:
-            if len(pool) >= 8:
-                # Evict closed entries first to keep pool bounded without storing secrets.
-                for stale_key in [k for k, c in pool.items() if c.is_closed]:
-                    pool.pop(stale_key, None)
-            client = httpx.AsyncClient(
-                limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
-                follow_redirects=False,
-                trust_env=trust_env,
-            )
-            pool[key] = client
-        return _PooledClientHandle(client, headers=base_headers, timeout=timeout_obj)
+            owner = None
+        key = (owner, trust_env)
+        with self._client_pool_lock:
+            client = self._client_pool.get(key)
+            if client is not None and client.is_closed:
+                self._client_pool.pop(key, None)
+                client = None
+            pooled = client is not None
+            if client is None and owner is not None and len(self._client_pool) < self.MAX_POOLED_CLIENTS:
+                client = httpx.AsyncClient(
+                    limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+                    follow_redirects=False,
+                    trust_env=trust_env,
+                )
+                self._client_pool[key] = client
+                pooled = True
+            elif client is None:
+                # Do not close or evict a client that may still be serving a
+                # request on its event loop. Keep the reusable pool bounded;
+                # excess event loops get a short-lived client that its handle
+                # closes as soon as the request finishes.
+                client = httpx.AsyncClient(
+                    limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+                    follow_redirects=False,
+                    trust_env=trust_env,
+                )
+                pooled = False
+        return _PooledClientHandle(
+            client,
+            headers=base_headers,
+            timeout=timeout_obj,
+            close_client=not pooled,
+        )
 
     async def aclose(self) -> None:
-        pool: dict[tuple[object, ...], httpx.AsyncClient] | None = getattr(self, "_client_pool", None)
-        if not pool:
-            return
-        for client in list(pool.values()):
-            if not client.is_closed:
+        with self._client_pool_lock:
+            clients = list(self._client_pool.items())
+            self._client_pool.clear()
+        current = asyncio.get_running_loop()
+
+        async def close(owner, client):
+            if client.is_closed:
+                return
+            if owner is not None and owner is not current and owner.is_running():
+                future = asyncio.run_coroutine_threadsafe(client.aclose(), owner)
+                await asyncio.wrap_future(future)
+            elif owner is not None and owner is not current and not owner.is_closed():
+                await asyncio.to_thread(owner.run_until_complete, client.aclose())
+            else:
                 await client.aclose()
-        pool.clear()
+
+        # Serialize closes: a stopped owner loop can have both local and remote pools.
+        errors = []
+        for (owner, _), client in clients:
+            try:
+                await close(owner, client)
+            except Exception as error:
+                errors.append(error)
+        if errors:
+            raise errors[0]
 
     @staticmethod
     def endpoint(config: ProviderConfig, path: str) -> str:

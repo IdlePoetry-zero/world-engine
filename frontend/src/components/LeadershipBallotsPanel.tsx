@@ -1,5 +1,6 @@
 import { type OwnLeadershipBallot, type OwnMembership } from '../api/client'
 import { Icon } from './Icon'
+import { exactRevisionText } from '../revision'
 
 const ballotStatusLabels: Record<string, string> = {
   open: '进行中',
@@ -25,7 +26,7 @@ export function LeadershipBallotsPanel({
   loading: boolean
   viewError: string | null
   canPrepareAction: boolean
-  onPrepareAction: (text: string) => void
+  onPrepareAction: (text: string, action?: import('../api/client').SceneRecordAction) => void
 }) {
   const membershipDataAvailable = Array.isArray(rawMemberships)
   const ballotDataAvailable = Array.isArray(rawBallots)
@@ -75,10 +76,10 @@ export function LeadershipBallotsPanel({
                     type="button"
                     className="button button-secondary button-small"
                     key={candidate.member_id}
-                    onClick={() => onPrepareAction(`我明确发起${policy === 'election' ? '选举' : '议会交权'}提名，组织 ${membership.organization_id}，提名 ${candidate.member_id}。`)}
+                    onClick={() => onPrepareAction(`发起${policy === 'election' ? '选举' : '议会交权'}提名：${candidate.name?.trim() || '该成员'}`, { kind: 'open_leadership_ballot', organization_id: membership.organization_id, nominee_id: candidate.member_id })}
                     disabled={!canPrepareAction}
-                    aria-label={`把提名${candidate.name?.trim() || '该成员'}为领导的行动填入输入框`}
-                    title={canPrepareAction ? '填入行动草稿；发送后由规则核验' : '清空输入框或等待当前请求完成后再操作'}
+                    aria-label={`预览提名${candidate.name?.trim() || '该成员'}的领导表决`}
+                    title={canPrepareAction ? '核对提名人选后预览' : '清空待处理草稿或等待当前请求完成后再操作'}
                   >提名 {candidate.name?.trim() || '成员'}</button>)}
                 </div>}
               <p className="occupation-id">组织 ID · {membership.organization_id}</p>
@@ -114,16 +115,16 @@ export function LeadershipBallotsPanel({
                       type="button"
                       className="button button-secondary button-small"
                       key={candidate.member_id}
-                      onClick={() => onPrepareAction(`我明确发起空缺领导席位提名，组织 ${membership.organization_id}，提名 ${candidate.member_id}。`)}
+                      onClick={() => onPrepareAction(`发起空缺领导席位提名：${name}`, { kind: 'open_vacant_leadership_ballot', organization_id: membership.organization_id, nominee_id: candidate.member_id })}
                       disabled={!canPrepareAction}
                       aria-label={confirmsExistingHolder
                         ? `提议确认${name}担任组织领袖`
                         : `提名${name}填补空缺领导席位`}
                       title={canPrepareAction
                         ? confirmsExistingHolder
-                          ? '填入确认该成员担任组织领袖的提名草稿'
-                          : '填入提名草稿；发送后由规则核验'
-                        : '清空输入框或等待当前请求完成后再操作'}
+                          ? '核对提名人选后预览'
+                          : '核对人选后预览提名'
+                        : '清空待处理草稿或等待当前请求完成后再操作'}
                     >{confirmsExistingHolder ? `确认 ${name} 资格` : `提名 ${name}`}</button>
                   })}
                 </div>}
@@ -137,7 +138,7 @@ export function LeadershipBallotsPanel({
         {ballots.map((ballot) => {
           const status = ballotStatusLabels[ballot.status] ?? '状态暂不可识别'
           const policy = policyLabels[ballot.policy] ?? '领导表决'
-          const revision = exactInteger(ballot.revision)
+          const revision = exactRevisionText(ballot.revision)
           const canAct = canPrepareAction && ballot.status === 'open' && revision !== null
           const waitingVoters = ballot.waiting_voters ?? []
           return <article className="shipment-card" key={ballot.ballot_id}>
@@ -158,9 +159,9 @@ export function LeadershipBallotsPanel({
                 type="button"
                 className="button button-secondary button-small"
                 key={choice}
-                onClick={() => onPrepareAction(`我明确投${choice === 'yes' ? '赞成票' : choice === 'no' ? '反对票' : '弃权票'}，表决 ${ballot.ballot_id}，版本 ${revision}。`)}
+                onClick={() => onPrepareAction(`投${voteLabels[choice]}`, { kind: 'cast_leadership_ballot_vote', ballot_id: ballot.ballot_id, expected_ballot_revision: revision!, choice })}
                 disabled={!canAct}
-                title={canPrepareAction ? '填入个人投票草稿；不会替其他选民投票' : '清空输入框或等待当前请求完成后再操作'}
+                title={canPrepareAction ? '核对个人票向后预览；不会替其他选民投票' : '清空待处理草稿或等待当前请求完成后再操作'}
               >准备{voteLabels[choice]}</button>)}
             </div>}
 
@@ -172,7 +173,7 @@ export function LeadershipBallotsPanel({
                     type="button"
                     className="button button-secondary button-small"
                     key={voter.voter_id}
-                    onClick={() => onPrepareAction(`我作为${ballot.is_incumbent ? '在任者' : '空缺提议人'}明确请 NPC ${voter.voter_id} 对表决 ${ballot.ballot_id} 独立投票，版本 ${revision}。`)}
+                    onClick={() => onPrepareAction(`请求 ${voter.name?.trim() || 'NPC 选民'} 独立决定票向`, { kind: 'request_leadership_ballot_vote', ballot_id: ballot.ballot_id, voter_id: voter.voter_id, expected_ballot_revision: revision! })}
                     disabled={!canAct}
                     aria-label={`请求${voter.name?.trim() || '该 NPC'}独立投票；不指定票向`}
                     title={canPrepareAction ? '只请求对方自行决定，不指定票向' : '清空输入框或等待当前请求完成后再操作'}
@@ -183,16 +184,16 @@ export function LeadershipBallotsPanel({
                 <button
                   type="button"
                   className="button button-secondary button-small"
-                  onClick={() => onPrepareAction(`我明确要求结算表决 ${ballot.ballot_id}，版本 ${revision}。`)}
+                  onClick={() => onPrepareAction('结算表决', { kind: 'close_leadership_ballot', ballot_id: ballot.ballot_id, expected_ballot_revision: revision! })}
                   disabled={!canAct}
-                  title={canPrepareAction ? '填入结算草稿；规则只会在结果可确认时结算' : '清空输入框或等待当前请求完成后再操作'}
+                  title={canPrepareAction ? '预览结算请求；规则只会在结果可确认时结算' : '清空待处理草稿或等待当前请求完成后再操作'}
                 >准备结算表决</button>
               </div>
             </>}
           </article>
         })}
       </div>}
-      {ballotDataAvailable && ballots.length > 0 && <p className="shipment-empty">草稿只会提交你明确选择的操作；其他选民的票向不会显示，也不会由此自动投票。</p>}
+      {ballotDataAvailable && ballots.length > 0 && <p className="shipment-empty">操作会先显示结构化预览。NPC 选民只会自行决定票向，不会由此自动投票。</p>}
       {!ballotDataAvailable && membershipDataAvailable && nominations.length > 0 && <p className="shipment-empty">当前投影未提供既有表决记录。</p>}
       {actionableCount > 0 && !canPrepareAction && <p className="shipment-empty" role="status">清空输入框并等待当前请求完成后，才可准备表决行动。</p>}
     </>}
@@ -237,9 +238,4 @@ function isWaitingVoter(value: unknown): value is { voter_id: string; name?: str
   const voter = value as { voter_id?: unknown; name?: unknown }
   return typeof voter.voter_id === 'string' && voter.voter_id.trim().length > 0
     && (voter.name === undefined || voter.name === null || typeof voter.name === 'string')
-}
-
-function exactInteger(value: string | number): string | null {
-  if (typeof value === 'string') return /^[1-9]\d*$/.test(value) ? value : null
-  return Number.isSafeInteger(value) && value >= 1 ? String(value) : null
 }

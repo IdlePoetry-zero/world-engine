@@ -69,6 +69,11 @@ def setup_conversation(tmp_path):
             output = {"intent": "hypothetical", "explanation": "这是条件讨论。"}
         else:
             output = {"answer": "这是假设讨论，实际结果需要条件信息。", "references": []}
+        if payload.get("stream"):
+            event = {"model": "fixture", "choices": [{"delta": {"content": json.dumps(output)}, "finish_reason": "stop"}],
+                     "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30}}
+            return httpx.Response(200, text=f"data: {json.dumps(event)}\n\ndata: [DONE]\n\n",
+                                  headers={"content-type": "text/event-stream"})
         return httpx.Response(200, json={"model": "fixture", "choices": [{"message": {"content": json.dumps(output)}, "finish_reason": "stop"}],
             "usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30}})
 
@@ -1489,3 +1494,26 @@ async def test_gm_shipment_relief_history_is_recipient_private_persistent_and_br
     outsider_context, _ = generated_contexts[-1]
     assert outsider_context["past_shipment_relief"] == []
     assert str(event.event_id) not in outsider_context["reference_ids"]
+
+
+def test_gm_sse_validates_and_commits_once_through_real_gateway(setup_conversation):
+    identity, repository, service, request, calls = setup_conversation
+    config = service.store.operations.list_providers(identity)[0]
+    service.store.operations.save_provider(identity, config | {
+        "capability_overrides": {"json_mode": True, "streaming": True}
+    }, config["provider_id"])
+    session = LocalSession(str(identity.user_id), str(identity.tenant_id), frozenset({"http://testserver"}))
+    app = create_app(service.worlds, session, conversations=service)
+    body = request.model_dump(mode="json") | {"mode": "ask_gm", "text": "附近有什么？"}
+    url = f"/api/v1/worlds/{request.world_id}/messages"
+    with TestClient(app) as client:
+        client.get("/api/v1/session")
+        response = client.post(url, json=body, headers={"Accept": "text/event-stream"})
+        assert response.status_code == 200
+        assert "event: receipt" in response.text and "event: narrative" in response.text
+        receipt = json.loads(response.text.split("event: result\ndata: ")[1].strip())
+        assert receipt["content"] == "这是假设讨论，实际结果需要条件信息。"
+        assert client.post(url, json=body).json() == receipt
+    assert len(calls) == 1 and calls[0]["stream"] is True
+    assert repository.read_world(identity, request.world_id, request.branch_id).state.current_tick == 0
+    assert service.store.read(identity, request.request_id)["status"] == "succeeded"

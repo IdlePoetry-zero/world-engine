@@ -36,6 +36,7 @@ from world_engine.domain.components import (
     NpcInnerStateComponent,
     OpenStateTagsComponent,
     PersonalityComponent,
+    ProgressionComponent,
     SkillsComponent,
 )
 from world_engine.domain.investigation import entity_visible_to_actor
@@ -79,8 +80,9 @@ _KEY_NPC_DECISION_SYSTEM_PROMPT = (
     "2. 外部环境（地区繁荣/治安/张力、正在发酵的进程钟、世界伤痕、在场人物与彼此关系标签）；\n"
     "3. 重要原则：金钱、食物、饮水只是维持生活的媒介和手段。当 survival_pressure_active 为 false 时，"
     "不要让角色围绕柴米油盐或钱打转，请优先围绕他/她的自由、情感、友情、好奇心、技艺追求、爱好、八卦或社交聚会展开行动；\n"
-    "4. 参考 recent_action_tags，若近期已多次重复同类事情，自然切换去体验别的生活或找不同的人互动；\n"
-    "5. 关系是立体多样的：愉快共处可让熟人升格为好友/挚友/暧昧对象，冒犯或利益冲突也可演变为看不顺眼/竞争对手/仇敌（可通过 relation_labels 表达）。\n"
+    "4. 结合 recent_action_tags、已知回执、成长里程碑与当事人的实际需求，判断这次重复是否仍有意义；"
+    "有效习惯可继续，失败或已完成的办法应重新权衡，也可以请求帮助、改变目标或暂缓。\n"
+    "5. 关系是立体多样的：愉快共处可让熟人升格为好友/挚友/暧昧对象，冒犯或利益冲突也可演变为看不顺眼/竞争对手/仇敌（可通过 relation_labels 表达）。家人标签只表达当事人的看法；伴侣身份需要双方已同意，禁止替玩家决定其对别人的看法。\n"
     "若决定行动，返回 decision='execute' 并填写 OpenActionIntent（顺手更新 resulting_mood 与 resulting_whim）；若顺理成章暂缓，返回 decision='defer'。\n"
     "严格遵守：只引用上下文中真实存在的本地实体 UUID、技能 ID 与资源 ID。"
 )
@@ -88,9 +90,10 @@ _KEY_NPC_DECISION_SYSTEM_PROMPT = (
 _GROUP_SCENE_DIRECTOR_SYSTEM_PROMPT = (
     "你是世界引擎的群体生活场景导演（Shared Social Scene Director）。\n"
     "当前有多名角色身处同一地点。请基于世界背景、区域氛围、主发起人与在场参与者的性格、关系标签、情绪与目标，"
-    "一次性编排一场真实、鲜活、有生活感的同场互动（例如一起工作协作、读书交流、开小型聚会/茶话会、约饭吐槽、或因理念分歧发生争执）。\n"
-    "返回一个 decision='execute' 的 OpenActionIntent（category 通常为 'social_gathering' 或 'daily_life'），"
-    "把真实参与互动的同地人物填入 participant_ids，并为各方安排合理的需求恢复、多维关系变动、关系标签跃迁、同场目击记忆以及 resulting_mood / resulting_whim。\n"
+    "判断发起人现在想做什么，在场者是否有理由回应；若互动，可以合作、拒绝或另有打算。\n"
+    "同地仅代表有机会：若自己的追求或处境更适合独自行动，可返回没有参加者的个人行动，或 decision='defer'。"
+    "确实想发起互动时，返回 decision='execute' 的 OpenActionIntent，"
+    "把真实参与互动的同地人物填入 participant_ids，需要、关系、称呼或心境确有变化时才提出相应后果；只向实际目击者留下记忆。\n"
     "严格遵守：仅引用上下文中真实存在的同地实体 UUID 与库存资源，绝不虚构远方人物或不存在的物资。"
 )
 
@@ -125,20 +128,31 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
             pass
 
     needs_summary: dict[str, int] = {}
+    need_pressures = []
     survival_pressure_active = False
     if actor.components.get("needs") is not None:
         try:
             needs = NeedsComponent.model_validate(actor.components["needs"])
-            for key in ("food", "water", "rest", "shelter", "safety", "social", "belonging"):
-                val = getattr(needs, key, None)
+            for key, val in ((name, getattr(needs, name)) for name in type(needs).model_fields if name != "custom"):
                 if val is not None:
                     needs_summary[key] = val.value
+                    if val.value <= val.critical_below:
+                        need_pressures.append(key)
                     if key in {"food", "water"} and val.value <= val.critical_below + 10:
                         survival_pressure_active = True
+            for key, val in needs.custom.items():
+                needs_summary[f"custom.{key}"] = val.value
+                if val.value <= val.critical_below:
+                    need_pressures.append(f"custom.{key}")
         except Exception:
             pass
 
     personality_summary: dict[str, Any] = {}
+    progression = None
+    if actor.components.get("progression") is not None:
+        trained = ProgressionComponent.model_validate(actor.components["progression"])
+        progression = {"level": trained.level, "experience": trained.experience,
+                       "next_threshold": trained.next_threshold, "milestones": trained.milestones[-8:]}
     if actor.components.get("personality") is not None:
         try:
             personality_summary = PersonalityComponent.model_validate(
@@ -182,7 +196,8 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
         if raw is None:
             return []
         try:
-            return list(OpenStateTagsComponent.model_validate(raw).tags)
+            component = OpenStateTagsComponent.model_validate(raw)
+            return component.visible_tags(actor.id)
         except Exception:
             return []
 
@@ -226,7 +241,9 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
             }
             if entity.kind in {"character", "person"}:
                 rel = next(
-                    (r for r in state.relations if r.from_id == actor.id and r.to_id == entity.id),
+                    (r for r in state.relations if r.from_id == actor.id and r.to_id == entity.id
+                     and r.visibility.policy != "author_only"
+                     and (r.visibility.policy != "subject_ids" or actor.id in r.visibility.subject_ids)),
                     None,
                 )
                 if rel is not None:
@@ -276,6 +293,8 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
             "attributes": attributes_summary,
             "skills": skills_summary,
             "needs": needs_summary,
+            "critical_needs": need_pressures,
+            "progression": progression,
             "inventory": inventory_balances,
             "state_tags": _tags(actor),
         },
@@ -349,9 +368,10 @@ class OpenActionAdjudicator:
         npc_id: UUID,
         *,
         situation_prompt: str = "",
+        prepared_context: dict[str, Any] | None = None,
         trace: TraceContext | None = None,
     ) -> OpenActionAdjudicationEnvelope:
-        context = build_open_action_context(state, npc_id)
+        context = prepared_context if prepared_context is not None else build_open_action_context(state, npc_id)
         request = ModelRequest(
             role_task=RoleTask.NPC_DECISION,
             messages=[
@@ -380,10 +400,11 @@ class OpenActionAdjudicator:
         host_npc_id: UUID,
         *,
         scene_theme_hint: str = "",
+        prepared_context: dict[str, Any] | None = None,
         trace: TraceContext | None = None,
     ) -> OpenActionAdjudicationEnvelope:
         """Direct a multi-NPC shared social scene (party, book club, meal, collaboration) in 1 LLM call."""
-        context = build_open_action_context(state, host_npc_id)
+        context = prepared_context if prepared_context is not None else build_open_action_context(state, host_npc_id)
         request = ModelRequest(
             role_task=RoleTask.SOCIAL_ADJUDICATION,
             messages=[
@@ -393,7 +414,7 @@ class OpenActionAdjudicator:
                     json.dumps(
                         {
                             "scene_context": context,
-                            "scene_theme_hint": scene_theme_hint or "请根据在场人物的关系与氛围，自然编排一场真实多样的同场互动。",
+                            "scene_theme_hint": scene_theme_hint or "先判断发起人想做什么，再判断在场者中谁有理由参与。不得代替玩家参与。",
                         },
                         ensure_ascii=False,
                     ),

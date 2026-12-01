@@ -3,6 +3,7 @@ import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState,
 import { api, ApiError, type ItineraryRouteOption, type JobDecision, type JobStatusRecord, type LongActionItineraryProgress, type LongActionRequest, type LongActionWorkProgress, type LongActionWorkPurchaseAffordability, type LongActionWorkPurchaseTarget, type LongActionWorkResume, type MarketOfferQuote, type OwnActiveTravel, type OwnStudySkill, type OwnWorkAssignment, type Settings, type TravelOption, type WorkShiftOffer, type WorldAdvanceRequest } from '../api/client'
 
 import { Icon } from './Icon'
+import { LongActionDecisionPanel } from './LongActionDecisionPanel'
 import './JourneyRoute.css'
 
 import type { Notice } from '../App'
@@ -1180,37 +1181,16 @@ export function LongActionPanel({
 
             {currentJob.status === 'waiting_input' && <p className="long-action-boundary" role="status"><Icon name="info" size={14} />模拟需要输入后才能继续；此界面不会替你做出裁定。</p>}
 
-            {currentJob.status === 'waiting_input' && <div className="long-action-decisions" aria-label="待处理的玩家选择">
-
-              <strong>需要你的选择</strong>
-
-              {decisionsLoading ? <p role="status" aria-live="polite"><Icon name="spinner" size={13} />正在读取后端提供的选项…</p> : decisionLoadError ? <div className="long-action-decision-error" role="alert"><span>{decisionLoadError}</span><button type="button" className="text-button" onClick={() => setDecisionAttempt((attempt) => attempt + 1)}>重试读取</button></div> : decisionItems.length ? decisionItems.map((decision) => <div className="long-action-decision" key={decision.request_id}>
-
-                <h3>{decision.title}</h3>
-
-                {decision.options.length ? <div className="long-action-decision-options">{decision.options.map((option) => {
-
-                  const busyKey = `${decision.request_id}:${option.option_id}`
-
-                  const unresolvedChoice = currentDecisionAction?.requestId === decision.request_id
-
-                  return <button type="button" className="long-action-decision-option" key={option.option_id} onClick={() => void answerDecision(decision, option.option_id)} disabled={Boolean(decisionBusy) || Boolean(unresolvedChoice && currentDecisionAction?.optionId !== option.option_id)}>
-
-                    <span><strong>{option.label}</strong><small>{option.effect_summary}</small></span>
-
-                    {decisionBusy === busyKey ? <Icon name="spinner" size={14} /> : <Icon name="arrow-right" size={14} />}
-
-                  </button>
-
-                })}</div> : <p role="status">后端尚未返回可选项。</p>}
-
-              </div>) : <p role="status">当前没有由玩家处理的待决选项。此任务仍处于等待状态。</p>}
-
-              {currentDecisionActionError && <p className="long-action-decision-error" role="alert">提交选择失败：{currentDecisionActionError}。可重试相同选项，以保持请求一致。</p>}
-
-              <small>仅显示后端返回、由玩家处理的待决选项。</small>
-
-            </div>}
+            {currentJob.status === 'waiting_input' && <LongActionDecisionPanel
+              decisions={decisionItems}
+              loading={decisionsLoading}
+              loadError={decisionLoadError}
+              busyKey={decisionBusy}
+              pendingChoice={currentDecisionAction}
+              actionError={currentDecisionActionError}
+              onRetry={() => setDecisionAttempt((attempt) => attempt + 1)}
+              onChoose={(decision, optionId) => { void answerDecision(decision, optionId) }}
+            />}
 
             {currentJob.reason_code && currentJob.status !== 'paused' && (currentJob.status !== 'succeeded' || WORK_REASON_CODES.has(currentJob.reason_code) || ['discovered', 'nothing_hidden_found', 'search_failed'].includes(currentJob.reason_code)) && <p className="long-action-reason">{jobReasonLabel(currentJob.reason_code)}</p>}
 

@@ -4,6 +4,7 @@ import { api, ApiError, type AuthorRevisionPreview, type AuthorRevisionResult } 
 import type { Notice } from '../App'
 import { errorMessage } from '../utils'
 import { Icon } from './Icon'
+import './AuthorRevisionEditor.css'
 
 type RevisionEntity = { id: string; kind: string; name?: string | null; status?: string | null; components?: Record<string, unknown> }
 
@@ -183,6 +184,16 @@ export function AuthorRevisionEditor({
   const waypointOpportunityError = componentName === 'place' && !advanced ? waypointOpportunityValidationError(draft) : ''
   const populationSeatPolicyError = hasPopulationSeatPolicy && !advanced ? populationSeatPolicyValidationError(draft) : ''
   const canPreview = Boolean(entity && componentName && currentReason.trim() && !busy && !refreshRequired && !governanceError && !routineError && !routineMobilityError && !waypointOpportunityError && !populationSeatPolicyError && branchId && (advanced || simpleEditor || draft !== undefined))
+  const draftChanged = draftState?.key === componentKey && !sameJson(draft, originalValue === undefined ? defaultDraft : originalValue)
+  const advancedTextChanged = advancedTextState?.key === componentKey && advancedText !== (JSON.stringify(draft, null, 2) ?? 'null')
+  const hasUnvalidatedChanges = draftChanged || advancedTextChanged || Boolean(currentReason.trim())
+  const editState = busy
+    ? preview ? '正在提交已核验的修订。' : '正在验证当前草稿。'
+    : refreshRequired ? '版本已变化，需要刷新投影后重新预览。'
+      : preview ? preview.expected_version === stateVersion ? '服务端预览有效，可核对差异并提交。' : '预览基于旧版本，刷新后再操作。'
+        : hasUnvalidatedChanges ? '有未验证的修改；预览后才能提交。'
+          : '尚未修改当前组件。'
+  const editStateTone = busy ? 'working' : refreshRequired ? 'stale' : preview && preview.expected_version === stateVersion ? 'ready' : hasUnvalidatedChanges ? 'dirty' : 'clean'
 
   if (!entities.length || !entity) return <section className="author-revision-panel"><div className="author-revision-heading"><span className="panel-overline">AUTHOR REVISION</span><h3>组件修订</h3></div><p className="author-revision-muted">当前作者投影没有可编辑的实体。</p></section>
 
@@ -209,11 +220,16 @@ export function AuthorRevisionEditor({
         <div>{error}</div>
         {fieldErrors.length > 0 && <ul>{fieldErrors.map((field) => <li key={field}>{field}</li>)}</ul>}
       </div>}
+      <div className={`author-edit-state author-edit-state-${editStateTone}`} role="status" aria-live="polite">{editState}</div>
       <button className="button button-primary author-preview-button" type="submit" disabled={!canPreview}>{busy ? <><Icon name="spinner" size={15} />处理中…</> : <>验证并预览 <Icon name="arrow-right" size={15} /></>}</button>
     </form>}
     {refreshRequired && !preview && <div className="author-revision-stale" role="alert"><div><strong>作者档案需要刷新</strong><span>服务端发现状态版本已变化。刷新后再检查草稿并重新预览；未提交的表单内容可能被清除。</span></div><button type="button" className="button button-secondary button-small" disabled={busy} onClick={refreshProjection}>刷新作者投影</button></div>}
     {preview && <div className="author-revision-preview"><div className="author-preview-heading"><div><span className="panel-overline">SERVER VALIDATED · {preview.expected_version}</span><h4>提交前预览</h4></div><span className="no-tick-effect">世界时间不变</span></div><div className="author-diff-grid"><div><span>当前值</span><pre>{prettyJson(preview.before)}</pre></div><div><span>预览值</span><pre>{prettyJson(preview.after)}</pre></div></div><p className="author-revision-help">预览将在 {new Date(preview.expires_at).toLocaleTimeString('zh-HK', { hour: '2-digit', minute: '2-digit', hour12: false })} 到期。提交使用预览时的状态版本 {preview.expected_version}。</p>{refreshRequired || preview.expected_version !== stateVersion ? <button type="button" className="button button-secondary author-commit-button" disabled={busy} onClick={refreshProjection}>刷新作者投影</button> : <button type="button" className="button button-primary author-commit-button" disabled={busy} onClick={() => void commitRevision()}>{busy ? '提交中…' : '确认提交修订'}</button>}</div>}
   </section>
+}
+
+function sameJson(left: unknown, right: unknown): boolean {
+  try { return JSON.stringify(left) === JSON.stringify(right) } catch { return false }
 }
 
 function revisionFieldErrors(reason: unknown): string[] {

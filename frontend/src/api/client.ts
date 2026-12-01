@@ -1,3 +1,6 @@
+import type { BranchRequest, ChallengeRequest, ContinueAfterDeathRequest, CreateWorldRequest, JobControlRequest, JobDecisionRequest, MediaJobRequest, NarrativeRewriteRequest } from './requestContracts'
+import { postMessageStream } from './messageStream'
+
 export type ApiErrorBody = {
   code?: string
   message?: string
@@ -501,10 +504,7 @@ export type MediaRequestMetadata = {
   audience: 'public' | 'participants' | 'author_only'
   actor_id?: string | null
 }
-export type MediaJobRequest = Omit<MediaRequestMetadata, 'actor_id'> & {
-  actor_id?: string
-  description: string
-}
+export type { MediaJobRequest } from './requestContracts'
 export type StoredMediaAsset = {
   request_id: string
   world_id: string
@@ -736,12 +736,48 @@ export type WorldBookImportResult = { entry_count: number; state_version: string
 export type ActionDraft = {
   draft_id: string
   revision: number
-  action_kind: 'trade' | 'propose_relationship_invitation' | 'resolve_institutional_credit' | null
+  action_kind: 'trade' | 'propose_relationship_invitation' | SceneCreditAction['kind'] | SceneRecordAction['kind'] | null
   can_confirm: boolean
   review: string
 }
 export type DraftControl = { operation: 'prepare' } |
   { operation: 'update' | 'confirm' | 'cancel'; draft_id: string; revision: number }
+export type SceneRecordAction =
+  | { kind: 'fulfill_return_promise' | 'release_return_promise' | 'late_return_promise'; promise_id: string }
+  | { kind: 'cast_leadership_ballot_vote'; ballot_id: string; expected_ballot_revision: string; choice: 'yes' | 'no' | 'abstain' }
+  | { kind: 'close_leadership_ballot'; ballot_id: string; expected_ballot_revision: string }
+  | { kind: 'request_leadership_ballot_vote'; ballot_id: string; voter_id: string; expected_ballot_revision: string }
+  | { kind: 'open_leadership_ballot' | 'open_vacant_leadership_ballot'; organization_id: string; nominee_id: string }
+  | { kind: 'resolve_relationship_partnership'; partnership_id: string; expected_revision: string; operation: 'accept' | 'decline' | 'withdraw' | 'end' }
+  | { kind: 'request_relationship_partnership_response'; partnership_id: string; expected_revision: string }
+  | { kind: 'propose_relationship_partnership'; partner_id: string; proposal_terms?: string[] }
+  | { kind: 'update_relationship_partnership_proposal'; partnership_id: string; expected_revision: string; operation: 'revise' | 'counter'; proposal_terms: string[] }
+  | { kind: 'disclose_relationship_partnership'; partnership_id: string; expected_revision: string; recipient_id: string }
+  | { kind: 'resolve_safe_conduct'; treaty_id: string; expected_revision: string; operation: 'ratify' | 'decline' | 'withdraw' | 'revoke' | 'counter' | 'accept_counter'; counter_expires_at_tick?: string }
+  | { kind: 'propose_safe_conduct'; proposer_organization_id: string; recipient_organization_id: string; from_place_id: string; route_id: string; expires_at_tick: string }
+  | { kind: 'request_safe_conduct_response'; treaty_id: string; expected_revision: string }
+  | { kind: 'resolve_private_gift'; gift_id: string; expected_revision: string; operation: 'accept' | 'decline' | 'withdraw' }
+  | { kind: 'request_private_gift_reply'; gift_id: string; expected_revision: string }
+  | { kind: 'resolve_accusation_repair'; offer_id: string; expected_revision: string; operation: 'accept' | 'decline' | 'defer' }
+  | { kind: 'request_accusation_repair_response'; offer_id: string; expected_revision: string }
+  | { kind: 'weigh_evidence'; observation_id: string; claim_id: string }
+  | { kind: 'attempt_cultivation_breakthrough'; policy_id: string }
+  | { kind: 'distribute_shipment_relief'; shipment_id: string; organization_id: string; recipient_id: string; quantity: string }
+  | { kind: 'attach_case_evidence'; case_file_id: string; assessment_id: string }
+  | { kind: 'close_investigation_case'; case_file_id: string; suspect_id?: null; public_accusation?: false }
+  | { kind: 'offer_institutional_credit'; lender_organization_id: string; borrower_organization_id: string; currency_resource_id: string; principal_minor: string; total_repayable_minor?: string | null; accepted_through_tick: string; maturity_tick: string }
+  | { kind: 'mobilize_treasury_reserve'; organization_id: string; currency_resource_id: string; amount_minor: string }
+  | { kind: 'propose_credit_extension'; credit_id: string; organization_id: string; expected_revision: string; new_maturity_tick: string; accept_through_tick: string }
+  | { kind: 'resolve_credit_extension'; credit_id: string; extension_id: string; operation: 'accept' | 'decline' | 'withdraw'; expected_revision: string }
+  | { kind: 'offer_combat_truce'; expected_last_event_id: string }
+  | { kind: 'request_combat_truce_response'; offer_id: string }
+  | { kind: 'attend_relationship_meeting' | 'request_relationship_meeting_attendance' | 'record_meeting_reflection' | 'request_meeting_reflection' | 'request_relationship_reply'; invitation_id: string; outlook?: 'closer' | 'unchanged' | 'uneasy' }
+  | { kind: 'resolve_relationship_invitation'; invitation_id: string; operation: 'accept' | 'decline' | 'withdraw' | 'end' }
+  | { kind: 'receive_shipment'; shipment_id: string }
+  | { kind: 'take_job'; posting_id: string }
+  | { kind: 'work_shift' | 'resign_job'; assignment_id: string }
+  | { kind: 'resolve_combat_truce'; offer_id: string; operation: 'accept' | 'decline' }
+
 export type SceneCreditAction = {
   kind: 'resolve_institutional_credit'
   credit_id: string
@@ -759,7 +795,7 @@ export type MessageRequest = {
   draft?: DraftControl
   scene_observation?: true
   case_anchor_id?: string
-  scene_action?: SceneCreditAction
+  scene_action?: SceneCreditAction | SceneRecordAction
   profile: { speed: 'fast' | 'balanced' | 'patient'; depth: 'standard' | 'deep' | 'exhaustive' }
 }
 export type MessageResponse = { message_id: string; kind: string; content?: string; command_id?: string; job_id?: string; world_effect: boolean; committed_tick?: string; elapsed_ticks?: string; references?: string[]; state_version?: string; action_draft?: ActionDraft; closed_draft_id?: string }
@@ -862,7 +898,7 @@ export type JobDecisionOption = { option_id: string; label: string; effect_summa
 export type JobDecision = { request_id: string; title: string; options: JobDecisionOption[] }
 export type Provider = { provider_id: string; kind: 'deepseek' | 'openai_compatible' | 'ollama' | 'anthropic'; name: string; base_url: string; secret_ref?: string; enabled: boolean; is_local_endpoint: boolean; default_model?: string; ollama_context_tokens?: number | null }
 export type ProviderDraft = Omit<Provider, 'provider_id' | 'is_local_endpoint'>
-export type ProviderCredentialStatus = { configured: boolean; backend: 'windows_credential_manager' | 'unavailable' }
+export type ProviderCredentialStatus = { configured: boolean; backend: 'windows_credential_manager' | 'macos_keychain' | 'secret_service' | 'system_keyring' | 'unavailable' }
 export type ModelInfo = { id: string; name?: string; provider_id?: string; capability_evidence?: Record<string, unknown> | null; context_length?: number }
 export type ModelRouteTarget = { provider_id: string; model?: string; max_output_tokens?: number }
 export type ModelRoute = { provider_id?: string; model?: string; max_output_tokens?: number; fallbacks?: ModelRouteTarget[] }
@@ -901,7 +937,7 @@ export type CallRecord = {
   trace?: CallTraceRecord | null
 }
 export type CallPage = { items: CallRecord[]; next_cursor: string | null; has_more: boolean }
-export type NarrativeRewriteStyle = 'concise' | 'literary'
+export type NarrativeRewriteStyle = NarrativeRewriteRequest['style']
 export type NarrativeRewrites = Partial<Record<NarrativeRewriteStyle, string>>
 export type NarrativeRewriteResult = { narrative_id: string; style: NarrativeRewriteStyle; content: string; world_effect: false }
 export type GameMessage = {
@@ -1162,16 +1198,7 @@ export const api = {
       ...(playerSetup ? { 'X-Player-Setup': encodeURIComponent(JSON.stringify(playerSetup)) } : {}),
     },
   }, false),
-  createWorld: (body: {
-    pack_id: string
-    pack_version?: string
-    title: string
-    player_name: string
-    seed?: number
-    population_mode?: 'natural' | 'sustained'
-    npc_autonomy_mode?: 'off' | 'limited_v1' | 'diverse_v1'
-    enable_living_world_v2?: boolean
-  }, idempotencyKey: string = crypto.randomUUID()) => {
+  createWorld: (body: CreateWorldRequest, idempotencyKey: string = crypto.randomUUID()) => {
     const { enable_living_world_v2, ...draft } = body
     return post<World>('/worlds', enable_living_world_v2 ? { ...draft, enable_living_world_v2: true } : draft, idempotencyKey)
   },
@@ -1184,12 +1211,7 @@ export const api = {
   playerContinuationOptions: (worldId: string, branchId: string) => get<PlayerContinuationOptions>(
     `/worlds/${encodeURIComponent(worldId)}/continuation-options?branch_id=${encodeURIComponent(branchId)}`,
   ),
-  continueAfterDeath: (worldId: string, body: {
-    branch_id: string
-    previous_player_id: string
-    new_player_id: string
-    expected_state_version: string
-  }, idempotencyKey: string = crypto.randomUUID()) => post<PlayerContinuationResult>(
+  continueAfterDeath: (worldId: string, body: ContinueAfterDeathRequest, idempotencyKey: string = crypto.randomUUID()) => post<PlayerContinuationResult>(
     `/worlds/${encodeURIComponent(worldId)}/continue-after-death`, body, idempotencyKey,
   ),
   conversation: (worldId: string, branchId: string) => get<Conversation>(`/worlds/${encodeURIComponent(worldId)}/conversation?branch_id=${encodeURIComponent(branchId)}`),
@@ -1209,11 +1231,11 @@ export const api = {
   applyTemplateUpdate: (worldId: string, body: { preview_id: string; label: string }) => post<TemplateUpdateResult>(
     `/worlds/${encodeURIComponent(worldId)}/template-updates`, body,
   ),
-  createBranch: (worldId: string, body: { branch_id: string; sequence: string; label: string }, idempotencyKey: string) => post<Branch>(`/worlds/${encodeURIComponent(worldId)}/branches`, body, idempotencyKey),
+  createBranch: (worldId: string, body: BranchRequest, idempotencyKey: string) => post<Branch>(`/worlds/${encodeURIComponent(worldId)}/branches`, body, idempotencyKey),
   sendMessage: (worldId: string, body: MessageRequest) => post<MessageResponse>(`/worlds/${encodeURIComponent(worldId)}/messages`, body, body.request_id),
-  performChallenge: (worldId: string, challengeId: string, body: {
-    branch_id: string; actor_id: string; expected_state_version: string
-  }, key: string) => post<{ passed: boolean; state_version: string }>(
+  streamMessage: (worldId: string, body: MessageRequest, progress: (size: number) => void, appendNarrative?: (text: string) => void, signal?: AbortSignal) =>
+    postMessageStream(`${apiBase}/worlds/${encodeURIComponent(worldId)}/messages`, body, progress, appendNarrative, signal),
+  performChallenge: (worldId: string, challengeId: string, body: ChallengeRequest, key: string) => post<{ passed: boolean; state_version: string }>(
     `/worlds/${encodeURIComponent(worldId)}/challenges/${encodeURIComponent(challengeId)}/attempt`, body, key,
   ),
   changeContest: (worldId: string, body: { branch_id: string; actor_id: string; expected_state_version: string; action: ContestAction }, key: string) =>
@@ -1286,9 +1308,9 @@ export const api = {
   startWorldAdvance: (worldId: string, body: WorldAdvanceRequest, idempotencyKey: string) => post<LongActionAccepted>(`/worlds/${encodeURIComponent(worldId)}/world-advance`, body, idempotencyKey),
   listJobs: (worldId: string, branchId: string) => get<{ items: JobStatusRecord[] }>(`/worlds/${encodeURIComponent(worldId)}/jobs?branch_id=${encodeURIComponent(branchId)}`),
   jobStatus: (jobId: string) => get<JobStatusRecord>(`/jobs/${encodeURIComponent(jobId)}`),
-  controlJob: (jobId: string, action: 'pause' | 'resume' | 'cancel') => post<LongActionAccepted>(`/jobs/${encodeURIComponent(jobId)}/control`, { action }, crypto.randomUUID()),
+  controlJob: (jobId: string, action: JobControlRequest['action']) => post<LongActionAccepted>(`/jobs/${encodeURIComponent(jobId)}/control`, { action }, crypto.randomUUID()),
   jobDecisions: (jobId: string) => get<{ items: JobDecision[] }>(`/jobs/${encodeURIComponent(jobId)}/decision`),
-  answerJobDecision: (jobId: string, request_id: string, option_id: string) => post<LongActionAccepted>(`/jobs/${encodeURIComponent(jobId)}/decision`, { request_id, option_id }),
+  answerJobDecision: (jobId: string, request_id: JobDecisionRequest['request_id'], option_id: JobDecisionRequest['option_id']) => post<LongActionAccepted>(`/jobs/${encodeURIComponent(jobId)}/decision`, { request_id, option_id }),
   extensions: () => get<{ items: MediaManifest[] }>('/extensions'),
   enqueueMediaJob: (worldId: string, branchId: string, body: MediaJobRequest) => post<JobStatusRecord>(
     `/worlds/${encodeURIComponent(worldId)}/branches/${encodeURIComponent(branchId)}/media-jobs`, body,

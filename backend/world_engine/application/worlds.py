@@ -155,6 +155,12 @@ class WorldApplication:
         if enable_living_world_v2:
             from world_engine.content.living_world_presets import attach_living_world_v2
 
+            profile_resolver = getattr(self.catalog, "living_world_profile_for", None)
+            profile = profile_resolver(pack_id) if callable(profile_resolver) else None
+            if profile is not None:
+                metadata = dict(initial_state.metadata)
+                metadata["living_world_profile"] = profile.model_dump(mode="json")
+                initial_state = initial_state.model_copy(update={"metadata": metadata})
             initial_state = attach_living_world_v2(initial_state)
         initial = initial_state.model_dump(mode="python")
         initial["metadata"] = {**initial["metadata"], "creation_payload_hash": payload_hash}

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 from collections.abc import Callable, Mapping, Sequence
 from contextlib import contextmanager
 from datetime import datetime, timedelta, timezone
@@ -34,8 +35,8 @@ from world_engine.domain.errors import (
 )
 from world_engine.domain.combat_truce import CombatTruceChangedEvent
 from world_engine.domain.combat_validation import validate_combat_batch
-from world_engine.domain.family_events import KINSHIP_EVENTS, KinshipLinkEndedEvent, KinshipLinkRecordedEvent, validate_kinship_batch
-from world_engine.domain.occupation_events import OCCUPATION_EVENTS, validate_occupation_batch
+from world_engine.domain.family_events import KINSHIP_EVENTS, KinshipLinkEndedEvent, KinshipLinkRecordedEvent
+from world_engine.domain.occupation_events import OCCUPATION_EVENTS
 from world_engine.domain.occupation_death_vacancies import OccupationDeathVacanciesResolvedEvent
 from world_engine.domain.occupation_death_validation import derive_death_vacancies, validate_persisted_death_vacancies
 from world_engine.domain.occupation_legacy_vacancies import (
@@ -52,11 +53,9 @@ from world_engine.domain.relationship_invitation_events import RelationInvitatio
 from world_engine.domain.private_gifts import PrivateGiftChangedEvent
 from world_engine.domain.private_gift_validation import NPC_GIFT_REPLY_COMMAND, validate_private_gift_batch
 from world_engine.domain.received_supply_goal_receipts import validate_received_supply_goal_receipts
-from world_engine.domain.relationship_reflection_events import (
-    MeetingReflectionRecordedEvent, NPC_REFLECTION_COMMAND, validate_meeting_reflection_batch,
-)
+from world_engine.domain.relationship_reflection_events import MeetingReflectionRecordedEvent, NPC_REFLECTION_COMMAND
 from world_engine.domain.relationship_partnership_events import (
-    NPC_PARTNERSHIP_RESPONSE_COMMAND, RelationshipPartnershipChangedEvent, validate_relationship_partnership_batch,
+    NPC_PARTNERSHIP_RESPONSE_COMMAND, RelationshipPartnershipChangedEvent,
 )
 from world_engine.domain.relationship_disclosure_events import (
     RelationshipDisclosureRecordedEvent, validate_relationship_disclosure_batch,
@@ -64,7 +63,6 @@ from world_engine.domain.relationship_disclosure_events import (
 from world_engine.domain.shipment_relief_events import (
     SHIPMENT_RELIEF_DISTRIBUTED_EVENT_TYPE,
     ShipmentReliefDistributedEvent,
-    validate_shipment_relief_batch,
 )
 from world_engine.domain.travel_itinerary import TravelItineraryArrivalProof
 from world_engine.domain.travel_itinerary_progress import (
@@ -74,12 +72,10 @@ from world_engine.domain.travel_itinerary_progress import (
 from world_engine.domain.travel_journey_events import TravelJourneyChangedEvent, validate_travel_journey_scope
 from world_engine.domain.waypoint_opportunity import current_waypoint_opportunity
 from world_engine.domain.waypoint_opportunity_events import (
-    WAYPOINT_OPPORTUNITY_COMMAND, WaypointOpportunityDecisionRecordedEvent, validate_waypoint_opportunity_batch,
-    waypoint_opportunity_request_id,
+    WAYPOINT_OPPORTUNITY_COMMAND, WaypointOpportunityDecisionRecordedEvent,
+    validate_waypoint_opportunity_batch, waypoint_opportunity_request_id,
 )
-from world_engine.domain.relationship_invitation_state import (
-    NPC_ATTENDANCE_COMMAND, NPC_REPLY_COMMAND, validate_relationship_invitation_batch,
-)
+from world_engine.domain.relationship_invitation_state import NPC_ATTENDANCE_COMMAND, NPC_REPLY_COMMAND
 from world_engine.domain.npc_meeting_attendance import (
     NPC_MEETING_ATTENDANCE_COMMAND,
     NpcMeetingAttendanceDecisionRecordedEvent,
@@ -92,12 +88,12 @@ from world_engine.domain.institutional_treasury_reserve_events import Institutio
 from world_engine.domain.player_continuation import (
     PLAYER_CONTINUE_AFTER_DEATH_COMMAND, validate_player_character_continued_batch,
 )
-from world_engine.domain.leadership_ballot_state import BALLOT_COMMANDS, NPC_BALLOT_VOTE_COMMAND, validate_leadership_ballot_batch
+from world_engine.domain.leadership_ballot_state import BALLOT_COMMANDS, NPC_BALLOT_VOTE_COMMAND
 from world_engine.domain.environmental_source_events import EnvironmentalSourceAccountOpenedEvent
 from world_engine.domain.components import (
     KnowledgeRecord, PlaceComponent, ProvenanceReference, SkillsComponent, TreasuryComponent, VisibilityScope,
 )
-from world_engine.domain.safe_conduct_state import NPC_SAFE_CONDUCT_COMMAND, validate_safe_conduct_batch, validate_safe_conduct_travel_batch
+from world_engine.domain.safe_conduct_state import NPC_SAFE_CONDUCT_COMMAND, validate_safe_conduct_travel_batch
 from world_engine.domain.leadership_ballot_events import LeadershipBallotChangedEvent, leadership_ballot_event_id
 from world_engine.domain.leadership_ballots import LeadershipBallotError, cancel_invalidated_leadership_ballot
 from world_engine.domain.work_shift_events import WorkShiftPaidEvent
@@ -168,6 +164,11 @@ from world_engine.domain.reducers import (
 from world_engine.simulation.contracts import DecisionResponse, LongActionPlan
 
 from .database import Database
+from .domain_batch_validation import (
+    DomainBatchContext,
+    validate_commit_preflight_batches,
+    validate_replay_relationship_batches,
+)
 from .event_rows import append_event_row, read_event_payload
 from .models import (
     ActorControlRow,
@@ -199,6 +200,7 @@ MAX_EVENTS_PER_COMMAND = 10_000
 MAX_EVENT_PAGE = 500
 MAX_AMBIENT_EVENT_HISTORY = 32
 MAX_AMBIENT_EVENT_HISTORY_SCAN = 512
+DEFAULT_AUTOMATIC_SNAPSHOT_INTERVAL = 200
 # These event types are unconditionally rejected by the player projection when
 # their stored visibility is exactly author_only. Keep this small allowlist in
 # sync with application.visibility.project_event: other author-only event types
@@ -207,6 +209,88 @@ PLAYER_HISTORY_PAYLOADLESS_EVENT_TYPES = frozenset({
     "core.background_routine_advanced.v1",
     "core.renewable_resource_harvested.v1",
 })
+
+
+def _can_patch_tick_projection_incrementally(
+    *,
+    dialect_name: str,
+    command_type: str,
+    command_payload: Mapping[str, object],
+    prior_state: WorldState,
+    next_state: WorldState,
+    committed_events: Sequence[DomainEvent],
+    stored_payload: Mapping[str, object],
+    projection_reused: bool,
+    capture_history_candidate: bool,
+) -> bool:
+    """Recognize the exact SQLite transition that changes only ``current_tick``."""
+    if (
+        dialect_name != "sqlite"
+        or command_type != "core.tick"
+        or command_payload
+        or projection_reused
+        or capture_history_candidate
+        or len(committed_events) != 1
+        or not isinstance(committed_events[0], TimeAdvancedEvent)
+        or committed_events[0].work_job_id is not None
+        or type(stored_payload.get("current_tick")) is not int
+        or stored_payload.get("current_tick") != prior_state.current_tick
+        or next_state.current_tick != committed_events[0].to_tick
+        or next_state.current_tick <= prior_state.current_tick
+    ):
+        return False
+    return all(
+        field_name == "current_tick"
+        or getattr(prior_state, field_name) is getattr(next_state, field_name)
+        for field_name in WorldState.model_fields
+    )
+
+
+def _sqlite_tick_projection_patch_markers(
+    session: Session,
+    *,
+    branch_id: UUID,
+    stored_payload: Mapping[str, object],
+    old_tick: int,
+    new_tick: int,
+) -> tuple[str, str] | None:
+    """Return an exact one-token replacement that preserves stored JSON bytes."""
+    if (
+        type(stored_payload.get("current_tick")) is not int
+        or stored_payload.get("current_tick") != old_tick
+        or _has_nested_current_tick_key(stored_payload)
+    ):
+        return None
+    spaced = f'"current_tick": {old_tick}'
+    compact = f'"current_tick":{old_tick}'
+    matches = session.execute(
+        select(
+            func.instr(BranchRow.state_json, spaced),
+            func.instr(BranchRow.state_json, compact),
+            (func.length(BranchRow.state_json) - func.length(func.replace(BranchRow.state_json, spaced, "")))
+            / len(spaced),
+            (func.length(BranchRow.state_json) - func.length(func.replace(BranchRow.state_json, compact, "")))
+            / len(compact),
+        ).where(BranchRow.branch_id == branch_id)
+    ).one_or_none()
+    if matches is None:
+        return None
+    if matches[0] > 0 and matches[1] == 0 and matches[2] == 1 and matches[3] == 0:
+        return spaced, f'"current_tick": {new_tick}'
+    if matches[1] > 0 and matches[0] == 0 and matches[2] == 0 and matches[3] == 1:
+        return compact, f'"current_tick":{new_tick}'
+    return None
+
+
+def _has_nested_current_tick_key(payload: Mapping[str, object]) -> bool:
+    def contains(value: object) -> bool:
+        if isinstance(value, Mapping):
+            return "current_tick" in value or any(contains(item) for item in value.values())
+        if isinstance(value, (list, tuple)):
+            return any(contains(item) for item in value)
+        return False
+
+    return any(contains(value) for key, value in payload.items() if key != "current_tick")
 
 
 class WorldHead(NamedTuple):
@@ -390,7 +474,24 @@ def _npc_reflection_memory_event(pending: Mapping[str, object]) -> KnowledgeAcqu
 class WorldRepository:
     """Synchronous SQLAlchemy repository; each public operation uses a short transaction."""
 
-    def __init__(self, database: Database | Engine | str) -> None:
+    def __init__(
+        self,
+        database: Database | Engine | str,
+        *,
+        snapshot_interval: int | None = None,
+    ) -> None:
+        if snapshot_interval is None:
+            configured_interval = os.environ.get("WORLD_ENGINE_SNAPSHOT_INTERVAL")
+            if configured_interval is None:
+                snapshot_interval = DEFAULT_AUTOMATIC_SNAPSHOT_INTERVAL
+            else:
+                try:
+                    snapshot_interval = int(configured_interval)
+                except ValueError as exc:
+                    raise ValueError("WORLD_ENGINE_SNAPSHOT_INTERVAL must be a non-negative integer.") from exc
+        if type(snapshot_interval) is not int or snapshot_interval < 0:
+            raise ValueError("snapshot_interval must be a non-negative integer; zero disables automatic snapshots.")
+        self._snapshot_interval = snapshot_interval
         self._branch_state_cache = ValidatedBranchStateCache()
         self._player_history_context_cache = PlayerHistoryContextCache()
         if isinstance(database, Database):
@@ -2187,6 +2288,50 @@ class WorldRepository:
             _template_fork=_TemplateFork(source_branch_id, source_seq, source_hash, normalized_label),
         )
 
+    def _add_periodic_snapshot_if_due(
+        self,
+        session: Session,
+        *,
+        branch: BranchRow,
+        world_id: UUID,
+        branch_id: UUID,
+        last_seq: int,
+        state_version: int,
+        current_tick: int,
+        state_hash_value: str,
+        state: WorldState,
+        state_payload: Mapping[str, object] | None,
+        created_at: datetime,
+    ) -> bool:
+        """Stage a branch-local snapshot in the same transaction as its commit."""
+        interval = self._snapshot_interval
+        if interval == 0:
+            return False
+        latest_snapshot_seq = session.scalar(
+            select(func.max(SnapshotRow.last_seq)).where(SnapshotRow.branch_id == branch_id)
+        )
+        checkpoint_seq = max(
+            branch.fork_seq,
+            latest_snapshot_seq if latest_snapshot_seq is not None else branch.fork_seq,
+        )
+        if last_seq - checkpoint_seq < interval:
+            return False
+        snapshot_payload = state_payload if state_payload is not None else state_json(state)
+        session.add(
+            SnapshotRow(
+                snapshot_id=uuid4(),
+                world_id=world_id,
+                branch_id=branch_id,
+                last_seq=last_seq,
+                state_version=state_version,
+                current_tick=current_tick,
+                state_hash=state_hash_value,
+                state_json=dict(snapshot_payload),
+                created_at=created_at,
+            )
+        )
+        return True
+
     def commit_command(
         self,
         scope: AccessScope,
@@ -2418,43 +2563,19 @@ class WorldRepository:
                         )
                         if prior_continuation is not None:
                             return self._idempotent_result(session, prior_continuation, request_hash)
-                validate_kinship_batch(validation_events, world_id=world_id, branch_id=branch_id,
-                                      command_id=command.command_id, actor_id=validation_actor_id,
-                                      ruleset_version=world.ruleset_version, command_type=validation_command_type)
-                validate_occupation_batch(validation_events, world_id=world_id, branch_id=branch_id,
-                                         command_id=command.command_id, actor_id=validation_actor_id, ruleset_version=world.ruleset_version,
-                                         command_type=validation_command_type, command_payload=validation_command_payload)
-                if not npc_meeting_batch:
-                    validate_relationship_invitation_batch(
-                        validation_events, world_id=world_id, branch_id=branch_id, command_id=command.command_id,
-                        actor_id=validation_actor_id, ruleset_version=world.ruleset_version,
-                        command_type=validation_command_type, command_payload=validation_command_payload,
-                        require_work_calendar_checked=True,
-                    )
-                validate_meeting_reflection_batch(
-                    validation_events, world_id=world_id, branch_id=branch_id, command_id=command.command_id,
-                    actor_id=validation_actor_id, ruleset_version=world.ruleset_version,
-                    command_type=validation_command_type, command_payload=validation_command_payload,
-                )
-                validate_relationship_partnership_batch(
-                    validation_events, world_id=world_id, branch_id=branch_id, command_id=command.command_id,
-                    actor_id=validation_actor_id, ruleset_version=world.ruleset_version,
-                    command_type=validation_command_type, command_payload=validation_command_payload,
-                )
-                validate_shipment_relief_batch(
-                    validation_events, world_id=world_id, branch_id=branch_id, command_id=command.command_id,
-                    actor_id=validation_actor_id, ruleset_version=world.ruleset_version,
-                    command_type=validation_command_type, command_payload=validation_command_payload,
-                )
-                validate_leadership_ballot_batch(
-                    validation_events, world_id=world_id, branch_id=branch_id, command_id=command.command_id,
-                    actor_id=validation_actor_id, ruleset_version=world.ruleset_version,
-                    command_type=validation_command_type, command_payload=validation_command_payload,
-                )
-                validate_safe_conduct_batch(
-                    validation_events, world_id=world_id, branch_id=branch_id, command_id=command.command_id,
-                    actor_id=validation_actor_id, ruleset_version=world.ruleset_version,
-                    command_type=validation_command_type, command_payload=validation_command_payload,
+                validate_commit_preflight_batches(
+                    DomainBatchContext(
+                        events=validation_events,
+                        world_id=world_id,
+                        branch_id=branch_id,
+                        command_id=command.command_id,
+                        actor_id=validation_actor_id,
+                        ruleset_version=world.ruleset_version,
+                        command_type=validation_command_type,
+                        command_payload=validation_command_payload,
+                    ),
+                    skip_relationship_invitation=npc_meeting_batch,
+                    require_work_calendar_checked=True,
                 )
                 if command.command_type == BALLOT_COMMANDS["cancel"] and (
                     role not in AUTHOR_ROLES or command.actor_id != scope.user_id
@@ -3067,10 +3188,12 @@ class WorldRepository:
                 # Once the supplied batch is fully reduced, append ready reactions
                 # in priority order. Each appended event can unlock another.
                 committed_events = list(typed_events)
+                reducer_initial_state: WorldState | None = None
                 with _trusted_reducer_batch(
                     next_state, prevalidated=True, enabled=not projection_reused,
                 ) as batch_state:
                     if not projection_reused:
+                        reducer_initial_state = batch_state
                         next_state = batch_state
                     for index, event in enumerate(committed_events):
                         if not projection_reused:
@@ -3118,7 +3241,39 @@ class WorldRepository:
                         )
                 typed_events = tuple(committed_events)
                 validate_ledger_postings(tuple(postings))
-                next_payload = projection_payload if projection_reused else state_json(next_state)
+                capture_bound_json = (
+                    capture_history_candidate_allowed
+                    and not projection_reused
+                    and self._player_history_context_cache.has_recent_authorized_read(world_id, branch_id)
+                )
+                incremental_tick_projection = _can_patch_tick_projection_incrementally(
+                    dialect_name=self.database.engine.dialect.name,
+                    command_type=command.command_type,
+                    command_payload=command.payload,
+                    prior_state=reducer_initial_state if reducer_initial_state is not None else state,
+                    next_state=next_state,
+                    committed_events=typed_events,
+                    stored_payload=branch.state_json,
+                    projection_reused=projection_reused,
+                    capture_history_candidate=capture_bound_json,
+                )
+                tick_projection_patch_markers = None
+                if incremental_tick_projection:
+                    tick_projection_patch_markers = _sqlite_tick_projection_patch_markers(
+                        session,
+                        branch_id=branch_id,
+                        stored_payload=branch.state_json,
+                        old_tick=state.current_tick,
+                        new_tick=next_state.current_tick,
+                    )
+                    incremental_tick_projection = tick_projection_patch_markers is not None
+                next_payload = (
+                    projection_payload
+                    if projection_reused
+                    else {**branch.state_json, "current_tick": next_state.current_tick}
+                    if incremental_tick_projection
+                    else state_json(next_state)
+                )
                 if projection_reused:
                     next_payload_bytes = None
                     next_hash = projection_hash
@@ -3268,6 +3423,10 @@ class WorldRepository:
                             } | {"last_npc_reflection": receipt}
                     leased_job.updated_at = now
 
+                persisted_state_json = (
+                    func.replace(BranchRow.state_json, *tick_projection_patch_markers)
+                    if incremental_tick_projection and tick_projection_patch_markers is not None else next_payload
+                )
                 branch_update = (
                     update(BranchRow)
                     .where(
@@ -3280,13 +3439,9 @@ class WorldRepository:
                         state_version=version_after,
                         current_tick=next_state_tick,
                         state_hash=next_hash,
-                        state_json=next_payload,
+                        state_json=persisted_state_json,
                     )
-                )
-                capture_bound_json = (
-                    capture_history_candidate_allowed
-                    and not projection_reused
-                    and self._player_history_context_cache.has_recent_authorized_read(world_id, branch_id)
+                    .execution_options(synchronize_session=False)
                 )
                 if capture_bound_json:
                     captured_history_state = next_state
@@ -3403,6 +3558,19 @@ class WorldRepository:
                     last_seq=last_seq,
                     events=event_records,
                     state_hash=next_hash,
+                )
+                self._add_periodic_snapshot_if_due(
+                    session,
+                    branch=branch,
+                    world_id=world_id,
+                    branch_id=branch_id,
+                    last_seq=last_seq,
+                    state_version=version_after,
+                    current_tick=next_state_tick,
+                    state_hash_value=next_hash,
+                    state=next_state,
+                    state_payload=next_payload if isinstance(next_payload, Mapping) else None,
+                    created_at=now,
                 )
                 session.add(
                     CommandRow(
@@ -6028,11 +6196,14 @@ class WorldRepository:
             prefetched_batch = list(command_rows)
             batch = [row for row, _ in prefetched_batch]
             try:
+                decoded_payloads = [
+                    read_event_payload(row, prefetched_sidecar=sidecar) for row, sidecar in prefetched_batch
+                ]
                 stored_events = [parse_event({
                     "type": row.event_type, "event_id": str(row.event_id),
                     "visibility": row.visibility_json,
-                    **read_event_payload(row, prefetched_sidecar=sidecar),
-                }) for row, sidecar in prefetched_batch]
+                    **payload,
+                }) for row, payload in zip(batch, decoded_payloads, strict=True)]
                 validate_story_arrival_world(stored_events, world_id)
                 for row, event in zip(batch, stored_events, strict=True):
                     if isinstance(event, (AmbientEventResolvedEvent, SocialContactSettledEvent)) and (
@@ -6057,7 +6228,9 @@ class WorldRepository:
                         session, world_id, branch, journey_ids, through_seq=batch[0].sequence - 1,
                     ) if journey_ids else {}
                     npc_replay_validation = replay_npc_plan_batch(
-                        state, [self._event_record(row) for row in batch],
+                        state, [self._event_record(row, payload=payload)
+                                for row, payload in zip(batch, decoded_payloads, strict=True)],
+                        parsed_events=stored_events,
                         source_command_type=source_command.command_type,
                         source_command_payload=source_command.payload_json,
                         journey_resolution_receipts=receipts,
@@ -6115,89 +6288,20 @@ class WorldRepository:
                         actor_id=first.actor_id, ruleset_version=first.ruleset_version,
                         command_type=replay_command_type, command_payload=replay_command_payload,
                     )
-                    validate_waypoint_opportunity_batch(
-                        events, world_id=world_id, branch_id=branch.branch_id, command_id=first.command_id,
-                        actor_id=first.actor_id, ruleset_version=first.ruleset_version, command_type=replay_command_type,
-                        command_payload=replay_command_payload, state_version=state_version,
-                    )
-                    npc_meeting_decision = next((event for event in events
-                                                 if isinstance(event, NpcMeetingAttendanceDecisionRecordedEvent)), None)
-                    if npc_meeting_decision is not None or replay_command_type == NPC_MEETING_ATTENDANCE_COMMAND:
-                        validate_npc_meeting_attendance_decision_batch(
-                            events, pre_state=state, world_id=world_id, branch_id=branch.branch_id,
+                    validate_replay_relationship_batches(
+                        DomainBatchContext(
+                            events=events,
+                            world_id=world_id,
+                            branch_id=branch.branch_id,
                             command_id=first.command_id,
-                            actor_id=npc_meeting_decision.actor_id if npc_meeting_decision is not None else replay_actor_id,
+                            actor_id=replay_actor_id,
                             ruleset_version=first.ruleset_version,
-                            command_type=replay_command_type, command_payload=replay_command_payload,
-                        )
-                    else:
-                        validate_relationship_invitation_batch(
-                            events, world_id=world_id, branch_id=branch.branch_id, command_id=first.command_id,
-                            actor_id=replay_actor_id, ruleset_version=first.ruleset_version,
-                            command_type=replay_command_type, command_payload=replay_command_payload,
-                        )
-                    validate_private_gift_batch(
-                        events, world_id=world_id, branch_id=branch.branch_id, command_id=first.command_id,
-                        actor_id=replay_actor_id, ruleset_version=first.ruleset_version,
-                        command_type=replay_command_type,
-                        command_payload=replay_command_payload,
-                        day_seconds=state.calendar.day_seconds,
+                            command_type=replay_command_type,
+                            command_payload=replay_command_payload,
+                        ),
+                        state=state,
+                        state_version=state_version,
                     )
-                    validate_received_supply_goal_receipts(state, events)
-                    validate_meeting_reflection_batch(
-                        events, world_id=world_id, branch_id=branch.branch_id, command_id=first.command_id,
-                        actor_id=replay_actor_id, ruleset_version=first.ruleset_version,
-                        command_type=replay_command_type,
-                        command_payload=replay_command_payload,
-                    )
-                    validate_relationship_partnership_batch(
-                        events, world_id=world_id, branch_id=branch.branch_id, command_id=first.command_id,
-                        actor_id=replay_actor_id, ruleset_version=first.ruleset_version,
-                        command_type=replay_command_type,
-                        command_payload=replay_command_payload,
-                    )
-                    validate_relationship_disclosure_batch(
-                        events, state=state, world_id=world_id, branch_id=branch.branch_id,
-                        command_id=first.command_id, actor_id=replay_actor_id,
-                        ruleset_version=first.ruleset_version,
-                        command_type=replay_command_type,
-                        command_payload=replay_command_payload,
-                    )
-                    validate_shipment_relief_batch(
-                        events, world_id=world_id, branch_id=branch.branch_id, command_id=first.command_id,
-                        actor_id=replay_actor_id, ruleset_version=first.ruleset_version,
-                        command_type=replay_command_type,
-                        command_payload=replay_command_payload,
-                    )
-                    validate_travel_journey_scope(
-                        events, world_id=world_id, branch_id=branch.branch_id,
-                        command_id=first.command_id, ruleset_version=first.ruleset_version,
-                    )
-                    validate_leadership_ballot_batch(
-                        events, world_id=world_id, branch_id=branch.branch_id, command_id=first.command_id,
-                        actor_id=replay_actor_id, ruleset_version=first.ruleset_version,
-                        command_type=replay_command_type,
-                        command_payload=replay_command_payload,
-                    )
-                    validate_safe_conduct_batch(
-                        events, world_id=world_id, branch_id=branch.branch_id, command_id=first.command_id,
-                        actor_id=replay_actor_id, ruleset_version=first.ruleset_version,
-                        command_type=replay_command_type,
-                        command_payload=replay_command_payload,
-                    )
-                    validate_kinship_batch(events, world_id=world_id, branch_id=branch.branch_id,
-                                          command_id=first.command_id, actor_id=replay_actor_id,
-                                          ruleset_version=first.ruleset_version,
-                                          command_type=replay_command_type)
-                    validate_occupation_batch(events, world_id=world_id, branch_id=branch.branch_id,
-                                              command_id=first.command_id, actor_id=replay_actor_id, ruleset_version=first.ruleset_version,
-                                              command_type=replay_command_type,
-                                              command_payload=replay_command_payload)
-                    validate_completed_work_shift(state, events, world_id=world_id, branch_id=branch.branch_id,
-                                              command_id=first.command_id, actor_id=replay_actor_id,
-                                              ruleset_version=first.ruleset_version,
-                                              command_type=replay_command_type,
-                                              command_payload=replay_command_payload)
                     for validate in (validate_investigation_case_batch, validate_historical_evidence_destruction_batch,
                                      validate_shipment_spoilage_batch):
                         validate(
@@ -6285,7 +6389,7 @@ class WorldRepository:
                 )
             except InvalidEvent as exc:
                 raise Conflict(f"Stored command {batch[0].command_id} cannot be replayed: {exc}") from exc
-            with _trusted_reducer_batch(state, prevalidated=True) as batch_state:
+            with _trusted_reducer_batch(state, prevalidated=True, copy_input=False) as batch_state:
                 state = batch_state
                 for index, (row, event) in enumerate(zip(batch, stored_events, strict=True)):
                     if row.sequence != expected_seq:
@@ -6351,7 +6455,7 @@ class WorldRepository:
             created_at=normalize_datetime(row.created_at),
         )
 
-    def _event_record(self, row: EventRow, *, decode_payload: bool = True) -> EventRecord:
+    def _event_record(self, row: EventRow, *, decode_payload: bool = True, payload: dict | None = None) -> EventRecord:
         return EventRecord(
             event_id=row.event_id,
             world_id=row.world_id,
@@ -6364,7 +6468,7 @@ class WorldRepository:
             causation_ids=[UUID(value) for value in row.causation_json],
             correlation_id=row.correlation_id,
             ruleset_version=row.ruleset_version,
-            payload=read_event_payload(row) if decode_payload else {},
+            payload=payload if payload is not None else (read_event_payload(row) if decode_payload else {}),
             visibility=row.visibility_json,
             state_version_after=row.state_version_after,
             commit_boundary=row.commit_boundary,

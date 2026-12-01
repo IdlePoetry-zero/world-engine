@@ -39,11 +39,14 @@ const actorStatusLabels: Record<string, string> = {
   active: '可行动', dead: '已去世', retired: '已退场', incapacitated: '失去行动能力',
 }
 const relationLabels: Record<string, string> = {
-  familiarity: '熟悉度', trust: '信任', affinity: '亲近', respect: '尊重', fear: '畏惧', resentment: '怨恨',
+  familiarity: '熟悉度', trust: '信任', affinity: '亲近', respect: '尊重', fear: '畏惧', resentment: '怨恨', gratitude: '感激',
+}
+const needLabels: Record<string, string> = {
+  food: '食物', water: '饮水', rest: '休息', shelter: '住所', safety: '安全', health: '健康', social: '社交', belonging: '归属',
 }
 const relationTypeLabels: Record<string, string> = {
   stranger: '陌生人', acquaintance: '熟人', colleague: '同事', neighbor: '邻里', friend: '好友',
-  close_friend: '挚友', romantic_interest: '暧昧对象', partner: '爱人', family: '家人',
+  close_friend: '挚友', romantic_interest: '暧昧对象', partner: '爱人', family: '视为家人',
   rival: '竞争对手', disliked: '看不顺眼', enemy: '仇敌',
 }
 const routineLabels: Record<string, string> = {
@@ -109,8 +112,17 @@ export function PlaySceneCard({ state, loading, viewError, stage, canPrepareActi
   const goals = (state?.goals ?? []).filter(isCurrentGoal)
   const caseFiles = state?.case_files ?? []
   const placeName = place?.name?.trim() || '未命名地点'
+  const localTags = Object.values(state?.entities ?? {}).flatMap(entity => {
+    if (entity.id !== player?.id && (!place || (entity.id !== place.id && entity.location_id !== place.id))) return []
+    const component = entity.components?.open_state_tags as { tags?: unknown } | undefined
+    const tags = Array.isArray(component?.tags) ? component.tags.filter((tag): tag is string => typeof tag === 'string') : []
+    return tags.length ? [{ id: entity.id, name: entity.name, tags }] : []
+  })
+  const knowledgeLabels: Record<string, string> = { observation: '亲眼所见', memory: '记忆', fact: '已知事实', claim: '陈述', belief: '个人判断', rumor: '传闻' }
+  const recollections = (state?.knowledge ?? []).filter(k => k.summary || k.claim).slice(-8).reverse()
   const description = publicText(place?.components?.public_description)
   const playerMood = innerMood(player)
+  const playerStatus = playerStatusView(player, state)
   const macro = place ? macroStateView(place.components?.macro_state) : undefined
   const currentStage = place && stage?.placeId === place.id ? stage : undefined
   const byId = new Map([...(player && place ? [player] : []), ...cast].map((person) => [person.id, person]))
@@ -145,6 +157,30 @@ export function PlaySceneCard({ state, loading, viewError, stage, canPrepareActi
         {playerMood && <small className="play-scene-mood">心境 · {playerMood}</small>}
         <small>{actorStatusLabels[player.status ?? ''] ?? '状态未知'}</small>
       </div>}
+      {available && playerStatus && <details className="play-scene-player-status">
+        <summary><Icon name="activity" size={15} /><strong>当前状态</strong><small>{playerStatus.summary}</small></summary>
+        <div className="play-scene-player-status-content">
+          {playerStatus.health && <section aria-label="健康与伤势">
+            <strong>健康</strong>{playerStatus.health.current !== undefined && playerStatus.health.maximum !== undefined && <span>{playerStatus.health.current}/{playerStatus.health.maximum}</span>}
+            {playerStatus.health.injuries.map((injury, index) => <p key={`${injury.title}:${index}`}>
+              伤势 · {injury.title}{injury.severity !== undefined ? ` · 程度 ${injury.severity}` : ''}
+              {injury.description && <small>{injury.description}</small>}
+            </p>)}
+            {playerStatus.health.conditions.map((condition, index) => <p key={`${condition}:${index}`}>状况 · {condition}</p>)}
+          </section>}
+          {playerStatus.needs.length > 0 && <section aria-label="较紧迫的需求">
+            <strong>需要留意</strong>
+            {playerStatus.needs.map((need) => <p key={need.id} data-critical={need.critical}>
+              {need.label} · {need.value}/100{need.critical ? ' · 已到临界值' : ' · 低于期望'}
+            </p>)}
+          </section>}
+          {playerStatus.resources.length > 0 && <section aria-label="可支配资源">
+            <strong>我的资源</strong>
+            {playerStatus.resources.map((resource) => <p key={resource.id}>{resource.label} · {resource.balance}</p>)}
+            {playerStatus.moreResources > 0 && <small>另有 {playerStatus.moreResources} 项</small>}
+          </section>}
+        </div>
+      </details>}
       {available && traveling && <div className="play-scene-travel">
         {destination && <strong>前往{destination}</strong>}
         <p className="play-scene-empty">预计抵达 {formatDate(state?.own_active_travel?.arrival_tick) ?? '时间待确认'}</p>
@@ -161,6 +197,12 @@ export function PlaySceneCard({ state, loading, viewError, stage, canPrepareActi
       </button>}
       <div id={detailsId} className={'play-scene-detail' + (expanded ? ' is-expanded' : '')}>
         {available && description && <p className="play-scene-description">{description}</p>}
+        {available && localTags.length > 0 && <details><summary>已知的现场变化</summary>
+          {localTags.map(item => <p key={item.id}><strong>{item.name}</strong> · {item.tags.join('、')}</p>)}
+        </details>}
+        {available && recollections.length > 0 && <details><summary>角色最近获知的事</summary>
+          {recollections.map(k => <p key={k.id}><small>{knowledgeLabels[k.kind ?? ''] ?? '所知'} · {formatDate(k.received_tick)}</small> {k.summary || k.claim}</p>)}
+        </details>}
         {available && place && macro && <section className="play-scene-section play-scene-macro" aria-label="地区变化">
           <h3><Icon name="spark" size={16} />地区变化</h3>
           {macro.metrics.length > 0 && <dl className="play-scene-macro-metrics">
@@ -358,6 +400,80 @@ function ScenePerson({ person, relation, state, formatDate, canTalk, onPrepareDr
       <dl>{dimensions.map(([dimension, value]) => <div key={dimension}><dt>{relationLabels[dimension] ?? dimension}</dt><dd>{value}</dd></div>)}</dl>
     </details>}
   </article>
+}
+
+type PlayerStatusView = {
+  summary: string
+  health?: { current?: number; maximum?: number; injuries: { title: string; severity?: number; description?: string }[]; conditions: string[] }
+  needs: { id: string; label: string; value: number; critical: boolean }[]
+  resources: { id: string; label: string; balance: string }[]
+  moreResources: number
+}
+
+function playerStatusView(player?: CharacterEntity, state?: WorldState): PlayerStatusView | null {
+  if (!player) return null
+  const healthValue = objectValue(player.components?.health)
+  const current = safeInteger(healthValue.current)
+  const maximum = safeInteger(healthValue.maximum)
+  const injuries = Array.isArray(healthValue.injuries) ? healthValue.injuries.flatMap((value) => {
+    const injury = objectValue(value)
+    if (injury.treated === true) return []
+    const title = publicText(injury.injury_type) || publicText(injury.description)
+    if (!title) return []
+    const severity = safeInteger(injury.severity)
+    return [{ title, severity: severity ?? undefined, description: publicText(injury.description) }]
+  }) : []
+  const conditions = Array.isArray(healthValue.conditions)
+    ? healthValue.conditions.flatMap((value) => typeof value === 'string' && value.trim() ? [value.trim()] : [])
+    : []
+  const health = current !== null && maximum !== null && maximum > 0
+    && (current < maximum || injuries.length > 0 || conditions.length > 0)
+    ? { current, maximum, injuries, conditions }
+    : injuries.length || conditions.length
+      ? { current: current ?? undefined, maximum: maximum ?? undefined, injuries, conditions }
+      : undefined
+
+  const needsValue = objectValue(player.components?.needs)
+  const needs = Object.entries(needsValue).flatMap(([id, value]) => {
+    if (id === 'custom') return Object.entries(objectValue(value)).flatMap(([customId, customValue]) => needStatus(customId, customValue))
+    return needStatus(id, value)
+  }).sort((left, right) => left.value - right.value)
+
+  const resources = Object.entries(state?.resources ?? {}).flatMap(([id, account]) => {
+    if (account.owner_id !== player.id || !isPositiveAmount(account.balance)) return []
+    return [{ id, label: account.resource_id, balance: account.balance }]
+  }).slice(0, 4)
+  const totalResources = Object.values(state?.resources ?? {}).filter((account) => account.owner_id === player.id && isPositiveAmount(account.balance)).length
+  const summary = [
+    health ? health.current !== undefined && health.maximum !== undefined ? `健康 ${health.current}/${health.maximum}` : '存在健康状况' : '',
+    needs.length ? `${needs.length} 项需求偏低` : '',
+    totalResources ? `${totalResources} 项可用资源` : '',
+  ].filter(Boolean).join(' · ')
+  if (!summary) return null
+  return { summary, health, needs, resources, moreResources: Math.max(0, totalResources - resources.length) }
+}
+
+function needStatus(id: string, value: unknown): PlayerStatusView['needs'] {
+  const need = objectValue(value)
+  const current = safeInteger(need.value)
+  if (current === null) return []
+  const desired = safeInteger(need.desired) ?? 80
+  const criticalBelow = safeInteger(need.critical_below) ?? 20
+  if (current >= desired || current > Math.max(criticalBelow, desired - 20)) return []
+  return [{ id, label: needLabels[id] ?? id, value: current, critical: current <= criticalBelow }]
+}
+
+function objectValue(value: unknown): Record<string, unknown> {
+  return value && typeof value === 'object' && !Array.isArray(value) ? value as Record<string, unknown> : {}
+}
+
+function safeInteger(value: unknown): number | null {
+  return typeof value === 'number' && Number.isSafeInteger(value) ? value : null
+}
+
+function isPositiveAmount(value: string): boolean {
+  const amount = Number(value)
+  return Number.isFinite(amount) && amount > 0
 }
 
 function innerMood(person?: CharacterEntity) {

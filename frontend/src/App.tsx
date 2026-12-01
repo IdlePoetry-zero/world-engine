@@ -5,10 +5,12 @@ import { CreateWorldDialog, type CreateWorldDraft } from './components/CreateWor
 import { useModalKeyboard } from './components/useModalKeyboard'
 import { HistoryPage } from './pages/HistoryPage'
 import { LibraryPage } from './pages/LibraryPage'
+import { parseAppLocation, serializeAppLocation, type AppPage } from './appLocation'
+import { RenderErrorBoundary } from './components/RenderErrorBoundary'
 import { errorMessage, toError, initials } from './utils'
 import './App.css'
 
-export type Page = 'library' | 'play' | 'world' | 'history' | 'operations'
+export type Page = AppPage
 export type Notice = { kind: 'success' | 'error' | 'info'; text: string }
 
 const EditorPage = lazy(() => import('./pages/EditorPage').then(({ EditorPage }) => ({ default: EditorPage })))
@@ -23,7 +25,8 @@ const navigation: { page: Page; label: string; icon: IconName }[] = [
 ]
 
 export default function App() {
-  const [page, setPage] = useState<Page>('library')
+  const [initialLocation] = useState(() => parseAppLocation(window.location.search))
+  const [page, setPage] = useState<Page>(initialLocation.page)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const [mobile, setMobile] = useState(() => window.matchMedia('(max-width: 900px)').matches)
   const drawerRef = useRef<HTMLElement>(null)
@@ -32,8 +35,8 @@ export default function App() {
   const [packs, setPacks] = useState<Pack[]>([])
   const [packStatus, setPackStatus] = useState<'loading' | 'ready' | 'failed'>('loading')
   const packRequest = useRef(0)
-  const [selectedWorldId, setSelectedWorldId] = useState<string | null>(null)
-  const [branchId, setBranchId] = useState<string | null>(null)
+  const [selectedWorldId, setSelectedWorldId] = useState<string | null>(initialLocation.worldId)
+  const [branchId, setBranchId] = useState<string | null>(initialLocation.branchId)
   const [branchList, setBranchList] = useState<{ worldId: string; items: Branch[]; failed?: boolean } | null>(null)
   const [branchRefresh, setBranchRefresh] = useState(0)
   const [view, setView] = useState<WorldView | null>(null)
@@ -41,12 +44,59 @@ export default function App() {
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<Error | null>(null)
   const [notice, setNotice] = useState<Notice | null>(null)
+  const [initialPackId, setInitialPackId] = useState<string>()
   const [createOpen, setCreateOpen] = useState(false)
+  const [playDrafts, setPlayDrafts] = useState<Record<string, string>>({})
+  const routeSync = useRef({ initialized: false, fromHistory: false, replaceNext: false })
+  const [historyRevision, setHistoryRevision] = useState(0)
   const mobileDrawerOpen = mobile && drawerOpen
   useModalKeyboard(drawerRef, { active: mobileDrawerOpen, inertBackground: false, busy: false, onClose: () => setDrawerOpen(false) })
   const activeSelection = useRef<{ worldId: string | null; branchId: string | null }>({ worldId: selectedWorldId, branchId })
+  const flash = useCallback((next: Notice) => {
+    setNotice(next)
+    window.setTimeout(() => setNotice((current) => current === next ? null : current), 4200)
+  }, [])
 
   useEffect(() => { activeSelection.current = { worldId: selectedWorldId, branchId } }, [selectedWorldId, branchId])
+  useEffect(() => {
+    const onPopState = () => {
+      const restored = parseAppLocation(window.location.search)
+      routeSync.current.fromHistory = true
+      const restoredWorldExists = !restored.worldId || worlds.some((world) => world.world_id === restored.worldId)
+      if (!loading && !restoredWorldExists) {
+        const fallbackWorldId = worlds[0]?.world_id ?? null
+        routeSync.current.replaceNext = true
+        activeSelection.current = { worldId: fallbackWorldId, branchId: null }
+        setPage('library')
+        setSelectedWorldId(fallbackWorldId)
+        setBranchId(null)
+        flash({ kind: 'info', text: '链接中的世界已不存在，已返回世界库。' })
+        setDrawerOpen(false)
+        setHistoryRevision((revision) => revision + 1)
+        return
+      }
+      activeSelection.current = { worldId: restored.worldId, branchId: restored.branchId }
+      setPage(restored.page)
+      setSelectedWorldId(restored.worldId)
+      setBranchId(restored.branchId)
+      setDrawerOpen(false)
+      setHistoryRevision((revision) => revision + 1)
+    }
+    window.addEventListener('popstate', onPopState)
+    return () => window.removeEventListener('popstate', onPopState)
+  }, [flash, loading, worlds])
+  useEffect(() => {
+    const currentHref = `${window.location.pathname}${window.location.search}${window.location.hash}`
+    const nextHref = serializeAppLocation({ page, worldId: selectedWorldId, branchId }, window.location.href)
+    const sync = routeSync.current
+    if (currentHref !== nextHref) {
+      if (!sync.initialized || sync.fromHistory || sync.replaceNext) window.history.replaceState(null, '', nextHref)
+      else window.history.pushState(null, '', nextHref)
+    }
+    sync.initialized = true
+    sync.fromHistory = false
+    sync.replaceNext = false
+  }, [page, selectedWorldId, branchId, historyRevision])
   useEffect(() => {
     const query = window.matchMedia('(max-width: 900px)')
     const onChange = (event: MediaQueryListEvent) => {
@@ -66,11 +116,6 @@ export default function App() {
   const selectedViewError = viewFailure?.key === viewKey ? viewFailure.error : null
   const connected = session !== null && error === null
   const connectionLabel = connected ? '本地 API 正常' : loading ? '正在连接 API' : error instanceof ApiError ? 'API 请求失败' : 'API 离线'
-
-  const flash = useCallback((next: Notice) => {
-    setNotice(next)
-    window.setTimeout(() => setNotice((current) => current === next ? null : current), 4200)
-  }, [])
 
   const loadPacks = useCallback(async () => {
     const requestId = ++packRequest.current
@@ -92,10 +137,22 @@ export default function App() {
       setSession(identity)
       const [worldResult] = await Promise.allSettled([api.listWorlds(), loadPacks()])
       if (worldResult.status === 'fulfilled') {
+        const availableWorlds = worldResult.value.items
+        const requestedWorldId = activeSelection.current.worldId
+        const requestedWorldExists = requestedWorldId && availableWorlds.some((world) => world.world_id === requestedWorldId)
+        const nextWorldId = requestedWorldExists ? requestedWorldId : availableWorlds[0]?.world_id ?? null
+        if (requestedWorldId && !requestedWorldExists) {
+          routeSync.current.replaceNext = true
+          activeSelection.current = { worldId: nextWorldId, branchId: null }
+          setBranchId(null)
+          setPage('library')
+          flash({ kind: 'info', text: '链接中的世界已不存在，已返回世界库。' })
+        } else {
+          if (!requestedWorldId && nextWorldId) routeSync.current.replaceNext = true
+          activeSelection.current = { worldId: nextWorldId, branchId: activeSelection.current.branchId }
+        }
         setWorlds(worldResult.value.items)
-        setSelectedWorldId((current) => current && worldResult.value.items.some((world) => world.world_id === current)
-          ? current
-          : worldResult.value.items[0]?.world_id ?? null)
+        setSelectedWorldId(nextWorldId)
       } else throw worldResult.reason
       setError(null)
     } catch (reason) {
@@ -104,7 +161,7 @@ export default function App() {
     } finally {
       setLoading(false)
     }
-  }, [loadPacks])
+  }, [loadPacks, flash])
 
   const refreshWorkspace = useCallback(() => { setLoading(true); void loadWorkspace() }, [loadWorkspace])
 
@@ -123,17 +180,29 @@ export default function App() {
       if (!active) return
       if (branchResult.status === 'fulfilled') {
         setBranchList({ worldId: selectedWorldId, items: branchResult.value.items })
-        const current = branchResult.value.items.find((branch) => branch.branch_id === (branchId ?? selected?.active_branch_id)) ?? branchResult.value.items[0]
+        const requestedBranchExists = !branchId || branchResult.value.items.some((branch) => branch.branch_id === branchId)
+        const current = branchResult.value.items.find((branch) => branch.branch_id === branchId)
+          ?? branchResult.value.items.find((branch) => branch.branch_id === selected?.active_branch_id)
+          ?? branchResult.value.items[0]
+        if (!requestedBranchExists) {
+          routeSync.current.replaceNext = true
+          flash({ kind: 'info', text: '链接中的分支不可用，已打开此世界的当前分支。' })
+        }
         if (current && current.branch_id !== branchId) {
+          if (!branchId) routeSync.current.replaceNext = true
           activeSelection.current = { worldId: selectedWorldId, branchId: current.branch_id }
           setBranchId(current.branch_id)
+        } else if (!current && branchId) {
+          routeSync.current.replaceNext = true
+          activeSelection.current = { worldId: selectedWorldId, branchId: null }
+          setBranchId(null)
         }
       } else setBranchList({ worldId: selectedWorldId, items: [], failed: true })
       if (viewResult.status === 'fulfilled') { setView(viewResult.value); setViewFailure(null) }
       else setViewFailure({ key: requestedKey, error: toError(viewResult.reason) })
     })
     return () => { active = false }
-  }, [selectedWorldId, branchId, worlds, branchRefresh])
+  }, [selectedWorldId, branchId, worlds, branchRefresh, flash])
 
   useEffect(() => {
     const listener = (event: Event) => {
@@ -184,6 +253,15 @@ export default function App() {
     setBranchId(createdBranchId)
     flash({ kind: 'success', text: `分支「${label}」已创建并打开。` })
   }, [flash])
+  const playDraftKey = `${selectedWorldId ?? ''}:${branchId ?? ''}`
+  const playDraft = playDrafts[playDraftKey] ?? ''
+  const updatePlayDraft = useCallback((value: string | ((current: string) => string)) => {
+    setPlayDrafts((drafts) => {
+      const current = drafts[playDraftKey] ?? ''
+      const next = typeof value === 'function' ? value(current) : value
+      return { ...drafts, [playDraftKey]: next }
+    })
+  }, [playDraftKey])
   const selectedPage = navigation.find((item) => item.page === page)?.label ?? '模型与运行'
 
   return (
@@ -205,19 +283,41 @@ export default function App() {
         <div className="page-frame">
           {(page === 'play' || page === 'history') && selectedBranches?.failed &&
             <div className="inline-error" role="status"><span>未能读取当前世界的分支。</span><button onClick={() => { setBranchList(null); setBranchRefresh((value) => value + 1) }}>重试分支</button></div>}
-          <Suspense fallback={<p className="quiet-loading" role="status">正在打开页面…</p>}>
-          {page === 'library' && <LibraryPage worlds={worlds} packs={packs} loading={loading} error={error} onSelect={openWorld} onCreate={() => setCreateOpen(true)} onRetry={refreshWorkspace} />}
-          {page === 'play' && <PlayPage key={`${selectedWorldId ?? 'none'}:${branchId ?? 'none'}`} world={selectedWorld} view={viewMatchesSelection ? view : null} viewError={selectedViewError?.message ?? null} branches={branches} branchId={branchId} loading={Boolean(selectedWorldId && !viewMatchesSelection && !selectedViewError)} onSelectWorld={() => setPage('library')} onOpenHistory={() => setPage('history')} onBranchChange={setBranch} onNotice={flash} onRefresh={refreshWorkspace} />}
-          {page === 'world' && <EditorPage key={`${selectedWorldId ?? 'none'}:${branchId ?? 'none'}`} world={selectedWorld} branchId={branchId} onSelectWorld={() => setPage('library')} onNotice={flash} />}
-          {page === 'history' && <HistoryPage key={`${selectedWorldId ?? 'none'}:${branchId ?? 'none'}`} world={selectedWorld} branches={branches} branchId={branchId} onBranchChange={setBranch} onBranchCreated={refreshBranchesAndSelect} />}
-          {page === 'operations' && <OperationsPage onNotice={flash} />}
-          </Suspense>
+          <RenderErrorBoundary
+            key={`${page}:${selectedWorldId ?? 'none'}:${branchId ?? 'none'}`}
+            fallback={({ retry }) => <PageRenderFailure page={page} draft={playDraft} onDraftChange={updatePlayDraft} onRetry={retry} onLibrary={() => setPage('library')} />}
+          >
+            <Suspense fallback={<p className="quiet-loading" role="status">正在打开页面…</p>}>
+              {page === 'library' && <LibraryPage worlds={worlds} packs={packs} loading={loading} error={error} onSelect={openWorld} onCreate={id => { setInitialPackId(id); setCreateOpen(true) }} onRetry={refreshWorkspace} />}
+              {page === 'play' && <PlayPage key={`${selectedWorldId ?? 'none'}:${branchId ?? 'none'}`} world={selectedWorld} view={viewMatchesSelection ? view : null} viewError={selectedViewError?.message ?? null} branches={branches} branchId={branchId} loading={Boolean(selectedWorldId && !viewMatchesSelection && !selectedViewError)} draftText={playDraft} onDraftTextChange={updatePlayDraft} onSelectWorld={() => setPage('library')} onOpenHistory={() => setPage('history')} onBranchChange={setBranch} onNotice={flash} onRefresh={refreshWorkspace} />}
+              {page === 'world' && <EditorPage key={`${selectedWorldId ?? 'none'}:${branchId ?? 'none'}`} world={selectedWorld} branchId={branchId} onSelectWorld={() => setPage('library')} onNotice={flash} />}
+              {page === 'history' && <HistoryPage key={`${selectedWorldId ?? 'none'}:${branchId ?? 'none'}`} world={selectedWorld} branches={branches} branchId={branchId} onBranchChange={setBranch} onBranchCreated={refreshBranchesAndSelect} />}
+              {page === 'operations' && <OperationsPage onNotice={flash} />}
+            </Suspense>
+          </RenderErrorBoundary>
         </div>
       </main>
-      {createOpen && <CreateWorldDialog packs={packs} packStatus={packStatus} onRetryPacks={() => void loadPacks()} onClose={() => setCreateOpen(false)} onSubmit={createWorld} />}
+      {createOpen && <CreateWorldDialog packs={packs} initialPackId={initialPackId} packStatus={packStatus} onRetryPacks={() => void loadPacks()} onClose={() => setCreateOpen(false)} onSubmit={createWorld} />}
       {notice && <div className={`toast toast-${notice.kind}`} role={notice.kind === 'error' ? 'alert' : 'status'}><Icon name={notice.kind === 'error' ? 'alert' : notice.kind === 'success' ? 'check' : 'info'} size={17} /><span>{notice.text}</span><button className="toast-close" aria-label="关闭通知" onClick={() => setNotice(null)}><Icon name="close" size={15} /></button></div>}
       {error && <div className="global-error" role="status"><Icon name="cloud-off" size={15} /><span>{errorMessage(error)}</span><button onClick={refreshWorkspace}>重试</button></div>}
     </div>
   )
+}
+
+export function PageRenderFailure({ page, draft, onDraftChange, onRetry, onLibrary }: {
+  page: Page
+  draft: string
+  onDraftChange: (value: string) => void
+  onRetry: () => void
+  onLibrary: () => void
+}) {
+  const title = page === 'play' ? '游玩页面暂时无法显示' : `${navigation.find((item) => item.page === page)?.label ?? '页面'}暂时无法显示`
+  return <section className="page-render-error" role="alert">
+    <div><span className="panel-overline">界面恢复</span><h2>{title}</h2>
+      <p>{page === 'play' ? '页面发生意外错误。输入仍保留在下面，可以复制后重试。' : '页面发生意外错误。当前世界和分支仍保留，可以重新打开或返回世界库。'}</p>
+    </div>
+    {page === 'play' && <label className="page-render-error-draft">未发送的输入<textarea value={draft} onChange={(event) => onDraftChange(event.target.value)} rows={4} /></label>}
+    <div className="page-render-error-actions"><button type="button" className="button button-primary" onClick={onRetry}>重新打开页面</button><button type="button" className="button button-secondary" onClick={onLibrary}>返回世界库</button></div>
+  </section>
 }
 

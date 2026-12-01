@@ -4,6 +4,7 @@ import argparse
 from collections import Counter, defaultdict
 from decimal import Decimal
 import json
+from math import log2
 from pathlib import Path
 import sqlite3
 
@@ -161,7 +162,14 @@ def inspect_report_failures(state, goals):
     return dict(counts)
 
 
-def audit(directory):
+def entropy(frequencies):
+    total = sum(frequencies.values())
+    return round(-sum((n / total) * log2(n / total) for n in frequencies.values()), 3) if total else None
+
+
+def audit(directory, verified_tokens=None):
+    if verified_tokens is not None and verified_tokens <= 0:
+        raise ValueError("Verified model usage must be positive.")
     evidence = json.loads((directory / "evidence.json").read_text(encoding="utf-8"))
     db = sqlite3.connect((directory / "world-engine.db").resolve().as_uri() + "?mode=ro", uri=True)
     try:
@@ -187,6 +195,7 @@ def audit(directory):
         first_steps, progress, parent_examples = Counter(), Counter(), []
         stable_steps = Counter()
         families_by_actor = defaultdict(Counter)
+        contextual_choices = defaultdict(Counter)
         words = {}
         request_history = defaultdict(list)
         goal_receipts = defaultdict(list)
@@ -256,10 +265,11 @@ def audit(directory):
                 plan_actors[plan["actor_id"]] += 1
                 # A single choice can serve several intentions; count each
                 # condition kind at most once per plan, independent of first step.
-                for condition in {
+                conditions = {
                     c["kind"] for gid in plan["goal_ids"]
                     for c in goals_by_id.get(gid, {}).get("conditions", [])
-                }:
+                }
+                for condition in conditions:
                     selected_conditions[condition] += 1
                     conditions_by_actor[plan["actor_id"]][condition] += 1
                 if plan["steps"]:
@@ -267,6 +277,7 @@ def audit(directory):
                     args = {k:v for k,v in step["arguments"].items() if k not in (
                         "utterance","message","text","narration","reply_to_memory_id","kind",
                     )}
+                    contextual_choices[(plan["actor_id"], tuple(sorted(conditions)))][step["capability_id"]] += 1
                     signature = (plan["actor_id"],step["capability_id"],json.dumps(args,sort_keys=True))
                     first_steps[signature] += 1
                     stable_steps[(plan['actor_id'], stable_first_step(step))] += 1
@@ -325,6 +336,18 @@ def audit(directory):
                 "choices": choices, "blockers": failures[actor_id],
             }
         return {
+            "action_diversity_by_actor_and_goal_conditions": [
+                {"actor_id": actor, "conditions": conditions, "sample": sum(options.values()),
+                 "first_step_counts": dict(options), "entropy_bits": entropy(options)}
+                for (actor, conditions), options in sorted(contextual_choices.items())
+            ],
+            "cross_month_dialogue_threads": {
+                "distinct_roots": len({item["origin_seq"] for item in parent_examples}),
+                "verified_window_tokens": verified_tokens,
+                "roots_per_10000_tokens": round(10000 * len({x["origin_seq"] for x in parent_examples}) / verified_tokens, 3)
+                if verified_tokens else None,
+                "scope": "Delivered cross-month reply threads only; review downstream choices and material changes separately.",
+            },
             "inspection_report_failures": inspect_report_failures(after, goals_by_id),
             "individual_plan_receipts": person_activity, "social_requests": requests,
             "active_end_npcs_without_plan_in_window": sorted(after["entities"][p]["name"] for p in people - plan_actors.keys()),
@@ -352,5 +375,7 @@ def audit(directory):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("directory", type=Path)
-    print(json.dumps(audit(parser.parse_args().directory), ensure_ascii=False, indent=2))
+    parser.add_argument("--verified-window-tokens", type=int, help="Total model tokens independently verified for this exact world, branch and window.")
+    options = parser.parse_args()
+    print(json.dumps(audit(options.directory, options.verified_window_tokens), ensure_ascii=False, indent=2))
 

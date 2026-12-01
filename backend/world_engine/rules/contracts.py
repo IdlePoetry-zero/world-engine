@@ -401,6 +401,13 @@ class AttackIntent(IntentModel):
     weapon_resource_id: ResourceName | None = None
 
 
+class CoverAllyIntent(IntentModel):
+    """Spend time covering a co-located participant in an active encounter."""
+
+    kind: Literal["cover_ally"] = "cover_ally"
+    protected_id: UUID
+
+
 class OfferCombatTruceIntent(IntentModel):
     """Offer an unconditional pause in the actor's current combat encounter."""
 
@@ -562,6 +569,14 @@ class ResolvePrivateGiftIntent(IntentModel):
     gift_id: UUID
     expected_revision: StrictInt = Field(ge=1, le=2**63 - 1)
     operation: Literal["accept", "decline", "withdraw"]
+
+
+class RequestPrivateGiftReplyIntent(IntentModel):
+    """Ask the recipient to decide for themself about a pending gift."""
+
+    kind: Literal["request_private_gift_reply"] = "request_private_gift_reply"
+    gift_id: UUID
+    expected_revision: StrictInt = Field(ge=1, le=2**63 - 1)
 
 
 class ProposeRelationshipInvitationIntent(IntentModel):
@@ -762,6 +777,7 @@ ActionIntent = Annotated[
     | ResignJobIntent
     | WorkShiftIntent
     | AttackIntent
+    | CoverAllyIntent
     | OfferCombatTruceIntent
     | ResolveCombatTruceIntent
     | RequestCombatTruceResponseIntent

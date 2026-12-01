@@ -19,6 +19,7 @@ from world_engine.domain.market_pricing import (
     PRICE_REVIEW_HANDLER_ID, PRICE_REVIEW_HANDLER_VERSION,
 )
 from world_engine.domain.models import NewWorld, WorldState
+from world_engine.domain.living_world_profiles import LivingWorldProfile
 from world_engine.domain.ambient_events import AMBIENT_FOLLOWUP_POLICY, AmbientEventPolicy, build_ambient_event_schedule
 from world_engine.domain.npc_goal_completion import NPC_GOAL_COMPLETION_POLICY
 from world_engine.domain.npc_plans import (
@@ -87,6 +88,7 @@ _CAUSAL_WORLD_PACK_VERSION = "2.15.0"
 _HETEROGENEOUS_WORLD_PACK_VERSION = "2.16.0"
 _SEMANTIC_GOALS_WORLD_PACK_VERSION = "2.17.0"
 _SOCIETY_WORLD_PACK_VERSION = "2.18.0"
+_LIVING_WORLD_PROFILE_PACK_VERSIONS = {_SOCIETY_WORLD_PACK_VERSION}
 _SEMANTIC_GOALS_VERSIONS = {_SEMANTIC_GOALS_WORLD_PACK_VERSION, _SOCIETY_WORLD_PACK_VERSION}
 _HETEROGENEOUS_WORLD_PACK_VERSIONS = {_HETEROGENEOUS_WORLD_PACK_VERSION, *_SEMANTIC_GOALS_VERSIONS}
 _CAUSAL_WORLD_PACK_VERSIONS = {
@@ -243,6 +245,11 @@ class ContentCatalog:
             }
             for pack in BACKGROUNDS
         ]
+
+    def living_world_profile_for(self, pack_id: str) -> LivingWorldProfile | None:
+        """Return the profile authored by one registered background definition."""
+        pack = self._by_id.get(pack_id)
+        return pack.living_world_profile if pack is not None else None
 
     def build_world(
         self,
@@ -722,6 +729,11 @@ class _WorldSeedBuilder:
             })
             if self.pack.pack_id == "modern_city":
                 metadata["social_contact_personality_v2"] = True
+        if (
+            self.pack.version in _LIVING_WORLD_PROFILE_PACK_VERSIONS
+            and self.pack.living_world_profile is not None
+        ):
+            metadata["living_world_profile"] = self.pack.living_world_profile.model_dump(mode="json")
         return metadata
 
     def _seeded_int(self, key: str, minimum: int, maximum: int) -> int:

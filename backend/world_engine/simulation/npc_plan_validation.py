@@ -221,6 +221,8 @@ def _validate_review_batch(
                 ),
                 npc_plan=proposed_plan,
                 npc_planning_defer_reason=review.decision_note,
+                npc_declined_goal_id=review.declined_goal_id,
+                npc_decline_reason=review.decline_reason,
                 promise_choice=review.promise_choice,
                 npc_plan_state_hash=state_hash(state),
                 npc_model_call_id=review.model_call_id,
@@ -277,6 +279,8 @@ def _response_matches_review(supplied: DecisionResponse, rebuilt: DecisionRespon
             "promise_choice",
             "npc_plan",
             "npc_planning_defer_reason",
+            "npc_declined_goal_id",
+            "npc_decline_reason",
             "npc_plan_state_hash",
             "npc_model_call_id",
         )

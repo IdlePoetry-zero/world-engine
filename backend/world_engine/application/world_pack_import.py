@@ -11,6 +11,7 @@ from pydantic import ValidationError
 
 from world_engine import __version__
 from world_engine.domain.errors import Conflict, InvalidEvent, NotFound
+from world_engine.domain.living_world_profiles import LivingWorldProfile
 from world_engine.domain.models import AccessScope, NewWorld, WorldState
 from world_engine.domain.npc_plan_review import (
     NPC_PLAN_REVIEW_HANDLER_ID,
@@ -97,6 +98,17 @@ def _setup_opening_player(state: WorldState, setup: OpeningPlayerSetup, profiles
         components["public_description"] = "\n".join(value for value in descriptions if value)[:4000]
     updated = actor.model_copy(update={"name": setup.name or actor.name, "components": components})
     return state.model_copy(update={"entities": state.entities | {actor.id: updated}})
+
+
+def _apply_living_world_profile(state: WorldState, raw_profile: object | None) -> WorldState:
+    """Validate and retain pack-authored living content in the frozen opening."""
+    source = raw_profile if raw_profile is not None else state.metadata.get("living_world_profile")
+    if source is None:
+        return state
+    profile = LivingWorldProfile.model_validate(source)
+    metadata = dict(state.metadata)
+    metadata["living_world_profile"] = profile.model_dump(mode="json")
+    return state.model_copy(update={"metadata": metadata})
 
 
 def _scenario_rule_errors(scenario: dict) -> tuple[AuthorFieldError, ...]:
@@ -198,6 +210,10 @@ class WorldPackApplication:
             except (KeyError, ValueError):
                 return PreparedWorldPack(package, None, ("所选基础背景、版本或人口模式无法生成开局。",))
             opening = base.state
+        try:
+            opening = _apply_living_world_profile(opening, template.get("living_world_profile"))
+        except (ValidationError, ValueError, TypeError, RecursionError):
+            return PreparedWorldPack(package, None, ("世界包的人物追求、成长或地区资料格式无效。",))
         if opening.player_id is None:
             return PreparedWorldPack(package, None, ("开局缺少可操控的玩家角色。",))
         try:
@@ -221,6 +237,7 @@ class WorldPackApplication:
                 return PreparedWorldPack(package, None, blockers, issues)
             try:
                 initial = validate_initial(WorldState.model_validate_json(json.dumps(scenario, ensure_ascii=True)))
+                initial = _apply_living_world_profile(initial, package.template.get("living_world_profile"))
             except (InvalidEvent, ValidationError, ValueError, RecursionError):
                 return PreparedWorldPack(package, None, (f"介入点 {key} 的开局未通过世界规则校验。",))
             if initial.player_id is None:

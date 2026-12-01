@@ -41,7 +41,7 @@ test('both new-world entry points show Living World v2 unchecked by default', ()
   assert.ok(importToggle)
   assert.doesNotMatch(createToggle, /\bchecked\b/)
   assert.doesNotMatch(importToggle, /\bchecked\b/)
-  assert.match(createMarkup, /默认关闭。启用后，本新世界会加入 NPC 自主行动与地区长期演化。/)
+  assert.match(createMarkup, /默认关闭。启用后，本新世界会加入 NPC 自主行动与地区长期演化；推进时间时可能调用所选模型并产生费用。/)
   assert.match(importMarkup, /此选项只影响确认导入后的新世界，不参与兼容性预览。/)
 })
 

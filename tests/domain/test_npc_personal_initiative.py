@@ -48,6 +48,7 @@ from world_engine.domain.npc_personal_initiative import (
     npc_personal_initiative_goal,
     npc_personal_initiative_goals,
     npc_work_application_goal,
+    own_work_application_outcomes,
 )
 from world_engine.rules.contracts import RuleContext
 from world_engine.simulation.npc_capabilities import capability_id_for_action, preflight_npc_plan_step
@@ -464,6 +465,95 @@ def test_job_application_choice_requires_a_real_matching_routine_and_funded_term
         for goal in npc_personal_initiative_goals(no_terms, actor.id, limit=8)
         for condition in goal.conditions
     )
+
+
+def test_work_application_history_separates_choice_blocker_silence_and_expiry():
+    state, ids = _state_with_local_paid_posting()
+    actor_id = ids["actor"]
+    goal = npc_work_application_goal(state, actor_id)
+    assert goal is not None
+    assert "private_closure_kind" not in goal.model_dump(mode="json")
+    assert "private_closure_note" not in goal.model_dump(mode="json")
+    noticed = state.model_copy(update={"goals": [goal]})
+
+    no_record, = own_work_application_outcomes(noticed, actor_id)
+    assert no_record["outcome"] == "no_record"
+    assert no_record["recorded_choice"] is None
+    assert no_record["current_blockers"] == []
+
+    actor = noticed.entities[actor_id].model_copy(update={"location_id": None})
+    moved = noticed.model_copy(update={"entities": {**noticed.entities, actor_id: actor}})
+    blocked, = own_work_application_outcomes(moved, actor_id)
+    assert blocked["outcome"] == "blocked"
+    assert "actor_not_at_workplace" in blocked["current_blockers"]
+    assert blocked["recorded_choice"] is None
+
+    expired_goal = goal.model_copy(update={"deadline": state.current_tick - 1})
+    expired = state.model_copy(update={"goals": [expired_goal]})
+    expired_row, = own_work_application_outcomes(expired, actor_id)
+    assert expired_row["outcome"] == "expired"
+
+    evidence_id = uuid4()
+    accepted_goal = goal.model_copy(update={"status": "succeeded", "evidence_refs": [evidence_id]})
+    accepted = state.model_copy(update={"goals": [accepted_goal]})
+    accepted_row, = own_work_application_outcomes(accepted, actor_id)
+    assert accepted_row["outcome"] == "accepted"
+    assert accepted_row["recorded_choice"] == "apply"
+    assert accepted_row["evidence_refs"] == [str(evidence_id)]
+
+    abandoned_goal = goal.model_copy(update={"status": "abandoned"})
+    abandoned = state.model_copy(update={"goals": [abandoned_goal]})
+    abandoned_row, = own_work_application_outcomes(abandoned, actor_id)
+    assert abandoned_row["outcome"] == "abandoned"
+    assert abandoned_row["recorded_choice"] == "abandon_goal"
+
+    refusal_receipt = uuid4()
+    declined_goal = goal.model_copy(update={
+        "status": "abandoned",
+        "evidence_refs": [refusal_receipt],
+        "private_closure_kind": "work_application_declined",
+        "private_closure_note": "I need a schedule that leaves time for my family.",
+    })
+    declined = state.model_copy(update={"goals": [declined_goal]})
+    declined_row, = own_work_application_outcomes(declined, actor_id)
+    assert declined_row["outcome"] == "declined"
+    assert declined_row["recorded_choice"] == "decline"
+    assert declined_row["decline_reason"] == "I need a schedule that leaves time for my family."
+    assert declined_row["evidence_refs"] == [str(refusal_receipt)]
+
+    declined_without_reason_goal = declined_goal.model_copy(update={"private_closure_note": None})
+    declined_without_reason = state.model_copy(update={"goals": [declined_without_reason_goal]})
+    declined_without_reason_row, = own_work_application_outcomes(declined_without_reason, actor_id)
+    assert declined_without_reason_row["outcome"] == "declined"
+    assert "decline_reason" not in declined_without_reason_row
+
+
+def test_work_application_blockers_do_not_reveal_employer_treasury_state():
+    state, ids = _state_with_local_paid_posting()
+    goal = npc_work_application_goal(state, ids["actor"])
+    assert goal is not None
+    employer_account_id = next(
+        account_id for account_id, account in state.resources.items()
+        if account.owner_id == ids["employer"] and account.resource_id == "currency.coin"
+    )
+    employer_account = state.resources[employer_account_id].model_copy(update={"balance": Decimal("0")})
+    underfunded = state.model_copy(update={
+        "goals": [goal],
+        "resources": {**state.resources, employer_account_id: employer_account},
+    })
+
+    outcome, = own_work_application_outcomes(underfunded, ids["actor"])
+    assert outcome["outcome"] == "no_record"
+    assert "wage_not_funded" not in outcome["current_blockers"]
+    assert "employer_wage_account_unavailable" not in outcome["current_blockers"]
+
+    no_private_terms = state.model_copy(update={
+        "goals": [goal],
+        "metadata": {key: value for key, value in state.metadata.items() if key != "work_shift_terms"},
+    })
+    no_terms_outcome, = own_work_application_outcomes(no_private_terms, ids["actor"])
+    assert "shift_terms_unavailable" not in no_terms_outcome["current_blockers"]
+    assert "schedule_conflict" not in no_terms_outcome["current_blockers"]
 
 
 def test_opted_in_standing_review_can_offer_one_job_to_selected_person_with_an_existing_goal():

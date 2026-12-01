@@ -30,6 +30,23 @@ jobs:
           uv pip install --python .runtime/venv313/Scripts/python.exe -r requirements.lock.txt -e .
       - run: ./scripts/check-engine.ps1 -Suite ${{ matrix.suite }}
 
+  portable:
+    name: Portable contracts and native credential routing (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 12
+    strategy:
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
+      - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78
+        with:
+          version: '0.13.8'
+      - run: uv venv --python 3.13.18
+      - run: uv pip install -r requirements.lock.txt -e '.[desktop-keyring]'
+      - run: .venv/bin/python scripts/generate-client-contracts.py --check
+      - run: .venv/bin/python -m pytest -q tests/credentials/test_native_credentials.py tests/application/test_worker_lease.py tests/api/test_runtime.py::test_runtime_applies_migrations_and_preserves_configuration
+
   frontend:
     runs-on: windows-2025
     timeout-minutes: 10
@@ -45,5 +62,5 @@ jobs:
           cache-dependency-path: frontend/package-lock.json
       - run: npm ci
       - run: npm run lint
-      - run: node --test src/components/*.test.mjs
+      - run: node --test
       - run: npm run build

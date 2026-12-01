@@ -13,6 +13,7 @@ from __future__ import annotations
 from uuid import uuid5
 
 from world_engine.domain.components import NpcInnerStateComponent
+from world_engine.domain.living_world_profiles import LivingWorldProfile
 from world_engine.domain.macro_evolution import (
     MACRO_INDICATORS,
     MacroProgressClock,
@@ -21,16 +22,7 @@ from world_engine.domain.macro_evolution import (
 )
 from world_engine.domain.models import WorldState
 from world_engine.domain.open_actions import build_living_npc_beat_schedule
-
-
-_DEFAULT_PURSUITS = (
-    "追求自由与远行，记录各地风土人情",
-    "精进自己的手艺与学识，做出令人称道的作品",
-    "维系并深化挚友与邻里间的羁绊，享受日常生活的乐趣",
-    "追寻隐藏在城市与历史背后的真相与奇闻",
-    "在群体中赢得尊重与影响力，推动自己认同的改变",
-    "寻找志同道合的伙伴或爱人，共同经营理想生活",
-)
+from .living_world_profiles import GENERIC_LIVING_WORLD_PROFILE
 
 
 def attach_living_world_v2(
@@ -45,6 +37,11 @@ def attach_living_world_v2(
     scheduled = list(state.scheduled_events)
     existing_schedule_ids = {s.id for s in scheduled}
     day_seconds = state.calendar.day_seconds
+    profile = LivingWorldProfile.model_validate(
+        state.metadata.get("living_world_profile") or GENERIC_LIVING_WORLD_PROFILE.model_dump(mode="json")
+    )
+    metadata = dict(state.metadata)
+    metadata["living_world_profile"] = profile.model_dump(mode="json")
     player = entities.get(state.player_id)
     starting_place = player.location_id if player else None
 
@@ -63,7 +60,7 @@ def attach_living_world_v2(
     for idx, npc in enumerate(npcs[:spotlight_limit]):
         components = dict(npc.components)
         if "inner_state" not in components:
-            pursuit = _DEFAULT_PURSUITS[idx % len(_DEFAULT_PURSUITS)]
+            pursuit = profile.life_pursuits[idx % len(profile.life_pursuits)]
             components["inner_state"] = NpcInnerStateComponent(
                 mood="平静",
                 active_whim="",
@@ -94,31 +91,25 @@ def attach_living_world_v2(
     for idx, place in enumerate(places[:3]):
         components = dict(place.components)
         if "macro_state" not in components:
-            clock_title = (
-                "区域灵脉与信仰格局波动" if "gensokyo" in pack_id
-                else "老城公共设施老化与商路变迁"
-            )
-            clock_consequence = (
-                "当地势力格局与信仰重心发生长期偏移，新的盟约或对立格局形成。"
-                if "gensokyo" in pack_id
-                else "核心商路与公共服务格局发生不可逆重组，部分街区衰落、新节点兴起。"
-            )
-            starter_clock = MacroProgressClock(
-                clock_id=uuid5(place.id, f"starter_clock:{clock_title}"),
-                title=clock_title,
-                category="culture_and_ideology" if "gensokyo" in pack_id else "infrastructure",
-                progress=1,
-                segments=6,
-                consequence_summary=clock_consequence,
+            starter_clock = (
+                MacroProgressClock(
+                    clock_id=uuid5(place.id, f"starter_clock:{profile.profile_id}:{profile.macro_clock.title}"),
+                    title=profile.macro_clock.title,
+                    category=profile.macro_clock.category,
+                    progress=1,
+                    segments=profile.macro_clock.segments,
+                    consequence_summary=profile.macro_clock.consequence,
+                )
+                if profile.macro_clock is not None else None
             )
             components["macro_state"] = MacroStateComponent(
                 prosperity=55,
                 order=55,
                 tension=25,
                 cultural_shift=10,
-                clocks=(starter_clock,),
+                clocks=(starter_clock,) if starter_clock is not None else (),
                 public_indicators=MACRO_INDICATORS,
-                public_clock_ids=(starter_clock.clock_id,),
+                public_clock_ids=(starter_clock.clock_id,) if starter_clock is not None else (),
                 revision=1,
             ).model_dump(mode="json")
             entities[place.id] = place.model_copy(update={"components": components})
@@ -132,4 +123,4 @@ def attach_living_world_v2(
             scheduled.append(macro_beat)
             existing_schedule_ids.add(macro_beat.id)
 
-    return state.model_copy(update={"entities": entities, "scheduled_events": scheduled})
+    return state.model_copy(update={"entities": entities, "scheduled_events": scheduled, "metadata": metadata})

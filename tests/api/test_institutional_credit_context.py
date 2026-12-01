@@ -86,6 +86,7 @@ async def test_scene_credit_preview_rechecks_projection_and_confirmation(tmp_pat
     from world_engine.application.conversation import ConversationApplication, ConversationStore
     from world_engine.application.operations import OperationsStore
     from world_engine.application.worlds import WorldApplication
+    from world_engine.domain.errors import StaleVersion
     from world_engine.domain.models import AccessScope, CommandEnvelope, NewWorld
     from world_engine.rules.contracts import ACTION_INTENT_ADAPTER, OfferInstitutionalCreditIntent, RuleContext
     from world_engine.rules.engine import RuleEngine
@@ -146,6 +147,11 @@ async def test_scene_credit_preview_rechecks_projection_and_confirmation(tmp_pat
             **message, request_id=uuid4(), scene_action=choice | {"operation": "pay", "amount_minor": "1"},
         ))
         assert "action_draft" not in invalid and invalid["world_effect"] is False
+        stale = message | {"expected_state_version": str(initial.branch.state_version)}
+        with pytest.raises(StaleVersion):
+            await conversation.send(access, MessageRequest(
+                **stale, request_id=uuid4(), scene_action=choice,
+            ))
         preview = await conversation.send(access, MessageRequest(**message, request_id=uuid4(), scene_action=choice))
         assert preview["world_effect"] is False and preview["action_draft"]["can_confirm"]
         assert repository.read_world(access, draft.world_id, draft.branch_id).state_hash == before.state_hash

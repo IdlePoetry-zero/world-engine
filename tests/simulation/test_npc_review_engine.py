@@ -5,8 +5,11 @@ import pytest
 
 from world_engine.content import ContentCatalog
 from world_engine.content.npc_autonomy_opening import add_standing_npc_reviews
-from world_engine.domain.components import InventoryComponent, NeedPressureComponent, NeedsComponent, NeedValue
+from world_engine.domain.components import (
+    GoalCondition, GoalRecord, InventoryComponent, NeedPressureComponent, NeedsComponent, NeedValue,
+)
 from world_engine.domain.models import ResourceAccount, WorldState
+from world_engine.domain.occupations import WorkPosting
 from world_engine.domain.npc_goal_completion import build_npc_goal_ignition_candidates
 from world_engine.domain.npc_plan_review import NPC_PLAN_REVIEW_HANDLER_ID, build_npc_plan_review_schedule
 from world_engine.domain.npc_plan_review import NPC_MODEL_UNAVAILABLE_REASON
@@ -94,6 +97,71 @@ def test_review_accepts_a_bound_registered_policy_plan_without_advancing_time(re
     assert after.npc_plans[0] == plan
     assert after.scheduled_events[0].due_tick == 3600
     assert resolution.events[-1].source == "policy" and resolution.events[-1].model_call_id is None
+
+
+@pytest.mark.parametrize(
+    ("decline_reason", "expected_reason"),
+    [
+        ("The late shift conflicts with caring for my child.", "The late shift conflicts with caring for my child."),
+        (None, None),
+    ],
+)
+def test_review_records_an_explicit_private_work_refusal_with_optional_reason(
+    review_world, decline_reason, expected_reason,
+):
+    draft, original, actor_id, goal_id, _step = review_world
+    actor = original.entities[actor_id]
+    employer_id = next(
+        entity.id for entity in original.entities.values()
+        if entity.kind in {"organization", "company", "government", "faction", "polity"}
+    )
+    posting_id = uuid4()
+    posting = WorkPosting(
+        posting_id=posting_id, employer_id=employer_id,
+        location_id=actor.location_id, title="Evening workshop shift", slots=1,
+        valid_from_tick=original.current_tick,
+    )
+    application_goal = GoalRecord(
+        id=goal_id, owner_id=actor_id, title="Consider an evening workshop shift",
+        description="A current local posting is available to consider.", priority=42,
+        created_tick=original.current_tick, updated_tick=original.current_tick,
+        conditions=[GoalCondition(
+            kind="npc_action_completed", subject_id=actor_id,
+            capability_id="world.action.take_job.v1", argument_key="posting_id",
+            argument_value=str(posting_id),
+        )],
+    )
+    goals = [application_goal if item.id == goal_id else item for item in original.goals]
+    state = WorldState.model_validate(original.model_dump(mode="python") | {
+        "goals": goals,
+        "work_postings": [*original.work_postings, posting],
+    })
+    context = _context(draft)
+    engine = SimulationEngine()
+    advance = WorldAdvancePlan(started_tick=0, target_tick=7200)
+    pending = engine.plan_window(state, advance, context)
+    request, = pending.decision_requests
+    response = DecisionResponse(
+        request_id=request.request_id, state_version=0, at_tick=state.current_tick,
+        source="model", option_id="plan", npc_planning_status="declined",
+        npc_declined_goal_id=goal_id, npc_decline_reason=decline_reason,
+        npc_plan_state_hash=state_hash(state), npc_model_call_id="work-refusal-fixture",
+    )
+
+    resolution = engine.plan_window(state, advance, context.model_copy(update={"decision_responses": (response,)}))
+    review, = [event for event in resolution.events if event.type == "core.npc_plan_review_resolved.v1"]
+    after = _apply_all(state, resolution.events)
+
+    assert review.outcome == "declined"
+    assert review.declined_goal_id == goal_id
+    assert review.decline_reason == expected_reason
+    assert after.current_tick == state.current_tick
+    declined = next(item for item in after.goals if item.id == goal_id)
+    assert declined.status == "abandoned"
+    assert declined.private_closure_kind == "work_application_declined"
+    assert declined.private_closure_note == expected_reason
+    assert declined.evidence_refs == [review.event_id]
+    assert declined.revision == application_goal.revision + 1
 
 
 def test_standing_review_can_propose_a_resource_question_before_the_recorded_ration():

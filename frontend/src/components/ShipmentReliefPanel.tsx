@@ -1,5 +1,5 @@
 import { useState } from 'react'
-import { type ShipmentReliefOption } from '../api/client'
+import { type SceneRecordAction, type ShipmentReliefOption } from '../api/client'
 import { Icon } from './Icon'
 
 type ExactDecimal = { coefficient: bigint; scale: number }
@@ -7,7 +7,7 @@ type ExactDecimal = { coefficient: bigint; scale: number }
 export function ShipmentReliefPanel({ options: rawOptions, canPrepareAction, onPrepareAction }: {
   options?: ShipmentReliefOption[] | null
   canPrepareAction: boolean
-  onPrepareAction: (text: string) => void
+  onPrepareAction: (text: string, action?: SceneRecordAction) => void
 }) {
   const [shipmentId, setShipmentId] = useState('')
   const [organizationId, setOrganizationId] = useState('')
@@ -17,18 +17,19 @@ export function ShipmentReliefPanel({ options: rawOptions, canPrepareAction, onP
 
   if (options.length === 0) return null
 
-  const selectedOption = options.find((option) => option.shipment_id === shipmentId) ?? options[0]
-  const organizations = selectedOption.organizations
-  const recipients = selectedOption.recipients
+  const selectedOption = options.find((option) => option.shipment_id === shipmentId)
+  const organizations = selectedOption?.organizations ?? []
+  const recipients = selectedOption?.recipients ?? []
   const selectedOrganization = organizations.find((organization) => organization.organization_id === organizationId)
-    ?? organizations[0]
   const selectedRecipient = recipients.find((recipient) => recipient.recipient_id === recipientId)
-    ?? recipients[0]
   const enteredQuantity = parsePositiveDecimal(quantityText)
-  const availableQuantity = parsePositiveDecimal(selectedOption.available_quantity)
-  const withinAvailable = enteredQuantity !== null && availableQuantity !== null
+  const availableQuantity = selectedOption ? parsePositiveDecimal(selectedOption.available_quantity) : null
+  const withinAvailable = selectedOption !== undefined && selectedOrganization !== undefined && selectedRecipient !== undefined
+    && enteredQuantity !== null && availableQuantity !== null
     && compareDecimals(enteredQuantity, availableQuantity) <= 0
-  const quantityMessage = quantityText.trim().length === 0
+  const quantityMessage = !selectedOption
+    ? '先选择运单、代表组织与接收居民。'
+    : quantityText.trim().length === 0
     ? `可用 ${selectedOption.available_quantity} 单位；请输入正数，最多 6 位小数。`
     : enteredQuantity === null
       ? `可用 ${selectedOption.available_quantity} 单位；请输入大于 0 的十进制数量，最多 6 位小数。`
@@ -37,18 +38,24 @@ export function ShipmentReliefPanel({ options: rawOptions, canPrepareAction, onP
         : `可用 ${selectedOption.available_quantity} 单位；数量已按十进制精确比较。`
 
   const prepare = () => {
-    if (!withinAvailable || !selectedOrganization || !selectedRecipient) return
+    if (!selectedOption || !withinAvailable || !selectedOrganization || !selectedRecipient) return
     const quantity = quantityText.trim()
     onPrepareAction(
-      `我明确代表组织 ${selectedOrganization.name}（组织 ID ${selectedOrganization.organization_id}），从已到货的货运 ${selectedOption.shipment_id} 发放 ${quantity} 单位粮食给 ${selectedRecipient.name}（人物 ID ${selectedRecipient.recipient_id}）。`,
+      `代表${selectedOrganization.name}向${selectedRecipient.name}分发 ${quantity} 单位粮食`,
+      {
+        kind: 'distribute_shipment_relief',
+        organization_id: selectedOrganization.organization_id,
+        shipment_id: selectedOption.shipment_id,
+        recipient_id: selectedRecipient.recipient_id,
+        quantity,
+      },
     )
   }
 
   const changeShipment = (nextShipmentId: string) => {
-    const nextOption = options.find((option) => option.shipment_id === nextShipmentId)
     setShipmentId(nextShipmentId)
-    setOrganizationId(nextOption?.organizations[0]?.organization_id ?? '')
-    setRecipientId(nextOption?.recipients[0]?.recipient_id ?? '')
+    setOrganizationId('')
+    setRecipientId('')
     setQuantityText('')
   }
 
@@ -63,9 +70,10 @@ export function ShipmentReliefPanel({ options: rawOptions, canPrepareAction, onP
           <span>选择运单</span>
           <select
             aria-label="选择可分发的运单"
-            value={selectedOption.shipment_id}
+            value={shipmentId}
             onChange={(event) => changeShipment(event.target.value)}
           >
+            <option value="">请选择运单</option>
             {options.map((option, index) => <option key={`${option.shipment_id}:${index}`} value={option.shipment_id}>
               {option.depot_name} · {option.resource_id}
             </option>)}
@@ -75,9 +83,11 @@ export function ShipmentReliefPanel({ options: rawOptions, canPrepareAction, onP
           <span>代表组织</span>
           <select
             aria-label="选择代表组织"
-            value={selectedOrganization.organization_id}
+            value={organizationId}
             onChange={(event) => setOrganizationId(event.target.value)}
+            disabled={!selectedOption}
           >
+            <option value="">请选择组织</option>
             {organizations.map((organization) => <option key={organization.organization_id} value={organization.organization_id}>
               {organization.name}
             </option>)}
@@ -87,9 +97,11 @@ export function ShipmentReliefPanel({ options: rawOptions, canPrepareAction, onP
           <span>接收居民</span>
           <select
             aria-label="选择接收救济物资的居民"
-            value={selectedRecipient.recipient_id}
+            value={recipientId}
             onChange={(event) => setRecipientId(event.target.value)}
+            disabled={!selectedOption}
           >
+            <option value="">请选择居民</option>
             {recipients.map((recipient) => <option key={recipient.recipient_id} value={recipient.recipient_id}>
               {recipient.name}
             </option>)}
@@ -105,6 +117,7 @@ export function ShipmentReliefPanel({ options: rawOptions, canPrepareAction, onP
             onChange={(event) => setQuantityText(event.target.value)}
             aria-label="分发数量"
             placeholder="例如 2.5"
+            disabled={!selectedOption || !selectedOrganization || !selectedRecipient}
             aria-invalid={quantityText.trim().length > 0 && !withinAvailable}
           />
           <small role={quantityText.trim().length > 0 && !withinAvailable ? 'alert' : undefined}>{quantityMessage}</small>
@@ -114,9 +127,9 @@ export function ShipmentReliefPanel({ options: rawOptions, canPrepareAction, onP
             type="button"
             className="button button-secondary button-small"
             onClick={prepare}
-            disabled={!canPrepareAction || !withinAvailable}
-            title={canPrepareAction ? '只填入行动草稿；检查并编辑后再发送' : '清空输入框或等待当前请求完成后再操作'}
-          >准备分发</button>
+            disabled={!canPrepareAction || !selectedOption || !selectedOrganization || !selectedRecipient || !withinAvailable}
+            title={canPrepareAction ? '核对运单、对象与数量后预览行动' : '清空待处理草稿或等待当前请求完成后再操作'}
+          >预览分发</button>
         </div>
       </article>
     </div>

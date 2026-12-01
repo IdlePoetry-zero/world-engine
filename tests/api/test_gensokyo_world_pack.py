@@ -12,6 +12,7 @@ from world_engine.application.quoted_speech_guard import visible_dialogue_target
 from world_engine.application.simulation_jobs import SimulationJobs
 from world_engine.application.visibility import project_player_state
 from world_engine.application.world_packs import load_world_pack, write_world_pack
+from world_engine.content.living_world_presets import attach_living_world_v2
 from world_engine.content.gensokyo_cast_habitats import HABITATS
 from world_engine.content.gensokyo_reference import _id
 from world_engine.content.gensokyo_mist_reports import RUMOR_ID, report_id
@@ -30,6 +31,7 @@ from world_engine.domain.components import PlaceRoute
 from world_engine.domain.challenges import open_challenges, settle_challenge
 from world_engine.domain.errors import InvalidEvent
 from world_engine.domain.models import JobStatus, WorldState
+from world_engine.domain.living_world_profiles import LivingWorldProfile
 from world_engine.domain.npc_plans import NpcPlanStep
 from world_engine.domain.npc_plans import NPC_SHARED_TRAINING_POLICY
 from world_engine.rules.contracts import RuleContext
@@ -89,6 +91,24 @@ def test_red_mist_registration_requires_owned_sources_and_present_recipient():
     assert str(heard) not in available(absent)
     with pytest.raises(InvalidEvent):
         settle_challenge(absent, heard, player, _id("test:red-mist:absent"))
+
+
+def test_gensokyo_authors_its_living_profile_instead_of_using_engine_theme_detection():
+    opening = WorldState.model_validate(build_opening(CHAPTERS[0], causal_world=True)["scenario"])
+    attached = attach_living_world_v2(opening, spotlight_limit=4)
+    profile = LivingWorldProfile.model_validate(attached.metadata["living_world_profile"])
+    actor = next(
+        entity for entity in attached.entities.values()
+        if entity.kind in {"character", "person"} and entity.id != attached.player_id
+        and "inner_state" in entity.components
+    )
+    player = attached.entities[attached.player_id]
+    place = attached.entities[player.location_id]
+
+    assert profile.profile_id == "author.gensokyo-world"
+    assert actor.components["inner_state"]["life_pursuit"] in profile.life_pursuits
+    assert profile.regional_questions and profile.growth_tracks
+    assert place.components["macro_state"]["clocks"][0]["title"] == profile.macro_clock.title
 
 
 def test_scarlet_mist_scene_shows_the_current_lead_and_no_future_incident():

@@ -184,6 +184,13 @@ def test_open_action_repair_appliance_consumes_parts_updates_tags_xp_trust_and_r
     assert after.resources[parts_holder_id].balance == Decimal("1")
     assert after.entities[actor_id].components["inventory"]["lots"][0]["quantity"] == "1"
     assert after.entities[radio_id].components["open_state_tags"]["tags"] == ["repaired", "working"]
+    from world_engine.domain.components import OpenStateTagsComponent
+    from uuid import uuid4
+    tags = OpenStateTagsComponent.model_validate(after.entities[radio_id].components["open_state_tags"])
+    assert tags.visible_tags(actor_id) == tags.visible_tags(landlord_id) == ["repaired", "working"]
+    assert tags.visible_tags(uuid4()) == []
+    legacy = resolved.model_copy(update={"track_tag_witnesses": None})
+    assert "track_tag_witnesses" not in legacy.model_dump(mode="json")
     assert after.entities[actor_id].components["skills"]["skills"]["skill.mechanics"]["experience"] == 120
     landlord_rel = next(r for r in after.relations if r.from_id == landlord_id and r.to_id == actor_id)
     assert landlord_rel.dimensions["trust"] == 18
@@ -313,3 +320,67 @@ def test_open_action_establishes_stranger_relation_transitions_label_and_updates
     assert inner["active_whim"] == "周末约陆川去城郊采风"
     assert inner["life_pursuit"] == "追求自由旅行与记录城市故事"
     assert len(inner["recent_action_tags"]) == 1
+
+
+def test_authored_tag_visibility_respects_explicit_public_subset():
+    from uuid import uuid4
+    from world_engine.domain.components import OpenStateTagsComponent
+    tags = OpenStateTagsComponent(tags=["broken", "mystery"], public_tags=["broken"])
+    assert tags.visible_tags(uuid4()) == ["broken"]
+
+
+def test_author_only_observation_does_not_reveal_a_hidden_item_to_rules_or_model():
+    from uuid import uuid4
+    from world_engine.domain.components import KnowledgeRecord, VisibilityScope
+    from world_engine.application.visibility import project_player_state
+    state, _, _, actor, _, _, radio, _ = _open_world_state()
+    hidden = state.entities[radio].model_copy(update={"components": {"hidden": True}})
+    record = KnowledgeRecord(id=uuid4(), holder_id=actor, subject_id=radio, claim="private note",
+                             kind="observation", visibility=VisibilityScope(policy="author_only"))
+    state = state.model_copy(update={"entities": state.entities | {radio: hidden}, "knowledge": [record]})
+    assert str(radio) not in project_player_state(state.model_dump(mode="json"), str(actor))["entities"]
+    assert all(item["id"] != str(radio) for item in build_open_action_context(state, actor)["local_items"])
+    result = RuleEngine().evaluate(state, {
+        "kind": "open_action", "action_summary": "检查物件",
+        "on_success": {"tag_changes": [{"target_id": str(radio), "add_tags": ["checked"]}]},
+    }, _context(actor, uuid4()))
+    assert result.outcome.code == "open_action_target_unseen"
+    assert not result.events
+
+
+def test_open_social_routine_preserves_fractional_scores_and_needs_verified_evidence_at_extremes():
+    state, _, _, actor, other, _, _, _ = _open_world_state()
+    relation = next(r for r in state.relations if r.from_id == other and r.to_id == actor)
+    intent = {
+        "kind": "open_action", "category": "social_gathering", "difficulty": "trivial",
+        "action_summary": "一道整理书架", "participant_ids": [str(other)],
+        "on_success": {"relation_shifts": [{"target_id": str(other), "dimension": "trust", "delta": 8}],
+                       "skill_xp": [{"skill_id": "skill.mechanics", "xp": 1}]},
+    }
+    for initial, ordinal, expected in (("60.25", 1, "62.25"), ("60.25", 2, "61.25"), ("82.25", 1, "82.25")):
+        changed = relation.model_copy(update={"dimensions": {"trust": Decimal(initial)},
+                                              "open_routine_counts": {"social_gathering.trust": ordinal - 1} if ordinal > 1 else {}})
+        before = state.model_copy(update={"relations": [changed if r.id == changed.id else r for r in state.relations]})
+        key = _find_command_for_outcome(before, actor, "succeeded", difficulty="trivial")
+        resolution = RuleEngine().evaluate(before, intent, _context(actor, key))
+        recorded = next(e for e in resolution.events if isinstance(e, OpenActionResolvedEvent))
+        assert recorded.relationship_settlements[0].after == Decimal(expected)
+        after = before
+        for event in resolution.events:
+            after = apply_event(after, event)
+        assert next(r for r in after.relations if r.id == changed.id).dimensions["trust"] == Decimal(expected)
+
+
+def test_open_relation_label_requires_player_agency_and_mutual_partnership():
+    state, _, _, player, other, _, _, _ = _open_world_state()
+    for actor, target, label, code in (
+        (other, player, "friend", "open_action_player_relation_choice"),
+        (player, other, "partner", "open_action_partnership_unconfirmed"),
+    ):
+        intent = {
+            "kind": "open_action", "action_summary": "交谈", "participant_ids": [str(target)],
+            "on_success": {"relation_labels": [{"target_id": str(target), "new_label": label, "reason": "亲切"}]},
+        }
+        outcome = RuleEngine().evaluate(state, intent, _context(actor, uuid4()))
+        assert outcome.outcome.code == code
+        assert not outcome.events

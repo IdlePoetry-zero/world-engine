@@ -14,7 +14,7 @@ from uuid import UUID
 
 from world_engine.agents import AgentKnowledge, AgentVisibleEntity
 from world_engine.domain.components import (
-    GovernanceComponent, KnowledgeRecord, LifeComponent, MarketComponent, NpcInnerStateComponent, SkillsComponent,
+    GovernanceComponent, KnowledgeRecord, LifeComponent, MarketComponent, NpcInnerStateComponent, OpenStateTagsComponent, SkillsComponent,
 )
 from world_engine.domain.errors import InvalidEvent
 from world_engine.domain.leadership_ballots import vacant_leadership_office_holder
@@ -85,6 +85,8 @@ def _owned_knowledge_is_eligible(item: dict[str, Any], actor_id: str, current_ti
         return False
     visibility = item.get("visibility")
     if isinstance(visibility, dict) and visibility.get("policy") == "author_only":
+        return False
+    if isinstance(visibility, dict) and visibility.get("policy") == "subject_ids" and actor_id not in visibility.get("subject_ids", ()):
         return False
     try:
         received_tick = int(item.get("received_tick", 0))
@@ -361,6 +363,15 @@ def project_player_state(state: dict[str, Any], actor_id: str) -> dict[str, Any]
             for key, value in entity.get("components", {}).items()
             if key in allowed
         }
+        if own or present or (not traveling and entity_id == location):
+            raw_tags = entity.get("components", {}).get("open_state_tags")
+            if isinstance(raw_tags, dict):
+                try:
+                    tags = OpenStateTagsComponent.model_validate(raw_tags).visible_tags(UUID(actor_id))
+                except (ValueError, TypeError):
+                    tags = []
+                if tags:
+                    entry["components"]["open_state_tags"] = {"tags": tags}
         if (own or present) and entity.get("kind") in {"character", "person"}:
             raw_inner_state = entity.get("components", {}).get("inner_state")
             if raw_inner_state is not None:
@@ -398,7 +409,9 @@ def project_player_state(state: dict[str, Any], actor_id: str) -> dict[str, Any]
     ]
     relations = []
     for item in state.get("relations", []):
-        if item.get("from_id") != actor_id:
+        visibility = item.get("visibility") or {}
+        if (item.get("from_id") != actor_id or visibility.get("policy") == "author_only"
+                or (visibility.get("policy") == "subject_ids" and actor_id not in visibility.get("subject_ids", ()))):
             continue
         relation = {key: deepcopy(item[key]) for key in (
             "id", "from_id", "to_id", "dimensions", "label", "evidence_refs"

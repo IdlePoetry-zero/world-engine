@@ -6,17 +6,24 @@ from decimal import Decimal
 from hashlib import sha256
 from uuid import UUID
 
-from .components import AttributesComponent, CombatEncounterComponent, SkillsComponent
+from .components import AttributesComponent, CombatCoverComponent, CombatEncounterComponent, SkillsComponent
 from .models import WorldEntity, WorldState
 
 
 COMBAT_ATTACK_POLICY_V1 = "combat.attack.v1"
 COMBAT_ATTACK_POLICY = "combat.attack.v2"
-COMBAT_ATTACK_POLICIES = frozenset({COMBAT_ATTACK_POLICY_V1, COMBAT_ATTACK_POLICY})
+COMBAT_ATTACK_POLICY_COVER = "combat.attack.v3"
+COMBAT_ATTACK_POLICIES = frozenset({
+    COMBAT_ATTACK_POLICY_V1, COMBAT_ATTACK_POLICY, COMBAT_ATTACK_POLICY_COVER,
+})
 COMBAT_ATTACK_ROLL_LABEL = "combat.attack"
 COMBAT_EXCHANGE_DURATION = 10
 COMBAT_WEAPON_HIT_BONUS = 8
 COMBAT_WEAPON_DAMAGE_BONUS = 4
+COMBAT_COVER_POLICY = "combat.cover.v1"
+COMBAT_COVER_DURATION = 10
+COMBAT_COVER_WINDOW = 300
+COMBAT_COVER_ATTACK_PENALTY = 25
 
 
 def combat_roll_digest(
@@ -96,6 +103,11 @@ def combat_attack_chance(
     )
 
 
+def combat_covered_attack_chance(base_chance: int) -> int:
+    """Apply the registered one-shot cover penalty without dropping below 5%."""
+    return max(5, base_chance - COMBAT_COVER_ATTACK_PENALTY)
+
+
 def combat_damage(actor: WorldEntity, *, weapon_resource_id: str | None = None) -> int:
     attack_skill = max(
         combat_skill_level(actor, ("skill.combat", "skill.melee", "skill.accuracy")),
@@ -157,3 +169,44 @@ def active_combat_opponent(state: WorldState, actor: WorldEntity) -> tuple[Comba
     ):
         return None
     return encounter, opponent
+
+
+def combat_cover_for_exchange(
+    state: WorldState,
+    target: WorldEntity,
+    *,
+    attacker_id: UUID,
+    encounter_id: UUID,
+    location_id: UUID,
+    started_tick: int,
+) -> CombatCoverComponent | None:
+    """Return a live guard only for its named protector and exact current encounter."""
+    raw = target.components.get("combat_cover")
+    if raw is None:
+        return None
+    cover = CombatCoverComponent.model_validate(raw)
+    if (
+        not cover.active
+        or cover.protected_id != target.id
+        or cover.opponent_id != attacker_id
+        or cover.encounter_id != encounter_id
+        or cover.location_id != location_id
+        or cover.placed_tick > started_tick
+        or cover.expires_tick < started_tick
+        or target.location_id != location_id
+    ):
+        return None
+    pair = active_combat_opponent(state, target)
+    protector = state.entities.get(cover.protector_id)
+    if (
+        pair is None
+        or pair[0].encounter_id != encounter_id
+        or pair[1].id != attacker_id
+        or protector is None
+        or protector.kind not in {"character", "person"}
+        or protector.status != "active"
+        or protector.location_id != location_id
+        or active_combat_opponent(state, protector) is not None
+    ):
+        return None
+    return cover

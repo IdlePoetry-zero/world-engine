@@ -7,6 +7,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from world_engine.domain.errors import Conflict, NotFound
+from .scene_actions import SceneIntent
 from world_engine.rules.contracts import ProposeRelationshipInvitationIntent, ResolveInstitutionalCreditIntent, TradeIntent
 
 
@@ -61,7 +62,7 @@ class ActionDraft(BaseModel):
     revision: int = 1
     state_version: int
     action: Annotated[
-        TradeIntent | ProposeRelationshipInvitationIntent | ResolveInstitutionalCreditIntent, Field(discriminator="kind"),
+        TradeIntent | ProposeRelationshipInvitationIntent | ResolveInstitutionalCreditIntent | SceneIntent, Field(discriminator="kind"),
     ] | None
     source_text: str
     review: str

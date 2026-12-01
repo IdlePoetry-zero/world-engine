@@ -26,7 +26,7 @@ class CredentialStoreError(RuntimeError):
     def __init__(self, operation: str, error_code: int):
         self.operation = operation
         self.error_code = error_code
-        super().__init__(f"Windows Credential Manager {operation} failed (error {error_code}).")
+        super().__init__(f"System credential store {operation} failed (error {error_code}).")
 
 
 class CredentialStoreUnavailable(CredentialStoreError):
@@ -35,7 +35,7 @@ class CredentialStoreUnavailable(CredentialStoreError):
     def __init__(self):
         self.operation = "access"
         self.error_code = 0
-        RuntimeError.__init__(self, "Windows Credential Manager is unavailable.")
+        RuntimeError.__init__(self, "System credential store is unavailable.")
 
 
 class _CredentialAttributeW(ctypes.Structure):

@@ -27,6 +27,7 @@ from .components import (
     SkillsComponent,
 )
 from .json_types import JsonObject
+from .relationship_policy import RelationshipOutcome
 
 if TYPE_CHECKING:
     from .models import WorldEntity, WorldState
@@ -88,7 +89,7 @@ RELATION_LABEL_DISPLAY: dict[RelationLabelToken, str] = {
     "close_friend": "挚友",
     "romantic_interest": "暧昧对象",
     "partner": "爱人",
-    "family": "家人",
+    "family": "视为家人",
     "rival": "竞争对手",
     "disliked": "看不顺眼",
     "enemy": "仇敌",
@@ -194,6 +195,16 @@ class OpenOutcomePrimitives(_OpenActionModel):
     resulting_whim: str | None = Field(default=None, max_length=240)
 
 
+class OpenRelationshipSettlement(_OpenActionModel):
+    target_id: UUID
+    dimension: OpenActionRelationDimension
+    proposed_delta: StrictInt = Field(ge=MIN_OPEN_ACTION_RELATION_DELTA, le=MAX_OPEN_ACTION_RELATION_DELTA)
+    routine_occurrence: StrictInt | None = Field(default=None, ge=1, le=30)
+    before: ExactDecimal
+    after: ExactDecimal
+    reason: RelationshipOutcome
+
+
 class OpenActionResolvedEvent(_OpenActionModel):
     """Auditable, replayable resolution of one LLM-adjudicated open action."""
 
@@ -225,7 +236,9 @@ class OpenActionResolvedEvent(_OpenActionModel):
     roll_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
     outcome: OpenActionOutcome
     applied_tag_changes: tuple[StateTagChangePrimitive, ...] = Field(default=(), max_length=8)
+    track_tag_witnesses: Literal[True] | None = Field(default=None, exclude_if=lambda value: value is None)
     applied_need_shifts: tuple[NeedShiftPrimitive, ...] = Field(default=(), max_length=4)
+    relationship_settlements: tuple["OpenRelationshipSettlement", ...] = Field(default=(), max_length=6, exclude_if=lambda value: not value)
     applied_relation_shifts: tuple[RelationShiftPrimitive, ...] = Field(default=(), max_length=6)
     applied_relation_labels: tuple[RelationLabelShiftPrimitive, ...] = Field(default=(), max_length=4)
     applied_skill_xp: tuple[SkillXpPrimitive, ...] = Field(default=(), max_length=3)
@@ -316,6 +329,7 @@ def open_action_outcome(roll_value: int, chance_percent: int) -> OpenActionOutco
 
 def apply_tag_change_to_component(
     raw_component: object | None, change: StateTagChangePrimitive, event_id: UUID,
+    *, witnesses: tuple[UUID, ...] = (),
 ) -> dict[str, object]:
     """Deterministically apply add/remove open_state_tags with revision bump."""
     if raw_component is not None:
@@ -332,7 +346,18 @@ def apply_tag_change_to_component(
             updated_tags.append(tag)
     if len(updated_tags) > MAX_OPEN_ACTION_TAGS_PER_ENTITY:
         updated_tags = updated_tags[-MAX_OPEN_ACTION_TAGS_PER_ENTITY:]
+    prior = existing.witnesses if raw_component is not None else {}
+    public = []
+    if raw_component is not None and (witnesses or existing.public_tags):
+        base = existing.tags if existing.last_event_id is None and not existing.witnesses and not existing.public_tags else existing.public_tags
+        public = [tag for tag in base if tag in updated_tags and tag not in remove_set]
+    observers = {tag: ids for tag, ids in prior.items() if tag in updated_tags and tag not in remove_set}
+    for tag in change.add_tags:
+        if witnesses and tag in updated_tags:
+            observers[tag] = list(dict.fromkeys([*observers.get(tag, ()), *witnesses]))
     return OpenStateTagsComponent(
+        witnesses=observers,
+        public_tags=public,
         tags=updated_tags,
         revision=next_revision,
         last_event_id=event_id,

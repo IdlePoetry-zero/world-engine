@@ -21,10 +21,14 @@ from world_engine.adapters.models import (
     SpeedProfile,
     TraceContext,
 )
-from world_engine.application.living_world_host import invoke_living_npc_beat
+from world_engine.application.living_world_host import (
+    invoke_living_npc_beat,
+    invoke_macro_evolution_beat,
+)
 from world_engine.application.open_action_adjudicator import OpenActionAdjudicator
 from world_engine.domain.components import KnowledgeRecord, VisibilityScope
 from world_engine.domain.models import AccessScope, WorldState
+from world_engine.domain.macro_evolution import MACRO_EVOLUTION_BEAT_HANDLER, MacroStateComponent
 from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER
 
 
@@ -351,3 +355,112 @@ async def test_living_npc_host_sends_json_safe_actor_context_and_consumes_model_
     assert "NPC knows this current fact." in claims
     assert not any("SENTINEL" in claim for claim in claims)
     assert "OTHER PERSON KNOWS THIS SENTINEL" not in claims
+
+
+def _macro_beat_state():
+    region_id, schedule_id = uuid4(), uuid4()
+    tick = 86_400
+    state = WorldState.model_validate(
+        {
+            "current_tick": tick,
+            "metadata": {"pack_id": "modern_city", "title": "Macro Host Contract"},
+            "entities": {
+                str(region_id): {
+                    "id": str(region_id),
+                    "kind": "place",
+                    "name": "North Ward",
+                    "components": {
+                        "place": {"place_type": "region", "routes": []},
+                        "macro_state": MacroStateComponent(prosperity=42, tension=28).model_dump(mode="json"),
+                        "public_description": "A district of workshops and crowded markets.",
+                    },
+                },
+            },
+            "scheduled_events": [
+                {
+                    "id": str(schedule_id),
+                    "due_tick": tick,
+                    "phase": "decision",
+                    "handler_id": MACRO_EVOLUTION_BEAT_HANDLER,
+                    "handler_version": "1.0.0",
+                    "payload": {"region_id": str(region_id)},
+                },
+            ],
+        },
+    )
+    return state, region_id, schedule_id
+
+
+def _macro_host_invocation(state, schedule_id):
+    user_id, world_id, branch_id, job_id = (uuid4() for _ in range(4))
+    scope = AccessScope(tenant_id=uuid4(), user_id=user_id, correlation_id=uuid4())
+    view = SimpleNamespace(
+        world=SimpleNamespace(owner_id=user_id),
+        branch=SimpleNamespace(state_version=4),
+        state=state,
+        state_hash="b" * 64,
+    )
+
+    class Repository:
+        def read_world(self, requested_scope, requested_world_id, requested_branch_id):
+            assert requested_scope is scope
+            assert (requested_world_id, requested_branch_id) == (world_id, branch_id)
+            return view
+
+    lease = SimpleNamespace(world_id=world_id, branch_id=branch_id, job_id=job_id)
+    job = SimpleNamespace(job_id=job_id)
+    decision = SimpleNamespace(
+        request_id=uuid4(),
+        kind=MACRO_EVOLUTION_BEAT_HANDLER,
+        causal_subject_id=schedule_id,
+        state_version=4,
+        at_tick=state.current_tick,
+    )
+    return scope, Repository(), lease, job, decision
+
+
+@pytest.mark.asyncio
+async def test_macro_host_sends_model_request_contract_and_returns_valid_record_proposal():
+    state, region_id, schedule_id = _macro_beat_state()
+    operations = _OfflineModelOperations(
+        {"decision": "record", "reason": "A new workshop cooperative raises local prosperity.", "prosperity_delta": 2},
+    )
+    scope, repository, lease, job, decision = _macro_host_invocation(state, schedule_id)
+
+    response = await invoke_macro_evolution_beat(operations, repository, scope, lease, job, decision)
+
+    assert response.source == "model"
+    assert response.macro_evolution_decision == "record"
+    assert response.macro_evolution_event is not None
+    assert response.macro_evolution_event.region_id == region_id
+    assert response.macro_evolution_event.prosperity_delta == 2
+    assert response.macro_evolution_state_hash == "b" * 64
+    assert len(operations.requests) == 1
+    request = operations.requests[0]
+    assert request.role_task is RoleTask.SOCIAL_ADJUDICATION
+    assert isinstance(request.trace_context, TraceContext)
+    assert request.trace_context.request_id == str(decision.request_id)
+    assert request.trace_context.world_id == str(lease.world_id)
+    assert request.trace_context.branch_id == str(lease.branch_id)
+    assert request.trace_context.job_id == str(lease.job_id)
+    prompt = json.loads(request.messages[-1].content)
+    assert prompt["region"]["id"] == str(region_id)
+    assert prompt["region"]["macro_state"]["prosperity"] == 42
+
+
+@pytest.mark.asyncio
+async def test_macro_host_defers_safely_when_structured_model_output_is_invalid():
+    state, _region_id, schedule_id = _macro_beat_state()
+    operations = _OfflineModelOperations(
+        {"decision": "record", "reason": "Invalid strict integer.", "prosperity_delta": "2"},
+    )
+    scope, repository, lease, job, decision = _macro_host_invocation(state, schedule_id)
+
+    response = await invoke_macro_evolution_beat(operations, repository, scope, lease, job, decision)
+
+    assert response.source == "policy"
+    assert response.macro_evolution_decision == "defer"
+    assert response.macro_evolution_event is None
+    assert response.macro_evolution_state_hash == "b" * 64
+    assert len(operations.requests) == 1
+    assert operations.requests[0].role_task is RoleTask.SOCIAL_ADJUDICATION

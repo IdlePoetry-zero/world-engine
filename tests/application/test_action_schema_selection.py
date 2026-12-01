@@ -63,6 +63,19 @@ def test_clear_unique_move_narrows_schema_and_preserves_null_clarification():
     validator = Draft202012Validator(narrowed)
     assert validator.is_valid({"action": {"kind": "move", "destination_id": str(uuid4())}, "clarification": ""})
     assert validator.is_valid({"action": None, "clarification": "请补充目的地。"})
+    assert validator.is_valid({
+        "action": None,
+        "clarification": "请说明要办理的班次。",
+        "classification": "missing_detail",
+    })
+    assert validator.is_valid({
+        "action": None,
+        "clarification": "修理请求超出固定模板。",
+        "classification": "unsupported",
+    })
+    assert not validator.is_valid({
+        "action": None, "clarification": "", "classification": "guess_and_execute",
+    })
     assert not validator.is_valid({"action": {"kind": "trade", "listing_id": str(uuid4()), "quantity": "1"}, "clarification": ""})
 
     before, after = _bytes(full), _bytes(narrowed)

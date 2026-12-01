@@ -4,6 +4,14 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from world_engine.domain.living_world_profiles import LivingWorldProfile
+
+from .living_world_profiles import (
+    CULTIVATION_LIVING_WORLD_PROFILE,
+    LOW_MAGIC_LIVING_WORLD_PROFILE,
+    MODERN_CITY_LIVING_WORLD_PROFILE,
+)
+
 
 @dataclass(frozen=True, slots=True)
 class RegionSeed:
@@ -110,6 +118,7 @@ class BackgroundDefinition:
     discovery_site: DiscoverySiteSeed
     rules: dict[str, object]
     regional_occupation_profiles: dict[str, RegionalOccupationProfile] | None = None
+    living_world_profile: LivingWorldProfile | None = None
 
 
 LOW_MAGIC = BackgroundDefinition(
@@ -255,6 +264,7 @@ LOW_MAGIC = BackgroundDefinition(
         "economy": {"production": "seasonal", "currency": "feudal.silver_mark", "resource_origin_required": True},
         "combat": {"lethal_force": "possible", "injuries_persist": True, "withdrawal_allowed": True},
     },
+    living_world_profile=LOW_MAGIC_LIVING_WORLD_PROFILE,
 )
 
 
@@ -508,6 +518,7 @@ MODERN_CITY = BackgroundDefinition(
             },
         ),
     },
+    living_world_profile=MODERN_CITY_LIVING_WORLD_PROFILE,
 )
 
 
@@ -655,6 +666,7 @@ CULTIVATION = BackgroundDefinition(
         "combat": {"lethal_force": "possible_and_costly", "injuries_persist": True, "retreat_and_negotiation_allowed": True},
         "longevity": {"ordinary_lifespan_years": 100, "cultivator_lifespan_years": 1200, "death_releases_obligations": True},
     },
+    living_world_profile=CULTIVATION_LIVING_WORLD_PROFILE,
 )
 
 

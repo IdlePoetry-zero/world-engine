@@ -43,7 +43,7 @@ export function RelationshipInvitationsPanel({
   loading: boolean
   viewError: string | null
   canPrepareAction: boolean
-  onPrepareAction: (text: string) => void
+  onPrepareAction: (text: string, action?: import('../api/client').SceneRecordAction) => void
 }) {
   const [reflectionDrafts, setReflectionDrafts] = useState<Record<string, MeetingOutlook | ''>>({})
   const dataAvailable = Array.isArray(rawInvitations)
@@ -64,7 +64,7 @@ export function RelationshipInvitationsPanel({
       <span><Icon name="users" size={14} />关系邀约</span>
       <small>{loading ? '读取中' : !projectionAvailable ? '角色投影未载入' : !dataAvailable ? '邀约投影未提供' : `${invitations.length} 条邀约 · ${pendingCount} 条待回应${reflectionDataAvailable ? ` · ${ownReflections.length} 条私人感受` : ' · 私人感受投影未提供'}`}</small>
     </summary>
-    <p className="shipment-empty">可在行动输入框直接提出邀约，并写明开始与结束世界秒；本面板没有单独的时间编辑器。</p>
+    <p className="shipment-empty">可在行动输入框提出邀约，并写明开始与结束世界秒。本面板没有单独的时间编辑器。</p>
     {loading && <p className="shipment-empty" role="status">正在读取关系邀约…</p>}
     {!loading && viewError && <p className="shipment-empty" role="status">无法读取当前分支的关系邀约。</p>}
     {!loading && !viewError && !projectionAvailable && <p className="shipment-empty">当前角色的世界投影尚未载入。</p>}
@@ -145,41 +145,43 @@ export function RelationshipInvitationsPanel({
               className="button button-secondary button-small"
               onClick={() => {
                 if (!reflectionDraft) return
-                onPrepareAction(`请记录我对关系邀约 ${invitation.invitation_id} 会面后的私人感受，我的判断是“${outlookLabels[reflectionDraft]}”。`)
+                onPrepareAction(`记录本人的会面感受：${outlookLabels[reflectionDraft]}`, {
+                  kind: 'record_meeting_reflection', invitation_id: invitation.invitation_id, outlook: reflectionDraft,
+                })
               }}
               disabled={!actionAllowed || !reflectionDraft}
               aria-label={`准备记录对 ${counterpart} 会面的私人感受`}
-              title={actionAllowed ? '填入行动草稿；编辑后再发送' : '清空输入框或等待当前请求完成后再操作'}
+              title={actionAllowed ? '预览所选的私人感受' : '清空待处理草稿或等待当前请求完成后再操作'}
             >准备记录私人感受</button>
           </div>}
           {invitation.status === 'accepted' && invitation.meeting && meetingEnded && bothParticipantsAttended && <div className="promise-actions">
             <button
               type="button"
               className="button button-secondary button-small"
-              onClick={() => onPrepareAction(`请让对方自行决定是否记录这次会面的私人感受，邀约 ID ${invitation.invitation_id}`)}
+              onClick={() => onPrepareAction('请求对方自行决定是否记录会面感受', { kind: 'request_meeting_reflection', invitation_id: invitation.invitation_id })}
               disabled={!actionAllowed}
               aria-label={`请 ${counterpart} 自行决定是否记录会面的私人感受`}
-              title={canPrepareAction ? '填入行动草稿；编辑后再发送' : '清空输入框或等待当前请求完成后再操作'}
+              title={canPrepareAction ? '预览请求；对方只会记录自己的感受' : '清空待处理草稿或等待当前请求完成后再操作'}
             >请求对方记录私人感受</button>
           </div>}
           <p className="occupation-id">邀约 ID · {invitation.invitation_id}</p>
           {invitation.status === 'pending' && !expiredPending && !isProposer && <div className="promise-actions">
-            <button type="button" className="button button-secondary button-small" onClick={() => onPrepareAction(`我明确接受关系邀约 ${invitation.invitation_id}`)} disabled={!actionAllowed} aria-label={`把接受 ${counterpart} 关系邀约的行动填入输入框`} title={canPrepareAction ? '填入行动草稿；编辑后再发送' : '清空输入框或等待当前请求完成后再操作'}>准备接受</button>
-            <button type="button" className="button button-secondary button-small" onClick={() => onPrepareAction(`我明确拒绝关系邀约 ${invitation.invitation_id}`)} disabled={!actionAllowed} aria-label={`把拒绝 ${counterpart} 关系邀约的行动填入输入框`} title={canPrepareAction ? '填入行动草稿；编辑后再发送' : '清空输入框或等待当前请求完成后再操作'}>准备拒绝</button>
+            <button type="button" className="button button-secondary button-small" onClick={() => onPrepareAction(`接受与 ${counterpart} 的邀约`, { kind: 'resolve_relationship_invitation', invitation_id: invitation.invitation_id, operation: 'accept' })} disabled={!actionAllowed} aria-label={`预览接受 ${counterpart} 关系邀约`} title={canPrepareAction ? '核对邀约后预览' : '清空待处理草稿或等待当前请求完成后再操作'}>准备接受</button>
+            <button type="button" className="button button-secondary button-small" onClick={() => onPrepareAction(`拒绝与 ${counterpart} 的邀约`, { kind: 'resolve_relationship_invitation', invitation_id: invitation.invitation_id, operation: 'decline' })} disabled={!actionAllowed} aria-label={`预览拒绝 ${counterpart} 关系邀约`} title={canPrepareAction ? '核对邀约后预览' : '清空待处理草稿或等待当前请求完成后再操作'}>准备拒绝</button>
           </div>}
           {invitation.status === 'pending' && !expiredPending && isProposer && <div className="promise-actions">
-            <button type="button" className="button button-secondary button-small" onClick={() => onPrepareAction(`我明确撤回关系邀约 ${invitation.invitation_id}`)} disabled={!actionAllowed} aria-label={`把撤回对 ${counterpart} 关系邀约的行动填入输入框`} title={canPrepareAction ? '填入行动草稿；编辑后再发送' : '清空输入框或等待当前请求完成后再操作'}>准备撤回</button>
-            <button type="button" className="button button-secondary button-small" onClick={() => onPrepareAction(`请让对方自行回应我发出的这份待回复私人恋爱邀约 ${invitation.invitation_id}。`)} disabled={!actionAllowed} aria-label={`把请 ${counterpart} 自行回应关系邀约的行动填入输入框`} title={canPrepareAction ? '填入行动草稿；对方回应仍须由世界规则确认' : '清空输入框或等待当前请求完成后再操作'}>请求对方回应</button>
+            <button type="button" className="button button-secondary button-small" onClick={() => onPrepareAction(`撤回与 ${counterpart} 的邀约`, { kind: 'resolve_relationship_invitation', invitation_id: invitation.invitation_id, operation: 'withdraw' })} disabled={!actionAllowed} aria-label={`预览撤回对 ${counterpart} 关系邀约`} title={canPrepareAction ? '核对邀约后预览' : '清空待处理草稿或等待当前请求完成后再操作'}>准备撤回</button>
+            <button type="button" className="button button-secondary button-small" onClick={() => onPrepareAction('请求对方自行决定是否回应关系邀约', { kind: 'request_relationship_reply', invitation_id: invitation.invitation_id })} disabled={!actionAllowed} aria-label={`预览请求 ${counterpart} 自行回应关系邀约`} title={canPrepareAction ? '预览请求；对方自行决定是否回应' : '清空待处理草稿或等待当前请求完成后再操作'}>请求对方回应</button>
           </div>}
           {invitation.status === 'accepted' && <div className="promise-actions">
-            {!meetingEnded && <button type="button" className="button button-secondary button-small" onClick={() => onPrepareAction(`我明确结束与 ${counterpart} 的关系邀约 ${invitation.invitation_id}`)} disabled={!actionAllowed} aria-label={`把结束与 ${counterpart} 邀约的行动填入输入框`} title={canPrepareAction ? '填入行动草稿；编辑后再发送' : '清空输入框或等待当前请求完成后再操作'}>准备结束邀约</button>}
-            {meetingInProgress && !ownAttendanceRecorded && <button type="button" className="button button-secondary button-small" onClick={() => onPrepareAction(`我明确赴约并登记我本人出席关系邀约 ${invitation.invitation_id}。`)} disabled={!actionAllowed} aria-label={`把登记本人出席 ${counterpart} 关系邀约的行动填入输入框`} title={canPrepareAction ? '填入行动草稿；编辑后再发送' : '清空输入框或等待当前请求完成后再操作'}>准备登记本人出席</button>}
-            {meetingInProgress && !counterpartAttendanceRecorded && <button type="button" className="button button-secondary button-small" onClick={() => onPrepareAction(`请让对方自行决定是否登记出席这份约会，邀约 ID ${invitation.invitation_id}。`)} disabled={!actionAllowed} aria-label={`把请求 ${counterpart} 自行决定是否登记赴约的行动填入输入框`} title={canPrepareAction ? '填入行动草稿；编辑后再发送' : '清空输入框或等待当前请求完成后再操作'}>请求对方决定赴约</button>}
+            {!meetingEnded && <button type="button" className="button button-secondary button-small" onClick={() => onPrepareAction(`结束与 ${counterpart} 的邀约`, { kind: 'resolve_relationship_invitation', invitation_id: invitation.invitation_id, operation: 'end' })} disabled={!actionAllowed} aria-label={`预览结束与 ${counterpart} 的邀约`} title={canPrepareAction ? '核对邀约后预览' : '清空待处理草稿或等待当前请求完成后再操作'}>准备结束邀约</button>}
+            {meetingInProgress && !ownAttendanceRecorded && <button type="button" className="button button-secondary button-small" onClick={() => onPrepareAction('登记本人出席关系会面', { kind: 'attend_relationship_meeting', invitation_id: invitation.invitation_id })} disabled={!actionAllowed} aria-label={`预览登记本人出席 ${counterpart} 关系邀约`} title={canPrepareAction ? '预览本人出席登记' : '清空待处理草稿或等待当前请求完成后再操作'}>准备登记本人出席</button>}
+            {meetingInProgress && !counterpartAttendanceRecorded && <button type="button" className="button button-secondary button-small" onClick={() => onPrepareAction('请求对方自行决定是否登记会面出席', { kind: 'request_relationship_meeting_attendance', invitation_id: invitation.invitation_id })} disabled={!actionAllowed} aria-label={`预览请求 ${counterpart} 自行决定是否登记赴约`} title={canPrepareAction ? '预览请求；对方自行决定是否出席' : '清空待处理草稿或等待当前请求完成后再操作'}>请求对方决定赴约</button>}
           </div>}
         </article>
       })}
     </div>}
-    {!loading && !viewError && projectionAvailable && dataAvailable && invitations.length > 0 && <p className="shipment-empty">按钮只会填入行动草稿；是否成立仍由你发送后按规则处理。</p>}
+    {!loading && !viewError && projectionAvailable && dataAvailable && invitations.length > 0 && <p className="shipment-empty">这些按钮会生成结构化预览；由你确认后才按规则处理。</p>}
   </details>
 }
 

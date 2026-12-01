@@ -47,3 +47,9 @@
   .world-pack-authoring-summary { grid-template-columns: 1fr; }
   .world-pack-authoring-actions .button { flex: 1 1 100%; }
 }
+
+.world-pack-authoring fieldset { display: grid; gap: .8rem; margin: .7rem 0; padding: 1rem; border: 1px solid var(--border, #526561); border-radius: .65rem; }
+.world-pack-authoring fieldset label { display: grid; gap: .3rem; margin: .35rem 0; }
+.world-pack-authoring fieldset :is(input, select) { max-width: 100%; padding: .45rem .65rem; font: inherit; }
+.world-pack-authoring fieldset button { width: fit-content; }
+.world-pack-authoring details > summary { cursor: pointer; padding: .45rem 0; }

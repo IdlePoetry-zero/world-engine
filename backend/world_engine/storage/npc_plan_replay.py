@@ -12,7 +12,7 @@ from uuid import UUID
 
 from world_engine.domain.errors import InvalidEvent
 from world_engine.domain.events import parse_event
-from world_engine.domain.models import EventRecord, WorldState
+from world_engine.domain.models import DomainEvent, EventRecord, WorldState
 from world_engine.domain.npc_plan_events import NpcPlanRevisedEvent
 from world_engine.domain.npc_plan_review_events import NpcPlanReviewResolvedEvent
 from world_engine.domain.npc_plans import ActiveNpcTrade
@@ -47,6 +47,7 @@ def replay_npc_plan_batch(
     before_state: WorldState,
     source_batch: Sequence[EventRecord],
     *,
+    parsed_events: Sequence[DomainEvent] | None = None,
     journey_resolution_receipts: Mapping[UUID, TravelJourneyChangedEvent] | None = None,
     source_command_type: str | None = None,
     source_command_payload: Mapping[str, object] | None = None,
@@ -69,7 +70,16 @@ def replay_npc_plan_batch(
         first, len(source_batch), before_state, source_command_type, source_command_payload,
     )
 
-    parsed = tuple(_parse_source_event(record) for record in source_batch)
+    if parsed_events is None:
+        parsed = tuple(_parse_source_event(record) for record in source_batch)
+    else:
+        parsed = tuple(parsed_events)
+        if len(parsed) != len(source_batch) or any(
+            getattr(event, "type", None) != record.type
+            or getattr(event, "event_id", None) != record.event_id
+            for record, event in zip(source_batch, parsed, strict=False)
+        ):
+            raise InvalidEvent("Preparsed NPC plan events do not match their source event records.")
     reaction_ids = {reaction.reaction_id for reaction in before_state.story_reactions}
     plan_event_count = len(parsed)
     for outcome in reversed(parsed):

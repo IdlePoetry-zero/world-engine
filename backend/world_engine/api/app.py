@@ -216,7 +216,7 @@ def create_app(
     @app.exception_handler(CredentialStoreError)
     async def credential_error(request: Request, error: CredentialStoreError):
         return JSONResponse({"error": {"code": "OS_CREDENTIAL_ERROR",
-            "message": "Windows 凭据管理器暂时无法完成操作，请检查当前系统账户的访问权限。",
+            "message": "本机系统密钥库暂时无法完成操作，请检查当前系统账户的访问权限。",
             "retryable": False}}, status_code=503)
 
     @app.get("/health")

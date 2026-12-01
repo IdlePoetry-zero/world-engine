@@ -42,6 +42,9 @@ from .adjudication import (
 from .combat import (
     COMBAT_ATTACK_POLICY,
     COMBAT_ATTACK_ROLL_LABEL,
+    COMBAT_COVER_DURATION,
+    COMBAT_COVER_POLICY,
+    COMBAT_COVER_WINDOW,
     COMBAT_EXCHANGE_DURATION,
     combat_roll_digest,
     combat_roll_value,
@@ -212,7 +215,7 @@ class CombatExchangeResolvedEvent(ContractModel):
     branch_id: UUID
     command_id: UUID
     ruleset_version: str = Field(min_length=1, max_length=100)
-    policy_version: Literal["combat.attack.v1", "combat.attack.v2"] = COMBAT_ATTACK_POLICY
+    policy_version: Literal["combat.attack.v1", "combat.attack.v2", "combat.attack.v3"] = COMBAT_ATTACK_POLICY
     encounter_id: UUID
     exchange_number: int = Field(ge=1)
     actor_id: UUID
@@ -272,6 +275,50 @@ class CombatExchangeResolvedEvent(ContractModel):
         }
         if self.visibility != expected_visibility:
             raise ValueError("combat exchange details must be visible only to its participants")
+        return self
+
+
+class CombatCoverResolvedEvent(ContractModel):
+    """Record a third party's temporary, one-shot protection in one encounter."""
+
+    type: Literal["core.combat_cover_resolved.v1"] = "core.combat_cover_resolved.v1"
+    event_id: UUID = Field(default_factory=uuid4)
+    world_id: UUID
+    branch_id: UUID
+    command_id: UUID
+    ruleset_version: str = Field(min_length=1, max_length=100)
+    policy_version: Literal["combat.cover.v1"] = COMBAT_COVER_POLICY
+    actor_id: UUID
+    protected_id: UUID
+    opponent_id: UUID
+    encounter_id: UUID
+    location_id: UUID
+    expected_cover_revision: int | None = Field(default=None, ge=1)
+    started_tick: int = Field(ge=-(2**63), le=2**63 - 1)
+    resolved_tick: int = Field(ge=-(2**63), le=2**63 - 1)
+    expires_tick: int = Field(ge=-(2**63), le=2**63 - 1)
+    visibility: JsonObject = Field(default_factory=lambda: {"policy": "author_only"})
+
+    @model_validator(mode="after")
+    def cover_is_bound_and_time_limited(self) -> CombatCoverResolvedEvent:
+        if len({self.actor_id, self.protected_id, self.opponent_id}) != 3:
+            raise ValueError("combat cover requires three distinct characters")
+        if self.started_tick > 2**63 - 1 - COMBAT_COVER_DURATION:
+            raise ValueError("combat cover action exceeds the signed world-clock range")
+        if self.resolved_tick != self.started_tick + COMBAT_COVER_DURATION:
+            raise ValueError("combat cover must use its registered ten-second duration")
+        if self.resolved_tick > 2**63 - 1 - COMBAT_COVER_WINDOW:
+            raise ValueError("combat cover window exceeds the signed world-clock range")
+        if self.expires_tick != self.resolved_tick + COMBAT_COVER_WINDOW:
+            raise ValueError("combat cover must expire after its registered five-minute window")
+        if self.event_id != uuid5(self.command_id, f"{self.ruleset_version}:combat.cover"):
+            raise ValueError("combat cover event ID must be bound to its command")
+        expected_visibility = {
+            "policy": "subject_ids",
+            "subject_ids": sorted((str(self.actor_id), str(self.protected_id), str(self.opponent_id))),
+        }
+        if self.visibility != expected_visibility:
+            raise ValueError("combat cover details must be visible only to its participants")
         return self
 
 
@@ -963,6 +1010,7 @@ class RelationDimensionChangedEvent(ContractModel):
     value: SignedRelationValue
     evidence_refs: list[UUID] = Field(default_factory=list, max_length=10_000)
     visibility: JsonObject = Field(default_factory=lambda: {"policy": "author_only"})
+    open_routine_key: Literal["daily_life", "social_gathering"] | None = Field(default=None, exclude_if=lambda value: value is None)
     social_policy_id: Literal["social_world_v1"] | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
@@ -1540,6 +1588,7 @@ GameplayEvent = (
     MovementCompletedEvent
     | EntityDiscoveredEvent
     | CombatExchangeResolvedEvent
+    | CombatCoverResolvedEvent
     | CombatRetreatResolvedEvent
     | DamageAppliedEvent
     | HealthRestoredEvent

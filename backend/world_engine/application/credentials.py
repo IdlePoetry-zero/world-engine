@@ -27,7 +27,7 @@ class CredentialService:
         if self.credentials.available and provider.get("secret_ref") == f"os:{target}":
             configured = bool(self.credentials.get(target))
         return {"configured": configured,
-                "backend": "windows_credential_manager" if self.credentials.available else "unavailable"}
+                "backend": getattr(self.credentials, "backend_name", "windows_credential_manager") if self.credentials.available else "unavailable"}
 
     def set(self, scope: AccessScope, provider_id: str, secret: str):
         provider = self.operations.provider(scope, provider_id)

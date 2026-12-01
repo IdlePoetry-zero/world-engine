@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 from typing import Any, Literal
 from uuid import UUID, uuid5
 
@@ -21,6 +22,7 @@ from world_engine.application.open_action_adjudicator import (
     OpenActionAdjudicator,
     build_open_action_context,
 )
+from world_engine.application.worker_lease import safe_failure_trace
 from world_engine.domain.macro_evolution import (
     MACRO_EVOLUTION_BEAT_HANDLER,
     MacroClockCategory,
@@ -60,7 +62,7 @@ _MACRO_DIRECTOR_SYSTEM_PROMPT = (
     "若放任不管或矛盾累积，可用正数（如 +1）推进进度；填满格数将触发不可逆的世界伤痕。\n"
     "2. 若当前没有活跃进程钟但地区存在潜在矛盾或新机遇，可提议 1 个新的进程钟（填写 new_clock_title/category/consequence）。\n"
     "3. 若这段时间一切平稳无显著变化，返回 decision='defer'。\n"
-    "严格遵守：不得虚构不存在的 clock_tick_id，数值变动保持温和真实。"
+    "岗位公告只证明在招聘；过期见闻只能作为历史。区域只列出部分居民，不能据此推断无人活动。不得虚构不存在的 clock_tick_id。"
 )
 
 
@@ -100,7 +102,8 @@ async def invoke_living_npc_beat(operations, repository, scope, lease, job, deci
 
     context = build_open_action_context(view.state, actor_id)
     allow_group = bool(schedule.payload.get("allow_group_scene", True))
-    use_group_scene = allow_group and len(context["co_located_people"]) >= 1 and (schedule.completed_runs % 2 == 1)
+    controlled_ids = {str(value) for value in (*controlled, view.state.player_id)}
+    use_group_scene = allow_group and any(person["id"] not in controlled_ids for person in context["co_located_people"])
     adjudicator = OpenActionAdjudicator(operations)
     try:
         trace = TraceContext(
@@ -111,13 +114,17 @@ async def invoke_living_npc_beat(operations, repository, scope, lease, job, deci
         )
         if use_group_scene:
             envelope = await adjudicator.propose_group_scene_action(
-                scope, view.state, actor_id, trace=trace,
+                scope, view.state, actor_id, trace=trace, prepared_context=context,
             )
         else:
             envelope = await adjudicator.propose_key_npc_action(
-                scope, view.state, actor_id, trace=trace,
+                scope, view.state, actor_id, trace=trace, prepared_context=context,
             )
-    except Exception:
+    except Exception as error:
+        logging.getLogger(__name__).warning(
+            "Deferred world decision kind=%s request=%s job=%s type=%s frames=%s",
+            decision.kind, decision.request_id, lease.job_id, type(error).__name__, safe_failure_trace(error),
+        )
         return DecisionResponse(
             request_id=decision.request_id,
             state_version=decision.state_version,
@@ -129,6 +136,12 @@ async def invoke_living_npc_beat(operations, repository, scope, lease, job, deci
             living_npc_state_hash=view.state_hash,
         )
 
+    if envelope.intent and any(str(value) in controlled_ids for value in envelope.intent.participant_ids):
+        return DecisionResponse(
+            request_id=decision.request_id, state_version=decision.state_version, at_tick=decision.at_tick,
+            source="policy", option_id="living_npc", explanation="A player-controlled participant must choose to join.",
+            living_npc_decision="defer", living_npc_state_hash=view.state_hash,
+        )
     return DecisionResponse(
         request_id=decision.request_id,
         state_version=decision.state_version,
@@ -174,11 +187,22 @@ async def invoke_macro_evolution_beat(operations, repository, scope, lease, job,
 
     raw_macro = region.components.get("macro_state")
     macro = MacroStateComponent.model_validate(raw_macro) if raw_macro is not None else MacroStateComponent()
+    visible_locals = [e for e in view.state.entities.values() if e.status == "active" and e.location_id == region.id and not e.components.get("hidden")]
     local_residents = [
         {"name": e.name or str(e.id), "role": e.components.get("public_role")}
-        for e in view.state.entities.values()
-        if e.status == "active" and e.location_id == region.id and e.kind in {"character", "person"}
-    ][:12]
+        for e in visible_locals if e.kind in {"character", "person"}
+    ]
+    if len(local_residents) > 12:
+        offset = schedule.completed_runs * 12 % len(local_residents)
+        local_residents = (local_residents[offset:] + local_residents[:offset])[:12]
+    current_tick = view.state.current_tick
+    observations = [
+        {"id": str(row.event_id), "title": row.proposal.title, "start_tick": row.start_tick, "end_tick": row.end_tick}
+        for row in view.state.ambient_events if row.proposal.kind == "local_observation"
+        and row.proposal.place_id == region.id and row.start_tick <= current_tick
+    ][-8:]
+    organizations = [e for e in visible_locals if e.kind in {"organization", "government", "company", "faction", "polity"}]
+    public_employers = {e.id for e in organizations}
     prompt_payload: dict[str, Any] = {
         "world": {
             "pack_id": view.state.metadata.get("pack_id"),
@@ -191,6 +215,12 @@ async def invoke_macro_evolution_beat(operations, repository, scope, lease, job,
             "description": region.components.get("public_description"),
             "macro_state": macro.model_dump(mode="json", exclude={"public_indicators", "public_clock_ids", "public_scar_ids"}),
             "sample_residents": local_residents,
+            "local_organizations": [{"name": e.name, "public_role": e.components.get("public_role")} for e in organizations[:12]],
+            "recent_local_observations": observations,
+            "open_local_jobs": [row.title for row in view.state.work_postings if row.location_id == region.id
+                                and row.employer_id in public_employers and row.status == "open"
+                                and row.valid_from_tick <= current_tick
+                                and (row.valid_until_tick is None or current_tick < row.valid_until_tick)][:12],
         },
     }
     try:
@@ -219,7 +249,11 @@ async def invoke_macro_evolution_beat(operations, repository, scope, lease, job,
                 if len(lines) >= 3 and lines[-1].strip() == "```":
                     raw_text = "\n".join(lines[1:-1]).strip()
             proposal = _MacroProposalEnvelope.model_validate_json(raw_text)
-    except Exception:
+    except Exception as error:
+        logging.getLogger(__name__).warning(
+            "Deferred world decision kind=%s request=%s job=%s type=%s frames=%s",
+            decision.kind, decision.request_id, lease.job_id, type(error).__name__, safe_failure_trace(error),
+        )
         return DecisionResponse(
             request_id=decision.request_id,
             state_version=decision.state_version,
@@ -271,7 +305,11 @@ async def invoke_macro_evolution_beat(operations, repository, scope, lease, job,
             clock_tick_delta=tick_delta,
             reason=proposal.reason,
         )
-    except Exception:
+    except Exception as error:
+        logging.getLogger(__name__).warning(
+            "Deferred world decision kind=%s request=%s job=%s type=%s frames=%s",
+            decision.kind, decision.request_id, lease.job_id, type(error).__name__, safe_failure_trace(error),
+        )
         return DecisionResponse(
             request_id=decision.request_id,
             state_version=decision.state_version,

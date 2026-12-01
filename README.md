@@ -8,6 +8,8 @@
 
 ## 本地启动
 
+macOS 和 Linux 可在项目虚拟环境中安装 `python -m pip install -e '.[desktop-keyring]'`，运行 `npm --prefix frontend ci`、`npm --prefix frontend run build`，再执行 `python -m world_engine.runtime`。请使用项目支持的 Python 3.12/3.13，并用 `python -c "import sqlite3; print(sqlite3.sqlite_version)"` 核对 SQLite 至少为 3.51.3。macOS 使用 Keychain，桌面 Linux 使用当前用户的 Secret Service 会话；无系统密钥服务时可为官方端点配置 `env:WORLD_ENGINE_DEEPSEEK_API_KEY`、`env:WORLD_ENGINE_OPENAI_API_KEY` 或 `env:WORLD_ENGINE_ANTHROPIC_API_KEY`。Windows 保持原生凭据管理器。[系统密钥后端说明](https://keyring.readthedocs.io/en/latest/)
+
 第一次在 Windows 上运行时，请在项目根目录按步骤安装 Python 和前端依赖，再启动服务。[首次安装](docs/development/runtime.md#首次安装)
 
 环境已就绪时，在项目根目录打开 PowerShell，运行下列命令并保持服务窗口打开。只有网页尚未构建或前端源码更新后才需重跑第一条。
@@ -18,6 +20,8 @@ npm --prefix frontend run build
 ```
 
 打开 [本地世界引擎](http://127.0.0.1:8000)。模型连接、密钥和各任务使用的模型可在网页的「模型与运行」设置。默认世界库位于 `.data`，运行独立恢复副本时可通过 `--data-directory` 和 `--port` 指定实例。
+
+长期存档默认每累计 200 个事件，在完整命令提交时保存分支检查点。启动前可用环境变量 `WORLD_ENGINE_SNAPSHOT_INTERVAL` 调整间隔，设为 0 可关闭自动检查点。备份仍按原流程导出。[快照与恢复实测](docs/development/long-turn-performance-repair.md)
 
 建档、模型设置、GM 模式、人物编辑、长行动、分支和备份恢复的操作步骤见 [本地用户操作指南](docs/development/user-guide.md)。
 

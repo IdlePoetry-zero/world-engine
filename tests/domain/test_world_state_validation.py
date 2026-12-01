@@ -11,6 +11,7 @@ from world_engine.domain.errors import InvalidEvent
 from world_engine.domain.models import (
     EntityFieldChangedEvent,
     ResourceAccount,
+    TimeAdvancedEvent,
     WorldEntity,
     WorldState,
 )
@@ -295,6 +296,20 @@ def test_trusted_reducer_batch_fully_checks_untrusted_entry_state():
     with pytest.raises(InvalidEvent):
         with _trusted_reducer_batch(forged):
             pytest.fail("a forged entry state cannot enter the incremental reducer path")
+
+
+def test_trusted_reducer_batch_can_adopt_prevalidated_exclusive_replay_state():
+    state = WorldState()
+
+    with _trusted_reducer_batch(state, prevalidated=True, copy_input=False) as working:
+        assert working is state
+        result = apply_event(working, TimeAdvancedEvent(to_tick=1))
+
+    assert result.current_tick == 1
+    assert state.current_tick == 0
+    with pytest.raises(ValueError, match="already be validated"):
+        with _trusted_reducer_batch(state, copy_input=False):
+            pytest.fail("unvalidated external state cannot be adopted")
 
 
 def test_trusted_reducer_batch_context_nests_and_resets_after_exceptions():

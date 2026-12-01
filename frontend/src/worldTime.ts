@@ -65,3 +65,16 @@ export function formatWorldRelativeTick(tick: bigint | null, daySeconds: number,
 
   return `世界第 ${formatTick(dayIndex + 1n)} 日 ${clock}`
 }
+
+export function parseExactWorldTick(value: string | number): bigint | null {
+  if (typeof value === 'number' && !Number.isSafeInteger(value)) return null
+  if (typeof value !== 'string' && typeof value !== 'number') return null
+  const text = String(value)
+  if (!/^-?(0|[1-9][0-9]*)$/.test(text)) return null
+  try {
+    const tick = BigInt(text)
+    return tick >= -(1n << 63n) && tick <= (1n << 63n) - 1n ? tick : null
+  } catch {
+    return null
+  }
+}

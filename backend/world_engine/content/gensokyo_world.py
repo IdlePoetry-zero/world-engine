@@ -41,6 +41,7 @@ from .gensokyo_reference import (
 from .gensokyo_world_lore import LORE_ENTRIES, LORE_SOURCES
 from .gensokyo_world_map import connect_world_map, register_passage
 from .gensokyo_village_life import RESOURCE_LABELS, add_local_economy
+from .living_world_profiles import GENSOKYO_LIVING_WORLD_PROFILE
 from .organization_practices import (
     install_versioned_organization_practices,
     install_versioned_organization_strategies,
@@ -956,6 +957,8 @@ def build_opening(chapter: Chapter, *, social_world: bool = False, causal_world:
         challenges=challenges, contest_definitions=contests,
         metadata={
             "pack_id": PACK_ID, "pack_version": pack_version,
+            **({"living_world_profile": GENSOKYO_LIVING_WORLD_PROFILE.model_dump(mode="json")}
+               if pack_version == CAUSAL_PACK_VERSION else {}),
             "public_title": PACK_TITLE,
             "public_description": chapter.position + " 你可以自行访人、修习或旅行，也可让异变自行发展。"
             f"如要介入首轮调查，可在{entities[meeting].name}登记线索并联系{entities[actor_id(chapter.contact)].name}。"

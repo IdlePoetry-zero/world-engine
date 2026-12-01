@@ -1,9 +1,10 @@
 import { useState } from 'react'
-import type { AccusationRepairOfferView, AvailableCaseAnchor, InvestigationCaseFileView, PlayerKnowledgeView } from '../api/client'
+import type { AccusationRepairOfferView, AvailableCaseAnchor, InvestigationCaseFileView, PlayerKnowledgeView, SceneRecordAction } from '../api/client'
 import { formatWorldRelativeTick } from '../worldTime'
 import { investigationRecordElementId } from '../investigationLinks'
 import { Icon } from './Icon'
 import './InvestigationJournal.css'
+import { exactRevisionText } from '../revision'
 
 type Props = {
   anchors: AvailableCaseAnchor[]
@@ -20,7 +21,7 @@ type Props = {
   busy: boolean
   authorMode: boolean
   onOpenCase: (id: string, title: string) => void
-  onPrepareAction: (text: string) => void
+  onPrepareAction: (text: string, action?: SceneRecordAction) => void
 }
 
 // oxlint-disable-next-line react/only-export-components -- PlayPage uses the same IDs for receipt links.
@@ -86,11 +87,13 @@ export function InvestigationJournal({
               </div>
               <p className="investigation-case-brief">{offer.statement}</p>
               {offer.status === 'pending' && <div className="investigation-case-actions">
+                {exactRevisionText(offer.revision) && <>
                 {offer.accuser_id === playerId && <button type="button" className="investigation-action" disabled={actionDisabled}
-                  onClick={() => onPrepareAction(`请让收信人自行回应我交出的解释 ${offer.offer_id}。`)}>准备请求回应</button>}
+                  onClick={() => onPrepareAction('请求对方自行决定是否回应解释', { kind: 'request_accusation_repair_response', offer_id: offer.offer_id, expected_revision: exactRevisionText(offer.revision)! })}>准备请求回应</button>}
                 {offer.suspect_id === playerId && (['接受', '拒绝', '暂缓回应'] as const).map((choice) => <button
                   type="button" className="investigation-action" disabled={actionDisabled} key={choice}
-                  onClick={() => onPrepareAction(`我明确选择${choice}收到的解释 ${offer.offer_id}。`)}>{choice}</button>)}
+                  onClick={() => onPrepareAction(`${choice}收到的解释`, { kind: 'resolve_accusation_repair', offer_id: offer.offer_id, expected_revision: exactRevisionText(offer.revision)!, operation: choice === '接受' ? 'accept' : choice === '拒绝' ? 'decline' : 'defer' })}>{choice}</button>)}
+                </>}
               </div>}
             </article>)}
           </section>}
@@ -137,7 +140,7 @@ export function InvestigationJournal({
                 </select></label>
                 <button className="investigation-action" type="button" disabled={actionDisabled || !observation || !claim}
                   onClick={() => {
-                    if (observation && claim) onPrepareAction(`请复核我的观察记录 ${observation.id} 与说法记录 ${claim.id}，比较两条独立来源是否一致。`)
+                    if (observation && claim) onPrepareAction('复核选定的观察与说法', { kind: 'weigh_evidence', observation_id: observation.id, claim_id: claim.id })
                   }}>准备证据复核</button>
               </div>
               {observation && matchingClaims.length === 0 && <p className="investigation-case-brief">现有说法中没有可与这条观察比较的新记录。</p>}
@@ -158,8 +161,8 @@ export function InvestigationJournal({
         {inputHasText
           ? '发送或清空当前输入后，才能使用案卷快捷文字。'
           : authorMode
-            ? '快捷操作会切换到角色行动并填入草稿。检查或修改后再发送。'
-            : '准备的草稿会填入 GM 输入框。检查或修改后再发送。'}
+            ? '快捷操作会准备角色行动。核对预览后再发送。'
+            : '快捷操作会准备调查草稿或角色行动。核对预览后再发送。'}
       </div>}
     </section>
   )
@@ -175,7 +178,7 @@ function CaseRecord({ file, assessments, knowledgeById, canReview, describeTick,
   assessments: PlayerKnowledgeView[]
   canReview: boolean
   actionDisabled: boolean
-  onPrepareAction: (text: string) => void
+  onPrepareAction: (text: string, action?: SceneRecordAction) => void
 }) {
   const [selectedId, setSelectedId] = useState('')
   const available = assessments.filter((record) => !file.evidence_refs.includes(record.id))
@@ -219,7 +222,7 @@ function CaseRecord({ file, assessments, knowledgeById, canReview, describeTick,
       </p>}
       {file.can_correct_public_accusation && correctedTick == null && <div className="investigation-case-actions">
         <button type="button" className="investigation-action" disabled={actionDisabled}
-          onClick={() => onPrepareAction(`我现在当面撤回并更正自己在「${file.title}」案卷 ${file.id} 的公开指认。`)}>准备当面更正</button>
+          onClick={() => onPrepareAction(`当面撤回并更正「${file.title}」案卷中的公开指认`)}>准备当面更正</button>
       </div>}
       {file.repair_offer_id && <a href={`#${investigationRecordElementId(file.repair_offer_id)}`}>查看已交出的解释与回应</a>}
     </> : <>
@@ -240,11 +243,15 @@ function CaseRecord({ file, assessments, knowledgeById, canReview, describeTick,
           </select></label>
           <button className="investigation-action" type="button" disabled={actionDisabled || !selected}
             onClick={() => {
-              if (selected) onPrepareAction(`请将复核记录 ${selected.id} 附加到我自己的「${file.title}」案卷 ${file.id}。`)
+              if (selected) onPrepareAction(`将复核记录附加到「${file.title}」`, {
+                kind: 'attach_case_evidence', case_file_id: file.id, assessment_id: selected.id,
+              })
             }}><Icon name="plus" size={13} />准备附加复核</button>
         </div>}
         <button className="investigation-action investigation-action-muted" type="button" disabled={actionDisabled}
-          onClick={() => onPrepareAction(`请将我的「${file.title}」案卷 ${file.id} 以未决结论结案。我暂不指认任何人。`)}>
+          onClick={() => onPrepareAction(`以未决结论关闭「${file.title}」`, {
+            kind: 'close_investigation_case', case_file_id: file.id, suspect_id: null, public_accusation: false,
+          })}>
           准备以未决结论结案
         </button>
       </div>

@@ -48,15 +48,17 @@ function packVersions(pack: Pack, populationMode: 'natural' | 'sustained') {
     .filter((version): version is string => typeof version === 'string' && version.trim().length > 0))]
 }
 
-export function CreateWorldDialog({ packs, packStatus, onRetryPacks, onClose, onSubmit }: {
+export function CreateWorldDialog({ packs, initialPackId, packStatus, onRetryPacks, onClose, onSubmit }: {
   packs: Pack[]
+  initialPackId?: string
   packStatus: 'loading' | 'ready' | 'failed'
   onRetryPacks: () => void
   onClose: () => void
   onSubmit: (draft: CreateWorldDraft, idempotencyKey: string) => Promise<void>
 }) {
-  const [packId, setPackId] = useState(packs[0]?.pack_id ?? '')
-  const [packVersion, setPackVersion] = useState(packs[0]?.version ?? '')
+  const initialPack = packs.find(pack => pack.pack_id === initialPackId) ?? packs[0]
+  const [packId, setPackId] = useState(initialPack?.pack_id ?? '')
+  const [packVersion, setPackVersion] = useState(initialPack?.version ?? '')
   const [title, setTitle] = useState('')
   const [playerName, setPlayerName] = useState('')
   const [seed, setSeed] = useState('')
@@ -131,9 +133,9 @@ export function CreateWorldDialog({ packs, packStatus, onRetryPacks, onClose, on
             <input id="living-world-v2-create" type="checkbox" checked={livingWorldV2Enabled} disabled={submitting}
               onChange={(event) => updateDraft(() => setLivingWorldV2Enabled(event.target.checked))} />
           </label>
-          <p className="living-world-v2-help">默认关闭。启用后，本新世界会加入 NPC 自主行动与地区长期演化。</p>
+          <p className="living-world-v2-help">默认关闭。启用后，本新世界会加入 NPC 自主行动与地区长期演化；推进时间时可能调用所选模型并产生费用。</p>
           <details className="world-creation-options">
-            <summary>高级设定 · v{selectedVersion}</summary>
+            <summary>{selectedPack && selectedVersion !== selectedPack.version ? '高级设定 · 历史开局' : '高级设定 · 人口、自治与种子'}</summary>
             {selectedPack && availableVersions.length > 1 && <>
               <label className="field-label" htmlFor="pack-version">设定包版本</label>
               <select id="pack-version" value={selectedVersion} aria-describedby="pack-version-help" onChange={(event) => updateDraft(() => setPackVersion(event.target.value))}>

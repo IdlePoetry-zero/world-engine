@@ -11,6 +11,7 @@ from world_engine.api.app import create_app
 from world_engine.api.security import AuthenticatedIdentity, LocalSession
 from world_engine.application.world_packs import WorldPackManifest, write_world_pack
 from world_engine.application.worlds import WorldApplication
+from world_engine.content import ContentCatalog
 from world_engine.domain.models import AccessScope, CommandEnvelope, EntityFieldChangedEvent, MembershipRole, NewWorld, TimeAdvancedEvent, WorldEntity, WorldState
 from world_engine.domain.models import NewJob
 from world_engine.storage.database import Database
@@ -33,7 +34,22 @@ class FixtureCatalog:
                 npc: WorldEntity(id=npc, kind="character", name="Trader", location_id=place,
                                  components={"personality": {"values": ["hidden allegiance"]}, "public_role": "merchant"}),
             },
-            metadata={"pack_id": pack_id, "author_secret": "future betrayal"}
+            metadata={
+                "pack_id": pack_id,
+                "author_secret": "future betrayal",
+                "living_world_profile": {
+                    "profile_id": "tests.fixture-world",
+                    "version": "1.0.0",
+                    "life_pursuits": ["维持集市的日常，同时学习记账"],
+                    "regional_questions": ["集市附近的居民如何交换消息？"],
+                    "growth_tracks": ["记账与邻里往来"],
+                    "macro_clock": {
+                        "title": "集市设施与通行安排",
+                        "category": "infrastructure",
+                        "consequence": "集市设施变化由真实维修、资金和通行安排决定。",
+                    },
+                },
+            }
             | ({"generation_seed": seed} if seed is not None else {}),
         ))
 
@@ -96,6 +112,86 @@ def test_living_world_creation_option_is_bound_to_genesis_and_retry(service, imp
     assert application.repository.replay(scope, world_id, branch_id, from_genesis=True).state_hash == view.state_hash
     if import_archive:
         assert client.get(f"/api/v1/worlds/{world_id}/source-world-pack").raise_for_status().content == archive
+
+
+def test_explicit_living_world_v2_uses_registered_background_profile(service):
+    client, application, session, _ = service
+    application.catalog = ContentCatalog()
+    scope = AccessScope(tenant_id=UUID(session.tenant_id), user_id=UUID(session.principal_id))
+    fields = {"pack_id": "modern_city", "title": "Opt-in profile", "player_name": "Traveler"}
+
+    default = client.post(
+        "/api/v1/worlds", headers={"Idempotency-Key": "modern-default-profile"}, json=fields,
+    ).raise_for_status().json()
+    enabled = client.post(
+        "/api/v1/worlds", headers={"Idempotency-Key": "modern-opt-in-profile"},
+        json=fields | {"enable_living_world_v2": True},
+    ).raise_for_status().json()
+    default_view = application.repository.read_world(scope, UUID(default["world_id"]))
+    enabled_view = application.repository.read_world(scope, UUID(enabled["world_id"]))
+
+    assert default_view.world.pack_version == "2.0.0"
+    assert "living_world_profile" not in default_view.state.metadata
+    assert not any("inner_state" in entity.components for entity in default_view.state.entities.values())
+
+    profile = enabled_view.state.metadata["living_world_profile"]
+    assert profile["profile_id"] == "modern_city"
+    assert profile["macro_clock"]["title"] == "公共交通与街区服务的变化"
+    player = enabled_view.state.entities[enabled_view.state.player_id]
+    place = enabled_view.state.entities[player.location_id]
+    assert place.components["macro_state"]["clocks"][0]["title"] == profile["macro_clock"]["title"]
+    assert any(
+        entity.components.get("inner_state", {}).get("life_pursuit") in profile["life_pursuits"]
+        for entity in enabled_view.state.entities.values()
+    )
+    assert application.repository.replay(
+        scope, UUID(enabled["world_id"]), UUID(enabled["active_branch_id"]), from_genesis=True,
+    ).state_hash == enabled_view.state_hash
+
+
+def test_authored_living_profile_roundtrips_and_drives_opt_in_opening(service):
+    client, application, session, _ = service
+    profile = {
+        "profile_id": "author.river-observatory",
+        "version": "1.0.0",
+        "life_pursuits": ["照看河岸记录室，同时研究潮汐"],
+        "regional_questions": ["观察站附近的潮汐记录由谁维护？"],
+        "growth_tracks": ["潮汐记录与仪器维护"],
+        "special_ability_policy_ids": [],
+        "macro_clock": {
+            "title": "河岸观测站的维护与通行",
+            "category": "infrastructure",
+            "consequence": "维护和通行状况由已记录的维修、资金和通行决定变化。",
+        },
+    }
+    scenario = application.catalog.build_world("fixture", "Observatory", "Traveler").state
+    archive = write_world_pack(
+        manifest=WorldPackManifest(pack_id="author.river-observatory", version="1.0.0", title="Observatory"),
+        template={"scenario": scenario.model_dump(mode="json"), "living_world_profile": profile},
+    )
+    upload = {"Content-Type": "application/zip", "Origin": "http://testserver"}
+    report = client.post("/api/v1/packs/import/preview", headers=upload, content=archive).raise_for_status().json()
+    result = client.post("/api/v1/packs/import", headers=upload | {
+        "X-World-Pack-Sha256": report["archive_sha256"],
+        "X-Enable-Living-World-V2": "true",
+        "Idempotency-Key": "authored-living-profile",
+    }, content=archive).raise_for_status().json()
+    scope = AccessScope(tenant_id=UUID(session.tenant_id), user_id=UUID(session.principal_id))
+    view = application.repository.read_world(scope, UUID(result["world_id"]))
+
+    saved_profile = view.state.metadata["living_world_profile"]
+    assert {key: saved_profile[key] for key in profile if key != "macro_clock"} == {
+        key: value for key, value in profile.items() if key != "macro_clock"
+    }
+    assert {key: saved_profile["macro_clock"][key] for key in profile["macro_clock"]} == profile["macro_clock"]
+    player = view.state.entities[view.state.player_id]
+    place = view.state.entities[player.location_id]
+    assert place.components["macro_state"]["clocks"][0]["title"] == profile["macro_clock"]["title"]
+    npc = next(entity for entity in view.state.entities.values() if entity.id != player.id and entity.kind == "character")
+    assert npc.components["inner_state"]["life_pursuit"] == profile["life_pursuits"][0]
+    assert application.repository.replay(
+        scope, UUID(result["world_id"]), UUID(result["active_branch_id"]), from_genesis=True,
+    ).state_hash == view.state_hash
 
 
 def test_authored_pack_preview_binds_export_to_changes_and_reimports(service):

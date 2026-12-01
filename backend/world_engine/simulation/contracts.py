@@ -218,12 +218,15 @@ class DecisionResponse(FrozenModel):
     source: Literal["model", "user", "policy"] = "model"
     option_id: str = Field(min_length=1, max_length=120)
     explanation: str = Field(default="", max_length=2000)
-    npc_planning_status: Literal["ready", "defer", "invalid"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    npc_planning_status: Literal["ready", "defer", "declined", "invalid"] | None = Field(default=None, exclude_if=lambda value: value is None)
     npc_planning_rejection: NpcPlanningRejection | None = Field(default=None, exclude_if=lambda value: value is None)
     npc_planning_policy_reason: NpcPlanningPolicyReason | None = Field(default=None, exclude_if=lambda value: value is None)
     npc_plan: NpcPlan | None = Field(default=None, exclude_if=lambda value: value is None)
     npc_planning_defer_reason: str | None = Field(default=None, min_length=1, max_length=1200,
                                                     exclude_if=lambda value: value is None)
+    npc_declined_goal_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    npc_decline_reason: str | None = Field(default=None, min_length=1, max_length=1200,
+                                             exclude_if=lambda value: value is None)
     npc_plan_state_hash: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda value: value is None)
     promise_choice: PromiseReviewChoice | None = Field(default=None, exclude_if=lambda value: value is None)
     npc_model_call_id: str | None = Field(default=None, min_length=1, max_length=128,
@@ -273,6 +276,11 @@ class DecisionResponse(FrozenModel):
             raise ValueError("A promise choice requires a typed NPC deferral.")
         if self.npc_planning_defer_reason is not None and self.npc_planning_status != "defer":
             raise ValueError("A recorded NPC decision reason requires a typed defer.")
+        if self.npc_planning_status == "declined":
+            if self.source != "model" or self.npc_declined_goal_id is None or self.npc_plan is not None:
+                raise ValueError("An explicit NPC work refusal requires a model choice bound to one goal.")
+        elif self.npc_declined_goal_id is not None or self.npc_decline_reason is not None:
+            raise ValueError("Work refusal fields require an explicit declined planning status.")
         if self.npc_planning_rejection is not None and self.npc_planning_status != "invalid":
             valid_deferred_output_failure = (
                 self.npc_planning_status == "defer"
@@ -292,10 +300,15 @@ class DecisionResponse(FrozenModel):
             if any(value is not None for value in (
                 self.npc_plan, self.npc_plan_state_hash, self.npc_model_call_id,
                 self.npc_planning_policy_reason, self.npc_planning_defer_reason,
+                self.npc_declined_goal_id, self.npc_decline_reason,
             )):
                 raise ValueError("NPC planning fields require a typed planning status.")
-            if self.source == "policy" and self.ambient_outcome is None:
-                raise ValueError("Policy responses require a typed planning or ambient review.")
+            if (
+                self.source == "policy"
+                and self.ambient_outcome is None
+                and self.macro_evolution_decision is None
+            ):
+                raise ValueError("Policy responses require a typed planning, ambient, or macro review.")
             return self
         if self.option_id != "plan" or self.source == "user" or self.npc_plan_state_hash is None:
             raise ValueError("NPC planning responses require a snapshot-bound planning option.")
@@ -303,6 +316,22 @@ class DecisionResponse(FrozenModel):
             raise ValueError("Only a ready NPC planning response can contain a plan.")
         if (self.source == "model") != (self.npc_model_call_id is not None):
             raise ValueError("Model planning responses require their actual call receipt.")
+        return self
+
+    @model_validator(mode="after")
+    def macro_evolution_response_is_complete(self):
+        if self.macro_evolution_decision is None:
+            if self.macro_evolution_event is not None or self.macro_evolution_state_hash is not None:
+                raise ValueError("Macro evolution fields require a typed decision.")
+            return self
+        if self.option_id != "macro_evolution" or self.macro_evolution_state_hash is None:
+            raise ValueError("Macro evolution decisions require their own snapshot-bound option.")
+        if (self.macro_evolution_decision == "record") != (self.macro_evolution_event is not None):
+            raise ValueError("Only a recorded macro evolution decision can contain an event.")
+        if self.source == "policy" and self.macro_evolution_decision != "defer":
+            raise ValueError("Policy macro evolution decisions may only defer safely.")
+        if self.macro_evolution_event is not None and self.macro_evolution_event.recorded_tick != self.at_tick:
+            raise ValueError("Macro evolution events must match the decision tick.")
         return self
 
 

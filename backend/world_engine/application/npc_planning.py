@@ -41,6 +41,9 @@ from world_engine.domain.components import (
     GoalRecord,
     InventoryComponent,
     MarketComponent,
+    NeedPressureComponent,
+    NeedsComponent,
+    NpcInnerStateComponent,
     PersonalityComponent,
     PlaceComponent,
     ProductionComponent,
@@ -61,6 +64,11 @@ from world_engine.domain.npc_goal_completion import (
     build_npc_goal_ignition_candidates,
     npc_goal_conditions_met,
 )
+from world_engine.domain.npc_personal_initiative import (
+    own_work_application_outcomes,
+    work_application_posting_id,
+)
+from world_engine.domain.needs import need_rates_per_day
 from world_engine.domain.promise_availability import assess_return_promise
 from world_engine.domain.relationship_promises import PromiseReviewChoice
 from world_engine.domain.models import AccessScope, WorldEntity, WorldState
@@ -132,7 +140,13 @@ class _DeferDecision(_DecisionModel):
     promise_choice: PromiseReviewChoice | None = None
 
 
-DecisionKind = Literal["ready", "defer", "invalid"]
+class _DeclineWorkApplicationDecision(_DecisionModel):
+    kind: Literal["decline_work_application"]
+    goal_id: UUID
+    reason: str | None = Field(default=None, min_length=1, max_length=1200)
+
+
+DecisionKind = Literal["ready", "defer", "declined", "invalid"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -152,6 +166,8 @@ class NpcPlanningProposal:
     defer_reason: str | None = None
     policy_reason: NpcPlanningPolicyReason | None = None
     promise_choice: PromiseReviewChoice | None = None
+    declined_goal_id: UUID | None = None
+    decline_reason: str | None = None
     error_code: NpcPlanningRejection | None = None
     message: str | None = None
     first_step_preflight: NpcCapabilityPreflight | None = None
@@ -381,7 +397,14 @@ class NpcPlanningApplication:
                     "voluntary defer is enough. Do not repeat an unavailable action with new wording."
                 ),
             }
-        model_request = _model_request(request, world_id, branch_id, request_id, context, allowed_goal_ids, self.registry)
+        declinable_goal_ids = {
+            goal.id for goal in candidates
+            if goal.id in allowed_goal_ids and work_application_posting_id(goal) is not None
+        } if social_response is None else set()
+        model_request = _model_request(
+            request, world_id, branch_id, request_id, context, allowed_goal_ids, self.registry,
+            declinable_goal_ids=declinable_goal_ids,
+        )
         # This proposal has one generation. The worker may request one new
         # proposal from the same snapshot when it receives a correctable rejection.
         result = await self.models.generate(scope, model_request)
@@ -391,6 +414,36 @@ class NpcPlanningApplication:
             decision = _parse_decision(normalized)
         except (TypeError, ValueError, ValidationError):
             return invalid("invalid_npc_plan_output", "The model output did not match the registered NPC plan schema.")
+
+        if isinstance(decision, _DeclineWorkApplicationDecision):
+            goals_by_id = {goal.id: goal for goal in candidates}
+            goal = goals_by_id.get(decision.goal_id)
+            if (
+                social_response is not None
+                or decision.goal_id not in declinable_goal_ids
+                or goal is None or goal.owner_id != actor_id or goal.status != "active"
+                or goal.created_tick > state.current_tick
+                or goal.deadline is not None and goal.deadline < state.current_tick
+            ):
+                return invalid(
+                    "npc_plan_goal_not_available",
+                    "An explicit work refusal must name the actor's own current, known application goal.",
+                )
+            return NpcPlanningProposal(
+                status="declined",
+                world_id=world_id,
+                branch_id=branch_id,
+                request_id=request_id,
+                actor_id=actor_id,
+                state_version=state_version,
+                ruleset_version=ruleset_version,
+                current_tick=state.current_tick,
+                state_hash=state_snapshot_hash,
+                declined_goal_id=decision.goal_id,
+                decline_reason=decision.reason,
+                model_call_id=model_call_id,
+                generated_goals=generated_goals,
+            )
 
         if isinstance(decision, _DeferDecision):
             if social_response is not None:
@@ -1136,6 +1189,7 @@ def _decision_context(
         "own_resources": _take(projection.get("resources", {}), 128),
         "own_inventory": _own_inventory_view(state, actor),
         "own_inventory_labels": _own_inventory_labels(state, actor),
+        "own_gift_risk": _planning_gift_risk(state, actor),
         "own_memberships": projection.get("own_memberships", [])[:32],
         "own_leadership_ballots": projection.get("own_leadership_ballots", [])[:32],
         "own_safe_conduct_treaties": projection.get("own_safe_conduct_treaties", [])[:16],
@@ -1143,13 +1197,18 @@ def _decision_context(
         "available_production": _available_production(state, actor, knowledge),
         "own_shipments": projection.get("own_shipments", [])[:32],
         "own_promises": _planning_promises(state, actor, projection, knowledge),
-        "own_private_gifts": _planning_private_gifts(projection, limit=16),
+        "own_private_gifts": _planning_private_gifts(projection, actor_id=actor.id, limit=16),
+        "own_recent_private_gift_outcomes": _planning_private_gift_outcomes(projection, actor_id=actor.id, limit=16),
+        "own_work_application_outcomes": list(own_work_application_outcomes(state, actor.id)),
+        **({"living_world_profile": profile_context} if (profile_context := _living_world_profile_context(state)) else {}),
         "own_relationship_invitations": projection.get("own_relationship_invitations", [])[:32],
         "own_relationship_partnerships": projection.get("own_relationship_partnerships", [])[:32],
         "own_active_travel": projection.get("own_active_travel"),
         "local_work_postings": projection.get("local_work_postings", [])[:32],
         "calendar": projection.get("calendar", {}),
     }
+    if own_inner_state := _planning_inner_state(actor):
+        safe_view["own_inner_state"] = own_inner_state
     # Keep known outcomes available after a proposal no longer needs an answer.
     # The participant projection already masks work completed out of sight.
     past_requests = [
@@ -1406,11 +1465,59 @@ def _own_inventory_labels(state: WorldState, actor: WorldEntity) -> dict[str, st
     }
 
 
-def _planning_private_gifts(projection: dict[str, Any], *, limit: int) -> list[dict[str, Any]]:
+def _planning_gift_risk(state: WorldState, actor: WorldEntity) -> list[dict[str, Any]]:
+    """Show the actor's own registered food/water pressure beside available stock."""
+    roles = state.metadata.get("resource_roles")
+    if not isinstance(roles, dict):
+        return []
+    try:
+        needs = NeedsComponent.model_validate(actor.components.get("needs", {}))
+        pressure = NeedPressureComponent.model_validate(actor.components.get("need_pressure", {}))
+    except (TypeError, ValueError):
+        return []
+    rates = need_rates_per_day(pressure)
+    inventory = _own_inventory_view(state, actor)
+    rows = []
+    for need_name in ("food", "water"):
+        resource_id = roles.get(f"{need_name}_resource_id")
+        need = getattr(needs, need_name)
+        if not isinstance(resource_id, str) or need is None:
+            continue
+        rows.append({
+            "need": need_name,
+            "resource_id": resource_id,
+            "available_quantity": inventory.get(resource_id, "0"),
+            "current_value": need.value,
+            "critical_below": need.critical_below,
+            "pressure_per_day": rates[need_name],
+        })
+    return rows
+
+
+def _planning_inner_state(actor: WorldEntity) -> dict[str, Any] | None:
+    raw = actor.components.get("inner_state")
+    if not isinstance(raw, dict):
+        return None
+    try:
+        inner = NpcInnerStateComponent.model_validate(raw)
+    except (TypeError, ValueError):
+        return None
+    return {
+        "mood": inner.mood,
+        "active_whim": inner.active_whim,
+        "life_pursuit": inner.life_pursuit,
+        "recent_action_tags": list(inner.recent_action_tags[-6:]),
+    }
+
+
+def _planning_private_gifts(
+    projection: dict[str, Any], *, actor_id: UUID, limit: int,
+) -> list[dict[str, Any]]:
     """Keep actionable gift choices participant-private and bounded."""
     rows = [
         row for row in projection.get("own_private_gifts", [])
         if isinstance(row, dict) and row.get("status") == "pending"
+        and str(actor_id) in {row.get("giver_id"), row.get("recipient_id")}
         and any(row.get(key) is True for key in ("can_accept", "can_decline", "can_withdraw"))
     ]
     rows.sort(key=lambda row: (int(row.get("expires_at_tick", 0)), row.get("gift_id", "")))
@@ -1420,6 +1527,56 @@ def _planning_private_gifts(projection: dict[str, Any], *, limit: int) -> list[d
         "can_accept", "can_decline", "can_withdraw",
     )
     return [{key: row[key] for key in allowed if key in row} for row in rows[:limit]]
+
+
+def _planning_private_gift_outcomes(
+    projection: dict[str, Any], *, actor_id: UUID, limit: int,
+) -> list[dict[str, Any]]:
+    """Expose recent settled transactions only to the giver and recipient."""
+    rows = [
+        row for row in projection.get("own_private_gifts", [])
+        if isinstance(row, dict) and row.get("status") in {"accepted", "declined", "withdrawn"}
+        and str(actor_id) in {row.get("giver_id"), row.get("recipient_id")}
+    ]
+    rows.sort(key=lambda row: (int(row.get("resolved_tick") or 0), row.get("gift_id", "")), reverse=True)
+    outcomes = []
+    allowed = (
+        "gift_id", "giver_id", "recipient_id", "resource_id", "quantity",
+        "offered_tick", "resolved_tick", "revision", "status",
+    )
+    for row in rows[:limit]:
+        outcome = {key: row[key] for key in allowed if key in row}
+        outcome["transfer_confirmed"] = row.get("status") == "accepted"
+        if outcome["transfer_confirmed"]:
+            # The accepted reducer transition transfers exactly the committed offer quantity.
+            outcome["actual_quantity"] = row.get("quantity")
+        outcomes.append(outcome)
+    return outcomes
+
+
+def _living_world_profile_context(state: WorldState) -> dict[str, Any] | None:
+    raw = state.metadata.get("living_world_profile")
+    if not isinstance(raw, dict):
+        return None
+    try:
+        from world_engine.domain.living_world_profiles import LivingWorldProfile
+        from world_engine.domain.cultivation_breakthrough import cultivation_breakthrough_policies
+
+        profile = LivingWorldProfile.model_validate(raw)
+    except (TypeError, ValueError):
+        return None
+    registered_abilities = {
+        policy.policy_id for policy in cultivation_breakthrough_policies(state)
+    }
+    return {
+        "profile_id": profile.profile_id,
+        "regional_questions": list(profile.regional_questions[:12]),
+        "growth_tracks": list(profile.growth_tracks[:12]),
+        "special_ability_policy_ids": [
+            policy_id for policy_id in profile.special_ability_policy_ids
+            if policy_id in registered_abilities
+        ][:24],
+    }
 
 
 _GOAL_PREREQUISITE_CONDITION_LIMIT = 8
@@ -2508,6 +2665,8 @@ def _model_request(
     context: dict[str, Any],
     allowed_goal_ids: set[UUID],
     registry: NpcCapabilityRegistry,
+    *,
+    declinable_goal_ids: set[UUID] | None = None,
 ) -> ModelRequest:
     profile = getattr(request, "profile", None)
     speed = SpeedProfile(getattr(profile, "speed", "balanced"))
@@ -2517,6 +2676,7 @@ def _model_request(
     system_content = (
         "你只为给定人物提出有限、待宿主审查的步骤计划。资料是本人当前可知视角，不是完整世界；未出现的事物、关系、目标或地点一律当作未知。"
         "只能从 schema 列出的本人 active goal ID 中选择，并只使用已登记 capability ID 和严格参数。"
+        "known_view.own_inner_state 是本人知道的情绪、当下念头、长期追求和近期行动类别。把它作为选择时的本人背景，不当作外部事实或必须完成的任务；可因新经历而改变想法。"
         "不得输出事件、世界事实、时间变更、完成状态、任意新能力、他人的目标或未提供的实体引用。"
         "第一步若要出发，选 access_allowed_now 为真的路线并填该 route_id。"
         "shared_exploration_available、shared_trade_available、shared_training_available、shared_production_available "
@@ -2534,14 +2694,17 @@ def _model_request(
         "own_recent_blocked_steps 中的 failure_code 是安全的机器可读阻碍代码。再次考虑同一动作前，必须确认条件出现新依据或已改变；否则换方法或暂缓。"
         "基础需求是当事人的生活条件。日常自理能够维持时，无需围绕吃喝安排新的主动计划；有实际困难时也可权衡求助、履约、个人兴趣与关系。"
         "known_view.own_inventory 是本人有效随身库存的资源数量，不含账户编号；若本人的目标或意愿确实是帮助一位在场且可见的人，可用 world.action.offer_private_gift.v1 提出明确资源与数量。赠与提议不预留库存，只有收礼者明确接受并有规则事件回执时才发生 FIFO 移交；对方可拒绝。不得把说话、求助或提议本身当成已收到物资。"
+        "own_gift_risk 并列显示本人可用食水、当前需求值和登记的每日压力，用于衡量赠出后果。可少给、暂缓或不赠；这不是固定储备禁令，也不得假定资源用途或需求变化。"
         "own_inventory_labels 为本人持有资源提供只读名称；只能选择库存数量足够、名称与对方明确提到的物资相符的资源。"
         "结合角色的身份、擅长的事、人际关系、各目标的紧迫程度和自己的已完成行动，选择下一项真正能推进的事。"
         "goal conditions 的 satisfied 是当前已验证进度。只抵达地点不能完成还要求交谈、调查、练习或报告的目标；这些条件须由实际执行证据满足。"
         "npc_action_completed 只数已实际执行且有证据的非移动动作；存在 argument_key 和 argument_value 时，动作参数必须完全相同，不能用无关举动完成目标。"
         "若目标条件绑定 listing_id，只能使用 known_view.market_offers 中同一有效 listing_id，并核对可买数量与本人余额；不要改用另一商品来结案。"
+        "living_world_profile 是世界包提供的地区问题、成长方向和已登记能力政策参考，不是人物已完成的经历、既定剧情或必选任务。只能依据当前人物目标、知情记录和规则，选择是否关注其中的问题。"
         "remote_contacts 是本人已经交换过地址的联系人，可以用 speak 的 channel=remote 发送私人消息，不代表双方在同一地点，也不保证回复。"
         "conversation_history 的 recent_exchange 给出双方近期原话与发送方向。若你已报告同一发现、重复提出同一邀约而没有新依据，不要改写旧话再发送。根据你实际掌握的信息，选择跟进未答问题、亲自落实、处理其他事务或等候。与同一人谈新事、处理新证据、日常问候或必要提醒均可成立。留意经过的日数和重复措辞；早先的“现在”已经过去。若仍想做事，可提出实际步骤、重新确认或放弃，不要向熟人重复自我介绍。口头说要做的事仍须实做才算完成。"
         "own_recent_action_outcomes 是本人的执行记录。已经完成或反复受阻的步骤，只有出现新依据、需要维持成果或当事人有明确动机时才重复。"
+        "own_recent_private_gift_outcomes 是本人作为赠与人或收礼人可知的最新私人赠与结算。status=accepted 且 transfer_confirmed=true 表示资源已经按 actual_quantity 交接；不要把它说成待回应、再次提出同一赠与，或无新依据地规划重复移交。declined/withdrawn 只记录答复，不发生转移。"
         "own_recent_goal_attempts 列出本人关联目标的已执行步骤；只有 consumed steps 才算做过，blocked_step 是受阻尝试，条件状态以当前 active_goals 为准。"
         "goal_progress_unverified=true 表示计划只证明了所列步骤；若只有移动，抵达本身不证明鉴定、试用、交谈或报告发生。goal_has_typed_conditions=false 时，标题和描述只是叙事目标，不能据此虚构操作、对象或预期结果。"
         "可以从当前已知地点、人物和已登记 capability 中选择有依据的下一步；若必要对象、授权或目标条件没有给出，先暂缓或等待新信息。"
@@ -2686,6 +2849,20 @@ def _model_request(
             "只能引用 known_view.local_work_postings 中仍可见的本地岗位。规则会再次检查技能、在场、空位和当前在职情况。"
             "选择不应聘、另选目标或暂缓都有效。成功任职只记录岗位关系；只有后续实际满足工作时间和地点的排班才会记录工作或工资。"
         )
+    if declinable_goal_ids:
+        system_content += (
+            "对已收到的岗位机会，可以作出明确的拒绝选择：返回 kind=decline_work_application，"
+            "并填写本人的 exact goal_id；reason 可省略，不能替本人编造理由。"
+            "这与暂缓、没有记录或当前受阻不同，只有作出该明确选择时才会关闭这个申请目标。"
+        )
+    if context.get("known_view", {}).get("own_work_application_outcomes"):
+        system_content += (
+            "叙述本人此前收到的岗位通知时，依据 known_view.own_work_application_outcomes："
+            "accepted 和其证据只证明已申请，abandoned 只证明目标被放弃；"
+            "blocked 的 current_blockers 是当前可观察的阻碍，不证明人物拒绝；"
+            "no_record 表示目前没有选择记录，expired 表示通知期限已过。"
+            "没有对应通知行时，不要声称人物收到过该岗位通知或拒绝过。"
+        )
     reserve_choices = context.get("known_view", {}).get("preflighted_reserve_purchase_choices", [])
     if reserve_choices:
         system_content += (
@@ -2699,7 +2876,10 @@ def _model_request(
             ChatMessage("system", system_content),
             ChatMessage("user", json.dumps(context, ensure_ascii=False, separators=(",", ":"))),
         ),
-        output_schema=_output_schema(allowed_goal_ids, registry, promise_ids=promise_ids),
+        output_schema=_output_schema(
+            allowed_goal_ids, registry, promise_ids=promise_ids,
+            declinable_goal_ids=declinable_goal_ids,
+        ),
         profile=GenerationProfile(speed=speed, depth=depth, max_output_tokens=3000),
         trace_context=TraceContext(
             parent_trace=str(request_id),
@@ -2711,7 +2891,8 @@ def _model_request(
 
 
 def _output_schema(
-    allowed_goal_ids: set[UUID], registry: NpcCapabilityRegistry, *, promise_ids: set[str] | None = None,
+    allowed_goal_ids: set[UUID], registry: NpcCapabilityRegistry, *,
+    promise_ids: set[str] | None = None, declinable_goal_ids: set[UUID] | None = None,
 ) -> dict[str, Any]:
     definitions: dict[str, Any] = {}
     action_options: list[dict[str, Any]] = []
@@ -2757,6 +2938,21 @@ def _output_schema(
         "required": ["kind", "reason"],
         "additionalProperties": False,
     }
+    options: list[dict[str, Any]] = [plan_schema, defer_schema]
+    if declinable_goal_ids:
+        options.append({
+            "type": "object",
+            "properties": {
+                "kind": {"const": "decline_work_application"},
+                "goal_id": {
+                    "type": "string", "format": "uuid",
+                    "enum": [str(item) for item in sorted(declinable_goal_ids, key=str)],
+                },
+                "reason": {"type": "string", "minLength": 1, "maxLength": 1200},
+            },
+            "required": ["kind", "goal_id"],
+            "additionalProperties": False,
+        })
     if promise_ids:
         defer_schema["properties"]["promise_choice"] = {
             "type": "object",
@@ -2769,7 +2965,7 @@ def _output_schema(
         }
     schema: dict[str, Any] = {
         "type": "object",
-        "oneOf": [plan_schema, defer_schema],
+        "oneOf": options,
     }
     if definitions:
         schema["$defs"] = definitions
@@ -2887,7 +3083,7 @@ def _validate_schema_refs(schema: Any) -> None:
     visit(schema)
 
 
-def _parse_decision(raw: object) -> _PlanDecision | _DeferDecision:
+def _parse_decision(raw: object) -> _PlanDecision | _DeferDecision | _DeclineWorkApplicationDecision:
     if not isinstance(raw, Mapping):
         raise ValueError("normalized output must be a JSON object")
     kind = raw.get("kind")
@@ -2895,7 +3091,9 @@ def _parse_decision(raw: object) -> _PlanDecision | _DeferDecision:
         return _PlanDecision.model_validate(raw)
     if kind == "defer":
         return _DeferDecision.model_validate(raw)
-    raise ValueError("decision kind must be plan or defer")
+    if kind == "decline_work_application":
+        return _DeclineWorkApplicationDecision.model_validate(raw)
+    raise ValueError("decision kind must be plan, defer, or decline_work_application")
 
 
 def _take(mapping: Mapping[str, Any], limit: int) -> dict[str, Any]:

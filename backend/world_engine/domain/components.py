@@ -188,6 +188,30 @@ class CombatEncounterComponent(ComponentModel):
         return self
 
 
+class CombatCoverComponent(ComponentModel):
+    """One named ally's single-use protection for one exact active encounter."""
+
+    revision: StrictInt = Field(ge=1, lt=2**63)
+    cover_event_id: UUID
+    encounter_id: UUID
+    protector_id: UUID
+    protected_id: UUID
+    opponent_id: UUID
+    location_id: UUID
+    placed_tick: Tick
+    expires_tick: Tick
+    active: StrictBool = True
+    last_event_id: UUID
+
+    @model_validator(mode="after")
+    def cover_has_distinct_participants_and_valid_window(self) -> CombatCoverComponent:
+        if len({self.protector_id, self.protected_id, self.opponent_id}) != 3:
+            raise ValueError("combat cover needs three distinct participants")
+        if self.expires_tick <= self.placed_tick:
+            raise ValueError("combat cover must have a positive registered protection window")
+        return self
+
+
 class NeedValue(ComponentModel):
     value: int = Field(ge=0, le=100)
     desired: int = Field(default=80, ge=0, le=100)
@@ -882,6 +906,7 @@ class RelationRecord(ComponentModel):
     label: str = Field(default="", max_length=240)
     obligations: list[RelationObligation] = Field(default_factory=list, max_length=1024)
     evidence_refs: list[UUID] = Field(default_factory=list, max_length=10_000)
+    open_routine_counts: dict[ResourceName, Annotated[StrictInt, Field(ge=1, le=29)]] = Field(default_factory=dict, max_length=64, exclude_if=lambda value: not value)
     routine_social_contacts: StrictInt = Field(default=0, ge=0, le=29, exclude_if=lambda value: value == 0)
     updated_tick: Tick = 0
     visibility: VisibilityScope = Field(default_factory=VisibilityScope)
@@ -1143,6 +1168,12 @@ class GoalRecord(ComponentModel):
     conditions: list[GoalCondition] = Field(default_factory=list, max_length=256)
     auto_complete: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     evidence_refs: list[UUID] = Field(default_factory=list, max_length=10_000)
+    private_closure_kind: Literal["work_application_declined"] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
+    private_closure_note: str | None = Field(
+        default=None, min_length=1, max_length=1200, exclude_if=lambda value: value is None,
+    )
     created_tick: Tick = 0
     updated_tick: Tick = 0
 
@@ -1152,6 +1183,19 @@ class GoalRecord(ComponentModel):
             raise ValueError("an automatically completed goal requires explicit conditions")
         if self.status == "succeeded" and not self.evidence_refs:
             raise ValueError("a succeeded goal requires evidence references")
+        if self.private_closure_note is not None and self.private_closure_kind is None:
+            raise ValueError("a private goal closure note requires a typed closure kind")
+        if self.private_closure_kind is not None and (
+            self.status != "abandoned"
+            or not any(
+                condition.kind == "npc_action_completed"
+                and condition.capability_id == "world.action.take_job.v1"
+                and condition.argument_key == "posting_id"
+                and condition.argument_value is not None
+                for condition in self.conditions
+            )
+        ):
+            raise ValueError("a private work-decline closure is valid only on an abandoned application goal")
         return self
 
 
@@ -1198,7 +1242,14 @@ class OpenStateTagsComponent(ComponentModel):
         default_factory=list, max_length=32,
     )
     revision: int = Field(default=1, ge=1)
+    witnesses: dict[str, list[UUID]] = Field(default_factory=dict, max_length=32, exclude_if=lambda value: not value)
+    public_tags: list[str] = Field(default_factory=list, max_length=32, exclude_if=lambda value: not value)
+
     last_event_id: UUID | None = None
+
+    def visible_tags(self, actor_id: UUID) -> list[str]:
+        authored = self.last_event_id is None and not self.witnesses and not self.public_tags
+        return [tag for tag in self.tags if authored or tag in self.public_tags or actor_id in self.witnesses.get(tag, ())]
 
     @field_validator("tags")
     @classmethod
@@ -1233,6 +1284,7 @@ COMPONENT_REGISTRY: dict[str, ComponentSpec] = {
     # Combat state is reducer-owned; generic author/component replacement must
     # never create or rewrite an encounter.
     "combat_encounter": ComponentSpec(CombatEncounterComponent, _CHARACTERS, replaceable=False),
+    "combat_cover": ComponentSpec(CombatCoverComponent, _CHARACTERS, replaceable=False),
     "needs": ComponentSpec(NeedsComponent, _CHARACTERS),
     "need_pressure": ComponentSpec(NeedPressureComponent, _CHARACTERS),
     "decision_availability": ComponentSpec(DecisionAvailabilityComponent, _CHARACTERS),

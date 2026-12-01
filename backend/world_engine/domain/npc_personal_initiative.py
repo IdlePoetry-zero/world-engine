@@ -629,6 +629,158 @@ def npc_work_application_goal(state: WorldState, actor_id: UUID) -> GoalRecord |
     return _build_work_application_goal(state, actor_id, posting, terms, employer)
 
 
+def own_work_application_outcomes(
+    state: WorldState, actor_id: UUID, *, limit: int = 16,
+) -> tuple[dict[str, object], ...]:
+    """Summarize only this actor's posting-bound notices and current evidence.
+
+    A completed take-job condition is an explicit application receipt. A live
+    notice with no action remains unanswered; present-day eligibility failures
+    are reported as blockers, never as inferred refusal. Expiry is derived from
+    the registered deadline and the current world tick.
+    """
+    if type(limit) is not int or not 1 <= limit <= 64:
+        raise ValueError("work application outcome limit must be between 1 and 64")
+    notices = []
+    for goal in state.goals:
+        if goal.owner_id != actor_id or goal.created_tick > state.current_tick:
+            continue
+        posting_id = work_application_posting_id(goal)
+        if posting_id is None:
+            continue
+        posting = next((row for row in state.work_postings if row.posting_id == posting_id), None)
+        blockers = ()
+        if goal.status == "abandoned" and goal.private_closure_kind == "work_application_declined":
+            outcome = "declined"
+            choice = "decline"
+        elif goal.status == "succeeded":
+            outcome = "accepted"
+            choice = "apply"
+        elif goal.status == "abandoned":
+            outcome = "abandoned"
+            choice = "abandon_goal"
+        elif goal.status == "failed":
+            outcome = "failed"
+            choice = None
+        elif goal.deadline is not None and state.current_tick > goal.deadline:
+            outcome = "expired"
+            choice = None
+        else:
+            blockers = _work_application_blockers(state, actor_id, posting_id)
+            outcome = "blocked" if blockers else "no_record"
+            choice = None
+        notices.append((goal.created_tick, {
+            "goal_id": str(goal.id),
+            "posting_id": str(posting_id),
+            "posting_title": posting.title if posting is not None else goal.title,
+            "outcome": outcome,
+            "recorded_goal_status": goal.status,
+            "recorded_choice": choice,
+            "deadline_tick": goal.deadline,
+            "evidence_refs": [str(reference) for reference in goal.evidence_refs],
+            "current_blockers": list(blockers),
+            **({"decline_reason": goal.private_closure_note}
+               if goal.private_closure_kind == "work_application_declined"
+               and goal.private_closure_note is not None else {}),
+        }))
+    notices.sort(key=lambda row: (-row[0], row[1]["posting_id"]))
+    return tuple(row for _created_tick, row in notices[:limit])
+
+
+def work_application_posting_id(goal: GoalRecord) -> UUID | None:
+    """Return the exact registered posting bound to this actor-owned application goal."""
+    condition = next((row for row in goal.conditions if (
+        row.kind == "npc_action_completed"
+        and row.subject_id == goal.owner_id
+        and row.capability_id == "world.action.take_job.v1"
+        and row.argument_key == "posting_id"
+    )), None)
+    if condition is None or condition.argument_value is None:
+        return None
+    try:
+        return UUID(condition.argument_value)
+    except (TypeError, ValueError):
+        return None
+
+
+def _work_application_blockers(state: WorldState, actor_id: UUID, posting_id: UUID) -> tuple[str, ...]:
+    posting = next((row for row in state.work_postings if row.posting_id == posting_id), None)
+    if posting is None:
+        return ("posting_missing",)
+    blockers: list[str] = []
+    if posting.status != "open":
+        blockers.append("posting_closed")
+    if posting.valid_from_tick > state.current_tick:
+        blockers.append("posting_not_open_yet")
+    if posting.valid_until_tick is not None and state.current_tick >= posting.valid_until_tick:
+        blockers.append("posting_expired")
+    employer = state.entities.get(posting.employer_id)
+    workplace = state.entities.get(posting.location_id)
+    if employer is not None and entity_visible_to_actor(state, actor_id, employer.id) and (
+        employer.status != "active"
+        or employer.kind not in {"organization", "polity", "government", "faction", "company"}
+    ):
+        blockers.append("employer_unavailable")
+    if workplace is not None and entity_visible_to_actor(state, actor_id, workplace.id) and (
+        workplace.kind not in {"place", "location"} or workplace.status != "active"
+    ):
+        blockers.append("workplace_unavailable")
+    filled = sum(
+        row.posting_id == posting_id and row.ended_tick is None for row in state.work_assignments
+    )
+    if filled >= posting.slots:
+        blockers.append("posting_full")
+
+    terms = None
+    try:
+        terms = registered_work_shift_terms(state).get(posting_id)
+    except (WorkShiftError, TypeError, ValueError):
+        pass
+
+    actor = state.entities.get(actor_id)
+    if actor is None or actor.kind not in {"character", "person"} or actor.status != "active":
+        blockers.append("actor_unavailable")
+        return tuple(blockers)
+    if actor.location_id != posting.location_id:
+        blockers.append("actor_not_at_workplace")
+    if any(row.actor_id == actor_id and row.status == "in_transit" for row in state.travel_journeys):
+        blockers.append("actor_in_transit")
+    if any(row.actor_id == actor_id and row.ended_tick is None for row in state.work_assignments):
+        blockers.append("already_employed")
+    if any(row.actor_id == actor_id and row.starts_at_tick <= state.current_tick < row.ends_at_tick
+           for row in state.npc_attendance):
+        blockers.append("scheduled_activity_conflict")
+    if workplace is not None and not entity_visible_to_actor(state, actor_id, workplace.id):
+        blockers.append("workplace_not_visible")
+
+    try:
+        wage_account_id = select_wage_holder_account(state, actor_id, terms.resource_id) if terms is not None else None
+    except (TypeError, ValueError):
+        wage_account_id = None
+    if wage_account_id is None or state.resources.get(wage_account_id) is None:
+        blockers.append("actor_wage_account_unavailable")
+    try:
+        routine = DailyRoutineComponent.model_validate(actor.components.get("daily_routine", {}))
+        skills = SkillsComponent.model_validate(actor.components.get("skills", {}))
+    except (TypeError, ValueError):
+        blockers.append("actor_work_profile_unavailable")
+    else:
+        if terms is not None:
+            compatible_window = any(
+                window.activity == "work" and window.place_id == posting.location_id
+                and window.duration_seconds >= terms.duration_seconds
+                and window.start_second + window.duration_seconds <= state.calendar.day_seconds
+                for window in routine.windows
+            )
+            if not compatible_window:
+                blockers.append("schedule_conflict")
+        if posting.required_skill is not None:
+            skill = skills.skills.get(posting.required_skill.skill_id)
+            if skill is None or skill.level < posting.required_skill.minimum_level:
+                blockers.append("required_skill_missing")
+    return tuple(blockers)
+
+
 def work_application_opportunity_for_posting(
     state: WorldState,
     posting_id: UUID,

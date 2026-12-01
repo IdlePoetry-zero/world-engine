@@ -7,6 +7,7 @@ import {
   type RelationshipDisclosureRecipientOption,
 } from '../api/client'
 import { Icon } from './Icon'
+import { exactRevisionText } from '../revision'
 
 const partnershipStatusLabels: Record<OwnRelationshipPartnership['status'], string> = {
   pending: '等待回应',
@@ -39,7 +40,7 @@ export function RelationshipPartnershipsPanel({
   loading: boolean
   viewError: string | null
   canPrepareAction: boolean
-  onPrepareAction: (text: string) => void
+  onPrepareAction: (text: string, action?: import('../api/client').SceneRecordAction) => void
 }) {
   const [selectedPartnerId, setSelectedPartnerId] = useState('')
   const [proposalTerms, setProposalTerms] = useState('')
@@ -87,10 +88,9 @@ export function RelationshipPartnershipsPanel({
   const selectedPartner = proposalPartners.find((entity) => entity.id === selectedPartnerId)
   const proposalAllowed = canPrepareAction && dataAvailable && proposalTargetsAvailable && Boolean(selectedPartner)
   const selectedDisclosureOption = disclosureOptions.find((item) => item.partnership_id === selectedDisclosurePartnershipId)
-    ?? disclosureOptions[0]
   const selectedDisclosureRecipient = selectedDisclosureOption?.recipient_options.find(
     (item) => item.recipient_id === selectedDisclosureRecipientId,
-  ) ?? selectedDisclosureOption?.recipient_options[0]
+  )
 
   return <details className="shipment-panel promise-panel" aria-label="我的伴侣关系">
     <summary className="shipment-panel-summary">
@@ -141,11 +141,13 @@ export function RelationshipPartnershipsPanel({
               onClick={() => {
                 if (!selectedPartner) return
                 const terms = proposalTerms.trim()
-                const proposal = `我明确向 ${selectedPartner.name?.trim() || '这位在场人物'}（人物 ID ${selectedPartner.id}）提议成为伴侣。`
-                onPrepareAction(terms ? `${proposal}\n提议条件：${terms}` : proposal)
+                onPrepareAction(`向 ${selectedPartner.name?.trim() || '这位在场人物'} 提议成为伴侣`, {
+                  kind: 'propose_relationship_partnership', partner_id: selectedPartner.id,
+                  proposal_terms: terms ? [terms] : [],
+                })
               }}
               disabled={!proposalAllowed}
-              title={canPrepareAction ? '填入行动草稿；编辑后再发送' : '清空输入框或等待当前请求完成后再操作'}
+              title={canPrepareAction ? '核对对象与条件后预览提议' : '清空待处理草稿或等待当前请求完成后再操作'}
             >准备提出</button>
           </div>
         </article>}
@@ -168,6 +170,7 @@ export function RelationshipPartnershipsPanel({
                       setSelectedDisclosureRecipientId('')
                     }}
                   >
+                    <option value="">请选择关系</option>
                     {disclosureOptions.map((option) => <option key={option.partnership_id} value={option.partnership_id}>
                       我与 {option.opposite_participant_name} 的伴侣关系
                     </option>)}
@@ -181,6 +184,7 @@ export function RelationshipPartnershipsPanel({
                     onChange={(event) => setSelectedDisclosureRecipientId(event.target.value)}
                     disabled={!selectedDisclosureOption?.recipient_options.length}
                   >
+                    <option value="">请选择接收人</option>
                     {selectedDisclosureOption?.recipient_options.map((recipient) => <option key={recipient.recipient_id} value={recipient.recipient_id}>
                       {recipient.recipient_name}
                     </option>)}
@@ -192,13 +196,17 @@ export function RelationshipPartnershipsPanel({
                 type="button"
                 className="button button-secondary button-small"
                 onClick={() => {
-                  if (selectedDisclosureOption && selectedDisclosureRecipient) {
-                    onPrepareAction(`我只私下告诉 ${selectedDisclosureRecipient.recipient_name}，我和 ${selectedDisclosureOption.opposite_participant_name} 已经是伴侣。`)
+                  const expectedRevision = selectedDisclosureOption && exactRevisionText(selectedDisclosureOption.expected_revision)
+                  if (selectedDisclosureOption && selectedDisclosureRecipient && expectedRevision) {
+                    onPrepareAction(`私下告知 ${selectedDisclosureRecipient.recipient_name} 本人的伴侣关系`, {
+                      kind: 'disclose_relationship_partnership', partnership_id: selectedDisclosureOption.partnership_id,
+                      expected_revision: expectedRevision, recipient_id: selectedDisclosureRecipient.recipient_id,
+                    })
                   }
                 }}
-                disabled={!canPrepareAction || !selectedDisclosureRecipient}
-                title={canPrepareAction ? '填入行动输入框；不会自动发送' : '清空输入框或等待当前请求完成后再操作'}
-              >填入关系告知草稿</button>
+                disabled={!canPrepareAction || !selectedDisclosureRecipient || !selectedDisclosureOption || !exactRevisionText(selectedDisclosureOption.expected_revision)}
+                title={canPrepareAction ? '核对关系与接收人后预览告知' : '清空待处理草稿或等待当前请求完成后再操作'}
+              >预览关系告知</button>
             </>}
         </article>}
         {activeCount > 0 && !disclosureOptionsAvailable && <p className="shipment-empty">当前投影未提供关系告知选项。</p>}
@@ -219,8 +227,9 @@ export function RelationshipPartnershipsPanel({
             const endedStatus = partnership.status === 'declined'
               || partnership.status === 'withdrawn'
               || partnership.status === 'ended'
-            const actionAllowed = canPrepareAction && Boolean(partnership.partnership_id)
-            const revision = formatRevision(partnership.revision)
+            const revision = exactRevisionText(partnership.revision)
+            const revisionLabel = revision ?? '无法精确读取'
+            const actionAllowed = canPrepareAction && Boolean(partnership.partnership_id) && revision !== null
             const isPending = partnership.status === 'pending'
             const canRevise = isPending && currentAuthorIsPlayer && partnership.can_revise === true
             const canCounter = isPending && currentRecipientIsPlayer && partnership.can_counter === true
@@ -245,7 +254,7 @@ export function RelationshipPartnershipsPanel({
               <dl className="shipment-parties">
                 <div><dt>本轮条件提出方</dt><dd>{currentAuthorName}</dd></div>
                 <div><dt>本轮回应方</dt><dd>{currentRecipientName}</dd></div>
-                <div><dt>提议版本</dt><dd>{revision}</dd></div>
+                <div><dt>提议版本</dt><dd>{revisionLabel}</dd></div>
                 <div><dt>提出 tick</dt><dd><bdi>{formatTick(partnership.proposed_tick)}</bdi></dd></div>
                 <div><dt>更新 tick</dt><dd><bdi>{formatTick(partnership.updated_tick)}</bdi></dd></div>
               </dl>
@@ -274,10 +283,10 @@ export function RelationshipPartnershipsPanel({
                 <button
                   type="button"
                   className="button button-secondary button-small"
-                  onClick={() => onPrepareAction(`我明确把伴侣关系提议 ${partnership.partnership_id}（版本 ${revision}）修改为以下完整的新条件。\n提议条件：${reviseDraft.trim()}`)}
+                  onClick={() => onPrepareAction('修改伴侣关系的完整条件', { kind: 'update_relationship_partnership_proposal', partnership_id: partnership.partnership_id, expected_revision: revision!, operation: 'revise', proposal_terms: [reviseDraft.trim()] })}
                   disabled={!actionAllowed || !reviseDraft.trim() || Boolean(reviseDraftError)}
                   aria-label="准备提交替换当前条件的完整修改"
-                  title={canPrepareAction ? '填入行动草稿；编辑后再发送' : '清空输入框或等待当前请求完成后再操作'}
+                  title={canPrepareAction ? '核对完整新条件后预览' : '清空待处理草稿或等待当前请求完成后再操作'}
                 >准备修改条件</button>
               </div>}
               {canCounter && <div className="promise-actions">
@@ -300,17 +309,17 @@ export function RelationshipPartnershipsPanel({
                 <button
                   type="button"
                   className="button button-secondary button-small"
-                  onClick={() => onPrepareAction(`我明确对伴侣关系提议 ${partnership.partnership_id}（版本 ${revision}）提出以下完整反条件。\n提议条件：${counterDraft.trim()}`)}
+                  onClick={() => onPrepareAction('提出伴侣关系完整反条件', { kind: 'update_relationship_partnership_proposal', partnership_id: partnership.partnership_id, expected_revision: revision!, operation: 'counter', proposal_terms: [counterDraft.trim()] })}
                   disabled={!actionAllowed || !counterDraft.trim() || Boolean(counterDraftError)}
                   aria-label="准备提交完整伴侣关系反条件"
-                  title={canPrepareAction ? '填入行动草稿；编辑后再发送' : '清空输入框或等待当前请求完成后再操作'}
+                  title={canPrepareAction ? '核对完整反条件后预览' : '清空待处理草稿或等待当前请求完成后再操作'}
                 >准备提出反条件</button>
               </div>}
               {canAccept && <div className="promise-actions">
                 <button
                   type="button"
                   className="button button-secondary button-small"
-                  onClick={() => onPrepareAction(`我明确接受伴侣关系提议 ${partnership.partnership_id}，版本 ${revision}。`)}
+                  onClick={() => onPrepareAction('接受伴侣关系提议', { kind: 'resolve_relationship_partnership', partnership_id: partnership.partnership_id, expected_revision: revision!, operation: 'accept' })}
                   disabled={!actionAllowed}
                 >准备接受</button>
               </div>}
@@ -318,7 +327,7 @@ export function RelationshipPartnershipsPanel({
                 <button
                   type="button"
                   className="button button-secondary button-small"
-                  onClick={() => onPrepareAction(`我明确拒绝伴侣关系提议 ${partnership.partnership_id}，版本 ${revision}。`)}
+                  onClick={() => onPrepareAction('拒绝伴侣关系提议', { kind: 'resolve_relationship_partnership', partnership_id: partnership.partnership_id, expected_revision: revision!, operation: 'decline' })}
                   disabled={!actionAllowed}
                 >准备拒绝</button>
               </div>}
@@ -326,7 +335,7 @@ export function RelationshipPartnershipsPanel({
                 <button
                   type="button"
                   className="button button-secondary button-small"
-                  onClick={() => onPrepareAction(`我明确撤回伴侣关系提议 ${partnership.partnership_id}，版本 ${revision}。`)}
+                  onClick={() => onPrepareAction('撤回伴侣关系提议', { kind: 'resolve_relationship_partnership', partnership_id: partnership.partnership_id, expected_revision: revision!, operation: 'withdraw' })}
                   disabled={!actionAllowed}
                 >准备撤回</button>
               </div>}
@@ -334,7 +343,7 @@ export function RelationshipPartnershipsPanel({
                 <button
                   type="button"
                   className="button button-secondary button-small"
-                  onClick={() => onPrepareAction(`请让${currentRecipientName}自行回应我当前提出的伴侣关系条件，记录 ${partnership.partnership_id}，版本 ${revision}。`)}
+                  onClick={() => onPrepareAction('请求对方自行决定是否回应伴侣关系提议', { kind: 'request_relationship_partnership_response', partnership_id: partnership.partnership_id, expected_revision: revision! })}
                   disabled={!actionAllowed}
                 >请求对方回应</button>
               </div>}
@@ -342,14 +351,14 @@ export function RelationshipPartnershipsPanel({
                 <button
                   type="button"
                   className="button button-secondary button-small"
-                  onClick={() => onPrepareAction(`我明确结束伴侣关系 ${partnership.partnership_id}，版本 ${revision}。`)}
+                  onClick={() => onPrepareAction('结束伴侣关系', { kind: 'resolve_relationship_partnership', partnership_id: partnership.partnership_id, expected_revision: revision!, operation: 'end' })}
                   disabled={!actionAllowed}
                 >准备结束关系</button>
               </div>}
             </article>
           })}
       </div>
-      {partnerships.length > 0 && <p className="shipment-empty">按钮只会填入行动草稿；不会自动发送或替任何一方作决定。</p>}
+      {partnerships.length > 0 && <p className="shipment-empty">按钮会生成结构化预览，确认后才处理；不会自动发送或替任何一方作决定。</p>}
       {receivedDisclosuresAvailable && <article className="shipment-card">
         <header className="shipment-card-heading">
           <strong>你收到的关系告知</strong>
@@ -475,13 +484,7 @@ function isWorldTick(value: unknown): value is string | number {
 }
 
 function isRevision(value: unknown): value is string | number {
-  if (typeof value === 'number') return Number.isSafeInteger(value) && value >= 1
-  if (typeof value !== 'string' || !/^\d+$/.test(value.trim())) return false
-  try {
-    return BigInt(value.trim()) >= 1n
-  } catch {
-    return false
-  }
+  return (typeof value === 'number' || typeof value === 'string') && exactRevisionText(value) !== null
 }
 
 function formatTick(value: string | number): string {
@@ -489,17 +492,8 @@ function formatTick(value: string | number): string {
   return Number.isSafeInteger(value) ? String(value) : '无法精确读取'
 }
 
-function formatRevision(value: string | number): string {
-  return isRevision(value) ? String(value) : '无法读取'
-}
-
 function revisionKey(value: unknown): string | null {
-  if (!isRevision(value)) return null
-  try {
-    return BigInt(String(value).trim()).toString()
-  } catch {
-    return null
-  }
+  return typeof value === 'number' || typeof value === 'string' ? exactRevisionText(value) : null
 }
 
 function displayName(value: string | null | undefined, fallback: string): string {

@@ -20,7 +20,22 @@ def _world():
     state = WorldState.model_validate(
         {
             "player_id": str(player_id),
-            "metadata": {"pack_id": "modern_city", "title": "Living World Beat Test"},
+            "metadata": {
+                "pack_id": "modern_city",
+                "title": "Living World Beat Test",
+                "living_world_profile": {
+                    "profile_id": "tests.living-world-beats",
+                    "version": "1.0.0",
+                    "life_pursuits": ["照料茶馆来客，再继续自己的阅读"],
+                    "regional_questions": ["茶馆周边的居民有哪些日常往来？"],
+                    "growth_tracks": ["待客与阅读"],
+                    "macro_clock": {
+                        "title": "街区茶馆与公共服务",
+                        "category": "infrastructure",
+                        "consequence": "街区公共服务的变化须有真实行动和资源依据。",
+                    },
+                },
+            },
             "entities": {
                 str(place_id): {
                     "id": str(place_id),

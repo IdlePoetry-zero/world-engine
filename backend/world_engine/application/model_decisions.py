@@ -147,6 +147,8 @@ async def invoke_npc_planning(operations, repository, scope, lease, job, decisio
         npc_planning_policy_reason=getattr(proposal, "policy_reason", None),
         npc_planning_status=proposal.status, npc_plan=proposal.plan,
         npc_planning_defer_reason=getattr(proposal, "defer_reason", None),
+        npc_declined_goal_id=getattr(proposal, "declined_goal_id", None),
+        npc_decline_reason=getattr(proposal, "decline_reason", None),
         npc_plan_state_hash=proposal.state_hash, npc_model_call_id=call_id,
         promise_choice=getattr(proposal, "promise_choice", None),
     )

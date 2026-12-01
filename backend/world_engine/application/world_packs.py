@@ -20,6 +20,7 @@ from pydantic import ConfigDict, Field, ValidationError, model_validator
 from world_engine import __version__
 from world_engine.application.media_assets import MediaAssetStore
 from world_engine.domain.json_types import JsonObject
+from world_engine.domain.living_world_profiles import LivingWorldProfile
 from world_engine.domain.models import ContractModel
 
 
@@ -133,6 +134,7 @@ class _WorldPackTemplate(ContractModel):
     ruleset_version: _VERSION | None = None
     scenario: JsonObject | None = None
     story_openings: tuple[_StoryOpening, ...] = Field(default=(), max_length=12)
+    living_world_profile: LivingWorldProfile | None = None
 
 
 @dataclass(frozen=True, slots=True)

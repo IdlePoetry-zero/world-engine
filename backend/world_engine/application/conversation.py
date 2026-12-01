@@ -339,11 +339,11 @@ class ConversationApplication:
         return result
 
     async def rewrite_narrative(self, scope: AccessScope, world_id: UUID, narrative_id: UUID, style: str) -> dict:
-        record = self.store.read(scope, narrative_id)
+        record = await asyncio.to_thread(self.store.read, scope, narrative_id)
         if record["world_id"] != world_id:
             raise NotFound("Narrative not found")
         branch_id, actor_id = record["branch_id"], record["actor_id"]
-        self._authorize_narrative_actor(scope, world_id, branch_id, actor_id)
+        await asyncio.to_thread(self._authorize_narrative_actor, scope, world_id, branch_id, actor_id)
         original = _narrative_content(record)
         if original is None:
             raise NotFound("Narrative not found")
@@ -351,10 +351,10 @@ class ConversationApplication:
         narrative_key = str(narrative_id)
         claim_id = uuid4()
         rewrites = self.store.rewrites
-        content = rewrites.reserve(scope, narrative_key, style, claim_id)
+        content = await asyncio.to_thread(rewrites.reserve, scope, narrative_key, style, claim_id)
         if content is None:
             try:
-                settings = self.store.operations.settings(scope)
+                settings = await asyncio.to_thread(self.store.operations.settings, scope)
                 answer = await self.models.generate(scope, ModelRequest(
                     role_task=RoleTask.NARRATION,
                     messages=(
@@ -368,7 +368,7 @@ class ConversationApplication:
                         world_id=str(world_id), branch_id=str(branch_id),
                     ),
                 ))
-                self._authorize_narrative_actor(scope, world_id, branch_id, actor_id)
+                await asyncio.to_thread(self._authorize_narrative_actor, scope, world_id, branch_id, actor_id)
                 data = answer.normalized_output
                 candidate = data.get("content") if isinstance(data, dict) else None
                 if not isinstance(candidate, str) or not candidate.strip():
@@ -382,9 +382,9 @@ class ConversationApplication:
                         status_code=422, retryable=True,
                     )
                 content = candidate.strip()
-                rewrites.finish(scope, narrative_key, style, claim_id, content)
+                await asyncio.to_thread(rewrites.finish, scope, narrative_key, style, claim_id, content)
             except (Exception, asyncio.CancelledError):
-                rewrites.discard(scope, narrative_key, style, claim_id)
+                await asyncio.to_thread(rewrites.discard, scope, narrative_key, style, claim_id)
                 raise
         return {"narrative_id": narrative_key, "style": style, "content": content, "world_effect": False}
 
@@ -657,7 +657,7 @@ class ConversationApplication:
             return duplicate
         try:
             if getattr(request, "scene_observation", None):
-                result = self._observe_scene(view, request)
+                result = await asyncio.to_thread(self._observe_scene, view, request)
                 self.store.finish(scope, request.request_id, result, succeeded=True)
                 return result
             if (anchor_id := getattr(request, "case_anchor_id", None)) is not None:
@@ -805,6 +805,63 @@ class ConversationApplication:
             if int(request.expected_state_version) != view.branch.state_version:
                 raise StaleVersion(int(request.expected_state_version), view.branch.state_version)
             projected = project_player_state(view.state.model_dump(mode="json"), str(request.actor_id))
+            projected["current_tick"] = view.branch.current_tick
+            if selection.kind in {
+                "propose_safe_conduct", "resolve_safe_conduct", "request_safe_conduct_response",
+            }:
+                from .safe_conduct_context import safe_conduct_action_context
+                projected.update(safe_conduct_action_context(
+                    view.state, projected, str(request.actor_id), can_host=scope.user_id == view.world.owner_id,
+                ))
+            if selection.kind == "propose_relationship_partnership":
+                from world_engine.domain.relationship_partnerships import eligible_partnership_proposal_ids
+                projected["partnership_proposal_target_ids"] = [
+                    str(target) for target in eligible_partnership_proposal_ids(
+                        view.state, request.actor_id, map(UUID, projected["entities"]),
+                    )
+                ]
+            if selection.kind == "attempt_cultivation_breakthrough":
+                from .cultivation_breakthrough_context import cultivation_breakthrough_options
+                projected["cultivation_breakthrough_options"] = cultivation_breakthrough_options(view, request.actor_id)
+            if selection.kind == "distribute_shipment_relief":
+                from .shipment_relief_context import shipment_relief_options
+                projected["shipment_relief_options"] = shipment_relief_options(
+                    view.state, request.actor_id, set(map(UUID, projected["entities"])),
+                )
+            if selection.kind in {"offer_combat_truce", "request_combat_truce_response"}:
+                from .combat_truce_context import combat_truce_options
+                truce = combat_truce_options(view.state, request.actor_id, projected["entities"])
+                if truce is not None:
+                    projected["combat_truce_options"] = truce
+                    self.worlds._add_fresh_truce_authorization(
+                        scope, request.world_id, view.world, request.actor_id, projected,
+                    )
+            if selection.kind in {
+                "offer_institutional_credit", "mobilize_treasury_reserve",
+                "propose_credit_extension", "resolve_credit_extension",
+            }:
+                credit_context = institutional_credit_context(
+                    view.state, request.actor_id, visible_organization_ids=set(map(UUID, projected["entities"])),
+                )
+                projected["institutional_credit"] = credit_context
+                if selection.kind == "mobilize_treasury_reserve":
+                    from .institutional_finance_context import institutional_finance_context
+                    projected["institutional_finance"] = institutional_finance_context(
+                        view.state, request.actor_id, credit_context,
+                    )
+            if selection.kind != "resolve_institutional_credit":
+                from .scene_actions import scene_action_intent, scene_action_review, scene_action_source_text
+                action = scene_action_intent(selection)
+                summary = scene_action_review(action, projected, str(request.actor_id))
+                if summary is None:
+                    return self._response(request, "clarification", "这项操作当前不可用。请刷新场景。", False)
+                draft = ActionDraft(
+                    draft_id=request.request_id, location_id=location, state_version=view.branch.state_version,
+                    source_text=scene_action_source_text(action, summary),
+                    action=action, review=f"{summary}。请确认是否执行。",
+                )
+                await asyncio.to_thread(self.store.drafts.save, scope, request, draft)
+                return self._response(request, "clarification", draft.review, False) | {"action_draft": draft.readback()}
             credit = institutional_credit_context(
                 view.state, request.actor_id, visible_organization_ids=set(map(UUID, projected["entities"])),
             )
@@ -1317,8 +1374,8 @@ class ConversationApplication:
         return context, known_ids, answer_system, answer_input
 
     async def _advise_author(self, scope, view, request):
-        self.worlds.repository.authorize_role(scope, request.world_id, {MembershipRole.OWNER, MembershipRole.EDITOR})
-        context = project_player_state(view.state.model_dump(mode="json"), str(request.actor_id))
+        await asyncio.to_thread(self.worlds.repository.authorize_role, scope, request.world_id, {MembershipRole.OWNER, MembershipRole.EDITOR})
+        context = await asyncio.to_thread(lambda: project_player_state(view.state.model_dump(mode="json"), str(request.actor_id)))
         answer = await self.models.generate(scope, self._model_request(request, RoleTask.AUTHOR_ASSIST, (
             ChatMessage("system", (
                 "你是世界设定编辑助手。默认给出一项具体候选修改、至多三项最重要的影响，以及需要核实的条件。"
