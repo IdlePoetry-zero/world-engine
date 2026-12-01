@@ -247,6 +247,7 @@ from world_engine.domain.models import (
 from world_engine.domain.inventory import allocate_fifo_lots
 from world_engine.domain.combat import (
     COMBAT_ATTACK_POLICY,
+    COMBAT_ATTACK_POLICY_V1,
     COMBAT_ATTACK_ROLL_LABEL,
     COMBAT_EXCHANGE_DURATION,
     active_combat_opponent,
@@ -5003,11 +5004,12 @@ class RuleEngine:
                     )
                 ],
             )
-        chance = combat_attack_chance(actor, target)
+        attack_policy = COMBAT_ATTACK_POLICY if intent.weapon_resource_id is not None else COMBAT_ATTACK_POLICY_V1
+        chance = combat_attack_chance(actor, target, weapon_resource_id=intent.weapon_resource_id)
         roll = self._roll(context, COMBAT_ATTACK_ROLL_LABEL, 100)
         hit = roll.value <= chance
         roll = roll.model_copy(update={"outcome": "hit" if hit else "miss"})
-        damage_amount = combat_damage(actor) if hit else 0
+        damage_amount = combat_damage(actor, weapon_resource_id=intent.weapon_resource_id) if hit else 0
         encounter_resolved = hit and damage_amount >= target_health.current
         target_incapacitated = encounter_resolved and combat_death_protection_enabled(state, target)
         incapacitation_message = "The hit incapacitated the target and ended the encounter."
@@ -5033,7 +5035,7 @@ class RuleEngine:
             branch_id=context.branch_id,
             command_id=context.command_id,
             ruleset_version=context.ruleset_version,
-            policy_version=COMBAT_ATTACK_POLICY,
+            policy_version=attack_policy,
             encounter_id=encounter_id,
             exchange_number=exchange_number,
             actor_id=actor.id,

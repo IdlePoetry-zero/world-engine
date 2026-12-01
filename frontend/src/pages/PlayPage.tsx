@@ -151,7 +151,7 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
   const hasUnsentSpeech = modeForActor === 'roleplay' && Boolean(input.trim())
   const departureHeld = awaitingReply || hasUnsentSpeech
   const composerReady = Boolean(branchId && playerId && conversation?.actor_id === playerId && profile && !profileLoading && !conversationLoading && !conversationError && !loading && !viewError && !awaitingReply)
-  const canPrepareQuery = composerReady && input.length === 0
+  const canPrepareQuery = composerReady
   const canPrepareAction = canPrepareQuery && characterCanAct
   const canPrepareSceneDraft = modeForActor !== 'author'
   const sceneKey = JSON.stringify([worldId, branchId, playerId, playerPlaceId, state?.own_active_travel?.journey_id])
@@ -485,7 +485,14 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
   const prepareDraft = (text: string, draftMode: 'ask_gm' | 'roleplay' | 'action', source?: SceneDraftSource) => {
     if (draftMode === 'ask_gm' ? !canPrepareQuery : !canPrepareAction) return
     setMode(draftMode)
-    setInput(text)
+    const trimmedCurrent = input.trim()
+    const trimmedNext = text.trim()
+    if (!trimmedCurrent || sceneDraft !== null || trimmedCurrent === trimmedNext) {
+      setInput(text)
+    } else {
+      setInput(`${input.trimEnd()}\n${text}`)
+      onNotice({ kind: 'info', text: '已保留你输入的内容，并在末尾补充了新的操作草稿。' })
+    }
     setSceneDraft(source ? { source, sceneKey, mode: draftMode } : null)
     composer.current?.focus()
   }

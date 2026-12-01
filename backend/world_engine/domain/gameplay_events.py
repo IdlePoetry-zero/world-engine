@@ -212,7 +212,7 @@ class CombatExchangeResolvedEvent(ContractModel):
     branch_id: UUID
     command_id: UUID
     ruleset_version: str = Field(min_length=1, max_length=100)
-    policy_version: Literal["combat.attack.v1"] = COMBAT_ATTACK_POLICY
+    policy_version: Literal["combat.attack.v1", "combat.attack.v2"] = COMBAT_ATTACK_POLICY
     encounter_id: UUID
     exchange_number: int = Field(ge=1)
     actor_id: UUID

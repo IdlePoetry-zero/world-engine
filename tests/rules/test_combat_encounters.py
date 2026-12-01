@@ -394,3 +394,70 @@ def test_combat_event_hash_and_encounter_transition_are_checked_during_replay():
     stale = event.model_copy(update={"expected_actor_encounter_revision": 7})
     with pytest.raises(InvalidEvent, match="revision is stale"):
         apply_event(after, stale)
+
+
+def test_attack_with_weapon_applies_hit_and_damage_bonuses_and_replays_cleanly():
+    from world_engine.domain.combat import (
+        COMBAT_ATTACK_POLICY,
+        COMBAT_WEAPON_DAMAGE_BONUS,
+        COMBAT_WEAPON_HIT_BONUS,
+        combat_attack_chance,
+        combat_damage,
+    )
+
+    state, _, _, _, actor_id, opponent_id = _state()
+    weapon_id = "weapon.iron_dagger"
+    holder_id = str(uuid4())
+    sink_id = str(uuid4())
+    payload = state.model_dump(mode="json")
+    payload["resource_accounts"][holder_id] = {
+        "resource_id": weapon_id,
+        "balance": "2",
+        "owner_id": str(actor_id),
+        "account_type": "holder",
+    }
+    payload["resource_accounts"][sink_id] = {
+        "resource_id": weapon_id,
+        "balance": "0",
+        "owner_id": None,
+        "account_type": "consumption_sink",
+    }
+    armed_state = WorldState.model_validate(payload)
+    actor = armed_state.entities[actor_id]
+    target = armed_state.entities[opponent_id]
+
+    unarmed_chance = combat_attack_chance(actor, target)
+    armed_chance = combat_attack_chance(actor, target, weapon_resource_id=weapon_id)
+    assert armed_chance == min(95, unarmed_chance + COMBAT_WEAPON_HIT_BONUS)
+
+    unarmed_damage = combat_damage(actor)
+    armed_damage = combat_damage(actor, weapon_resource_id=weapon_id)
+    assert armed_damage == unarmed_damage + COMBAT_WEAPON_DAMAGE_BONUS
+
+    command_id = UUID(int=400)
+    context = _context(actor_id, command_id)
+    result = RuleEngine().evaluate(
+        armed_state,
+        {"kind": "attack", "target_id": str(opponent_id), "weapon_resource_id": weapon_id},
+        context,
+    )
+    exchange = next(event for event in result.events if isinstance(event, CombatExchangeResolvedEvent))
+    assert exchange.policy_version == COMBAT_ATTACK_POLICY
+    assert exchange.chance_percent == armed_chance
+    assert exchange.outcome == "hit"
+    assert exchange.damage == armed_damage
+
+    validate_combat_batch(
+        result.events,
+        world_id=context.world_id,
+        branch_id=context.branch_id,
+        command_id=command_id,
+        ruleset_version=context.ruleset_version,
+        actor_id=actor_id,
+        command_type="action.attack",
+        command_payload={"kind": "attack", "target_id": str(opponent_id), "weapon_resource_id": weapon_id},
+        state=armed_state,
+    )
+    after = _replay(armed_state, result.events)
+    assert after.entities[opponent_id].components["health"]["current"] == 1000 - armed_damage
+    assert after.resource_accounts[UUID(holder_id)].balance == 1

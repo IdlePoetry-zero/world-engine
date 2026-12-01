@@ -222,6 +222,7 @@ from .open_actions import (
 )
 from .combat_truce import CombatTruceChangedEvent, plan_combat_truce
 from .combat import (
+    COMBAT_ATTACK_POLICIES,
     COMBAT_ATTACK_POLICY,
     COMBAT_EXCHANGE_DURATION,
     active_combat_opponent,
@@ -1050,11 +1051,14 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
             raise InvalidEvent("Combat requires valid actor capabilities and target health.") from exc
         if "world.combat" in capabilities.restrictions:
             raise InvalidEvent("This actor is restricted from combat.")
-        expected_chance = combat_attack_chance(actor, target)
-        if event.policy_version != COMBAT_ATTACK_POLICY or event.chance_percent != expected_chance:
+        if event.policy_version not in COMBAT_ATTACK_POLICIES:
+            raise InvalidEvent("Combat chance does not match the current registered attack policy.")
+        weapon_for_policy = event.weapon_resource_id if event.policy_version == COMBAT_ATTACK_POLICY else None
+        expected_chance = combat_attack_chance(actor, target, weapon_resource_id=weapon_for_policy)
+        if event.chance_percent != expected_chance:
             raise InvalidEvent("Combat chance does not match the current registered attack policy.")
         if event.outcome == "hit":
-            expected_damage = combat_damage(actor)
+            expected_damage = combat_damage(actor, weapon_resource_id=weapon_for_policy)
             if (
                 target_health.revision != event.expected_target_health_revision
                 or event.damage != expected_damage
@@ -1284,13 +1288,25 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
             except Exception as exc:
                 raise InvalidEvent("A combat injury must follow its registered exchange event.") from exc
             source = state.entities.get(event.source_id)
+            allowed_damages = (
+                {
+                    combat_damage(source),
+                    *(
+                        (combat_damage(source, weapon_resource_id="combat.weapon"),)
+                        if event.injury_type == "combat.weapon"
+                        else ()
+                    ),
+                }
+                if source is not None
+                else set()
+            )
             if (
                 source is None
                 or encounter.last_event_id != event.source_event_ids[0]
                 or encounter.last_damage_event_id != event.event_id
                 or encounter.opponent_id != source.id
                 or encounter.last_outcome != "hit"
-                or event.damage != combat_damage(source)
+                or event.damage not in allowed_damages
             ):
                 raise InvalidEvent("Combat injury does not match the referenced exchange outcome.")
         try:
