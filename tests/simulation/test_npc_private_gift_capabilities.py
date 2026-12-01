@@ -238,4 +238,3 @@ def test_npc_private_gift_decline_preserves_inventory_and_acceptance_respects_di
     assert remote_acceptance.status == "rejected"
     assert remote_acceptance.resolution.outcome.code == "private_gift_unavailable"
     assert remote_acceptance.proposed_events == ()
-
