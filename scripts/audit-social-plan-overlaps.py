@@ -88,6 +88,62 @@ def _existing_auditor():
     return module
 
 
+def _source_event_sequences(
+    database_path: Path, boundary: dict[str, Any], event_ids: set[str],
+) -> dict[str, int]:
+    """Resolve source_event_id references only inside the validated lineage."""
+    normalized_ids = {_norm(value) for value in event_ids}
+    normalized_ids.discard(None)
+    if not normalized_ids:
+        return {}
+
+    validator = _existing_auditor()
+    connection = validator._open_read_only(database_path)
+    try:
+        lineage = [_norm(value) for value in boundary.get("lineage_branch_ids", [])]
+        if not lineage or any(value is None for value in lineage):
+            return {}
+        placeholders = ",".join("?" for _ in lineage)
+        branch_rows = connection.execute(
+            f"SELECT branch_id, fork_seq FROM world_branches WHERE branch_id IN ({placeholders})",
+            tuple(lineage),
+        ).fetchall()
+        branches = {_norm(row["branch_id"]): row for row in branch_rows}
+        if set(branches) != set(lineage):
+            return {}
+
+        start_by_branch = {branch_id: branches[branch_id]["fork_seq"] + 1 for branch_id in lineage}
+        end_by_branch = {
+            branch_id: (
+                branches[lineage[index + 1]]["fork_seq"]
+                if index + 1 < len(lineage) else boundary["head_seq"]
+            )
+            for index, branch_id in enumerate(lineage)
+        }
+        resolved: dict[str, int] = {}
+        normalized_list = sorted(normalized_ids)
+        for offset in range(0, len(normalized_list), 400):
+            chunk = normalized_list[offset:offset + 400]
+            marks = ",".join("?" for _ in chunk)
+            rows = connection.execute(
+                f"SELECT event_id, branch_id, sequence FROM world_events WHERE event_id IN ({marks})",
+                tuple(chunk),
+            ).fetchall()
+            for row in rows:
+                event_id = _norm(row["event_id"])
+                branch_id = _norm(row["branch_id"])
+                sequence = row["sequence"]
+                if (
+                    event_id and branch_id in start_by_branch
+                    and type(sequence) is int
+                    and start_by_branch[branch_id] <= sequence <= end_by_branch[branch_id]
+                ):
+                    resolved[event_id] = sequence
+        return resolved
+    finally:
+        connection.close()
+
+
 def _request_anchor(request: dict[str, Any]) -> str | None:
     for key in ("response_anchor_memory_id", "question_memory_id", "latest_memory_id"):
         value = _norm(request.get(key))
@@ -308,8 +364,11 @@ def _report_scopes(plan: dict[str, Any], sequence: int, goals: dict[str, dict[st
     if not actor:
         return []
     targets_in_steps: set[str] = set()
-    for _, step in _step_rows(plan):
-        if step.get("capability_id") == "world.action.speak.v1":
+    steps = plan.get("steps")
+    if isinstance(steps, list):
+        for step in steps:
+            if not isinstance(step, dict) or step.get("capability_id") != "world.action.speak.v1":
+                continue
             args = step.get("arguments") if isinstance(step.get("arguments"), dict) else {}
             targets_in_steps.update(_id_set(args.get("target_ids")))
     found: set[tuple[str, str]] = set()
@@ -329,6 +388,51 @@ def _report_scopes(plan: dict[str, Any], sequence: int, goals: dict[str, dict[st
             if target and topic and target in targets_in_steps:
                 found.add((target, topic))
     return [{"actor_id": actor, "target_id": target, "topic_record_id": topic} for target, topic in sorted(found)]
+
+
+def _inspection_report_sources(
+    record: dict[str, Any], owner_id: str, source_records: dict[str, dict[str, Any]],
+    source_record_sequences: dict[str, int], effect_sequence: int,
+) -> tuple[str, str] | None:
+    """Return (inspection id, original topic id) for a well-formed report memory.
+
+    The inspection receipt is owned by the reporting actor, but its subject is
+    the entity from the original observation. Those identities are commonly
+    different, so validate the receipt against the original topic's subject
+    rather than assuming the receipt subject is its owner.
+    """
+    refs = record.get("source_refs")
+    if not isinstance(refs, list) or len(refs) != 2:
+        return None
+    inspection_id, topic_id = (_norm(refs[0]), _norm(refs[1]))
+    owner = _norm(owner_id)
+    if not inspection_id or not topic_id or not owner:
+        return None
+    inspection = source_records.get(inspection_id)
+    topic = source_records.get(topic_id)
+    if not isinstance(inspection, dict) or not isinstance(topic, dict):
+        return None
+    if (
+        source_record_sequences.get(inspection_id, effect_sequence) >= effect_sequence
+        or source_record_sequences.get(topic_id, effect_sequence) >= effect_sequence
+    ):
+        return None
+    topic_subject = _norm(topic.get("subject_id"))
+    if not topic_subject:
+        return None
+    if (
+        topic.get("kind") != "observation"
+        or _norm(topic.get("holder_id")) != owner
+        or inspection.get("kind") != "observation"
+        or _norm(inspection.get("owner_id")) != owner
+        or _norm(inspection.get("subject_id")) != topic_subject
+        or not isinstance(inspection.get("source_refs"), list)
+        or len(inspection["source_refs"]) != 1
+        or _norm(inspection["source_refs"][0]) != topic_id
+        or inspection.get("topic_inspection") not in {"discovered", "nothing_hidden_found"}
+    ):
+        return None
+    return inspection_id, topic_id
 
 
 def _plan_scopes(
@@ -454,9 +558,18 @@ def _audit(evidence_directory: Path, max_examples: int) -> dict[str, Any]:
             gifts[gift_id] = raw
 
     source_records: dict[str, dict[str, Any]] = {}
+    source_record_sequences: dict[str, int] = {}
     for raw in root_state.get("knowledge", []):
         if isinstance(raw, dict) and (record_id := _norm(raw.get("id"))):
             source_records[record_id] = raw
+            source_record_sequences[record_id] = 0
+
+    source_event_ids = {
+        event_id
+        for raw in head_state.get("knowledge", [])
+        if isinstance(raw, dict) and (event_id := _norm(raw.get("source_event_id")))
+    }
+    source_event_sequences = _source_event_sequences(database_path, boundary, source_event_ids)
 
     plan_history: dict[str, list[dict[str, Any]]] = defaultdict(list)
     current_plans: dict[str, dict[str, Any]] = {}
@@ -560,6 +673,7 @@ def _audit(evidence_directory: Path, max_examples: int) -> dict[str, Any]:
                 record_id = _norm(record.get("id"))
                 if record_id:
                     source_records[record_id] = record
+                    source_record_sequences[record_id] = sequence
                 knowledge_rows.append({"event": event, "record": record})
         elif event_type == "core.private_gift_changed.v1":
             offer = payload.get("offer")
@@ -570,6 +684,20 @@ def _audit(evidence_directory: Path, max_examples: int) -> dict[str, Any]:
         elif event_type == "core.resource_transferred.v1":
             resource_rows.append({"event": event, "transfer": payload})
         update_overlap_intervals(event)
+
+    # Some observations are materialized by other reducers and identify their
+    # creating event through source_event_id instead of a standalone
+    # KnowledgeAcquiredEvent. Resolve only those records whose source event is
+    # in this branch's validated committed lineage.
+    for raw in head_state.get("knowledge", []):
+        if not isinstance(raw, dict) or not (record_id := _norm(raw.get("id"))):
+            continue
+        source_records.setdefault(record_id, raw)
+        if record_id not in source_record_sequences:
+            source_event_id = _norm(raw.get("source_event_id"))
+            sequence = source_event_sequences.get(source_event_id or "")
+            if sequence is not None:
+                source_record_sequences[record_id] = sequence
 
     for key, detail in open_overlaps.items():
         detail["end_sequence"] = boundary["head_seq"]
@@ -622,33 +750,25 @@ def _audit(evidence_directory: Path, max_examples: int) -> dict[str, Any]:
                 "links": links,
             })
 
-        refs = record.get("source_refs")
-        if pair_private and isinstance(refs, list) and len(refs) == 2:
-            inspection = source_records.get(_norm(refs[0]) or "")
-            topic_id = _norm(refs[1])
-            if (
-                isinstance(inspection, dict) and topic_id
-                and inspection.get("kind") == "observation"
-                and _norm(inspection.get("owner_id")) == owner
-                and _norm(inspection.get("subject_id")) == owner
-                and isinstance(inspection.get("source_refs"), list)
-                and len(inspection["source_refs"]) == 1
-                and _norm(inspection["source_refs"][0]) == topic_id
-                and inspection.get("topic_inspection") in {"discovered", "nothing_hidden_found"}
-            ):
-                links = _find_linked_plans(event, plan_history, lambda row, step: (
-                    row["actor_id"] == owner and step.get("capability_id") == "world.action.speak.v1"
-                    and holder in _id_set((step.get("arguments") or {}).get("target_ids"))
-                    and any(
-                        scope["target_id"] == holder and scope["topic_record_id"] == topic_id
-                        for scope in _report_scopes(row["plan"], row["sequence"], goals)
-                    )
-                ))
-                report_effects.append({
-                    "sequence": event["sequence"], "tick": event["tick"], "event_id": event["event_id"],
-                    "record_id": _norm(record.get("id")), "actor_id": owner, "target_id": holder,
-                    "topic_record_id": topic_id, "inspection_record_id": _norm(refs[0]), "links": links,
-                })
+        report_sources = _inspection_report_sources(
+            record, owner, source_records, source_record_sequences, event["sequence"],
+        ) if pair_private else None
+        if report_sources is not None:
+            inspection_id, topic_id = report_sources
+            links = _find_linked_plans(event, plan_history, lambda row, step: (
+                row["actor_id"] == owner and step.get("capability_id") == "world.action.speak.v1"
+                and holder in _id_set((step.get("arguments") or {}).get("target_ids"))
+                and _norm((step.get("arguments") or {}).get("topic_record_id")) == inspection_id
+                and any(
+                    scope["target_id"] == holder and scope["topic_record_id"] == topic_id
+                    for scope in _report_scopes(row["plan"], row["sequence"], goals)
+                )
+            ))
+            report_effects.append({
+                "sequence": event["sequence"], "tick": event["tick"], "event_id": event["event_id"],
+                "record_id": _norm(record.get("id")), "actor_id": owner, "target_id": holder,
+                "topic_record_id": topic_id, "inspection_record_id": inspection_id, "links": links,
+            })
 
     gift_effects = []
     gift_offers_by_id: dict[str, dict[str, Any]] = {}
@@ -1112,6 +1232,8 @@ def _audit(evidence_directory: Path, max_examples: int) -> dict[str, Any]:
             "unbound_reply_anchor_overlapping_plan_pairs": sum(1 for row in unbound_overlaps if row["scope_type"] == "unbound_reply_anchor"),
             "reply_deliveries": len(reply_effects),
             "verified_report_deliveries": len(report_effects),
+            "report_deliveries_linked_to_plan": sum(bool(row["links"]) for row in report_effects),
+            "report_deliveries_without_plan_link": sum(not row["links"] for row in report_effects),
             "accepted_private_gift_transfers": len(gift_effects),
             "resource_transfers_without_plan_attribution": len(resource_effects),
             "repeated_effect_groups": len(duplicate_effect_groups),
@@ -1138,6 +1260,7 @@ def _audit(evidence_directory: Path, max_examples: int) -> dict[str, Any]:
             {"sequence": row["sequence"], "tick": row["tick"], "event_id": _show(row["event_id"]),
              "record_id": _show(row["record_id"]), "actor_id": _show(row["actor_id"]),
              "target_id": _show(row["target_id"]), "topic_record_id": _show(row["topic_record_id"]),
+             "inspection_record_id": _show(row["inspection_record_id"]),
              "linked_plans": [_public_link(link) for link in row["links"]]}
             for row in report_effects[:max_examples]
         ],
@@ -1158,7 +1281,7 @@ def _audit(evidence_directory: Path, max_examples: int) -> dict[str, Any]:
         "method": {
             "request_binding": "A request/revision is exact only from an observed SocialRequestChangedEvent revision plus the plan's explicit social_response_request_id/social_response_revision, deterministic npc.social_response_goal.v1 UUID, or a unique current pair-private request anchor and response owner. Schedule expected_schedule_revision is never treated as a social request revision.",
             "overlap": "Plan state is applied in sequence order. Only ready/running plans with the same exact active request revision are grouped; report scopes additionally require exact actor/topic/recipient. Settled request revisions stop counting as active competition.",
-            "effects": "A reply or report is attributed only when a later plan revision cites its event_id in evidence_refs and has consumed the matching action step. Report deliveries require the two-source inspection/report memory shape. Accepted gifts require an accept event with transfer evidence; an offer alone is not a transfer. Generic ResourceTransferredEvent rows are listed as observed transfers, but remain unattributed to plans because this audit has no direct NPC-plan transfer capability contract.",
+            "effects": "Pair-private report deliveries require a two-source memory from the report owner to the target, citing an owner-held inspection receipt and its original observation; the receipt owner is the reporting actor and its subject_id must match the original observation's subject_id. The verified_report_deliveries count includes every such committed message; report_deliveries_linked_to_plan separately counts messages cited by a later plan revision that has consumed the matching speak step. Accepted gifts require an accept event with transfer evidence; an offer alone is not a transfer. Generic ResourceTransferredEvent rows are listed as observed transfers, but remain unattributed to plans because this audit has no direct NPC-plan transfer capability contract.",
             "retry": "A due blocked retry requires an earlier blocked plan with last_failure and next_review_tick, a later same-request-revision plan created at or after that tick, an open request at the later creation, and no active overlap.",
             "privacy": "Private message claim/body and plan reason/title/description are never emitted.",
         },
