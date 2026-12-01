@@ -254,6 +254,13 @@ from world_engine.domain.combat import (
     combat_damage,
     combat_death_protection_enabled,
 )
+from world_engine.domain.open_actions import (
+    OPEN_ACTION_POLICY,
+    OPEN_ACTION_ROLL_LABEL,
+    OpenActionResolvedEvent,
+    open_action_chance,
+    open_action_outcome,
+)
 from world_engine.domain.combat_truce import CombatTruceChangedEvent, plan_combat_truce
 from world_engine.domain.private_gifts import plan_private_gift_offer, plan_private_gift_resolution
 from world_engine.domain.treatment import (
@@ -311,6 +318,7 @@ from .contracts import (
     ResolveCombatTruceIntent,
     ResolveSafeConductIntent,
     ImprovisedCheckIntent,
+    OpenActionIntent,
     LeaveOrganizationIntent,
     MoveIntent,
     RetreatIntent,
@@ -1010,6 +1018,8 @@ class RuleEngine:
             return self._speak(state, actor, action, context)
         if isinstance(action, ImprovisedCheckIntent):
             return self._improvised_check(state, actor, action, context)
+        if isinstance(action, OpenActionIntent):
+            return self._open_action(state, actor, action, context)
         if isinstance(action, WeighEvidenceIntent):
             return self._weigh_evidence(state, actor, action, context)
         if isinstance(action, AskNpcClaimIntent):
@@ -2471,6 +2481,313 @@ class RuleEngine:
             elapsed_ticks=duration,
             events=followup,
             rolls=[roll.model_copy(update={"outcome": "success" if passed else "miss"})],
+        )
+
+    def _open_action(
+        self,
+        state: WorldState,
+        actor: WorldEntity,
+        intent: OpenActionIntent,
+        context: RuleContext,
+    ) -> RuleResolution:
+        duration = intent.duration_seconds
+        issue = self._duration_issue(state, actor, duration)
+        if issue is not None:
+            return self._rejected(context, *issue)
+        location_id = actor.location_id
+        location = state.entities.get(location_id) if location_id is not None else None
+        if location is None or location.kind not in {"place", "location"} or location.status != "active":
+            return self._rejected(context, "open_action_location_missing", "The actor must be at an active registered place.")
+
+        observed = _observed_entities(state, actor.id)
+        for participant_id in intent.participant_ids:
+            if participant_id == actor.id:
+                return self._rejected(context, "open_action_invalid_participant", "The actor cannot be listed in participant_ids.")
+            participant = state.entities.get(participant_id)
+            if (
+                participant is None
+                or participant.kind not in {"character", "person"}
+                or participant.status != "active"
+                or participant.location_id != location.id
+            ):
+                return self._rejected(context, "open_action_participant_unavailable", "All participants must be active and co-located.")
+            if participant.components.get("hidden") is True and participant.id not in observed:
+                return self._rejected(context, "open_action_participant_unseen", "A hidden participant is not visible to this character.")
+
+        def _validate_outcome_targets(branch) -> RuleResolution | None:
+            for change in branch.tag_changes:
+                target = state.entities.get(change.target_id)
+                if target is None or target.status != "active" or (target.id != location.id and target.location_id != location.id):
+                    return self._rejected(context, "open_action_target_unavailable", "State tag targets must be active and co-located.")
+                if target.components.get("hidden") is True and target.id not in observed:
+                    return self._rejected(context, "open_action_target_unseen", "State tag target is not visible to this character.")
+            for shift in branch.relation_shifts:
+                target = state.entities.get(shift.target_id)
+                if (
+                    target is None
+                    or target.kind not in {"character", "person"}
+                    or target.status != "active"
+                    or target.location_id != location.id
+                    or target.id == actor.id
+                ):
+                    return self._rejected(context, "open_action_relation_target_unavailable", "Relation targets must be active co-located characters.")
+                if target.components.get("hidden") is True and target.id not in observed:
+                    return self._rejected(context, "open_action_relation_target_unseen", "Relation target is not visible to this character.")
+            return None
+
+        for branch in (intent.on_success, intent.on_partial, intent.on_failure):
+            rejection = _validate_outcome_targets(branch)
+            if rejection is not None:
+                return rejection
+
+        # Strictly verify and prepare conserved resource costs before any state mutation.
+        inventory_event: ComponentReplacedEvent | None = None
+        consumed_event: ResourceConsumedEvent | None = None
+        if intent.resource_costs:
+            flows: list[ConsumedResourceFlow] = []
+            reductions: list[tuple[UUID, str, Decimal]] = []
+            for cost in intent.resource_costs:
+                holder = self._holder_account(state, actor.id, cost.resource_id)
+                sink = self._system_account(state, cost.resource_id, _CONSUMPTION_SINK_TYPES)
+                if holder is None or sink is None or holder.balance < cost.quantity:
+                    return self._rejected(
+                        context,
+                        "open_action_resource_unavailable",
+                        f"Insufficient balance for required resource {cost.resource_id}.",
+                    )
+                holder_id = self._account_id(state, holder)
+                sink_id = self._account_id(state, sink)
+                reductions.append((holder_id, cost.resource_id, cost.quantity))
+                flows.append(
+                    ConsumedResourceFlow(
+                        holder_account_id=holder_id,
+                        sink_account_id=sink_id,
+                        resource_id=cost.resource_id,
+                        quantity=cost.quantity,
+                    )
+                )
+            try:
+                inventory_event, _ = self._inventory_reduction(
+                    state, actor, reductions, context, "open_action.inventory",
+                )
+            except ValueError as exc:
+                return self._rejected(context, "open_action_resource_unavailable", str(exc))
+            consumed_event = ResourceConsumedEvent(
+                event_id=self._event_id(context, "open_action.resource_cost"),
+                consumer_id=actor.id,
+                purpose=f"open_action.{intent.category}",
+                flows=flows,
+            )
+
+        chance = open_action_chance(
+            actor, difficulty=intent.difficulty, skill_id=intent.skill_id, attribute_id=intent.attribute_id,
+        )
+        roll = self._roll(context, OPEN_ACTION_ROLL_LABEL, 100)
+        outcome = open_action_outcome(roll.value, chance)
+        roll = roll.model_copy(update={"outcome": outcome})
+        chosen = (
+            intent.on_success if outcome == "succeeded"
+            else intent.on_partial if outcome == "partial"
+            else intent.on_failure
+        )
+
+        end_tick = state.current_tick + duration
+        resolved_event_id = self._event_id(context, "open_action.resolved")
+        visible_subjects = sorted({str(actor.id), *(str(pid) for pid in intent.participant_ids)})
+        resolved_event = OpenActionResolvedEvent(
+            event_id=resolved_event_id,
+            world_id=context.world_id,
+            branch_id=context.branch_id,
+            command_id=context.command_id,
+            ruleset_version=context.ruleset_version,
+            policy_version=OPEN_ACTION_POLICY,
+            actor_id=actor.id,
+            location_id=location.id,
+            participant_ids=intent.participant_ids,
+            category=intent.category,
+            action_summary=intent.action_summary,
+            difficulty=intent.difficulty,
+            skill_id=intent.skill_id,
+            attribute_id=intent.attribute_id,
+            started_tick=state.current_tick,
+            resolved_tick=end_tick,
+            chance_percent=chance,
+            roll=roll.value,
+            roll_digest=roll.digest,
+            outcome=outcome,
+            applied_tag_changes=chosen.tag_changes,
+            applied_need_shifts=chosen.need_shifts,
+            applied_relation_shifts=chosen.relation_shifts,
+            applied_skill_xp=chosen.skill_xp,
+            visibility={"policy": "subject_ids", "subject_ids": visible_subjects},
+        )
+
+        events: list[DomainEvent] = [
+            item for item in (inventory_event, consumed_event, resolved_event) if item is not None
+        ]
+
+        # Apply bounded skill XP gains to existing registered skills.
+        if chosen.skill_xp and actor.components.get("skills") is not None:
+            try:
+                skills = SkillsComponent.model_validate(actor.components["skills"])
+            except Exception:
+                skills = None
+            if skills is not None:
+                updated_skills = dict(skills.skills)
+                changed_any = False
+                for gain in chosen.skill_xp:
+                    entry = updated_skills.get(gain.skill_id)
+                    if entry is None:
+                        continue
+                    next_xp = entry.experience + gain.xp
+                    next_level = min(Decimal("100"), entry.level + (Decimal(gain.xp) / Decimal("100")))
+                    updated_skills[gain.skill_id] = entry.model_copy(
+                        update={
+                            "experience": next_xp,
+                            "level": next_level,
+                            "last_practiced_tick": end_tick,
+                        }
+                    )
+                    changed_any = True
+                if changed_any:
+                    replacement_skills = skills.model_copy(
+                        update={"skills": updated_skills, "revision": skills.revision + 1},
+                    )
+                    events.append(
+                        ComponentReplacedEvent(
+                            event_id=self._event_id(context, "open_action.skills"),
+                            entity_id=actor.id,
+                            component_name="skills",
+                            expected_revision=skills.revision,
+                            replacement=replacement_skills.model_dump(mode="json"),
+                            visibility={"policy": "subject_ids", "subject_ids": [str(actor.id)]},
+                        )
+                    )
+
+        # Apply bounded relation dimension shifts on existing directed relations involving co-located targets.
+        for idx, shift in enumerate(chosen.relation_shifts):
+            relation = next(
+                (
+                    rel for rel in state.relations
+                    if rel.from_id == shift.target_id and rel.to_id == actor.id
+                ),
+                None,
+            )
+            if relation is None:
+                continue
+            prev_val = relation.dimensions.get(shift.dimension)
+            base_num = int(prev_val) if prev_val is not None else 0
+            next_val = max(-100, min(100, base_num + shift.delta))
+            events.append(
+                RelationDimensionChangedEvent(
+                    event_id=self._event_id(context, f"open_action.relation.{idx}"),
+                    relation_id=relation.id,
+                    dimension=shift.dimension,
+                    expected_previous=prev_val,
+                    value=next_val,
+                    evidence_refs=[resolved_event_id],
+                    visibility={"policy": "subject_ids", "subject_ids": sorted((str(actor.id), str(shift.target_id)))},
+                )
+            )
+
+        # Record scoped witness memories for actor + co-located participants only.
+        if chosen.witness_memory:
+            witness_ids = (actor.id, *intent.participant_ids)
+            for idx, witness_id in enumerate(witness_ids):
+                events.append(
+                    KnowledgeAcquiredEvent(
+                        event_id=self._event_id(context, f"open_action.memory.{idx}"),
+                        record={
+                            "id": str(self._event_id(context, f"open_action.memory_record.{idx}")),
+                            "owner_id": str(witness_id),
+                            "subject_id": str(actor.id),
+                            "kind": "observation",
+                            "claim": chosen.witness_memory,
+                            "summary": intent.action_summary,
+                            "confidence": "1",
+                            "source_event_id": str(resolved_event_id),
+                            "source_refs": [str(resolved_event_id)],
+                            "received_tick": end_tick,
+                            "visibility": {"policy": "private"},
+                        },
+                        visibility={"policy": "subject_ids", "subject_ids": [str(witness_id)]},
+                    )
+                )
+
+        # Merge time-based need decay with any bounded open-action need shifts into one atomic replacement.
+        needs_event, deprivation = self._time_need_effects(state, actor, duration, context)
+        if chosen.need_shifts and actor.components.get("needs") is not None:
+            try:
+                base_needs = (
+                    NeedsComponent.model_validate(needs_event.replacement)
+                    if needs_event is not None
+                    else NeedsComponent.model_validate(actor.components["needs"])
+                )
+                expected_rev = (
+                    needs_event.expected_revision
+                    if needs_event is not None
+                    else base_needs.revision
+                )
+                next_rev = (
+                    base_needs.revision
+                    if needs_event is not None
+                    else base_needs.revision + 1
+                )
+                updates: dict[str, object] = {}
+                for shift in chosen.need_shifts:
+                    current_need = getattr(base_needs, shift.need_key, None)
+                    if current_need is None:
+                        continue
+                    clamped = max(0, min(100, current_need.value + shift.delta))
+                    updates[shift.need_key] = current_need.model_copy(
+                        update={
+                            "value": clamped,
+                            **({"last_satisfied_tick": end_tick} if shift.delta > 0 else {}),
+                        }
+                    )
+                if updates:
+                    merged_needs = base_needs.model_copy(update={**updates, "revision": next_rev})
+                    needs_event = ComponentReplacedEvent(
+                        event_id=(
+                            needs_event.event_id
+                            if needs_event is not None
+                            else self._event_id(context, "open_action.needs")
+                        ),
+                        entity_id=actor.id,
+                        component_name="needs",
+                        expected_revision=expected_rev,
+                        replacement=merged_needs.model_dump(mode="json"),
+                        visibility={"policy": "subject_ids", "subject_ids": [str(actor.id)]},
+                    )
+            except Exception:
+                pass
+
+        if needs_event is not None:
+            events.append(needs_event)
+        if deprivation is not None:
+            events.append(deprivation)
+        life_event = self._lifespan_event(state, actor, duration, context, events)
+        if life_event is not None:
+            events.append(life_event)
+
+        code = f"open_action_{outcome}"
+        message = f"{intent.action_summary} ({outcome})."
+        return self._resolution(
+            state,
+            context,
+            status=outcome,
+            code=code,
+            message=message,
+            details={
+                "category": intent.category,
+                "outcome": outcome,
+                "chance_percent": chance,
+                "roll": roll.value,
+                "participant_ids": [str(pid) for pid in intent.participant_ids],
+            },
+            elapsed_ticks=duration,
+            events=events,
+            rolls=[roll],
         )
 
     def _weigh_evidence(

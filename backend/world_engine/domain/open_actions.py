@@ -1,0 +1,271 @@
+"""Thin deterministic physics & bounded-effect algebra for LLM-adjudicated open actions.
+
+Design boundary ("Thin Physics x Free LLM Brain"):
+- The LLM freely decides *what* a player or key NPC wants to do (repair an appliance,
+  cook a meal, host a book club or party, persuade a guard, improvise a craft) using
+  authorized background, persona, attributes, local entities, and real inventory.
+- This module enforces hard conservation laws, strict co-location/visibility, bounded
+  numerical deltas, deterministic command-scoped dice rolls, and replayable domain events.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from hashlib import sha256
+from typing import TYPE_CHECKING, Annotated, Literal
+from uuid import UUID, uuid4
+
+from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
+
+from .components import (
+    AttributesComponent,
+    ExactDecimal,
+    OpenStateTagsComponent,
+    ResourceName,
+    SkillsComponent,
+)
+from .json_types import JsonObject
+
+if TYPE_CHECKING:
+    from .models import WorldEntity, WorldState
+
+
+OPEN_ACTION_POLICY = "open.action.v1"
+OPEN_ACTION_EVENT_TYPE = "core.open_action_resolved.v1"
+OPEN_ACTION_ROLL_LABEL = "open.action"
+
+MIN_OPEN_ACTION_DURATION = 60
+MAX_OPEN_ACTION_DURATION = 28_800  # 8 world hours
+MIN_OPEN_ACTION_NEED_DELTA = -30
+MAX_OPEN_ACTION_NEED_DELTA = 40
+MIN_OPEN_ACTION_RELATION_DELTA = -15
+MAX_OPEN_ACTION_RELATION_DELTA = 15
+MAX_OPEN_ACTION_SKILL_XP = 30
+MAX_OPEN_ACTION_TAGS_PER_ENTITY = 32
+
+OpenActionCategory = Literal[
+    "daily_life",
+    "craft_repair",
+    "social_gathering",
+    "persuasion",
+    "exploration",
+    "improvisation",
+]
+OpenActionDifficulty = Literal["trivial", "standard", "hard", "extreme"]
+OpenActionOutcome = Literal["succeeded", "partial", "failed"]
+OpenActionNeedKey = Literal["food", "water", "rest", "shelter", "safety", "social", "belonging"]
+OpenActionRelationDimension = Literal[
+    "familiarity", "affection", "trust", "respect", "hostility", "gratitude",
+]
+StateTagToken = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_.:-]+$")]
+
+DIFFICULTY_BASE_CHANCE: dict[OpenActionDifficulty, int] = {
+    "trivial": 90,
+    "standard": 70,
+    "hard": 45,
+    "extreme": 20,
+}
+
+
+class _OpenActionModel(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
+
+
+class ResourceCostPrimitive(_OpenActionModel):
+    """Strictly conserved resource deduction from the actor's real inventory."""
+
+    resource_id: ResourceName
+    quantity: ExactDecimal = Field(gt=Decimal("0"), le=Decimal("1000"))
+
+
+class StateTagChangePrimitive(_OpenActionModel):
+    """Bounded mutation of open narrative state tags on a co-located visible entity."""
+
+    target_id: UUID
+    add_tags: tuple[StateTagToken, ...] = Field(default=(), max_length=6)
+    remove_tags: tuple[StateTagToken, ...] = Field(default=(), max_length=6)
+
+    @model_validator(mode="after")
+    def non_empty_and_disjoint(self) -> StateTagChangePrimitive:
+        if not self.add_tags and not self.remove_tags:
+            raise ValueError("a state tag change must add or remove at least one tag")
+        if set(self.add_tags) & set(self.remove_tags):
+            raise ValueError("add_tags and remove_tags must be disjoint")
+        return self
+
+
+class NeedShiftPrimitive(_OpenActionModel):
+    """Bounded shift on one physiological or psychological need of the actor."""
+
+    need_key: OpenActionNeedKey
+    delta: StrictInt = Field(ge=MIN_OPEN_ACTION_NEED_DELTA, le=MAX_OPEN_ACTION_NEED_DELTA)
+
+    @field_validator("delta")
+    @classmethod
+    def non_zero(cls, value: int) -> int:
+        if value == 0:
+            raise ValueError("need shift delta must be non-zero")
+        return value
+
+
+class RelationShiftPrimitive(_OpenActionModel):
+    """Bounded shift on one directed relation dimension involving a co-located participant."""
+
+    target_id: UUID
+    dimension: OpenActionRelationDimension
+    delta: StrictInt = Field(ge=MIN_OPEN_ACTION_RELATION_DELTA, le=MAX_OPEN_ACTION_RELATION_DELTA)
+
+    @field_validator("delta")
+    @classmethod
+    def non_zero(cls, value: int) -> int:
+        if value == 0:
+            raise ValueError("relation shift delta must be non-zero")
+        return value
+
+
+class SkillXpPrimitive(_OpenActionModel):
+    """Bounded skill experience gain for practicing a registered skill."""
+
+    skill_id: ResourceName
+    xp: StrictInt = Field(ge=1, le=MAX_OPEN_ACTION_SKILL_XP)
+
+
+class OpenOutcomePrimitives(_OpenActionModel):
+    """Bounded world effects applied when an open action resolves to one outcome branch."""
+
+    tag_changes: tuple[StateTagChangePrimitive, ...] = Field(default=(), max_length=8)
+    need_shifts: tuple[NeedShiftPrimitive, ...] = Field(default=(), max_length=4)
+    relation_shifts: tuple[RelationShiftPrimitive, ...] = Field(default=(), max_length=6)
+    skill_xp: tuple[SkillXpPrimitive, ...] = Field(default=(), max_length=3)
+    witness_memory: str | None = Field(default=None, min_length=1, max_length=320)
+
+
+class OpenActionResolvedEvent(_OpenActionModel):
+    """Auditable, replayable resolution of one LLM-adjudicated open action."""
+
+    type: Literal["core.open_action_resolved.v1"] = OPEN_ACTION_EVENT_TYPE
+    event_id: UUID = Field(default_factory=uuid4)
+    world_id: UUID
+    branch_id: UUID
+    command_id: UUID
+    ruleset_version: str = Field(min_length=1, max_length=100)
+    policy_version: Literal["open.action.v1"] = OPEN_ACTION_POLICY
+    actor_id: UUID
+    location_id: UUID
+    participant_ids: tuple[UUID, ...] = Field(default=(), max_length=8)
+    category: OpenActionCategory
+    action_summary: str = Field(min_length=1, max_length=240)
+    difficulty: OpenActionDifficulty
+    skill_id: ResourceName | None = None
+    attribute_id: ResourceName | None = None
+    started_tick: StrictInt = Field(ge=-(2**63), le=2**63 - 1)
+    resolved_tick: StrictInt = Field(ge=-(2**63), le=2**63 - 1)
+    chance_percent: StrictInt = Field(ge=5, le=95)
+    roll: StrictInt = Field(ge=1, le=100)
+    roll_digest: str = Field(pattern=r"^[a-f0-9]{64}$")
+    outcome: OpenActionOutcome
+    applied_tag_changes: tuple[StateTagChangePrimitive, ...] = Field(default=(), max_length=8)
+    applied_need_shifts: tuple[NeedShiftPrimitive, ...] = Field(default=(), max_length=4)
+    applied_relation_shifts: tuple[RelationShiftPrimitive, ...] = Field(default=(), max_length=6)
+    applied_skill_xp: tuple[SkillXpPrimitive, ...] = Field(default=(), max_length=3)
+    visibility: JsonObject = Field(default_factory=lambda: {"policy": "author_only"})
+
+    @model_validator(mode="after")
+    def open_action_is_coherent(self) -> OpenActionResolvedEvent:
+        duration = self.resolved_tick - self.started_tick
+        if duration < MIN_OPEN_ACTION_DURATION or duration > MAX_OPEN_ACTION_DURATION:
+            raise ValueError("open action duration must fall within bounded limits")
+        if self.actor_id in self.participant_ids or len(self.participant_ids) != len(set(self.participant_ids)):
+            raise ValueError("participant_ids must be distinct from the actor and from each other")
+        expected_digest = open_action_roll_digest(
+            world_id=self.world_id,
+            branch_id=self.branch_id,
+            command_id=self.command_id,
+            ruleset_version=self.ruleset_version,
+        )
+        if self.roll_digest != expected_digest:
+            raise ValueError("open action roll_digest does not match its command seed")
+        expected_roll = int(expected_digest, 16) % 100 + 1
+        if self.roll != expected_roll:
+            raise ValueError("open action roll does not match its command digest")
+        if self.outcome != open_action_outcome(self.roll, self.chance_percent):
+            raise ValueError("open action outcome does not match roll and chance_percent")
+        return self
+
+
+def open_action_roll_digest(
+    *, world_id: UUID, branch_id: UUID, command_id: UUID, ruleset_version: str,
+) -> str:
+    """Stable command-scoped roll digest matching RuleEngine._roll."""
+    material = ":".join(
+        (str(world_id), str(branch_id), str(command_id), ruleset_version, OPEN_ACTION_ROLL_LABEL)
+    ).encode("utf-8")
+    return sha256(material).hexdigest()
+
+
+def open_action_chance(
+    actor: WorldEntity,
+    *,
+    difficulty: OpenActionDifficulty,
+    skill_id: str | None = None,
+    attribute_id: str | None = None,
+) -> int:
+    """Deterministic success percentage from difficulty tier + optional actor skill/attribute."""
+    chance = DIFFICULTY_BASE_CHANCE[difficulty]
+    if skill_id is not None:
+        raw_skills = actor.components.get("skills")
+        if raw_skills is not None:
+            try:
+                skills = SkillsComponent.model_validate(raw_skills)
+                entry = skills.skills.get(skill_id)
+                if entry is not None:
+                    chance += int(max(Decimal("0"), min(Decimal("100"), entry.level)) // Decimal("4"))
+            except Exception:
+                pass
+    if attribute_id is not None:
+        raw_attrs = actor.components.get("attributes")
+        if raw_attrs is not None:
+            try:
+                attrs = AttributesComponent.model_validate(raw_attrs)
+                val = attrs.values.get(attribute_id, 0)
+                if not isinstance(val, bool):
+                    num = Decimal(str(val))
+                    if num.is_finite():
+                        chance += max(-15, min(15, int(num) // 2))
+            except Exception:
+                pass
+    return max(5, min(95, chance))
+
+
+def open_action_outcome(roll_value: int, chance_percent: int) -> OpenActionOutcome:
+    """Map a 1..100 roll against chance_percent into succeeded / partial / failed."""
+    if roll_value <= chance_percent:
+        return "succeeded"
+    if roll_value <= min(95, chance_percent + 15):
+        return "partial"
+    return "failed"
+
+
+def apply_tag_change_to_component(
+    raw_component: object | None, change: StateTagChangePrimitive, event_id: UUID,
+) -> dict[str, object]:
+    """Deterministically apply add/remove open_state_tags with revision bump."""
+    if raw_component is not None:
+        existing = OpenStateTagsComponent.model_validate(raw_component)
+        current_tags = list(existing.tags)
+        next_revision = existing.revision + 1
+    else:
+        current_tags = []
+        next_revision = 1
+    remove_set = set(change.remove_tags)
+    updated_tags = [tag for tag in current_tags if tag not in remove_set]
+    for tag in change.add_tags:
+        if tag not in updated_tags:
+            updated_tags.append(tag)
+    if len(updated_tags) > MAX_OPEN_ACTION_TAGS_PER_ENTITY:
+        updated_tags = updated_tags[-MAX_OPEN_ACTION_TAGS_PER_ENTITY:]
+    return OpenStateTagsComponent(
+        tags=updated_tags,
+        revision=next_revision,
+        last_event_id=event_id,
+    ).model_dump(mode="json")

@@ -1,0 +1,249 @@
+from __future__ import annotations
+
+from decimal import Decimal
+from uuid import UUID, uuid4
+
+from world_engine.application.open_action_adjudicator import build_open_action_context
+from world_engine.domain.models import WorldState
+from world_engine.domain.open_actions import (
+    OPEN_ACTION_POLICY,
+    OpenActionResolvedEvent,
+    open_action_chance,
+    open_action_outcome,
+    open_action_roll_digest,
+)
+from world_engine.domain.reducers import apply_event, state_hash
+from world_engine.rules import RuleContext, RuleEngine
+
+
+def _open_world_state():
+    place_id, distant_place_id, actor_id, landlord_id, friend_id, radio_id = (uuid4() for _ in range(6))
+    parts_holder_id, parts_sink_id, relation_landlord_id, relation_friend_id = (uuid4() for _ in range(4))
+    state = WorldState.model_validate(
+        {
+            "player_id": str(actor_id),
+            "metadata": {"pack_id": "modern_city", "title": "Open Action Test City"},
+            "entities": {
+                str(place_id): {
+                    "id": str(place_id),
+                    "kind": "place",
+                    "name": "老街公寓客厅",
+                    "components": {"place": {"place_type": "site", "routes": []}},
+                },
+                str(distant_place_id): {
+                    "id": str(distant_place_id),
+                    "kind": "place",
+                    "name": "城北仓库",
+                    "components": {"place": {"place_type": "site", "routes": []}},
+                },
+                str(actor_id): {
+                    "id": str(actor_id),
+                    "kind": "character",
+                    "name": "林默",
+                    "location_id": str(place_id),
+                    "components": {
+                        "needs": {"rest": {"value": 60}, "social": {"value": 40}},
+                        "skills": {"skills": {"skill.mechanics": {"level": "40", "experience": 100}}},
+                        "attributes": {"values": {"attribute.dexterity": 10}},
+                    },
+                },
+                str(landlord_id): {
+                    "id": str(landlord_id),
+                    "kind": "character",
+                    "name": "房东老周",
+                    "location_id": str(place_id),
+                    "components": {"public_role": "房东"},
+                },
+                str(friend_id): {
+                    "id": str(friend_id),
+                    "kind": "character",
+                    "name": "苏青",
+                    "location_id": str(distant_place_id),
+                    "components": {"public_role": "邻居"},
+                },
+                str(radio_id): {
+                    "id": str(radio_id),
+                    "kind": "item",
+                    "name": "坏掉的老式收音机",
+                    "location_id": str(place_id),
+                    "components": {
+                        "public_description": "一台外壳生锈、无法出声的老式收音机。",
+                        "open_state_tags": {"tags": ["broken"], "revision": 1},
+                    },
+                },
+            },
+            "resource_accounts": {
+                str(parts_holder_id): {
+                    "resource_id": "electronic_parts",
+                    "balance": "2",
+                    "owner_id": str(actor_id),
+                    "account_type": "holder",
+                },
+                str(parts_sink_id): {
+                    "resource_id": "electronic_parts",
+                    "balance": "0",
+                    "owner_id": None,
+                    "account_type": "consumption_sink",
+                },
+            },
+            "relations": [
+                {
+                    "id": str(relation_landlord_id),
+                    "from_id": str(landlord_id),
+                    "to_id": str(actor_id),
+                    "dimensions": {"trust": 10},
+                },
+                {
+                    "id": str(relation_friend_id),
+                    "from_id": str(friend_id),
+                    "to_id": str(actor_id),
+                    "dimensions": {"affection": 20},
+                },
+            ],
+        }
+    )
+    return state, place_id, distant_place_id, actor_id, landlord_id, friend_id, radio_id, parts_holder_id
+
+
+def _context(actor_id: UUID, command_id: UUID) -> RuleContext:
+    return RuleContext(
+        world_id=UUID(int=10),
+        branch_id=UUID(int=20),
+        command_id=command_id,
+        actor_id=actor_id,
+        ruleset_version="1.0.0",
+    )
+
+
+def _find_command_for_outcome(state: WorldState, actor_id: UUID, target_outcome: str, **kwargs) -> UUID:
+    actor = state.entities[actor_id]
+    chance = open_action_chance(actor, **kwargs)
+    for seed in range(1, 500):
+        cmd_id = UUID(int=1000 + seed)
+        digest = open_action_roll_digest(
+            world_id=UUID(int=10), branch_id=UUID(int=20), command_id=cmd_id, ruleset_version="1.0.0",
+        )
+        roll_val = int(digest, 16) % 100 + 1
+        if open_action_outcome(roll_val, chance) == target_outcome:
+            return cmd_id
+    raise AssertionError(f"Could not find deterministic command seed for {target_outcome}")
+
+
+def test_open_action_repair_appliance_consumes_parts_updates_tags_xp_trust_and_replays():
+    state, _, _, actor_id, landlord_id, _, radio_id, parts_holder_id = _open_world_state()
+    cmd_id = _find_command_for_outcome(
+        state, actor_id, "succeeded",
+        difficulty="standard", skill_id="skill.mechanics", attribute_id="attribute.dexterity",
+    )
+    intent = {
+        "kind": "open_action",
+        "category": "craft_repair",
+        "action_summary": "拆机检修房东坏掉的老式收音机",
+        "duration_seconds": 3600,
+        "difficulty": "standard",
+        "skill_id": "skill.mechanics",
+        "attribute_id": "attribute.dexterity",
+        "participant_ids": [str(landlord_id)],
+        "resource_costs": [{"resource_id": "electronic_parts", "quantity": "1"}],
+        "on_success": {
+            "tag_changes": [{"target_id": str(radio_id), "remove_tags": ["broken"], "add_tags": ["repaired", "working"]}],
+            "need_shifts": [{"need_key": "rest", "delta": -10}],
+            "relation_shifts": [{"target_id": str(landlord_id), "dimension": "trust", "delta": 8}],
+            "skill_xp": [{"skill_id": "skill.mechanics", "xp": 20}],
+            "witness_memory": "林默用电子零件修好了客厅里生锈的老式收音机。",
+        },
+        "on_partial": {
+            "tag_changes": [{"target_id": str(radio_id), "remove_tags": ["broken"], "add_tags": ["working_noisily"]}],
+        },
+        "on_failure": {
+            "tag_changes": [{"target_id": str(radio_id), "add_tags": ["short_circuited"]}],
+        },
+    }
+    res = RuleEngine().evaluate(state, intent, _context(actor_id, cmd_id))
+    assert res.outcome.status == "succeeded"
+    assert res.outcome.code == "open_action_succeeded"
+    resolved = next(e for e in res.events if isinstance(e, OpenActionResolvedEvent))
+    assert resolved.policy_version == OPEN_ACTION_POLICY
+
+    after = state
+    for event in res.events:
+        after = apply_event(after, event)
+
+    # Deterministic replay produces identical state hash.
+    replayed = state
+    for event in res.events:
+        replayed = apply_event(replayed, event)
+    assert state_hash(after) == state_hash(replayed)
+
+    assert after.resource_accounts[parts_holder_id].balance == Decimal("1")
+    assert after.entities[radio_id].components["open_state_tags"]["tags"] == ["repaired", "working"]
+    assert after.entities[actor_id].components["skills"]["skills"]["skill.mechanics"]["experience"] == 120
+    landlord_rel = next(r for r in after.relations if r.from_id == landlord_id and r.to_id == actor_id)
+    assert landlord_rel.dimensions["trust"] == 18
+    witness_owners = {rec.owner_id for rec in after.knowledge if rec.source_event_id == resolved.event_id}
+    assert witness_owners == {actor_id, landlord_id}
+
+
+def test_open_action_shared_party_updates_needs_relations_and_context_visibility():
+    state, place_id, _, actor_id, landlord_id, _, _, _ = _open_world_state()
+    ctx = build_open_action_context(state, actor_id)
+    assert ctx["actor"]["inventory"] == {"electronic_parts": "2"}
+    assert len(ctx["co_located_people"]) == 1  # distant friend is strictly excluded!
+    assert ctx["co_located_people"][0]["id"] == str(landlord_id)
+    assert ctx["local_items"][0]["state_tags"] == ["broken"]
+
+    cmd_id = _find_command_for_outcome(state, actor_id, "succeeded", difficulty="trivial")
+    intent = {
+        "kind": "open_action",
+        "category": "social_gathering",
+        "action_summary": "在客厅煮茶聊天开一场小型邻里茶话会",
+        "duration_seconds": 5400,
+        "difficulty": "trivial",
+        "participant_ids": [str(landlord_id)],
+        "on_success": {
+            "tag_changes": [{"target_id": str(place_id), "add_tags": ["tea_party_hosted"]}],
+            "need_shifts": [{"need_key": "social", "delta": 30}],
+            "relation_shifts": [{"target_id": str(landlord_id), "dimension": "familiarity", "delta": 6}],
+            "witness_memory": "林默和房东老周在客厅举办了一场轻松的茶话会。",
+        },
+    }
+    res = RuleEngine().evaluate(state, intent, _context(actor_id, cmd_id))
+    assert res.outcome.status == "succeeded"
+    after = state
+    for event in res.events:
+        after = apply_event(after, event)
+    assert "tea_party_hosted" in after.entities[place_id].components["open_state_tags"]["tags"]
+    assert after.entities[actor_id].components["needs"]["social"]["value"] == 70
+
+
+def test_open_action_rejects_insufficient_resources_and_distant_targets():
+    state, _, _, actor_id, _, friend_id, _, _ = _open_world_state()
+    engine = RuleEngine()
+
+    # 1. Insufficient inventory cannot bypass conservation.
+    bad_cost = engine.evaluate(
+        state,
+        {
+            "kind": "open_action",
+            "action_summary": "消耗不存在的十份电子零件",
+            "resource_costs": [{"resource_id": "electronic_parts", "quantity": "10"}],
+        },
+        _context(actor_id, UUID(int=77)),
+    )
+    assert bad_cost.outcome.status == "rejected"
+    assert bad_cost.outcome.code == "open_action_resource_unavailable"
+    assert bad_cost.events == []
+
+    # 2. Distant character cannot be pulled into a local party or relation shift.
+    bad_participant = engine.evaluate(
+        state,
+        {
+            "kind": "open_action",
+            "action_summary": "强行把远在城北的邻居拉进客厅茶话会",
+            "participant_ids": [str(friend_id)],
+        },
+        _context(actor_id, UUID(int=78)),
+    )
+    assert bad_participant.outcome.status == "rejected"
+    assert bad_participant.outcome.code == "open_action_participant_unavailable"
+    assert bad_participant.events == []

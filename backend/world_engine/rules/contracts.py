@@ -25,6 +25,14 @@ from world_engine.domain.institutional_credit import MAX_INSTITUTIONAL_CREDIT_MI
 from world_engine.domain.json_types import JsonObject
 from world_engine.domain.models import DomainEvent, ContractModel
 from world_engine.domain.market_pricing import MAX_PRICE_MINOR
+from world_engine.domain.open_actions import (
+    MAX_OPEN_ACTION_DURATION,
+    MIN_OPEN_ACTION_DURATION,
+    OpenActionCategory,
+    OpenActionDifficulty,
+    OpenOutcomePrimitives,
+    ResourceCostPrimitive,
+)
 from world_engine.domain.relationship_invitations import InvitationMeeting
 from world_engine.domain.relationship_partnerships import PartnershipTerms
 from world_engine.domain.social_requests import DialogueRequestTask
@@ -677,12 +685,30 @@ class WaitIntent(IntentModel):
     duration_ticks: int = Field(gt=0, le=2**63 - 1)
 
 
+class OpenActionIntent(IntentModel):
+    """LLM-adjudicated open action resolved through bounded deterministic primitives."""
+
+    kind: Literal["open_action"] = "open_action"
+    category: OpenActionCategory = "daily_life"
+    action_summary: str = Field(min_length=1, max_length=240)
+    duration_seconds: StrictInt = Field(default=1800, ge=MIN_OPEN_ACTION_DURATION, le=MAX_OPEN_ACTION_DURATION)
+    difficulty: OpenActionDifficulty = "standard"
+    skill_id: ResourceName | None = None
+    attribute_id: ResourceName | None = None
+    participant_ids: tuple[UUID, ...] = Field(default=(), max_length=8)
+    resource_costs: tuple[ResourceCostPrimitive, ...] = Field(default=(), max_length=4)
+    on_success: OpenOutcomePrimitives = Field(default_factory=OpenOutcomePrimitives)
+    on_partial: OpenOutcomePrimitives = Field(default_factory=OpenOutcomePrimitives)
+    on_failure: OpenOutcomePrimitives = Field(default_factory=OpenOutcomePrimitives)
+
+
 ActionIntent = Annotated[
     MoveIntent
     | RetreatIntent
     | ExploreIntent
     | SpeakIntent
     | ImprovisedCheckIntent
+    | OpenActionIntent
     | WeighEvidenceIntent
     | AskNpcClaimIntent
     | OpenInvestigationCaseIntent

@@ -1181,6 +1181,23 @@ class ScheduledEventRecord(ComponentModel):
 
 
 @dataclass(frozen=True, slots=True)
+class OpenStateTagsComponent(ComponentModel):
+    """Reducer-owned open narrative state tags (e.g., broken/repaired, party_hosted)."""
+
+    tags: list[Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_.:-]+$")]] = Field(
+        default_factory=list, max_length=32,
+    )
+    revision: int = Field(default=1, ge=1)
+    last_event_id: UUID | None = None
+
+    @field_validator("tags")
+    @classmethod
+    def tags_are_unique(cls, value: list[str]) -> list[str]:
+        if len(value) != len(set(value)):
+            raise ValueError("open_state_tags must not contain duplicate tags")
+        return value
+
+
 class ComponentSpec:
     schema: Any
     entity_kinds: frozenset[str]
@@ -1230,6 +1247,7 @@ COMPONENT_REGISTRY: dict[str, ComponentSpec] = {
     "parent_id": ComponentSpec(UUID, _ALL_ENTITIES, replaceable=False),
     "historical_evidence": ComponentSpec(HistoricalEvidenceArtifact, frozenset({"item"}), replaceable=False),
     "investigation_case": ComponentSpec(InvestigationCaseDefinition, frozenset({"item"}), replaceable=False),
+    "open_state_tags": ComponentSpec(OpenStateTagsComponent, _ALL_ENTITIES, replaceable=False),
 }
 
 _COMPONENT_ADAPTERS = {name: TypeAdapter(spec.schema) for name, spec in COMPONENT_REGISTRY.items()}

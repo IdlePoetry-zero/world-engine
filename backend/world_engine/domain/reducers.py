@@ -214,6 +214,12 @@ from .adjudication import (
 )
 from .inventory import FifoLotAllocation, allocate_fifo_lots, reduce_fifo_inventory
 from .background_routine import advance_background_routine
+from .open_actions import (
+    OPEN_ACTION_POLICY,
+    OpenActionResolvedEvent,
+    apply_tag_change_to_component,
+    open_action_chance,
+)
 from .combat_truce import CombatTruceChangedEvent, plan_combat_truce
 from .combat import (
     COMBAT_ATTACK_POLICY,
@@ -952,6 +958,57 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
         # This event is an audit record only. Success observations are appended
         # separately and must be bound to this event by storage batch validation.
         return state
+
+    if isinstance(event, OpenActionResolvedEvent):
+        try:
+            event = OpenActionResolvedEvent.model_validate(event.model_dump(mode="python"))
+        except Exception as exc:
+            raise InvalidEvent(f"Open action failed registered-policy validation: {exc}") from exc
+        if event.event_id != uuid5(event.command_id, f"{event.ruleset_version}:open_action.resolved"):
+            raise InvalidEvent("Open action event id must be bound to its command.")
+        if event.policy_version != OPEN_ACTION_POLICY:
+            raise InvalidEvent("Open action policy version is not registered.")
+        if state.current_tick != event.started_tick:
+            raise InvalidEvent("Open action must resolve from its recorded world-time boundary.")
+        actor = state.entities.get(event.actor_id)
+        location = state.entities.get(event.location_id)
+        if (
+            actor is None or actor.kind not in {"character", "person"} or actor.status != "active"
+            or location is None or location.kind not in {"place", "location"} or location.status != "active"
+            or actor.location_id != location.id
+        ):
+            raise InvalidEvent("Open action requires an active character at an active registered place.")
+        for participant_id in event.participant_ids:
+            participant = state.entities.get(participant_id)
+            if (
+                participant is None
+                or participant.kind not in {"character", "person"}
+                or participant.status != "active"
+                or participant.location_id != location.id
+            ):
+                raise InvalidEvent("Open action participants must be active co-located characters.")
+        expected_chance = open_action_chance(
+            actor, difficulty=event.difficulty, skill_id=event.skill_id, attribute_id=event.attribute_id,
+        )
+        if event.chance_percent != expected_chance:
+            raise InvalidEvent("Open action chance does not match the actor's registered state and difficulty.")
+        if not event.applied_tag_changes:
+            return state
+        entities = dict(state.entities)
+        for change in event.applied_tag_changes:
+            target = entities.get(change.target_id)
+            if (
+                target is None
+                or target.status != "active"
+                or (target.id != location.id and target.location_id != location.id)
+            ):
+                raise InvalidEvent("Open action state tag targets must be active and co-located.")
+            components = dict(target.components)
+            components["open_state_tags"] = apply_tag_change_to_component(
+                components.get("open_state_tags"), change, event.event_id,
+            )
+            entities[target.id] = target.model_copy(update={"components": components})
+        return _validated_state(state, {"entities": entities})
 
     if isinstance(event, CombatExchangeResolvedEvent):
         try:
