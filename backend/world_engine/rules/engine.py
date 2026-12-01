@@ -2490,6 +2490,8 @@ class RuleEngine:
         actor: WorldEntity,
         intent: OpenActionIntent,
         context: RuleContext,
+        *,
+        advance_clock: bool = True,
     ) -> RuleResolution:
         duration = intent.duration_seconds
         issue = self._duration_issue(state, actor, duration)
@@ -2605,6 +2607,7 @@ class RuleEngine:
         )
 
         end_tick = state.current_tick + duration
+        record_tick = end_tick if advance_clock else state.current_tick
         resolved_event_id = self._event_id(context, "open_action.resolved")
         visible_subjects = sorted({str(actor.id), *(str(pid) for pid in intent.participant_ids)})
         resolved_event = OpenActionResolvedEvent(
@@ -2658,7 +2661,7 @@ class RuleEngine:
                     dimensions={},
                     label=desired_label_by_target.get(target_id, "acquaintance"),
                     evidence_refs=[resolved_event_id],
-                    updated_tick=end_tick,
+                    updated_tick=record_tick,
                 )
                 known_rel_by_target[target_id] = new_rel
                 established_events.append(
@@ -2748,7 +2751,7 @@ class RuleEngine:
                             "confidence": "1",
                             "source_event_id": str(resolved_event_id),
                             "source_refs": [str(resolved_event_id)],
-                            "received_tick": end_tick,
+                            "received_tick": record_tick,
                             "visibility": {"policy": "private"},
                         },
                         visibility={"policy": "subject_ids", "subject_ids": [str(witness_id)]},
@@ -2826,7 +2829,7 @@ class RuleEngine:
                 "roll": roll.value,
                 "participant_ids": [str(pid) for pid in intent.participant_ids],
             },
-            elapsed_ticks=duration,
+            elapsed_ticks=duration if advance_clock else 0,
             events=events,
             rolls=[roll],
         )

@@ -314,7 +314,7 @@ class OpenActionAdjudicator:
     ) -> OpenActionAdjudicationEnvelope:
         context = build_open_action_context(state, actor_id)
         request = ModelRequest(
-            role=RoleTask.INTENT,
+            role_task=RoleTask.INTENT,
             messages=[
                 ChatMessage("system", _PLAYER_ADJUDICATOR_SYSTEM_PROMPT),
                 ChatMessage(
@@ -326,7 +326,7 @@ class OpenActionAdjudicator:
                 ),
             ],
             output_schema=OPEN_ACTION_ADJUDICATION_SCHEMA,
-            trace=trace,
+            trace_context=trace or TraceContext(),
         )
         response = await self.models.generate(scope, request)
         return _parse_adjudication_response(response)
@@ -342,7 +342,7 @@ class OpenActionAdjudicator:
     ) -> OpenActionAdjudicationEnvelope:
         context = build_open_action_context(state, npc_id)
         request = ModelRequest(
-            role=RoleTask.NPC_DECISION,
+            role_task=RoleTask.NPC_DECISION,
             messages=[
                 ChatMessage("system", _KEY_NPC_DECISION_SYSTEM_PROMPT),
                 ChatMessage(
@@ -357,7 +357,7 @@ class OpenActionAdjudicator:
                 ),
             ],
             output_schema=OPEN_ACTION_ADJUDICATION_SCHEMA,
-            trace=trace,
+            trace_context=trace or TraceContext(),
         )
         response = await self.models.generate(scope, request)
         return _parse_adjudication_response(response)
@@ -374,7 +374,7 @@ class OpenActionAdjudicator:
         """Direct a multi-NPC shared social scene (party, book club, meal, collaboration) in 1 LLM call."""
         context = build_open_action_context(state, host_npc_id)
         request = ModelRequest(
-            role=RoleTask.SOCIAL_ADJUDICATION,
+            role_task=RoleTask.SOCIAL_ADJUDICATION,
             messages=[
                 ChatMessage("system", _GROUP_SCENE_DIRECTOR_SYSTEM_PROMPT),
                 ChatMessage(
@@ -389,7 +389,7 @@ class OpenActionAdjudicator:
                 ),
             ],
             output_schema=OPEN_ACTION_ADJUDICATION_SCHEMA,
-            trace=trace,
+            trace_context=trace or TraceContext(),
         )
         response = await self.models.generate(scope, request)
         return _parse_adjudication_response(response)

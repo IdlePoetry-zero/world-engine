@@ -323,6 +323,7 @@ def build_application(*, data_directory: Path | None = None, catalog=None, port:
                 if media_task is not None:
                     media_task.cancel()
                     await asyncio.gather(media_task, return_exceptions=True)
+                await gateway.aclose()
                 database.dispose()
                 process_lock.close()
 

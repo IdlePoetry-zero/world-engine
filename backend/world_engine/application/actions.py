@@ -500,7 +500,7 @@ class RulesActionDispatcher:
             if (
                 self.open_action_adjudicator is not None
                 and review_action is None
-                and request.mode == "action"
+                and intent == "action"
             ):
                 adjudication = await self.open_action_adjudicator.adjudicate_player_action(
                     scope,
@@ -508,10 +508,9 @@ class RulesActionDispatcher:
                     request.actor_id,
                     request.text,
                     trace=TraceContext(
-                        world_id=request.world_id,
-                        branch_id=request.branch_id,
-                        actor_id=request.actor_id,
-                        parent_trace=request.request_id,
+                        world_id=str(request.world_id),
+                        branch_id=str(request.branch_id),
+                        parent_trace=str(request.request_id),
                     ),
                 )
                 if adjudication.decision == "execute" and adjudication.intent is not None:
@@ -523,7 +522,7 @@ class RulesActionDispatcher:
                     return response(
                         request,
                         "clarification",
-                        adjudication.reason or proposal["clarification"] or "当前条件下无法执行该行动。",
+                        proposal["clarification"] or adjudication.reason or "当前条件下无法执行该行动。",
                         False,
                     )
             else:

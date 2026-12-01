@@ -81,6 +81,12 @@ class ModelGateway:
         self._sleep = sleeper
         self._jitter = jitter
 
+    async def aclose(self) -> None:
+        for adapter in self._adapters.values():
+            close_fn = getattr(adapter, "aclose", None)
+            if callable(close_fn):
+                await close_fn()
+
     async def discover(self, config: ProviderConfig, timeout: TimeoutPolicy | None = None) -> list[Any]:
         adapter = self._adapter(config)
         policy = timeout or TimeoutPolicy()

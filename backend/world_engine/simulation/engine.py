@@ -3701,9 +3701,14 @@ class SimulationEngine:
                         actor_id=actor_id,
                         ruleset_version=context.ruleset_version,
                     )
-                    res = self.rule_engine.evaluate(state, intent, rule_ctx)
+                    actor_entity = state.entities.get(actor_id)
+                    if self._native_rule_engine and actor_entity is not None:
+                        res = self.rule_engine._open_action(
+                            state, actor_entity, intent, rule_ctx, advance_clock=False,
+                        )
+                    else:
+                        res = self.rule_engine.evaluate(state, intent, rule_ctx)
                     if res.outcome.status != "rejected":
-                        # Keep clock aligned with the scheduled boundary to prevent overshooting peer due events.
                         events.extend(e for e in res.events if not isinstance(e, TimeAdvancedEvent))
                 except Exception:
                     pass

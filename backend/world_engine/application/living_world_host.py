@@ -102,14 +102,13 @@ async def invoke_living_npc_beat(operations, repository, scope, lease, job, deci
     allow_group = bool(schedule.payload.get("allow_group_scene", True))
     use_group_scene = allow_group and len(context["co_located_people"]) >= 1 and (schedule.completed_runs % 2 == 1)
     adjudicator = OpenActionAdjudicator(operations)
-    trace = TraceContext(
-        request_id=str(decision.request_id),
-        world_id=str(lease.world_id),
-        branch_id=str(lease.branch_id),
-        job_id=str(lease.job_id),
-        actor_id=str(actor_id),
-    )
     try:
+        trace = TraceContext(
+            request_id=str(decision.request_id),
+            world_id=str(lease.world_id),
+            branch_id=str(lease.branch_id),
+            job_id=str(lease.job_id),
+        )
         if use_group_scene:
             envelope = await adjudicator.propose_group_scene_action(
                 scope, view.state, actor_id, trace=trace,
@@ -194,21 +193,21 @@ async def invoke_macro_evolution_beat(operations, repository, scope, lease, job,
             "sample_residents": local_residents,
         },
     }
-    request = ModelRequest(
-        role=RoleTask.SOCIAL_ADJUDICATION,
-        messages=[
-            ChatMessage("system", _MACRO_DIRECTOR_SYSTEM_PROMPT),
-            ChatMessage("user", json.dumps(prompt_payload, ensure_ascii=False)),
-        ],
-        output_schema=_MACRO_PROPOSAL_SCHEMA,
-        trace=TraceContext(
-            request_id=str(decision.request_id),
-            world_id=str(lease.world_id),
-            branch_id=str(lease.branch_id),
-            job_id=str(lease.job_id),
-        ),
-    )
     try:
+        request = ModelRequest(
+            role_task=RoleTask.SOCIAL_ADJUDICATION,
+            messages=[
+                ChatMessage("system", _MACRO_DIRECTOR_SYSTEM_PROMPT),
+                ChatMessage("user", json.dumps(prompt_payload, ensure_ascii=False)),
+            ],
+            output_schema=_MACRO_PROPOSAL_SCHEMA,
+            trace_context=TraceContext(
+                request_id=str(decision.request_id),
+                world_id=str(lease.world_id),
+                branch_id=str(lease.branch_id),
+                job_id=str(lease.job_id),
+            ),
+        )
         raw_res = await operations.generate(scope, request)
         normalized = getattr(raw_res, "normalized_output", None)
         if normalized is not None:

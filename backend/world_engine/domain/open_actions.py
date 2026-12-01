@@ -59,8 +59,12 @@ OpenActionDifficulty = Literal["trivial", "standard", "hard", "extreme"]
 OpenActionOutcome = Literal["succeeded", "partial", "failed"]
 OpenActionNeedKey = Literal["food", "water", "rest", "shelter", "safety", "social", "belonging"]
 OpenActionRelationDimension = Literal[
-    "familiarity", "affection", "trust", "respect", "hostility", "gratitude",
+    "familiarity", "affinity", "trust", "respect", "fear", "resentment", "gratitude",
 ]
+_RELATION_DIMENSION_ALIASES: dict[str, OpenActionRelationDimension] = {
+    "affection": "affinity",
+    "hostility": "resentment",
+}
 RelationLabelToken = Literal[
     "stranger",
     "acquaintance",
@@ -146,6 +150,13 @@ class RelationShiftPrimitive(_OpenActionModel):
     target_id: UUID
     dimension: OpenActionRelationDimension
     delta: StrictInt = Field(ge=MIN_OPEN_ACTION_RELATION_DELTA, le=MAX_OPEN_ACTION_RELATION_DELTA)
+
+    @field_validator("dimension", mode="before")
+    @classmethod
+    def normalize_dimension_alias(cls, value: object) -> object:
+        if isinstance(value, str):
+            return _RELATION_DIMENSION_ALIASES.get(value.strip(), value)
+        return value
 
     @field_validator("delta")
     @classmethod

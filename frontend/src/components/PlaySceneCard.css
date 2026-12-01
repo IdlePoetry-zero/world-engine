@@ -11,7 +11,7 @@
 
 .scene-play .play-topline { align-items: center; }
 .scene-play .play-topline h1 { color: #f1e8d6; margin: 0; overflow-wrap: anywhere; }
-.scene-play .play-statusbar { margin: 0; font-size: 10px; flex-wrap: wrap; }
+.scene-play .play-statusbar { margin: 0; font-size: 12px; flex-wrap: wrap; }
 .scene-play .status-version { overflow-wrap: anywhere; }
 
 .scene-play-grid {
@@ -76,22 +76,22 @@
 .play-scene-stage figure[data-speaking='true'] { opacity: 1; }
 .play-scene-stage figure[data-speaking='true'] figcaption { border-color: #ddc08c; }
 .play-scene-stage img { width: 100%; height: 108px; object-fit: contain; object-position: bottom center; }
-.play-scene-stage figcaption { padding: 3px 5px; background: #1e312b; border: 1px solid #b2aa8770; border-radius: 5px; font-size: 11px; text-align: center; overflow-wrap: anywhere; }
-.play-scene-stage figcaption small { display: block; color: #ecddbe; font-size: 10px; }
+.play-scene-stage figcaption { padding: 3px 5px; background: #1e312b; border: 1px solid #b2aa8770; border-radius: 5px; font-size: 13px; text-align: center; overflow-wrap: anywhere; }
+.play-scene-stage figcaption small { display: block; color: #ecddbe; font-size: 12px; }
 .play-scene-stage-initial { display: grid; place-items: center; width: min(100%, 43px); aspect-ratio: 1; margin-bottom: 4px; background: #586553; border: 1px solid #d7c9a9; border-radius: 50%; }
 
 .play-scene-context { display: grid; padding: 14px 18px 18px; gap: 13px; }
 .play-scene-player { display: flex; align-items: center; flex-wrap: wrap; gap: 7px; color: var(--scene-muted); font-size: 12px; }
 .play-scene-player > span { min-width: 0; overflow-wrap: anywhere; }
 .play-scene-player strong { color: var(--scene-ink); }
-.play-scene-player small { margin-left: auto; padding: 2px 6px; color: var(--scene-green); background: #e1e7d9; border-radius: 4px; font-size: 11px; }
+.play-scene-player small { margin-left: auto; padding: 2px 6px; color: var(--scene-green); background: #e1e7d9; border-radius: 4px; font-size: 13px; }
 .play-scene-description, .play-scene-empty { margin: 0; color: var(--scene-muted); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
 .play-scene-description { white-space: pre-line; }
 
 .play-scene-section { min-width: 0; border-top: 1px solid var(--scene-paper-line); padding-top: 12px; }
 .play-scene-section h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 8px; font-size: 13px; }
 .play-scene-section h3 svg { color: var(--scene-green); }
-.play-scene-section h3 small { margin-left: auto; color: var(--scene-muted); font-size: 11px; font-weight: 400; }
+.play-scene-section h3 small { margin-left: auto; color: var(--scene-muted); font-size: 13px; font-weight: 400; }
 .play-scene-list { display: grid; gap: 5px; }
 .play-scene-more { color: var(--scene-green); font-size: 12px; }
 .play-scene-more summary, .play-scene-relation summary { padding-block: 4px; cursor: pointer; }
@@ -125,7 +125,7 @@
 .play-scene-opportunity .play-scene-observe { justify-self: start; }
 .play-scene-travel, .play-scene-goal { display: grid; gap: 5px; align-items: start; font-size: 13px; }
 .play-scene-goal { padding: 6px 0; overflow-wrap: anywhere; }
-.play-scene-goal small { color: var(--scene-muted); font-size: 11px; }
+.play-scene-goal small { color: var(--scene-muted); font-size: 13px; }
 .play-scene-goal .play-scene-observe { justify-self: start; }
 .play-scene-quick-actions { display: flex; flex-wrap: wrap; gap: 6px; }
 .scene-draft-stale { display: flex; align-items: baseline; flex-wrap: wrap; gap: 6px; margin-top: 6px; font-size: 12px; color: #723e2a; }
@@ -147,7 +147,7 @@
 .play-scene-observe { min-height: 39px; font-weight: 600; }
 .play-scene-exit { min-height: 38px; background: transparent; border-color: var(--scene-paper-line); }
 .play-scene-exit > span { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 8px; overflow-wrap: anywhere; min-width: 0; }
-.play-scene-exit small { color: var(--scene-muted); font-size: 11px; }
+.play-scene-exit small { color: var(--scene-muted); font-size: 13px; }
 .play-scene-observe svg:last-child, .play-scene-exit svg:last-child { margin-left: auto; flex-shrink: 0; }
 .play-scene-card button:hover:not(:disabled) { background: #dfe5d5; }
 .play-scene-card button:disabled { opacity: .65; cursor: default; }
@@ -156,10 +156,10 @@
 .play-scene-person { min-width: 0; padding: 6px 0; }
 .play-scene-person-row { display: flex; align-items: center; gap: 8px; }
 .play-scene-person-row > span:nth-child(2) { min-width: 0; flex: 1; display: grid; gap: 2px; font-size: 12px; overflow-wrap: anywhere; }
-.play-scene-person-row small { color: var(--scene-muted); font-size: 11px; }
+.play-scene-person-row small { color: var(--scene-muted); font-size: 13px; }
 .play-scene-initial { display: grid; place-items: center; flex: none; width: 29px; height: 29px; color: #355043; background: #e3e3d2; border-radius: 50%; font: 12px var(--scene-serif); }
 .play-scene-talk { flex: none; min-height: 30px; }
-.play-scene-relation { margin: 3px 0 0 37px; color: var(--scene-muted); font-size: 11px; overflow-wrap: anywhere; }
+.play-scene-relation { margin: 3px 0 0 37px; color: var(--scene-muted); font-size: 13px; overflow-wrap: anywhere; }
 .play-scene-relation dl { display: grid; gap: 4px; margin: 4px 0; }
 .play-scene-relation dl > div { display: flex; justify-content: space-between; gap: 7px; }
 .play-scene-relation dd, .play-scene-relation p { margin: 0; }
@@ -195,10 +195,10 @@
 .scene-play .scene-story .message-error .message-content { background: #f5e6df; border-color: #e2c8ba; }
 .scene-play .scene-story .message-meta { color: var(--scene-green); flex-wrap: wrap; }
 .scene-play .scene-story .message-meta strong { font-size: 12px; }
-.scene-play .scene-story .message-meta :is(span, small) { color: var(--scene-muted); font-size: 10px; }
+.scene-play .scene-story .message-meta :is(span, small) { color: var(--scene-muted); font-size: 12px; }
 .scene-play .scene-story .message-content p { color: var(--scene-ink); font-size: 14px; line-height: 1.75; }
-.scene-play .scene-story :is(.message-references, .message-reference, .job-strip, .job-strip strong, .typing-indicator em) { color: var(--scene-muted); font-size: 11px; }
-.scene-play .scene-story :is(.text-button, .retry-send) { color: var(--scene-green); font-size: 11px; }
+.scene-play .scene-story :is(.message-references, .message-reference, .job-strip, .job-strip strong, .typing-indicator em) { color: var(--scene-muted); font-size: 13px; }
+.scene-play .scene-story :is(.text-button, .retry-send) { color: var(--scene-green); font-size: 13px; }
 .scene-play .scene-story :is(.job-strip, .message-reference) { background: #ede7d8; border-color: #d9ceb8; }
 .scene-play .scene-story .typing-indicator span { border-color: #48684d; }
 .scene-play .scene-story .job-pulse { background: #8f7050; }
@@ -217,13 +217,13 @@
 .scene-play .scene-story .composer:focus-within { border-color: #597865; }
 .scene-play .scene-story .composer textarea { min-height: 59px; color: var(--scene-ink); font-size: 14px; }
 .scene-play .scene-story .composer textarea::placeholder { color: #706b5f; }
-.scene-play .scene-story .composer-footer { color: var(--scene-muted); font-size: 11px; }
-.scene-play .scene-story .composer-footer kbd { color: var(--scene-muted); background: #ede5d4; border-color: #d2c7b0; font-size: 10px; }
+.scene-play .scene-story .composer-footer { color: var(--scene-muted); font-size: 13px; }
+.scene-play .scene-story .composer-footer kbd { color: var(--scene-muted); background: #ede5d4; border-color: #d2c7b0; font-size: 12px; }
 .scene-play .scene-story .kbd-divider { color: var(--scene-muted); }
 .scene-play .scene-story .send-button { width: 37px; height: 37px; color: #f5efe4; background: #315f4e; border-color: #315f4e; }
 .scene-play .scene-story .send-button:hover:not(:disabled) { background: #21483d; }
 .scene-play .scene-story .send-button:disabled { color: #fff9ed; background: #617266; border-color: #617266; opacity: .73; }
-.scene-play .scene-story .composer-note, .scene-play .scene-story .profile-chip { color: var(--scene-muted); font-size: 11px; }
+.scene-play .scene-story .composer-note, .scene-play .scene-story .profile-chip { color: var(--scene-muted); font-size: 13px; }
 .scene-play .scene-story .profile-chip { background: #e2e4d4; border-color: #c8cbb8; }
 
 .scene-tools { align-self: stretch; color: #dce6dc; background: #152522; border: 1px solid #30423a; border-radius: 9px; }

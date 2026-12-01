@@ -300,7 +300,7 @@ def test_open_action_establishes_stranger_relation_transitions_label_and_updates
 
     rel = next(r for r in after.relations if r.from_id == stranger_id and r.to_id == actor_id)
     assert rel.label == "friend"
-    assert rel.dimensions["affection"] == 12
+    assert rel.dimensions["affinity"] == 12
     inner = after.entities[actor_id].components["inner_state"]
     assert inner["mood"] == "兴致勃勃"
     assert inner["active_whim"] == "周末约陆川去城郊采风"

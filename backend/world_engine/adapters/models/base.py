@@ -54,16 +54,45 @@ class RawStreamEvent:
 
 
 class _PooledClientHandle:
-    """Async context wrapper that keeps a shared httpx.AsyncClient pool open across calls."""
+    """Async context wrapper that injects transient per-request headers/timeout on a shared pool.
 
-    def __init__(self, client: httpx.AsyncClient) -> None:
+    Auth headers are never persisted on the underlying httpx.AsyncClient or pool key
+    and are cleared when the context exits.
+    """
+
+    def __init__(
+        self,
+        client: httpx.AsyncClient,
+        *,
+        headers: dict[str, str],
+        timeout: httpx.Timeout,
+    ) -> None:
         self._client = client
+        self._headers: dict[str, str] | None = headers
+        self._timeout = timeout
 
-    async def __aenter__(self) -> httpx.AsyncClient:
-        return self._client
+    async def __aenter__(self) -> _PooledClientHandle:
+        return self
 
     async def __aexit__(self, exc_type, exc, tb) -> None:
+        self._headers = None
         return None
+
+    def _merge_kwargs(self, kwargs: dict[str, Any]) -> dict[str, Any]:
+        merged = dict(kwargs)
+        extra_headers = merged.pop("headers", None)
+        merged["headers"] = {**(self._headers or {}), **(extra_headers or {})}
+        merged.setdefault("timeout", self._timeout)
+        return merged
+
+    async def get(self, url: str, **kwargs: Any) -> httpx.Response:
+        return await self._client.get(url, **self._merge_kwargs(kwargs))
+
+    async def post(self, url: str, **kwargs: Any) -> httpx.Response:
+        return await self._client.post(url, **self._merge_kwargs(kwargs))
+
+    def stream(self, method: str, url: str, **kwargs: Any):
+        return self._client.stream(method, url, **self._merge_kwargs(kwargs))
 
 
 class ProviderAdapter(ABC):
@@ -104,6 +133,8 @@ class ProviderAdapter(ABC):
         return {"Authorization": f"Bearer {secret}"}
 
     def new_client(self, config: ProviderConfig, timeout: TimeoutPolicy, *, headers: Mapping[str, str] | None = None) -> Any:
+        import asyncio
+
         base_headers = {"Accept": "application/json", **(headers or {})}
         timeout_obj = httpx.Timeout(
             connect=timeout.connect_seconds,
@@ -121,29 +152,28 @@ class ProviderAdapter(ABC):
                 trust_env=trust_env,
                 headers=base_headers,
             )
-        pool: dict[tuple[object, ...], httpx.AsyncClient] = getattr(self, "_client_pool", None)
+        try:
+            loop_id = id(asyncio.get_running_loop())
+        except RuntimeError:
+            loop_id = 0
+        pool: dict[tuple[int, bool], httpx.AsyncClient] = getattr(self, "_client_pool", None)
         if pool is None:
             pool = {}
             self._client_pool = pool
-        key = (
-            trust_env,
-            timeout.connect_seconds,
-            timeout.read_seconds,
-            timeout.write_seconds,
-            timeout.pool_seconds,
-            tuple(sorted(base_headers.items())),
-        )
+        key = (loop_id, trust_env)
         client = pool.get(key)
         if client is None or client.is_closed:
+            if len(pool) >= 8:
+                # Evict closed entries first to keep pool bounded without storing secrets.
+                for stale_key in [k for k, c in pool.items() if c.is_closed]:
+                    pool.pop(stale_key, None)
             client = httpx.AsyncClient(
-                timeout=timeout_obj,
                 limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
                 follow_redirects=False,
                 trust_env=trust_env,
-                headers=base_headers,
             )
             pool[key] = client
-        return _PooledClientHandle(client)
+        return _PooledClientHandle(client, headers=base_headers, timeout=timeout_obj)
 
     async def aclose(self) -> None:
         pool: dict[tuple[object, ...], httpx.AsyncClient] | None = getattr(self, "_client_pool", None)
