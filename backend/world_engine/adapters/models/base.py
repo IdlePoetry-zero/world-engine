@@ -53,6 +53,19 @@ class RawStreamEvent:
     received_at: datetime = field(default_factory=utc_now)
 
 
+class _PooledClientHandle:
+    """Async context wrapper that keeps a shared httpx.AsyncClient pool open across calls."""
+
+    def __init__(self, client: httpx.AsyncClient) -> None:
+        self._client = client
+
+    async def __aenter__(self) -> httpx.AsyncClient:
+        return self._client
+
+    async def __aexit__(self, exc_type, exc, tb) -> None:
+        return None
+
+
 class ProviderAdapter(ABC):
     kind: Any
 
@@ -90,23 +103,56 @@ class ProviderAdapter(ABC):
             return {"x-api-key": secret}
         return {"Authorization": f"Bearer {secret}"}
 
-    def new_client(self, config: ProviderConfig, timeout: TimeoutPolicy, *, headers: Mapping[str, str] | None = None) -> httpx.AsyncClient:
+    def new_client(self, config: ProviderConfig, timeout: TimeoutPolicy, *, headers: Mapping[str, str] | None = None) -> Any:
         base_headers = {"Accept": "application/json", **(headers or {})}
-        return httpx.AsyncClient(
-            transport=self._transport,
-            timeout=httpx.Timeout(
-                connect=timeout.connect_seconds,
-                read=timeout.read_seconds,
-                write=timeout.write_seconds,
-                pool=timeout.pool_seconds,
-            ),
-            follow_redirects=False,
-            # A proxy inherited from the process environment must not carry a
-            # loopback-only request to an external service. Remote endpoints may
-            # continue to use an explicitly managed system proxy.
-            trust_env=not config.is_local_endpoint,
-            headers=base_headers,
+        timeout_obj = httpx.Timeout(
+            connect=timeout.connect_seconds,
+            read=timeout.read_seconds,
+            write=timeout.write_seconds,
+            pool=timeout.pool_seconds,
         )
+        trust_env = not config.is_local_endpoint
+        # When an injected test transport is used, preserve isolated per-call client lifecycle.
+        if self._transport is not None:
+            return httpx.AsyncClient(
+                transport=self._transport,
+                timeout=timeout_obj,
+                follow_redirects=False,
+                trust_env=trust_env,
+                headers=base_headers,
+            )
+        pool: dict[tuple[object, ...], httpx.AsyncClient] = getattr(self, "_client_pool", None)
+        if pool is None:
+            pool = {}
+            self._client_pool = pool
+        key = (
+            trust_env,
+            timeout.connect_seconds,
+            timeout.read_seconds,
+            timeout.write_seconds,
+            timeout.pool_seconds,
+            tuple(sorted(base_headers.items())),
+        )
+        client = pool.get(key)
+        if client is None or client.is_closed:
+            client = httpx.AsyncClient(
+                timeout=timeout_obj,
+                limits=httpx.Limits(max_connections=20, max_keepalive_connections=10),
+                follow_redirects=False,
+                trust_env=trust_env,
+                headers=base_headers,
+            )
+            pool[key] = client
+        return _PooledClientHandle(client)
+
+    async def aclose(self) -> None:
+        pool: dict[tuple[object, ...], httpx.AsyncClient] | None = getattr(self, "_client_pool", None)
+        if not pool:
+            return
+        for client in list(pool.values()):
+            if not client.is_closed:
+                await client.aclose()
+        pool.clear()
 
     @staticmethod
     def endpoint(config: ProviderConfig, path: str) -> str:

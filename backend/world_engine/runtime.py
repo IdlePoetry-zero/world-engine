@@ -32,6 +32,7 @@ from world_engine.application.instance_lock import LocalInstanceLock
 from world_engine.application.credentials import CredentialService, AccountCredentialResolver
 from world_engine.application.authoring import AuthoringApplication
 from world_engine.application.actions import RulesActionDispatcher
+from world_engine.application.open_action_adjudicator import OpenActionAdjudicator
 from world_engine.application.backups import BackupLimits, DEFAULT_LIMITS
 from world_engine.application.media_contracts import MediaRegistry
 from world_engine.application.media_assets import MediaAssetStore
@@ -169,7 +170,14 @@ def build_application(*, data_directory: Path | None = None, catalog=None, port:
         worlds = WorldApplication(WorldRepository(database), catalog)
         conversation_store = ConversationStore(store)
         conversation_store.recover_inflight()
-        actions = RulesActionDispatcher(worlds.repository, operations, RuleEngine(), ACTION_INTENT_ADAPTER, RuleContext)
+        actions = RulesActionDispatcher(
+            worlds.repository,
+            operations,
+            RuleEngine(),
+            ACTION_INTENT_ADAPTER,
+            RuleContext,
+            open_action_adjudicator=OpenActionAdjudicator(operations),
+        )
         conversations = ConversationApplication(worlds, operations, conversation_store, actions=actions)
         authoring = AuthoringApplication(worlds.repository, store)
         restore_lock = Lock()

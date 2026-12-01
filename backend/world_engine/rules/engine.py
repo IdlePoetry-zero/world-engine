@@ -2534,6 +2534,18 @@ class RuleEngine:
                     return self._rejected(context, "open_action_relation_target_unavailable", "Relation targets must be active co-located characters.")
                 if target.components.get("hidden") is True and target.id not in observed:
                     return self._rejected(context, "open_action_relation_target_unseen", "Relation target is not visible to this character.")
+            for label_shift in branch.relation_labels:
+                target = state.entities.get(label_shift.target_id)
+                if (
+                    target is None
+                    or target.kind not in {"character", "person"}
+                    or target.status != "active"
+                    or target.location_id != location.id
+                    or target.id == actor.id
+                ):
+                    return self._rejected(context, "open_action_relation_target_unavailable", "Relation label targets must be active co-located characters.")
+                if target.components.get("hidden") is True and target.id not in observed:
+                    return self._rejected(context, "open_action_relation_target_unseen", "Relation label target is not visible to this character.")
             return None
 
         for branch in (intent.on_success, intent.on_partial, intent.on_failure):
@@ -2619,12 +2631,46 @@ class RuleEngine:
             applied_tag_changes=chosen.tag_changes,
             applied_need_shifts=chosen.need_shifts,
             applied_relation_shifts=chosen.relation_shifts,
+            applied_relation_labels=chosen.relation_labels,
             applied_skill_xp=chosen.skill_xp,
+            resulting_mood=chosen.resulting_mood,
+            resulting_whim=chosen.resulting_whim,
             visibility={"policy": "subject_ids", "subject_ids": visible_subjects},
         )
 
+        # Ensure any co-located stranger referenced in relation_shifts or relation_labels
+        # has a deterministic RelationRecord established BEFORE OpenActionResolvedEvent runs.
+        established_events: list[DomainEvent] = []
+        known_rel_by_target: dict[UUID, RelationRecord] = {
+            rel.from_id: rel for rel in state.relations if rel.to_id == actor.id
+        }
+        desired_label_by_target = {ls.target_id: ls.new_label for ls in chosen.relation_labels}
+        referenced_rel_targets: list[UUID] = []
+        for item in (*chosen.relation_shifts, *chosen.relation_labels):
+            if item.target_id not in referenced_rel_targets:
+                referenced_rel_targets.append(item.target_id)
+        for idx, target_id in enumerate(referenced_rel_targets):
+            if target_id not in known_rel_by_target:
+                new_rel = RelationRecord(
+                    id=uuid5(context.command_id, f"{context.ruleset_version}:open_action.relation_record.{target_id}"),
+                    from_id=target_id,
+                    to_id=actor.id,
+                    dimensions={},
+                    label=desired_label_by_target.get(target_id, "acquaintance"),
+                    evidence_refs=[resolved_event_id],
+                    updated_tick=end_tick,
+                )
+                known_rel_by_target[target_id] = new_rel
+                established_events.append(
+                    RelationEstablishedEvent(
+                        event_id=self._event_id(context, f"open_action.relation_established.{idx}"),
+                        relation=new_rel,
+                        visibility={"policy": "subject_ids", "subject_ids": sorted((str(actor.id), str(target_id)))},
+                    )
+                )
+
         events: list[DomainEvent] = [
-            item for item in (inventory_event, consumed_event, resolved_event) if item is not None
+            item for item in (inventory_event, consumed_event, *established_events, resolved_event) if item is not None
         ]
 
         # Apply bounded skill XP gains to existing registered skills.
@@ -2665,15 +2711,9 @@ class RuleEngine:
                         )
                     )
 
-        # Apply bounded relation dimension shifts on existing directed relations involving co-located targets.
+        # Apply bounded relation dimension shifts on directed relations involving co-located targets.
         for idx, shift in enumerate(chosen.relation_shifts):
-            relation = next(
-                (
-                    rel for rel in state.relations
-                    if rel.from_id == shift.target_id and rel.to_id == actor.id
-                ),
-                None,
-            )
+            relation = known_rel_by_target.get(shift.target_id)
             if relation is None:
                 continue
             prev_val = relation.dimensions.get(shift.dimension)

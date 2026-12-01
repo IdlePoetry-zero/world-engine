@@ -214,9 +214,14 @@ from .adjudication import (
 )
 from .inventory import FifoLotAllocation, allocate_fifo_lots, reduce_fifo_inventory
 from .background_routine import advance_background_routine
+from .macro_evolution import (
+    MacroEvolutionRecordedEvent,
+    apply_macro_evolution_to_component,
+)
 from .open_actions import (
     OPEN_ACTION_POLICY,
     OpenActionResolvedEvent,
+    apply_inner_state_update,
     apply_tag_change_to_component,
     open_action_chance,
 )
@@ -993,8 +998,6 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
         )
         if event.chance_percent != expected_chance:
             raise InvalidEvent("Open action chance does not match the actor's registered state and difficulty.")
-        if not event.applied_tag_changes:
-            return state
         entities = dict(state.entities)
         for change in event.applied_tag_changes:
             target = entities.get(change.target_id)
@@ -1009,6 +1012,56 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
                 components.get("open_state_tags"), change, event.event_id,
             )
             entities[target.id] = target.model_copy(update={"components": components})
+
+        # Update actor's lightweight inner state (mood, active whim, recent action trail).
+        actor_latest = entities[actor.id]
+        actor_components = dict(actor_latest.components)
+        actor_components["inner_state"] = apply_inner_state_update(
+            actor_components.get("inner_state"),
+            action_tag=f"{event.category}:{event.action_summary}",
+            resulting_mood=event.resulting_mood,
+            resulting_whim=event.resulting_whim,
+            event_id=event.event_id,
+        )
+        entities[actor.id] = actor_latest.model_copy(update={"components": actor_components})
+
+        updates: dict[str, object] = {"entities": entities}
+        if event.applied_relation_labels:
+            relations = list(state.relations)
+            rel_changed = False
+            for label_shift in event.applied_relation_labels:
+                for idx, rel in enumerate(relations):
+                    if rel.from_id == label_shift.target_id and rel.to_id == actor.id:
+                        evidence = list(rel.evidence_refs)
+                        if event.event_id not in evidence:
+                            evidence.append(event.event_id)
+                        relations[idx] = rel.model_copy(
+                            update={
+                                "label": label_shift.new_label,
+                                "evidence_refs": evidence,
+                                "updated_tick": event.resolved_tick,
+                            }
+                        )
+                        rel_changed = True
+                        break
+            if rel_changed:
+                updates["relations"] = relations
+        return _validated_state(state, updates)
+
+    if isinstance(event, MacroEvolutionRecordedEvent):
+        try:
+            event = MacroEvolutionRecordedEvent.model_validate(event.model_dump(mode="python"))
+        except Exception as exc:
+            raise InvalidEvent(f"Macro evolution event failed validation: {exc}") from exc
+        region = state.entities.get(event.region_id)
+        if region is None or region.kind not in {"place", "location"} or region.status != "active":
+            raise InvalidEvent("Macro evolution requires an active place or region entity.")
+        entities = dict(state.entities)
+        region_components = dict(region.components)
+        region_components["macro_state"] = apply_macro_evolution_to_component(
+            region_components.get("macro_state"), event,
+        )
+        entities[region.id] = region.model_copy(update={"components": region_components})
         return _validated_state(state, {"entities": entities})
 
     if isinstance(event, CombatExchangeResolvedEvent):

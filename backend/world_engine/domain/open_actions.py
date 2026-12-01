@@ -20,6 +20,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, m
 from .components import (
     AttributesComponent,
     ExactDecimal,
+    NpcInnerStateComponent,
     OpenStateTagsComponent,
     ResourceName,
     SkillsComponent,
@@ -57,6 +58,34 @@ OpenActionNeedKey = Literal["food", "water", "rest", "shelter", "safety", "socia
 OpenActionRelationDimension = Literal[
     "familiarity", "affection", "trust", "respect", "hostility", "gratitude",
 ]
+RelationLabelToken = Literal[
+    "stranger",
+    "acquaintance",
+    "colleague",
+    "neighbor",
+    "friend",
+    "close_friend",
+    "romantic_interest",
+    "partner",
+    "family",
+    "rival",
+    "disliked",
+    "enemy",
+]
+RELATION_LABEL_DISPLAY: dict[RelationLabelToken, str] = {
+    "stranger": "陌生人",
+    "acquaintance": "熟人",
+    "colleague": "同事",
+    "neighbor": "邻里",
+    "friend": "好友",
+    "close_friend": "挚友",
+    "romantic_interest": "暧昧对象",
+    "partner": "爱人",
+    "family": "家人",
+    "rival": "竞争对手",
+    "disliked": "看不顺眼",
+    "enemy": "仇敌",
+}
 StateTagToken = Annotated[str, Field(min_length=1, max_length=64, pattern=r"^[a-zA-Z0-9_.:-]+$")]
 
 DIFFICULTY_BASE_CHANCE: dict[OpenActionDifficulty, int] = {
@@ -123,6 +152,14 @@ class RelationShiftPrimitive(_OpenActionModel):
         return value
 
 
+class RelationLabelShiftPrimitive(_OpenActionModel):
+    """Transition a co-located character's social relationship label (e.g., friend, disliked, enemy, partner)."""
+
+    target_id: UUID
+    new_label: RelationLabelToken
+    reason: str = Field(min_length=1, max_length=160)
+
+
 class SkillXpPrimitive(_OpenActionModel):
     """Bounded skill experience gain for practicing a registered skill."""
 
@@ -136,8 +173,11 @@ class OpenOutcomePrimitives(_OpenActionModel):
     tag_changes: tuple[StateTagChangePrimitive, ...] = Field(default=(), max_length=8)
     need_shifts: tuple[NeedShiftPrimitive, ...] = Field(default=(), max_length=4)
     relation_shifts: tuple[RelationShiftPrimitive, ...] = Field(default=(), max_length=6)
+    relation_labels: tuple[RelationLabelShiftPrimitive, ...] = Field(default=(), max_length=4)
     skill_xp: tuple[SkillXpPrimitive, ...] = Field(default=(), max_length=3)
     witness_memory: str | None = Field(default=None, min_length=1, max_length=320)
+    resulting_mood: str | None = Field(default=None, min_length=1, max_length=64)
+    resulting_whim: str | None = Field(default=None, max_length=240)
 
 
 class OpenActionResolvedEvent(_OpenActionModel):
@@ -167,7 +207,10 @@ class OpenActionResolvedEvent(_OpenActionModel):
     applied_tag_changes: tuple[StateTagChangePrimitive, ...] = Field(default=(), max_length=8)
     applied_need_shifts: tuple[NeedShiftPrimitive, ...] = Field(default=(), max_length=4)
     applied_relation_shifts: tuple[RelationShiftPrimitive, ...] = Field(default=(), max_length=6)
+    applied_relation_labels: tuple[RelationLabelShiftPrimitive, ...] = Field(default=(), max_length=4)
     applied_skill_xp: tuple[SkillXpPrimitive, ...] = Field(default=(), max_length=3)
+    resulting_mood: str | None = Field(default=None, min_length=1, max_length=64)
+    resulting_whim: str | None = Field(default=None, max_length=240)
     visibility: JsonObject = Field(default_factory=lambda: {"policy": "author_only"})
 
     @model_validator(mode="after")
@@ -266,6 +309,41 @@ def apply_tag_change_to_component(
         updated_tags = updated_tags[-MAX_OPEN_ACTION_TAGS_PER_ENTITY:]
     return OpenStateTagsComponent(
         tags=updated_tags,
+        revision=next_revision,
+        last_event_id=event_id,
+    ).model_dump(mode="json")
+
+
+def apply_inner_state_update(
+    raw_component: object | None,
+    *,
+    action_tag: str,
+    resulting_mood: str | None,
+    resulting_whim: str | None,
+    event_id: UUID,
+) -> dict[str, object]:
+    """Update a character's lightweight inner state (mood, active whim, recent action trail)."""
+    if raw_component is not None:
+        existing = NpcInnerStateComponent.model_validate(raw_component)
+        recent = list(existing.recent_action_tags)
+        next_revision = existing.revision + 1
+        mood = resulting_mood or existing.mood
+        whim = resulting_whim if resulting_whim is not None else existing.active_whim
+        pursuit = existing.life_pursuit
+    else:
+        recent = []
+        next_revision = 1
+        mood = resulting_mood or "平静"
+        whim = resulting_whim or ""
+        pursuit = ""
+    recent.append(action_tag[:80])
+    if len(recent) > 6:
+        recent = recent[-6:]
+    return NpcInnerStateComponent(
+        mood=mood,
+        active_whim=whim,
+        life_pursuit=pursuit,
+        recent_action_tags=recent,
         revision=next_revision,
         last_event_id=event_id,
     ).model_dump(mode="json")

@@ -1,16 +1,19 @@
 """LLM-mediated decision & adjudication bridge for open world actions.
 
 This module implements the "Thin Physics x Free LLM Brain" pattern:
-1. Build a compact, strictly visibility-filtered context containing world background,
-   actor persona/attributes/skills/needs/inventory, local entities & state tags, and
-   co-located characters.
-2. Ask the LLM to freely decide either:
-   - how to adjudicate a player's freeform input (e.g., repairing an appliance, cooking
-     a meal, hosting a party, persuading a guard), OR
-   - what a spotlight key NPC naturally wants to do next in their current situation.
-3. Validate the returned proposal into a bounded `OpenActionIntent` ready for
-   `RuleEngine.evaluate(...)` — guaranteeing zero hallucinated inventory, strict
-   co-location/visibility, and 100% deterministic replay.
+1. Build a compact, strictly visibility-filtered context containing:
+   - World background, calendar, and regional macro atmosphere (prosperity/order/tension/clocks/world scars)
+   - Actor's stable personality, non-survival life pursuit, long/short-term goals, current mood & whim,
+     recent action trail (anti-repetition), skills, attributes, needs, and real inventory
+   - Explicit `survival_pressure_active` flag so money/food/water stay background constraints when safe
+   - Co-located visible characters with BOTH social relationship labels (friend/colleague/family/partner/
+     disliked/enemy) AND multi-dimensional scores
+   - Local visible items & open narrative state tags
+2. Let the LLM freely decide:
+   - Player freeform actions (`adjudicate_player_action`: repair appliance, cook, host party, persuade...)
+   - Spotlight key NPC autonomous actions (`propose_key_npc_action`)
+   - Multi-NPC shared social scenes (`propose_group_scene_action`: 1 LLM call directing 2-6 people!)
+3. Validate the returned proposal into a bounded `OpenActionIntent` ready for `RuleEngine.evaluate(...)`.
 """
 
 from __future__ import annotations
@@ -30,12 +33,15 @@ from world_engine.adapters.models import (
 from world_engine.domain.components import (
     AttributesComponent,
     NeedsComponent,
+    NpcInnerStateComponent,
     OpenStateTagsComponent,
     PersonalityComponent,
     SkillsComponent,
 )
 from world_engine.domain.investigation import entity_visible_to_actor
+from world_engine.domain.macro_evolution import MacroStateComponent
 from world_engine.domain.models import AccessScope, WorldEntity, WorldState
+from world_engine.domain.open_actions import RELATION_LABEL_DISPLAY
 from world_engine.rules.contracts import OpenActionIntent
 
 
@@ -58,20 +64,33 @@ OPEN_ACTION_ADJUDICATION_SCHEMA = OpenActionAdjudicationEnvelope.model_json_sche
 _PLAYER_ADJUDICATOR_SYSTEM_PROMPT = (
     "你是世界引擎的通用动作裁定官（Thin Physics × Free LLM Brain）。\n"
     "玩家希望执行一个超出固定模板函数的自由动作（例如修理家电、做饭、举办聚会、读书会、即兴交涉或手艺制作）。\n"
-    "请你严格基于给定的世界背景、当前地点、角色真实属性/技能/库存、在场人物与可见物品状态：\n"
+    "请你严格基于给定的世界背景、区域氛围、当前地点、角色真实属性/技能/库存、在场人物（含多维关系与身份标签）与可见物品状态：\n"
     "1. 若该动作违背世界观硬设定（如无魔世界施法）或客观不可能，返回 decision='impossible' 并用世界内语气说明原因；\n"
     "2. 若合理可行，返回 decision='execute'，并将动作映射到有界的 OpenActionIntent 原语组合：\n"
     "   - 仅使用上下文中真实存在的实体 UUID、资源 ID 与技能 ID，绝不虚构不存在的物品或远方人物；\n"
-    "   - 为 on_success / on_partial / on_failure 分别设计合乎情理的有限后果（状态标签变更、需求变化、关系微调、技能经验与同场目击记忆）。"
+    "   - 为 on_success / on_partial / on_failure 分别设计合乎情理的有限后果（状态标签、需求变化、关系维度与标签跃迁、技能经验、同场目击记忆与情绪更新）。"
 )
 
 _KEY_NPC_DECISION_SYSTEM_PROMPT = (
     "你是世界引擎的关键人物自主决策导演。\n"
-    "基于世界背景、该角色的性格/价值观/属性/技能/当前需求/手中真实库存，以及同地可见人物和环境标签：\n"
-    "请以该角色的真实人设与处境出发，自由决定他/她接下来最想做的一件具体而有生活感的事\n"
-    "（例如邀熟人喝茶或开小型聚会、修理坏掉的物件、做顿饭、一起读书切磋、打听或分享近况、或者暂缓休息）。\n"
-    "若决定行动，返回 decision='execute' 并填写 OpenActionIntent；若此刻顺理成章选择暂缓，返回 decision='defer'。\n"
+    "请综合以下维度，完全以该角色真实的人格与处境出发，自由决定他/她接下来最想做的一件具体而有生活感的事：\n"
+    "1. 稳定底色（性格/价值观）+ 长期愿景（life_pursuit）+ 现有长期/短期目标（goals）+ 当下情绪与念头（inner_state）；\n"
+    "2. 外部环境（地区繁荣/治安/张力、正在发酵的进程钟、世界伤痕、在场人物与彼此关系标签）；\n"
+    "3. 重要原则：金钱、食物、饮水只是维持生活的媒介和手段。当 survival_pressure_active 为 false 时，"
+    "不要让角色围绕柴米油盐或钱打转，请优先围绕他/她的自由、情感、友情、好奇心、技艺追求、爱好、八卦或社交聚会展开行动；\n"
+    "4. 参考 recent_action_tags，若近期已多次重复同类事情，自然切换去体验别的生活或找不同的人互动；\n"
+    "5. 关系是立体多样的：愉快共处可让熟人升格为好友/挚友/暧昧对象，冒犯或利益冲突也可演变为看不顺眼/竞争对手/仇敌（可通过 relation_labels 表达）。\n"
+    "若决定行动，返回 decision='execute' 并填写 OpenActionIntent（顺手更新 resulting_mood 与 resulting_whim）；若顺理成章暂缓，返回 decision='defer'。\n"
     "严格遵守：只引用上下文中真实存在的本地实体 UUID、技能 ID 与资源 ID。"
+)
+
+_GROUP_SCENE_DIRECTOR_SYSTEM_PROMPT = (
+    "你是世界引擎的群体生活场景导演（Shared Social Scene Director）。\n"
+    "当前有多名角色身处同一地点。请基于世界背景、区域氛围、主发起人与在场参与者的性格、关系标签、情绪与目标，"
+    "一次性编排一场真实、鲜活、有生活感的同场互动（例如一起工作协作、读书交流、开小型聚会/茶话会、约饭吐槽、或因理念分歧发生争执）。\n"
+    "返回一个 decision='execute' 的 OpenActionIntent（category 通常为 'social_gathering' 或 'daily_life'），"
+    "把真实参与互动的同地人物填入 participant_ids，并为各方安排合理的需求恢复、多维关系变动、关系标签跃迁、同场目击记忆以及 resulting_mood / resulting_whim。\n"
+    "严格遵守：仅引用上下文中真实存在的同地实体 UUID 与库存资源，绝不虚构远方人物或不存在的物资。"
 )
 
 
@@ -103,6 +122,7 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
             pass
 
     needs_summary: dict[str, int] = {}
+    survival_pressure_active = False
     if actor.components.get("needs") is not None:
         try:
             needs = NeedsComponent.model_validate(actor.components["needs"])
@@ -110,6 +130,8 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
                 val = getattr(needs, key, None)
                 if val is not None:
                     needs_summary[key] = val.value
+                    if key in {"food", "water"} and val.value <= val.critical_below + 10:
+                        survival_pressure_active = True
         except Exception:
             pass
 
@@ -122,6 +144,35 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
         except Exception:
             pass
 
+    inner_state_summary: dict[str, Any] = {
+        "mood": "平静",
+        "active_whim": "",
+        "life_pursuit": "",
+        "recent_action_tags": [],
+    }
+    if actor.components.get("inner_state") is not None:
+        try:
+            inner = NpcInnerStateComponent.model_validate(actor.components["inner_state"])
+            inner_state_summary = {
+                "mood": inner.mood,
+                "active_whim": inner.active_whim,
+                "life_pursuit": inner.life_pursuit,
+                "recent_action_tags": list(inner.recent_action_tags),
+            }
+        except Exception:
+            pass
+
+    active_goals = [
+        {
+            "id": str(g.id),
+            "title": g.title,
+            "horizon": g.horizon,
+            "priority": g.priority,
+        }
+        for g in state.goals
+        if g.owner_id == actor.id and g.status == "active"
+    ][:6]
+
     def _tags(entity: WorldEntity) -> list[str]:
         raw = entity.components.get("open_state_tags")
         if raw is None:
@@ -131,6 +182,33 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
         except Exception:
             return []
 
+    macro_atmosphere: dict[str, Any] | None = None
+    if location is not None and location.components.get("macro_state") is not None:
+        try:
+            macro = MacroStateComponent.model_validate(location.components["macro_state"])
+            macro_atmosphere = {
+                "prosperity": macro.prosperity,
+                "order": macro.order,
+                "tension": macro.tension,
+                "cultural_shift": macro.cultural_shift,
+                "active_clocks": [
+                    {
+                        "title": c.title,
+                        "category": c.category,
+                        "progress": f"{c.progress}/{c.segments}",
+                        "consequence": c.consequence_summary,
+                    }
+                    for c in macro.clocks
+                    if c.status == "active"
+                ],
+                "world_scars": [
+                    {"title": s.title, "summary": s.summary}
+                    for s in macro.world_scars[-5:]
+                ],
+            }
+        except Exception:
+            pass
+
     local_people: list[dict[str, Any]] = []
     local_items: list[dict[str, Any]] = []
     if location is not None:
@@ -139,7 +217,7 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
                 continue
             if not entity_visible_to_actor(state, actor.id, entity):
                 continue
-            entry = {
+            entry: dict[str, Any] = {
                 "id": str(entity.id),
                 "name": entity.name or str(entity.id),
                 "kind": entity.kind,
@@ -153,7 +231,12 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
                     None,
                 )
                 if rel is not None:
+                    entry["relation_label"] = rel.label or "acquaintance"
+                    entry["relation_label_zh"] = RELATION_LABEL_DISPLAY.get(rel.label, rel.label or "熟人")
                     entry["relation_towards_actor"] = {k: str(v) for k, v in rel.dimensions.items()}
+                else:
+                    entry["relation_label"] = "stranger"
+                    entry["relation_label_zh"] = "陌生人"
                 local_people.append(entry)
             else:
                 local_items.append(entry)
@@ -176,6 +259,9 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
             "name": actor.name or str(actor.id),
             "public_role": actor.components.get("public_role"),
             "personality": personality_summary,
+            "inner_state": inner_state_summary,
+            "goals": active_goals,
+            "survival_pressure_active": survival_pressure_active,
             "attributes": attributes_summary,
             "skills": skills_summary,
             "needs": needs_summary,
@@ -188,6 +274,7 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
                 "name": location.name or str(location.id),
                 "public_description": location.components.get("public_description"),
                 "state_tags": _tags(location),
+                "macro_atmosphere": macro_atmosphere,
             }
             if location is not None
             else None
@@ -251,7 +338,39 @@ class OpenActionAdjudicator:
                     json.dumps(
                         {
                             "scene_context": context,
-                            "situation_prompt": situation_prompt or "请结合当前处境与角色人设自由决定接下来的行动。",
+                            "situation_prompt": situation_prompt or "请结合当前处境、人生追求与角色人设自由决定接下来的行动。",
+                        },
+                        ensure_ascii=False,
+                    ),
+                ),
+            ],
+            output_schema=OPEN_ACTION_ADJUDICATION_SCHEMA,
+            trace=trace,
+        )
+        response = await self.models.generate(scope, request)
+        return OpenActionAdjudicationEnvelope.model_validate_json(response.text)
+
+    async def propose_group_scene_action(
+        self,
+        scope: AccessScope,
+        state: WorldState,
+        host_npc_id: UUID,
+        *,
+        scene_theme_hint: str = "",
+        trace: TraceContext | None = None,
+    ) -> OpenActionAdjudicationEnvelope:
+        """Direct a multi-NPC shared social scene (party, book club, meal, collaboration) in 1 LLM call."""
+        context = build_open_action_context(state, host_npc_id)
+        request = ModelRequest(
+            role=RoleTask.SOCIAL_ADJUDICATION,
+            messages=[
+                ChatMessage("system", _GROUP_SCENE_DIRECTOR_SYSTEM_PROMPT),
+                ChatMessage(
+                    "user",
+                    json.dumps(
+                        {
+                            "scene_context": context,
+                            "scene_theme_hint": scene_theme_hint or "请根据在场人物的关系与氛围，自然编排一场真实多样的同场互动。",
                         },
                         ensure_ascii=False,
                     ),

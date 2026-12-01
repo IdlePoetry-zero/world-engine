@@ -1181,6 +1181,17 @@ class ScheduledEventRecord(ComponentModel):
 
 
 @dataclass(frozen=True, slots=True)
+class NpcInnerStateComponent(ComponentModel):
+    """Lightweight reducer-owned inner state driving human-like NPC continuity."""
+
+    mood: str = Field(default="平静", min_length=1, max_length=64)
+    active_whim: str = Field(default="", max_length=240)
+    life_pursuit: str = Field(default="", max_length=240)
+    recent_action_tags: list[str] = Field(default_factory=list, max_length=6)
+    revision: int = Field(default=1, ge=1)
+    last_event_id: UUID | None = None
+
+
 class OpenStateTagsComponent(ComponentModel):
     """Reducer-owned open narrative state tags (e.g., broken/repaired, party_hosted)."""
 
@@ -1214,6 +1225,7 @@ _ALL_ENTITIES = _CHARACTERS | _PLACES | _ORGANIZATIONS | _GROUPS | _SHIPMENTS | 
 # Imported after the component model definitions to avoid making the domain
 # shipment contract depend on a partially initialized registry.
 from .shipment import ShipmentComponent
+from .macro_evolution import MacroStateComponent
 
 COMPONENT_REGISTRY: dict[str, ComponentSpec] = {
     "life": ComponentSpec(LifeComponent, _CHARACTERS),
@@ -1248,6 +1260,8 @@ COMPONENT_REGISTRY: dict[str, ComponentSpec] = {
     "historical_evidence": ComponentSpec(HistoricalEvidenceArtifact, frozenset({"item"}), replaceable=False),
     "investigation_case": ComponentSpec(InvestigationCaseDefinition, frozenset({"item"}), replaceable=False),
     "open_state_tags": ComponentSpec(OpenStateTagsComponent, _ALL_ENTITIES, replaceable=False),
+    "inner_state": ComponentSpec(NpcInnerStateComponent, _CHARACTERS, replaceable=False),
+    "macro_state": ComponentSpec(MacroStateComponent, _PLACES, replaceable=False),
 }
 
 _COMPONENT_ADAPTERS = {name: TypeAdapter(spec.schema) for name, spec in COMPONENT_REGISTRY.items()}

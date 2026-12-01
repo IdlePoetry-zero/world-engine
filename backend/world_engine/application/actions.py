@@ -332,12 +332,13 @@ def _owned_treatment_medicine(actor, resources, current_tick):
 
 
 class RulesActionDispatcher:
-    def __init__(self, repository, models, engine, intent_adapter, context_type):
+    def __init__(self, repository, models, engine, intent_adapter, context_type, *, open_action_adjudicator=None):
         self.repository = repository
         self.models = models
         self.engine = engine
         self.intent_adapter = intent_adapter
         self.context_type = context_type
+        self.open_action_adjudicator = open_action_adjudicator
         self.simulation_jobs = SimulationJobs(repository)
         self.schema = _build_action_proposal_schema(
             intent_adapter, schema_generator=_ActionProposalSchemaGenerator,
@@ -496,7 +497,37 @@ class RulesActionDispatcher:
         }
         response = ConversationApplication._response
         if proposal["action"] is None:
-            return response(request, "clarification", proposal["clarification"] or "请明确要执行的一项行动。", False)
+            if (
+                self.open_action_adjudicator is not None
+                and review_action is None
+                and request.mode == "action"
+            ):
+                adjudication = await self.open_action_adjudicator.adjudicate_player_action(
+                    scope,
+                    view.state,
+                    request.actor_id,
+                    request.text,
+                    trace=TraceContext(
+                        world_id=request.world_id,
+                        branch_id=request.branch_id,
+                        actor_id=request.actor_id,
+                        parent_trace=request.request_id,
+                    ),
+                )
+                if adjudication.decision == "execute" and adjudication.intent is not None:
+                    proposal = {
+                        "action": adjudication.intent.model_dump(mode="json"),
+                        "clarification": "",
+                    }
+                else:
+                    return response(
+                        request,
+                        "clarification",
+                        adjudication.reason or proposal["clarification"] or "当前条件下无法执行该行动。",
+                        False,
+                    )
+            else:
+                return response(request, "clarification", proposal["clarification"] or "请明确要执行的一项行动。", False)
         try:
             proposed = proposal["action"]
             proposed_kind = proposed.get("kind") if isinstance(proposed, dict) else None

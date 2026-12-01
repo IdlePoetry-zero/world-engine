@@ -247,3 +247,62 @@ def test_open_action_rejects_insufficient_resources_and_distant_targets():
     assert bad_participant.outcome.status == "rejected"
     assert bad_participant.outcome.code == "open_action_participant_unavailable"
     assert bad_participant.events == []
+
+
+def test_open_action_establishes_stranger_relation_transitions_label_and_updates_inner_state():
+    state, place_id, _, actor_id, _, _, _, _ = _open_world_state()
+    stranger_id = uuid4()
+    payload = state.model_dump(mode="json")
+    payload["entities"][str(stranger_id)] = {
+        "id": str(stranger_id),
+        "kind": "character",
+        "name": "陆川",
+        "location_id": str(place_id),
+        "components": {"public_role": "自由摄影师"},
+    }
+    payload["entities"][str(actor_id)]["components"]["inner_state"] = {
+        "mood": "平静",
+        "active_whim": "想认识些志同道合的新朋友",
+        "life_pursuit": "追求自由旅行与记录城市故事",
+        "recent_action_tags": [],
+        "revision": 1,
+    }
+    world = WorldState.model_validate(payload)
+
+    ctx = build_open_action_context(world, actor_id)
+    assert ctx["actor"]["survival_pressure_active"] is False
+    assert ctx["actor"]["inner_state"]["life_pursuit"] == "追求自由旅行与记录城市故事"
+    stranger_entry = next(p for p in ctx["co_located_people"] if p["id"] == str(stranger_id))
+    assert stranger_entry["relation_label"] == "stranger"
+
+    cmd_id = _find_command_for_outcome(world, actor_id, "succeeded", difficulty="trivial")
+    intent = {
+        "kind": "open_action",
+        "category": "social_gathering",
+        "action_summary": "和陆川在客厅聊摄影和旅行见闻",
+        "duration_seconds": 3600,
+        "difficulty": "trivial",
+        "participant_ids": [str(stranger_id)],
+        "on_success": {
+            "relation_shifts": [{"target_id": str(stranger_id), "dimension": "affection", "delta": 12}],
+            "relation_labels": [{"target_id": str(stranger_id), "new_label": "friend", "reason": "聊得非常投机"}],
+            "witness_memory": "林默和陆川聊起旅行摄影，一见如故成了朋友。",
+            "resulting_mood": "兴致勃勃",
+            "resulting_whim": "周末约陆川去城郊采风",
+        },
+    }
+    res = RuleEngine().evaluate(world, intent, _context(actor_id, cmd_id))
+    assert res.outcome.status == "succeeded"
+
+    after = world
+    for event in res.events:
+        after = apply_event(after, event)
+
+    rel = next(r for r in after.relations if r.from_id == stranger_id and r.to_id == actor_id)
+    assert rel.label == "friend"
+    assert rel.dimensions["affection"] == 12
+    inner = after.entities[actor_id].components["inner_state"]
+    assert inner["mood"] == "兴致勃勃"
+    assert inner["active_whim"] == "周末约陆川去城郊采风"
+    assert inner["life_pursuit"] == "追求自由旅行与记录城市故事"
+    assert len(inner["recent_action_tags"]) == 1
