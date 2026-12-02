@@ -44,6 +44,12 @@ pytest tests/domain/test_living_world_v3_containers.py tests/domain/test_macro_e
 pytest -q
 ```
 
-## 4. 可选后续（供 Windows 端 UI 迭代参考）
+## 4. 真实 LLM 实测、诊断与调优交接手册
 
-当前后端投影已经把 `active_pulses`、`local_rumors`（位于当前地点的 `components.macro_state`）和 `public_reputation`（位于同场人物的 `components.inner_state`）安全透出给前端，前端无需改协议即可按需在地点氛围条或人物卡片中展示。
+合入 `master` 进入真实 LLM 实测阶段后，请直接按照同目录下的专项执行手册开展压测、30 天长跑体检、模型分层路由与体验打磨：
+
+- `docs/development/living-world-v3-llm-eval-and-tuning-guide.md`
+
+## 5. 可选后续（供 Windows 端 UI 迭代参考）
+
+当前后端投影与 `PlaySceneCard.tsx` 已经把 `active_pulses`、`local_rumors`（当前地点）和 `public_reputation`（玩家及同场人物）接入展示；后续可按需补充快进后的“这几天见闻简报”以及 `world_constraints` 图形化编辑面板。
