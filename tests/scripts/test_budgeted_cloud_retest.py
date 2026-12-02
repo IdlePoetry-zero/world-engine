@@ -295,3 +295,19 @@ async def test_non_deepseek_provider_is_rejected_and_recorded_without_network(tm
 
     assert ledger.was_rejected_in_this_process()
     assert ledger.summary()["committed_micro_yuan"] == 0
+
+
+@pytest.mark.asyncio
+async def test_v3_flash_and_pro_share_one_persistent_twenty_yuan_cap(tmp_path):
+    path = tmp_path / "v3.sqlite3"
+    ledger = BudgetLedger(path, cap_micro_yuan=20_000_000, v3_comparison=True)
+    upstream = QueueTransport([{"usage": {"prompt_tokens": 20, "completion_tokens": 10, "total_tokens": 30}}] * 2)
+    for model in ("deepseek-flash", "deepseek-v4-pro"):
+        await BudgetedDeepSeekTransport(ledger, upstream).handle_async_request(_request(model=model))
+    reopened = BudgetLedger(path, cap_micro_yuan=20_000_000, v3_comparison=True)
+    assert reopened.summary()["committed_micro_yuan"] == 20 * (9 + 2) + 10 * (27 + 8)
+    reopened.reserve(2048)
+    reopened.reserve(2048)
+    with pytest.raises(BudgetRejected):
+        ledger.reserve(2048)
+    assert ledger.summary()["committed_micro_yuan"] <= 20_000_000

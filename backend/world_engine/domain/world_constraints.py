@@ -34,6 +34,8 @@ TIER_BEAT_INTERVAL_DAYS: dict[SimulationTier, int] = {
 }
 
 WORLD_CONSTRAINTS_METADATA_KEY = "world_constraints"
+LIVING_WORLD_TIER_PROMOTION_METADATA_KEY = "living_world_tier_promotion_policy"
+LIVING_WORLD_TIER_PROMOTION_POLICY = "living_world_tiers.v1"
 
 
 class WorldConstraint(BaseModel):
@@ -219,12 +221,37 @@ def plan_supporting_tier_promotions(
     return planned
 
 
+def plan_persisted_supporting_tier_promotions(
+    state: WorldState,
+    *,
+    world_id: UUID,
+    branch_id: UUID,
+    command_id: UUID,
+    ruleset_version: str,
+    max_supporting: int = 6,
+    max_promotions: int = 1,
+):
+    """Return command-bound events that persist the next eligible tier upgrades."""
+    from .npc_simulation_tier_events import plan_npc_simulation_tier_promotions
+
+    return plan_npc_simulation_tier_promotions(
+        state,
+        world_id=world_id,
+        branch_id=branch_id,
+        command_id=command_id,
+        ruleset_version=ruleset_version,
+        max_supporting=max_supporting,
+        max_promotions=max_promotions,
+    )
+
+
 def collect_upcoming_commitments(
     state: WorldState,
     actor_id: UUID,
     *,
     horizon_days: int | None = None,
     limit: int = 8,
+    include_current: bool = False,
 ) -> list[dict[str, object]]:
     """Collect an actor's earliest upcoming meetings, active promise deadlines, and maturing echoes.
 
@@ -239,7 +266,7 @@ def collect_upcoming_commitments(
     items: list[dict[str, object]] = []
 
     def _in_window(due: int) -> bool:
-        return due > now and (horizon_tick is None or due <= horizon_tick)
+        return (due > now or include_current and due == now) and (horizon_tick is None or due <= horizon_tick)
 
     def _time_fields(due: int) -> dict[str, object]:
         days = round((due - now) / day_seconds, 1)
@@ -265,6 +292,7 @@ def collect_upcoming_commitments(
             items.append(
                 {
                     "kind": "meeting",
+                    "commitment_id": str(invitation.invitation_id),
                     "status": invitation.status,
                     **_time_fields(due),
                     "counterparty_id": str(other_id),
@@ -279,12 +307,16 @@ def collect_upcoming_commitments(
             or actor_id not in {promise.promisor_id, promise.promisee_id}
         ):
             continue
-        due = promise.deadline_tick
+        # Deadlines are inclusive. The registered breach event settles at the
+        # following tick, so a long action only crosses the promise after that
+        # actual settlement boundary.
+        due = promise.deadline_tick + 1
         if _in_window(due):
             other_id = promise.promisee_id if promise.promisor_id == actor_id else promise.promisor_id
             items.append(
                 {
                     "kind": "promise",
+                    "commitment_id": str(promise.id),
                     "status": promise.status,
                     **_time_fields(due),
                     "counterparty_id": str(other_id),
@@ -302,6 +334,7 @@ def collect_upcoming_commitments(
                     items.append(
                         {
                             "kind": "echo",
+                            "commitment_id": str(echo.echo_id),
                             "status": "scheduled",
                             **_time_fields(echo.trigger_after_tick),
                             "counterparty_id": str(echo.initiator_id),

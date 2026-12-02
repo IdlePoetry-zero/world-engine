@@ -126,6 +126,9 @@ class WorldAdvanceRequest(RequestModel):
 
 class LongActionRequest(WorldAdvanceRequest):
     activity: Literal["wait", "rest", "travel", "study", "work"]
+    commitment_conflict_preference: Literal["remind", "allow_miss"] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     route_id: UUID | None = None
     route_ids: tuple[UUID, ...] | None = Field(default=None, min_length=1, max_length=MAX_TRAVEL_ITINERARY_LEGS)
     itinerary_auto_care: bool = Field(default=False, strict=True)
@@ -140,6 +143,10 @@ class LongActionRequest(WorldAdvanceRequest):
 
     @model_validator(mode="after")
     def action_parameters_match(self) -> LongActionRequest:
+        if self.commitment_conflict_preference is not None and self.activity not in {
+            "wait", "rest", "travel", "study", "work",
+        }:
+            raise ValueError("Commitment conflict preference is only available for player long actions.")
         route_selection_count = int(self.route_id is not None) + int(self.route_ids is not None)
         if route_selection_count != int(self.activity == "travel"):
             raise ValueError("Travel requires one registered route or one ordered route list.")

@@ -40,7 +40,7 @@ from world_engine.domain.components import (
     SkillsComponent,
 )
 from world_engine.domain.investigation import entity_visible_to_actor
-from world_engine.domain.macro_evolution import project_public_macro_state
+from world_engine.domain.macro_evolution import MacroStateComponent, project_public_macro_state
 from world_engine.domain.models import AccessScope, WorldEntity, WorldState
 from world_engine.domain.open_actions import RELATION_LABEL_DISPLAY
 from world_engine.domain.travel_journeys import active_travel_journey
@@ -67,6 +67,7 @@ class OpenActionAdjudicationEnvelope(BaseModel):
     carried_rumor: str | None = Field(
         default=None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
     )
+    carried_rumor_source_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     interrupt_at_tick: int | None = Field(default=None, exclude_if=lambda value: value is None)
     conflict_resolution: Literal["interrupt_before_completion", "proceed_and_settle_consequences"] | None = Field(
         default=None, exclude_if=lambda value: value is None,
@@ -74,6 +75,16 @@ class OpenActionAdjudicationEnvelope(BaseModel):
 
 
 OPEN_ACTION_ADJUDICATION_SCHEMA = OpenActionAdjudicationEnvelope.model_json_schema()
+
+_EFFECT_GUIDANCE = (
+    "仅输出当前分支必需的 schema 字段。不要输出可选空字段、占位字段或带 placeholder 后缀的键。"
+    "对每个结果分支，仅列实际产生的效果，独处或旁观不应凭空改变关系。"
+    "relation_shifts 与 relation_labels 的 target_id 必须已列在 participant_ids；后者只能列在场且主动参与的人。"
+    "引擎标签用简短 ASCII 标识（例如 observed），中文叙事写在 action_summary 或 witness_memory。"
+    "若结果确实回应了 actor.inner_state.due_echoes 中的未了事项，在该结果分支原样复制 settled_echo_id，并用 echo_settlement 交代结果；尚未解决就继续保留。"
+    "没有实际材料、见证或交接记录时，不凭叙述创造物品或事后结果。"
+)
+
 
 _PLAYER_ADJUDICATOR_SYSTEM_PROMPT = (
     "你是世界引擎的通用动作裁定官（Thin Physics × Free LLM Brain）。\n"
@@ -86,7 +97,8 @@ _PLAYER_ADJUDICATOR_SYSTEM_PROMPT = (
     "3. 主动打断与日程冲突裁决：若玩家计划跨越一段时间（如“七天后去找 XX”），而 upcoming_commitments 中存在更早的会面约定、承诺截止或到期回响（如三天后与 YY 的会面），"
     "请你结合情理与紧迫性自主判断：\n"
     "   - 若应当中途打断（提醒/突发登门/会面节点把玩家拉停），返回 decision='interrupt'，填写对应的 interrupt_at_tick 与 conflict_resolution='interrupt_before_completion'；\n"
-    "   - 若允许玩家按原计划推进并在途中/事后结算违约后果（例如对 YY 爽约导致关系下降），返回 decision='execute' 并填写 conflict_resolution='proceed_and_settle_consequences'。"
+    "   - 若允许玩家按原计划推进并在途中/事后结算违约后果（只在将来到期时按实际状态判断，当前结果分支不得提前扣好感或写失约记忆），返回 decision='execute' 并填写 conflict_resolution='proceed_and_settle_consequences'。"
+    + _EFFECT_GUIDANCE
 )
 
 _KEY_NPC_DECISION_SYSTEM_PROMPT = (
@@ -99,21 +111,25 @@ _KEY_NPC_DECISION_SYSTEM_PROMPT = (
     "3. 锚点与出行意识：若角色存在生活锚点（home_location）且当前处于外出状态（currently_at_home=false），"
     "办完眼前的探望/查看/琐事后应自然记挂着返回锚点或去往下一站，而不是无故永久滞留外地；"
     "当确有充分理由前往相连地点（探望亲友、查看流言、办事或返回锚点）时，可返回 decision='travel' 并从 location.connected_places 中选择真实存在的 travel_destination_id，"
-    "同时可顺手填写 1 条 carried_rumor（带着该角色主观口吻与视角带往目的地的街头见闻/流言）；\n"
+    "同时只有在 location.macro_atmosphere.carried_rumor_sources 中找到可核实的公开来源时，才可填写 carried_rumor 和对应 carried_rumor_source_id；"
+    "必须原样照录该来源，不得补充私下记忆、猜测或新细节。没有这样的来源就省略两项；\n"
     "4. 推演档位与自然寿限：一档关键人物（core）不因偶然杂事轻易退场，但仍尊重本世界观的自然寿限（例如现代社会高龄百岁仍可自然老去，除非 world_constraints 显式禁止）；\n"
     "5. 重要原则：金钱、食物、饮水只是维持生活的媒介和手段。当 survival_pressure_active 为 false 时，"
     "不要让角色围绕柴米油盐或钱打转，请优先围绕他/她的自由、情感、友情、好奇心、技艺追求、爱好、八卦或社交聚会展开行动；\n"
-    "6. 结合 recent_action_tags、已知回执、成长里程碑与当事人的实际需求，判断这次重复是否仍有意义；"
-    "有效习惯可继续，失败或已完成的办法应重新权衡，也可以请求帮助、改变目标或暂缓。\n"
+    "6. 先读 recent_memories：这里只包含当前角色本人持有或记录的可见记忆；summary 是当时行动与对象，claim 是当时结论/见证结果，"
+    "action_outcome 是成功、部分或失败（旧记忆可能缺失），tick 是发生时刻。对照同一对象和问题；若已得到明确相同答案，"
+    "除非有新证据、新来源、关键情况变化或有实际后果的核实目的，否则不要重问，也不要只换询问对象。确需复核时，action_summary 要说清新理由和待核差异；"
+    "否则转做其他有意义的事、求助或暂缓。也要结合 recent_action_tags、成长里程碑与当事人的实际需求，判断习惯是否仍有意义。\n"
     "7. 关系是立体多样的：愉快共处可让熟人升格为好友/挚友/暧昧对象，冒犯或利益冲突也可演变为看不顺眼/竞争对手/仇敌（可通过 relation_labels 表达）。家人标签只表达当事人的看法；伴侣身份需要双方已同意，禁止替玩家决定其对别人的看法。\n"
     "8. 可选长期沉淀字段（仅在真正契合时才填写，宁缺毋滥）：\n"
     "   - inscribe_core_memory：仅当此事足以刻进人生记忆时留下一句简短刻痕；\n"
     "   - evolved_life_pursuit：仅当角色的长期人生追求发生真实转向时更新；\n"
     "   - reputation_tag：当某举动足以在当地留下口口相传的印象标签时填写；\n"
     "   - rumor_seed：当同场举动自然会在当地引出一条流言或谈资时填写；\n"
-    "   - echo_seed：当约定、心结、恩怨或悬念值得在几天后再次浮现时埋下一枚延时回响。\n"
+    "   - echo_seed：当约定、心结、恩怨或悬念值得在几天后再次浮现时埋下一枚延时回响；若这次行动确实了结一项到期回响，可在对应结果分支配对填写 settled_echo_id 与一句 echo_settlement，这是可选项，不必回应其他回响。\n"
     "若决定行动，返回 decision='execute' 并填写 OpenActionIntent（顺手更新 resulting_mood 与 resulting_whim）；若顺理成章暂缓，返回 decision='defer'。\n"
     "严格遵守：只引用上下文中真实存在的本地实体 UUID、技能 ID 与资源 ID。"
+    + _EFFECT_GUIDANCE
 )
 
 _GROUP_SCENE_DIRECTOR_SYSTEM_PROMPT = (
@@ -123,11 +139,19 @@ _GROUP_SCENE_DIRECTOR_SYSTEM_PROMPT = (
     "当前有多名角色身处同一地点。请基于世界背景、区域氛围（含当下脉动 active_pulses 与本地流言 local_rumors）、"
     "主发起人与在场参与者的性格、声望、关系标签、社会张力、到期回响、情绪与目标，"
     "判断发起人现在想做什么，在场者是否有理由回应；若互动，可以合作、吐槽、拒绝或另有打算。\n"
+    "发起人的 recent_memories 只包含发起人本人持有或记录的可见记忆：summary 是当时行动与对象，claim 是结论/见证结果，"
+    "action_outcome 是成功、部分或失败（旧记忆可能缺失），tick 是发生时刻；co_located_people 不提供他人的私人记忆，不要替他们虚构已知信息。"
+    "若同一对象和问题已有明确相同答案，除非有新证据、新来源、关键情况变化或有实际后果的核实目的，不要重问，也不要只换另一个人套问。"
+    "确需复核时，action_summary 要说清新理由和待核差异；否则改做有意义的场景或暂缓。\n"
     "同地仅代表有机会：若自己的追求或处境更适合独自行动，可返回没有参加者的个人行动，或 decision='defer'。"
+    "若要亲自前往别处，选择 decision='travel' 并原样复制 connected_places 中的目的地 ID。"
+    "说要出门只是一项邀约，execute 的描述不能把任何人直接移到异地；同行者各自决定。"
+    "若上次已经约好去现场且条件仍然具备，可考虑这次实际动身，不必反复提出同一邀约。"
     "确实想发起互动时，返回 decision='execute' 的 OpenActionIntent，"
     "把真实参与互动的同地人物填入 participant_ids，需要、关系、称呼或心境确有变化时才提出相应后果；只向实际目击者留下记忆。"
     "若互动足以引出当地谈资、刻骨记忆、声望标签或几天后的回响，可酌情填写 rumor_seed / inscribe_core_memory / reputation_tag / echo_seed。\n"
     "严格遵守：仅引用上下文中真实存在的同地实体 UUID 与库存资源，绝不虚构远方人物或不存在的物资。"
+    + _EFFECT_GUIDANCE
 )
 
 
@@ -230,7 +254,8 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
                     "seed_note": echo.seed_note,
                 }
                 for echo in inner.pending_echoes
-                if echo.trigger_after_tick <= state.current_tick < echo.expires_tick
+                if echo.target_id == actor.id
+                and echo.trigger_after_tick <= state.current_tick < echo.expires_tick
             ]
             if due_echoes:
                 inner_state_summary["due_echoes"] = due_echoes
@@ -295,6 +320,19 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
             macro_atmosphere["local_rumors"] = [
                 rumor["text"] for rumor in public_macro["local_rumors"]
             ]
+            try:
+                macro_state = MacroStateComponent.model_validate(location.components.get("macro_state", {}))
+            except (TypeError, ValueError):
+                macro_state = None
+            if macro_state is not None:
+                visible_rumor_ids = {UUID(str(rumor["rumor_id"])) for rumor in public_macro["local_rumors"]}
+                macro_atmosphere["carried_rumor_sources"] = [
+                    {"source_id": str(rumor.rumor_id), "text": rumor.text}
+                    for rumor in macro_state.local_rumors
+                    if rumor.rumor_id in visible_rumor_ids
+                    and rumor.rumor_id in macro_state.public_rumor_ids
+                    and rumor.updated_tick <= state.current_tick
+                ]
 
     local_people: list[dict[str, Any]] = []
     local_items: list[dict[str, Any]] = []
@@ -326,6 +364,12 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
                 else:
                     entry["relation_label"] = "stranger"
                     entry["relation_label_zh"] = "陌生人"
+                participant_rules = [
+                    rule.text for rule in applicable_constraints_for_actor(state, entity.id)
+                    if rule.scope != "global"
+                ]
+                if participant_rules:
+                    entry["world_constraints"] = participant_rules
                 raw_other_inner = entity.components.get("inner_state")
                 if raw_other_inner is not None:
                     try:
@@ -340,7 +384,10 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
 
     def _known_to_actor(rec: Any) -> bool:
         if (
-            rec.holder_id != actor.id
+            not (
+                rec.holder_id == actor.id
+                or (rec.owner_id == actor.id and rec.holder_id is None)
+            )
             or rec.received_tick > state.current_tick
             or (rec.valid_from_tick is not None and rec.valid_from_tick > state.current_tick)
             or rec.visibility.policy == "author_only"
@@ -350,11 +397,21 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
             return False
         return True
 
-    recent_memories = [
-        {"summary": rec.summary or rec.claim[:120], "claim": rec.claim, "tick": rec.received_tick}
-        for rec in state.knowledge
-        if _known_to_actor(rec)
-    ][-8:]
+    recent_memories: list[dict[str, Any]] = []
+    visible_memories = sorted(
+        (rec for rec in state.knowledge if _known_to_actor(rec)),
+        key=lambda rec: (rec.received_tick, str(rec.id)),
+    )[-8:]
+    for rec in visible_memories:
+        memory: dict[str, Any] = {
+            "summary": rec.summary or rec.claim[:120],
+            "claim": rec.claim,
+            "kind": rec.kind,
+            "tick": rec.received_tick,
+        }
+        if rec.action_outcome is not None:
+            memory["action_outcome"] = rec.action_outcome
+        recent_memories.append(memory)
 
     day_seconds = max(1, state.calendar.day_seconds)
     notable_labels = {"family", "partner", "close_friend", "friend", "rival", "enemy"}

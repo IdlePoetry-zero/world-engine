@@ -1228,6 +1228,7 @@ from .gameplay_events import (
 )
 from .cultivation_breakthrough_events import CultivationBreakthroughResolvedEvent
 from .macro_evolution import MacroEvolutionRecordedEvent
+from .npc_simulation_tier_events import NpcSimulationTierPromotedEvent
 from .open_actions import OpenActionResolvedEvent
 
 type DomainEvent = Annotated[
@@ -1241,6 +1242,7 @@ type DomainEvent = Annotated[
     | ImprovisedCheckResolvedEvent
     | OpenActionResolvedEvent
     | MacroEvolutionRecordedEvent
+    | NpcSimulationTierPromotedEvent
     | CultivationBreakthroughResolvedEvent
     | CombatExchangeResolvedEvent
     | CombatCoverResolvedEvent

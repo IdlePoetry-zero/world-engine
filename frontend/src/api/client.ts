@@ -870,11 +870,11 @@ type LongActionRequestBase = {
   profile: { speed: Settings['speed']; depth: Settings['depth'] }
 }
 export type LongActionRequest = LongActionRequestBase & (
-  | { activity: 'wait' | 'rest'; route_id?: never; skill_id?: never; study_stop_safety_at_or_below?: never }
-  | { activity: 'travel'; route_id: string; route_ids?: never; itinerary_auto_care?: never; skill_id?: never; study_stop_safety_at_or_below?: never }
-  | { activity: 'travel'; route_ids: string[]; route_id?: never; itinerary_auto_care?: boolean; skill_id?: never; study_stop_safety_at_or_below?: never }
-  | { activity: 'study'; skill_id: string; route_id?: never; study_stop_safety_at_or_below?: number }
-  | { activity: 'work'; work_schedule: RoutineWorkSchedule; route_id?: never; skill_id?: never; study_stop_safety_at_or_below?: never }
+  | { activity: 'wait' | 'rest'; commitment_conflict_preference?: 'remind' | 'allow_miss'; route_id?: never; skill_id?: never; study_stop_safety_at_or_below?: never }
+  | { activity: 'travel'; commitment_conflict_preference?: 'remind' | 'allow_miss'; route_id: string; route_ids?: never; itinerary_auto_care?: never; skill_id?: never; study_stop_safety_at_or_below?: never }
+  | { activity: 'travel'; commitment_conflict_preference?: 'remind' | 'allow_miss'; route_ids: string[]; route_id?: never; itinerary_auto_care?: boolean; skill_id?: never; study_stop_safety_at_or_below?: never }
+  | { activity: 'study'; skill_id: string; commitment_conflict_preference?: 'remind' | 'allow_miss'; route_id?: never; study_stop_safety_at_or_below?: number }
+  | { activity: 'work'; commitment_conflict_preference?: 'remind' | 'allow_miss'; work_schedule: RoutineWorkSchedule; route_id?: never; skill_id?: never; study_stop_safety_at_or_below?: never }
 )
 type RoutineWorkScheduleFields = {
   assignment_id: string

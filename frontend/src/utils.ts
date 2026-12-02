@@ -17,6 +17,8 @@ export function jobReasonLabel(reason: string): string {
 
     action_step_complete: '行动规则到达一个结算边界',
 
+    known_commitment_interrupt: '已登记的约定即将到期；长行动已在该世界时刻暂停',
+
     discovered: '搜查发现了新线索，可在本角色的调查记录中查看',
     nothing_hidden_found: '搜查已结束，暂未发现新线索',
     search_failed: '搜查已结束，暂未发现新线索',

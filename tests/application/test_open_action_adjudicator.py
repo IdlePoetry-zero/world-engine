@@ -26,9 +26,11 @@ from world_engine.application.living_world_host import (
     invoke_macro_evolution_beat,
 )
 from world_engine.application.open_action_adjudicator import OpenActionAdjudicator
-from world_engine.domain.components import KnowledgeRecord, VisibilityScope
-from world_engine.domain.models import AccessScope, WorldState
+from world_engine.domain.components import KnowledgeRecord, PlaceComponent, VisibilityScope
+from world_engine.domain.models import AccessScope, WorldEntity, WorldState
 from world_engine.domain.macro_evolution import MACRO_EVOLUTION_BEAT_HANDLER, MacroStateComponent
+from world_engine.domain.macro_evolution import RumorNote
+from world_engine.domain.components import PlaceRoute
 from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER
 
 
@@ -111,10 +113,12 @@ async def test_open_action_adjudicator_builds_valid_model_request_and_trace_cont
     res_npc = await adjudicator.propose_key_npc_action(scope, state, npc_id, trace=trace)
     assert res_npc.decision == "execute"
     assert models.requests[-1].role_task is RoleTask.NPC_DECISION
+    assert "不要只换询问对象" in models.requests[-1].messages[0].content
 
     res_group = await adjudicator.propose_group_scene_action(scope, state, npc_id, trace=trace)
     assert res_group.decision == "execute"
     assert models.requests[-1].role_task is RoleTask.SOCIAL_ADJUDICATION
+    assert "co_located_people 不提供他人的私人记忆" in models.requests[-1].messages[0].content
 
 
 class _OfflineModelOperations:
@@ -238,6 +242,18 @@ def _living_npc_beat_state():
                 },
                 {
                     "id": str(uuid4()),
+                    "owner_id": str(npc_id),
+                    "subject_id": str(npc_id),
+                    "claim": "安宁当时说编号对应旧修理铺的外墙标记，位置已被拆迁后的路口遮住。",
+                    "summary": "邵文向安宁询问街景底片边缘的编号",
+                    "action_outcome": "succeeded",
+                    "source_event_id": str(uuid4()),
+                    "received_tick": tick - 1,
+                    "kind": "observation",
+                    "visibility": {"policy": "private"},
+                },
+                {
+                    "id": str(uuid4()),
                     "holder_id": str(npc_id),
                     "claim": "AUTHOR ONLY MEMORY SENTINEL",
                     "received_tick": tick,
@@ -251,6 +267,16 @@ def _living_npc_beat_state():
                     "received_tick": tick,
                     "valid_from_tick": tick + 1,
                     "kind": "memory",
+                    "visibility": {"policy": "private"},
+                },
+                {
+                    "id": str(uuid4()),
+                    "owner_id": str(local_person_id),
+                    "subject_id": str(local_person_id),
+                    "claim": "OTHER ACTOR PRIVATE MEMORY SENTINEL",
+                    "summary": "另一个角色的私人记忆",
+                    "received_tick": tick,
+                    "kind": "observation",
                     "visibility": {"policy": "private"},
                 },
                 {
@@ -342,6 +368,8 @@ async def test_living_npc_host_sends_json_safe_actor_context_and_consumes_model_
     assert len(operations.requests) == 1
     request = operations.requests[0]
     assert request.role_task is RoleTask.NPC_DECISION
+    assert "settled_echo_id" in request.messages[0].content
+    assert "这是可选项" in request.messages[0].content
     model_input = json.loads(request.messages[-1].content)
     context = model_input["scene_context"]
     local_person = next(person for person in context["co_located_people"] if person["id"] == str(local_person_id))
@@ -351,10 +379,106 @@ async def test_living_npc_host_sends_json_safe_actor_context_and_consumes_model_
     assert context["actor"]["goals"][0]["title"] == "整理一份值得分享的书单"
     assert context["actor"]["goals"][0]["deadline_tick"] == state.current_tick + 3600
     assert context["actor"]["attributes"]["focus"] == "1.25"
+    prior_action = next(
+        memory for memory in context["recent_memories"]
+        if memory["claim"].startswith("安宁当时说编号")
+    )
+    assert prior_action["summary"] == "邵文向安宁询问街景底片边缘的编号"
+    assert prior_action["action_outcome"] == "succeeded"
+    assert prior_action["tick"] == state.current_tick - 1
     claims = {memory["claim"] for memory in context["recent_memories"]}
     assert "NPC knows this current fact." in claims
     assert not any("SENTINEL" in claim for claim in claims)
     assert "OTHER PERSON KNOWS THIS SENTINEL" not in claims
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("reported_text", "should_carry"),
+    [
+        ("听说北码头昨晚停了一艘挂蓝灯的怪船。", True),
+        ("听说北码头昨晚停了一艘装满金子的怪船。", False),
+    ],
+)
+async def test_living_npc_host_requires_exact_current_public_rumor_source(reported_text, should_carry):
+    state, npc_id, _, schedule_id = _living_npc_beat_state()
+    origin_id = state.entities[npc_id].location_id
+    destination_id, route_id, source_id = uuid4(), uuid4(), uuid4()
+    origin = state.entities[origin_id]
+    route = PlaceRoute(
+        route_id=route_id,
+        from_place_id=origin_id,
+        to_place_id=destination_id,
+        travel_ticks=600,
+    )
+    place = PlaceComponent.model_validate(origin.components["place"]).model_copy(update={"routes": [route]})
+    macro = MacroStateComponent(
+        local_rumors=(RumorNote(
+            rumor_id=source_id,
+            text="听说北码头昨晚停了一艘挂蓝灯的怪船。",
+            source_event_id=uuid4(),
+            updated_tick=state.current_tick,
+        ),),
+        public_rumor_ids=(source_id,),
+    )
+    origin_components = dict(origin.components) | {
+        "place": place.model_dump(mode="json"),
+        "macro_state": macro.model_dump(mode="json"),
+    }
+    entities = dict(state.entities)
+    entities[origin_id] = origin.model_copy(update={"components": origin_components})
+    entities[destination_id] = WorldEntity(
+        id=destination_id,
+        kind="place",
+        name="北码头",
+        components={"place": {"place_type": "site", "routes": []}},
+    )
+    state = state.model_copy(update={"entities": entities})
+    user_id, world_id, branch_id, job_id = (uuid4() for _ in range(4))
+    scope = AccessScope(tenant_id=uuid4(), user_id=user_id, correlation_id=uuid4())
+    operations = _OfflineModelOperations({
+        "decision": "travel",
+        "reason": "去码头看看，并把听来的话带过去。",
+        "travel_destination_id": str(destination_id),
+        "carried_rumor": reported_text,
+        "carried_rumor_source_id": str(source_id),
+    })
+    view = SimpleNamespace(
+        world=SimpleNamespace(owner_id=user_id),
+        branch=SimpleNamespace(state_version=4),
+        state=state,
+        state_hash="a" * 64,
+    )
+
+    class Repository:
+        def read_world(self, *_args):
+            return view
+
+        def world_actor_control_ids(self, *_args):
+            return frozenset()
+
+    decision = SimpleNamespace(
+        request_id=uuid4(),
+        kind=LIVING_NPC_BEAT_HANDLER,
+        causal_subject_id=schedule_id,
+        state_version=4,
+        at_tick=state.current_tick,
+    )
+    response = await invoke_living_npc_beat(
+        operations,
+        Repository(),
+        scope,
+        SimpleNamespace(world_id=world_id, branch_id=branch_id, job_id=job_id),
+        SimpleNamespace(job_id=job_id),
+        decision,
+    )
+    assert response.living_npc_decision == "travel"
+    assert (response.living_npc_carried_rumor is not None) is should_carry
+    assert (response.living_npc_carried_rumor_source_id is not None) is should_carry
+    model_context = json.loads(operations.requests[0].messages[-1].content)["scene_context"]
+    assert model_context["location"]["macro_atmosphere"]["carried_rumor_sources"] == [
+        {"source_id": str(source_id), "text": "听说北码头昨晚停了一艘挂蓝灯的怪船。"},
+    ]
 
 
 def _macro_beat_state():

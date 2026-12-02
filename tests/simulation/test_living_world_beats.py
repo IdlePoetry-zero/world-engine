@@ -3,15 +3,22 @@ from __future__ import annotations
 from uuid import UUID, uuid4
 
 from world_engine.content.living_world_presets import attach_living_world_v2
+from world_engine.domain.components import NpcInnerStateComponent, PlaceRoute
 from world_engine.domain.macro_evolution import (
     MACRO_EVOLUTION_BEAT_HANDLER,
+    MacroStateComponent,
     MacroEvolutionRecordedEvent,
+    RumorNote,
     project_public_macro_state,
 )
-from world_engine.domain.models import WorldState
+from world_engine.domain.models import TimeAdvancedEvent, WorldEntity, WorldState
+from world_engine.domain.npc_simulation_tier_events import NpcSimulationTierPromotedEvent
 from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER, OpenActionResolvedEvent
 from world_engine.domain.reducers import apply_event, state_hash
-from world_engine.simulation.contracts import DecisionResponse, SimulationContext
+from world_engine.domain.world_constraints import LIVING_WORLD_TIER_PROMOTION_METADATA_KEY
+from world_engine.domain.travel_journey_events import TravelJourneyChangedEvent
+from world_engine.domain.travel_journeys import travel_resolution_schedule_id
+from world_engine.simulation.contracts import DecisionResponse, SimulationContext, WorldAdvancePlan
 from world_engine.simulation.engine import SimulationEngine
 
 
@@ -167,3 +174,243 @@ def test_simulation_engine_settles_living_npc_and_macro_beats_deterministically(
     )
     assert m_gate.outcome == "completed"
     assert any(isinstance(e, MacroEvolutionRecordedEvent) for e in m_gate.events)
+
+
+def test_living_npc_beat_promotes_eligible_npc_only_in_opted_in_worlds():
+    world, place_id, npc_id, _companion_id = _world()
+    passerby_id = uuid4()
+    entities = dict(world.entities)
+    entities[passerby_id] = WorldEntity(
+        id=passerby_id,
+        kind="character",
+        name="老陈",
+        location_id=place_id,
+        components={"inner_state": NpcInnerStateComponent(
+            public_reputation=["热心修船匠"],
+        ).model_dump(mode="json")},
+    )
+    opted_in = world.model_copy(update={"entities": entities})
+    schedule = next(
+        row for row in opted_in.scheduled_events
+        if row.handler_id == LIVING_NPC_BEAT_HANDLER and row.payload["actor_id"] == str(npc_id)
+    )
+    due = opted_in.model_copy(update={"current_tick": schedule.due_tick})
+    context = SimulationContext(
+        world_id=UUID(int=41),
+        branch_id=UUID(int=42),
+        command_id=UUID(int=43),
+        ruleset_version="1.0.0",
+        state_version=1,
+        world_seed="tier-promotion-seed",
+    )
+    engine = SimulationEngine()
+    request = engine._scheduled_decision_request(due, context, schedule)
+    response = DecisionResponse(
+        request_id=request.request_id,
+        state_version=1,
+        at_tick=due.current_tick,
+        source="model",
+        option_id="living_npc",
+        living_npc_decision="defer",
+        living_npc_state_hash=state_hash(due),
+    )
+    promoted_gate = engine._living_npc_beat_gate(
+        due,
+        context.model_copy(update={"decision_responses": (response,)}),
+        request,
+        None,
+    )
+    promotion_events = [event for event in promoted_gate.events if isinstance(event, NpcSimulationTierPromotedEvent)]
+    assert len(promotion_events) == 1
+    after = due
+    for event in promoted_gate.events:
+        after = apply_event(after, event)
+    assert after.entities[passerby_id].components["inner_state"]["simulation_tier"] == "supporting"
+    support_schedule = next(
+        row for row in after.scheduled_events
+        if row.handler_id == LIVING_NPC_BEAT_HANDLER and row.payload["actor_id"] == str(passerby_id)
+    )
+    assert support_schedule.payload["check_every_days"] == 10
+
+    # An archived v2 world without the new marker keeps its prior tier state and schedules.
+    legacy_metadata = dict(opted_in.metadata)
+    legacy_metadata.pop(LIVING_WORLD_TIER_PROMOTION_METADATA_KEY)
+    legacy = opted_in.model_copy(update={"metadata": legacy_metadata})
+    legacy_due = legacy.model_copy(update={"current_tick": schedule.due_tick})
+    legacy_context = context.model_copy(update={"command_id": UUID(int=44)})
+    legacy_request = engine._scheduled_decision_request(legacy_due, legacy_context, schedule)
+    legacy_response = response.model_copy(update={
+        "request_id": legacy_request.request_id,
+        "living_npc_state_hash": state_hash(legacy_due),
+    })
+    legacy_gate = engine._living_npc_beat_gate(
+        legacy_due,
+        legacy_context.model_copy(update={"decision_responses": (legacy_response,)}),
+        legacy_request,
+        None,
+    )
+    assert not any(isinstance(event, NpcSimulationTierPromotedEvent) for event in legacy_gate.events)
+    legacy_after = legacy_due
+    for event in legacy_gate.events:
+        legacy_after = apply_event(legacy_after, event)
+    assert legacy_after.entities[passerby_id].components["inner_state"].get(
+        "simulation_tier", "background",
+    ) == "background"
+
+
+def _living_npc_travel(risk: str):
+    world, origin_id, actor_id, _ = _world()
+    beat = next(
+        row for row in world.scheduled_events
+        if row.handler_id == LIVING_NPC_BEAT_HANDLER and row.payload["actor_id"] == str(actor_id)
+    )
+    destination_id, route_id, source_id = uuid4(), uuid4(), uuid4()
+    rumor_text = "听说北码头昨晚停了一艘挂蓝灯的怪船。"
+    raw = world.model_dump(mode="json")
+    raw["current_tick"] = beat.due_tick
+    origin = raw["entities"][str(origin_id)]
+    origin["components"]["place"]["routes"] = [PlaceRoute(
+        route_id=route_id,
+        from_place_id=origin_id,
+        to_place_id=destination_id,
+        travel_ticks=600,
+        risk=risk,
+    ).model_dump(mode="json")]
+    macro = MacroStateComponent.model_validate(origin["components"]["macro_state"])
+    rumor = RumorNote(
+        rumor_id=source_id,
+        text=rumor_text,
+        source_event_id=uuid4(),
+        updated_tick=beat.due_tick,
+    )
+    macro_payload = macro.model_dump(mode="json") | {
+        "local_rumors": [rumor.model_dump(mode="json")],
+        "public_rumor_ids": [str(source_id)],
+    }
+    origin["components"]["macro_state"] = macro_payload
+    raw["entities"][str(destination_id)] = {
+        "id": str(destination_id),
+        "kind": "place",
+        "name": "北码头",
+        "components": {"place": {"place_type": "site", "routes": []}},
+    }
+    raw["entities"][str(actor_id)]["components"]["capabilities"] = {
+        "grants": ["world.travel"],
+        "restrictions": [],
+    }
+    state = WorldState.model_validate(raw)
+    engine = SimulationEngine()
+    context = SimulationContext(
+        world_id=UUID(int=101),
+        branch_id=UUID(int=102),
+        command_id=UUID(int=103),
+        ruleset_version="1.0.0",
+        state_version=1,
+        world_seed="living-npc-travel-seed",
+    )
+    request = engine._scheduled_decision_request(state, context, beat)
+    response = DecisionResponse(
+        request_id=request.request_id,
+        state_version=context.state_version,
+        at_tick=state.current_tick,
+        source="model",
+        option_id="living_npc",
+        living_npc_decision="travel",
+        living_npc_travel_destination_id=destination_id,
+        living_npc_carried_rumor=rumor_text,
+        living_npc_carried_rumor_source_id=source_id,
+        living_npc_state_hash=state_hash(state),
+    )
+    departure = engine._living_npc_beat_gate(
+        state, context.model_copy(update={"decision_responses": (response,)}), request, None,
+    )
+    return engine, state, context, departure, origin_id, actor_id, destination_id, source_id, rumor_text
+
+
+def test_living_npc_travel_is_durable_and_publishes_only_at_replayable_arrival():
+    engine, initial, context, departure, origin_id, actor_id, destination_id, source_id, text = _living_npc_travel("0")
+    assert departure.outcome == "completed"
+    assert not any(isinstance(event, TimeAdvancedEvent) for event in departure.events)
+    assert not any(isinstance(event, MacroEvolutionRecordedEvent) for event in departure.events)
+    assert any(isinstance(event, TravelJourneyChangedEvent) and event.operation == "depart" for event in departure.events)
+
+    departed = initial
+    for event in departure.events:
+        departed = apply_event(departed, event)
+    journey, = departed.travel_journeys
+    assert journey.status == "in_transit"
+    assert journey.carried_rumor == text
+    assert journey.carried_rumor_source_id == source_id
+    assert departed.entities[actor_id].location_id is None
+    assert departed.current_tick == journey.departed_tick
+
+    scheduled = next(row for row in departed.scheduled_events if row.id == travel_resolution_schedule_id(journey.journey_id))
+    at_arrival = apply_event(departed, TimeAdvancedEvent(to_tick=journey.arrival_tick))
+    arrival_context = context.model_copy(update={"command_id": UUID(int=104), "state_version": 2})
+    arrival = engine._resolve_scheduled_travel(
+        at_arrival, scheduled, arrival_context, WorldAdvancePlan(target_tick=journey.arrival_tick),
+    )
+    assert arrival.next_tick == journey.arrival_tick
+    assert any(isinstance(event, TravelJourneyChangedEvent) and event.operation == "arrive" for event in arrival.events)
+    rumor_event, = [event for event in arrival.events if isinstance(event, MacroEvolutionRecordedEvent)]
+    assert rumor_event.add_rumor is not None
+    assert rumor_event.add_rumor.source_refs == (source_id,)
+    assert rumor_event.add_rumor.text == text
+    assert rumor_event.add_rumor.subject_ids == ()
+
+    after_arrival = at_arrival
+    for event in arrival.events:
+        after_arrival = apply_event(after_arrival, event)
+    assert after_arrival.current_tick == journey.arrival_tick
+    assert after_arrival.entities[actor_id].location_id == destination_id
+    public_macro = project_public_macro_state(after_arrival.entities[destination_id].components["macro_state"])
+    assert public_macro is not None
+    assert [row["text"] for row in public_macro["local_rumors"]] == [text]
+
+    replayed = initial
+    for event in departure.events:
+        replayed = apply_event(replayed, event)
+    replayed = apply_event(replayed, TimeAdvancedEvent(event_id=UUID(int=105), to_tick=journey.arrival_tick))
+    for event in arrival.events:
+        replayed = apply_event(replayed, event)
+    assert state_hash(replayed) == state_hash(after_arrival)
+
+
+def test_living_npc_route_hazard_interrupts_before_rumor_propagation():
+    engine, initial, context, departure, origin_id, actor_id, destination_id, source_id, text = _living_npc_travel("1")
+    departed = initial
+    for event in departure.events:
+        departed = apply_event(departed, event)
+    journey, = departed.travel_journeys
+    assert journey.hazard_tick is not None
+    assert journey.hazard_tick < journey.arrival_tick
+
+    scheduled = next(row for row in departed.scheduled_events if row.id == travel_resolution_schedule_id(journey.journey_id))
+    at_hazard = apply_event(departed, TimeAdvancedEvent(to_tick=journey.hazard_tick))
+    hazard_context = context.model_copy(update={"command_id": UUID(int=106), "state_version": 2})
+    interruption = engine._resolve_scheduled_travel(
+        at_hazard, scheduled, hazard_context, WorldAdvancePlan(target_tick=journey.arrival_tick),
+    )
+    assert not any(isinstance(event, MacroEvolutionRecordedEvent) for event in interruption.events)
+    after_hazard = at_hazard
+    for event in interruption.events:
+        after_hazard = apply_event(after_hazard, event)
+    assert after_hazard.travel_journeys[0].status == "interrupted"
+    assert after_hazard.entities[actor_id].location_id == origin_id
+    destination_macro = after_hazard.entities[destination_id].components.get("macro_state")
+    assert project_public_macro_state(destination_macro) is None
+    origin_public = project_public_macro_state(after_hazard.entities[origin_id].components["macro_state"])
+    assert origin_public is not None and origin_public["local_rumors"][0]["text"] == text
+
+
+def test_invalid_living_model_output_can_defer_but_policy_cannot_act():
+    from uuid import uuid4
+    import pytest
+    from pydantic import ValidationError
+    from world_engine.simulation.contracts import DecisionResponse
+
+    receipt = dict(request_id=uuid4(), state_version=1, at_tick=1, option_id="living_npc",
+                   source="policy", living_npc_decision="defer", living_npc_state_hash="1" * 64)
+    assert DecisionResponse.model_validate(receipt).living_npc_decision == "defer"
+    with pytest.raises(ValidationError):
+        DecisionResponse.model_validate({**receipt, "living_npc_decision": "execute"})

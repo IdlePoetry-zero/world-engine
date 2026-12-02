@@ -1,3 +1,7 @@
+import asyncio
+import json
+from types import SimpleNamespace
+
 from fastapi.testclient import TestClient
 import pytest
 
@@ -6,15 +10,20 @@ from world_engine.application.backups import BackupApplication
 from world_engine.content import ContentCatalog
 from world_engine.domain.components import PlaceComponent, PlaceRoute
 from world_engine.domain.errors import InvalidLease
-from world_engine.domain.models import AccessScope, CommandEnvelope, EntityFieldChangedEvent, NewWorld, TimeAdvancedEvent, WorldEntity, WorldState
+from world_engine.domain.models import AccessScope, CommandEnvelope, EntityFieldChangedEvent, NewWorld, ResourceAccount, TimeAdvancedEvent, WorldEntity, WorldState
 from world_engine.domain.models import JobStatus
+from world_engine.domain.relationship_promises import (
+    ReturnItemTerms,
+    build_promise_deadline_schedule,
+    create_return_promise,
+)
 from world_engine.storage.database import Database
 from world_engine.storage.backup_import import WorldBackupImporter
 from world_engine.storage.repository import WorldRepository
 from uuid import UUID, uuid4
-from world_engine.runtime import build_application, local_identity
+from world_engine.runtime import _invoke_worker_model_decision, build_application, local_identity
 from world_engine.rules import RuleContext, RuleEngine
-from world_engine.simulation import LongActionPlan
+from world_engine.simulation import DecisionResponse, LongActionPlan
 from world_engine.simulation.contracts import WorldAdvancePlan
 from world_engine.simulation.engine import SimulationEngine, SimulationPolicy
 
@@ -817,3 +826,260 @@ def test_recurring_production_quota_rolls_through_leased_windows(tmp_path):
         backups = BackupApplication(repo)
         archive = backups.validate_archive(backups.export_world(scope, world_id))
         assert archive.summary()["state_hashes"][str(branch_id)] == final.state_hash
+
+
+@pytest.mark.parametrize(
+    ("preference", "choice", "should_pause_first"),
+    [
+        (None, "settle_commitment_proceed", True),
+        ("remind", "settle_commitment_interrupt", True),
+        ("remind", "settle_commitment_proceed", True),
+        ("allow_miss", "settle_commitment_interrupt", False),
+        ("allow_miss", "settle_commitment_proceed", False),
+    ],
+)
+def test_long_action_model_decides_at_actual_promise_boundary_and_uses_recorded_outcome(
+    tmp_path, preference, choice, should_pause_first,
+):
+    app = build_application(data_directory=tmp_path, run_simulation_worker=False)
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        client.get("/api/v1/session").raise_for_status()
+        scope = local_identity(tmp_path)
+        repo = app.state.worlds.repository
+        actor_id, promisee_id, place_id, account_id = (uuid4() for _ in range(4))
+        deadline_tick = 180
+        due_tick = deadline_tick + 1
+        promise = create_return_promise(
+            promise_id=uuid4(),
+            promisor_id=actor_id,
+            promisee_id=promisee_id,
+            private_text="在第三天结束前把借来的灵草还给对方。",
+            terms=ReturnItemTerms(
+                resource_id="cultivation.herb",
+                quantity="1",
+                promisee_account_id=account_id,
+            ),
+            created_tick=0,
+            deadline_tick=deadline_tick,
+        )
+        state = WorldState.model_validate({
+            "player_id": actor_id,
+            "current_tick": 0,
+            "calendar": {"day_seconds": 60},
+            "entities": {
+                place_id: {"id": place_id, "kind": "place", "name": "药圃"},
+                actor_id: {"id": actor_id, "kind": "character", "name": "玩家", "location_id": place_id},
+                promisee_id: {"id": promisee_id, "kind": "character", "name": "同伴", "location_id": place_id},
+            },
+            "resources": {
+                account_id: {
+                    "resource_id": "cultivation.herb", "balance": "0",
+                    "owner_id": promisee_id, "account_type": "holder",
+                },
+            },
+            "relationship_promises": [promise.model_dump(mode="json")],
+            "scheduled_events": [build_promise_deadline_schedule(promise).model_dump(mode="json")],
+        })
+        created = repo.create_world(scope, NewWorld(title="约定边界", state=state))
+        world_id, branch_id = created.world.world_id, created.branch.branch_id
+        queued = client.post(
+            f"/api/v1/worlds/{world_id}/long-actions",
+            headers={"Idempotency-Key": "promise-boundary"},
+            json={
+                "branch_id": str(branch_id), "expected_state_version": "0",
+                "duration_seconds": 400, "activity": "wait",
+                **({"commitment_conflict_preference": preference} if preference is not None else {}),
+            },
+        ).raise_for_status().json()
+        job_id = UUID(queued["job_id"])
+        stored_plan = repo.read_job(scope, job_id).payload["plan"]
+        assert stored_plan.get("commitment_conflict_preference") == preference
+        assert client.post(
+            f"/api/v1/worlds/{world_id}/long-actions",
+            headers={"Idempotency-Key": "promise-boundary"},
+            json={
+                "branch_id": str(branch_id), "expected_state_version": "0",
+                "duration_seconds": 400, "activity": "wait",
+                "commitment_conflict_preference": (
+                    "allow_miss" if preference != "allow_miss" else "remind"
+                ),
+            },
+        ).status_code == 409
+        lease = repo.claim_job("promise-boundary-worker", job_type="simulation.long_action")
+        assert lease is not None and lease.job_id == job_id
+        jobs = SimulationJobs(repo)
+
+        arrival = jobs.advance(scope, lease)
+        assert arrival.outcome == "advanced" and arrival.next_tick == due_tick
+        pending = jobs.advance(scope, lease)
+        assert pending.outcome == "decision_required"
+        request, = pending.decision_requests
+        assert request.kind == "player.commitment_conflict"
+        assert request.at_tick == due_tick
+        assert request.evidence_ids == (promise.id,)
+        assert "提醒并暂停" in request.title if preference != "allow_miss" else "明确授权" in request.title
+
+        class CommitmentChoiceModel:
+            async def generate(self, _scope, model_request):
+                payload = json.loads(model_request.messages[1].content)
+                assert payload["title"]
+                assert model_request.output_schema["properties"]["option_id"]["enum"] == [
+                    "settle_commitment_interrupt", "settle_commitment_proceed",
+                ]
+                return SimpleNamespace(normalized_output={"option_id": choice})
+
+        answer = asyncio.run(_invoke_worker_model_decision(
+            CommitmentChoiceModel(), repo, scope, lease, repo.read_job(scope, job_id), request,
+        ))
+        resolution = jobs.advance(scope, lease, model_decision=answer)
+        if should_pause_first:
+            assert resolution.outcome == "stopped" and resolution.next_tick == due_tick
+            paused = repo.read_job(scope, job_id)
+            assert paused.status is JobStatus.PAUSED
+            assert paused.payload["last_decision"]["option_id"] == choice
+            assert due_tick in paused.payload["handled_commitment_ticks"]
+            assert repo.read_world(scope, world_id, branch_id).state.relationship_promises[0].status == "active"
+
+            client.post(f"/api/v1/jobs/{job_id}/control", json={"action": "resume"}).raise_for_status()
+            lease = repo.claim_job("promise-boundary-resumed", job_type="simulation.long_action")
+            assert lease is not None and lease.job_id == job_id
+            resolution = jobs.advance(scope, lease)
+        assert resolution.outcome == "advanced"
+        breach, = [event for event in resolution.events if event.type == "core.promise_breached.v1"]
+        assert breach.promise_id == promise.id
+        after_breach = repo.read_world(scope, world_id, branch_id)
+        assert after_breach.state.current_tick == due_tick
+        assert after_breach.state.relationship_promises[0].status == "breached"
+
+        for _ in range(6):
+            if repo.read_job(scope, job_id).status is JobStatus.SUCCEEDED:
+                break
+            jobs.advance(scope, lease)
+        completed = repo.read_job(scope, job_id)
+        assert completed.status is JobStatus.SUCCEEDED
+        assert repo.read_world(scope, world_id, branch_id).state.current_tick == 400
+
+
+def test_legacy_long_action_plan_omits_default_commitment_preference_from_payload():
+    plan = LongActionPlan(
+        actor_id=uuid4(), started_tick=0, target_tick=100, activity="wait",
+    )
+    payload = plan.model_dump(mode="json")
+    assert "commitment_conflict_preference" not in payload
+    restored = LongActionPlan.model_validate({
+        "actor_id": str(plan.actor_id), "started_tick": 0, "target_tick": 100, "activity": "wait",
+    })
+    assert restored.commitment_conflict_preference is None
+    assert restored.model_dump(mode="json") == payload
+
+
+def test_explicit_travel_reminder_pauses_in_transit_without_moving_the_player(tmp_path):
+    app = build_application(data_directory=tmp_path, run_simulation_worker=False)
+    with TestClient(app, base_url="http://127.0.0.1:8000") as client:
+        client.get("/api/v1/session").raise_for_status()
+        scope = local_identity(tmp_path)
+        repo = app.state.worlds.repository
+        actor, promisee, origin, destination, promisee_account = (uuid4() for _ in range(5))
+        route = PlaceRoute(route_id=uuid4(), from_place_id=origin, to_place_id=destination, travel_ticks=180)
+        promise = create_return_promise(
+            promise_id=uuid4(),
+            promisor_id=actor,
+            promisee_id=promisee,
+            private_text="在约定时刻前交还借来的灵草。",
+            terms=ReturnItemTerms(
+                resource_id="cultivation.herb", quantity="1", promisee_account_id=promisee_account,
+            ),
+            created_tick=0,
+            deadline_tick=59,
+        )
+        state = WorldState.model_validate({
+            "player_id": actor,
+            "current_tick": 0,
+            "calendar": {"day_seconds": 60},
+            "entities": {
+                origin: {
+                    "id": origin, "kind": "place", "name": "出发地",
+                    "components": {"place": PlaceComponent(place_type="settlement", routes=[route]).model_dump(mode="json")},
+                },
+                destination: {"id": destination, "kind": "place", "name": "目的地"},
+                actor: {
+                    "id": actor, "kind": "character", "name": "玩家", "location_id": origin,
+                    "components": {
+                        "capabilities": {"grants": ["world.travel"]},
+                        "known_places": [str(origin), str(destination)],
+                    },
+                },
+                promisee: {"id": promisee, "kind": "character", "name": "同伴", "location_id": origin},
+            },
+            "resources": {
+                promisee_account: {
+                    "resource_id": "cultivation.herb", "balance": "0",
+                    "owner_id": promisee, "account_type": "holder",
+                },
+            },
+            "relationship_promises": [promise.model_dump(mode="json")],
+            "scheduled_events": [build_promise_deadline_schedule(promise).model_dump(mode="json")],
+        })
+        created = repo.create_world(scope, NewWorld(title="旅途中的约定", state=state))
+        world_id, branch_id = created.world.world_id, created.branch.branch_id
+        queued = client.post(
+            f"/api/v1/worlds/{world_id}/long-actions",
+            headers={"Idempotency-Key": "travel-commitment"},
+            json={
+                "branch_id": str(branch_id), "expected_state_version": "0",
+                "duration_seconds": 300, "activity": "travel", "route_id": str(route.route_id),
+                "commitment_conflict_preference": "remind",
+            },
+        ).raise_for_status().json()
+        job_id = UUID(queued["job_id"])
+        repo_plan = repo.read_job(scope, job_id).payload["plan"]
+        assert repo_plan["commitment_conflict_preference"] == "remind"
+        jobs = SimulationJobs(repo)
+        lease = repo.claim_job("travel-commitment-worker", job_type="simulation.long_action")
+        assert lease is not None and lease.job_id == job_id
+
+        for _ in range(5):
+            resolution = jobs.advance(scope, lease)
+            if resolution.outcome == "decision_required":
+                break
+        assert resolution.outcome == "decision_required"
+        (request,) = resolution.decision_requests
+        assert request.kind == "player.commitment_conflict" and request.at_tick == 60
+        in_transit = repo.read_world(scope, world_id, branch_id)
+        assert in_transit.state.current_tick == 60
+        assert in_transit.state.entities[actor].location_id is None
+        journey = next(row for row in in_transit.state.travel_journeys if row.actor_id == actor)
+        assert journey.status == "in_transit" and journey.arrival_tick == 180
+
+        model_proceed = DecisionResponse(
+            request_id=request.request_id,
+            state_version=request.state_version,
+            at_tick=request.at_tick,
+            option_id="settle_commitment_proceed",
+            source="model",
+        )
+        paused = jobs.advance(scope, lease, model_decision=model_proceed)
+        assert paused.outcome == "stopped" and paused.next_tick == 60
+        paused_job = repo.read_job(scope, job_id)
+        assert paused_job.status is JobStatus.PAUSED
+        assert paused_job.payload["last_decision"]["option_id"] == "settle_commitment_proceed"
+        paused_state = repo.read_world(scope, world_id, branch_id)
+        paused_journey = next(row for row in paused_state.state.travel_journeys if row.actor_id == actor)
+        assert paused_journey.status == "in_transit"
+        assert paused_state.state.entities[actor].location_id is None
+        assert paused_state.state.current_tick == 60
+
+        client.post(f"/api/v1/jobs/{job_id}/control", json={"action": "resume"}).raise_for_status()
+        lease = repo.claim_job("travel-commitment-resumed", job_type="simulation.long_action")
+        assert lease is not None and lease.job_id == job_id
+        for _ in range(8):
+            resolution = jobs.advance(scope, lease)
+            if repo.read_job(scope, job_id).status is JobStatus.SUCCEEDED:
+                break
+        completed = repo.read_job(scope, job_id)
+        final = repo.read_world(scope, world_id, branch_id)
+        assert completed.status is JobStatus.SUCCEEDED
+        assert final.state.current_tick == 180
+        assert final.state.entities[actor].location_id == destination
+        assert final.state.relationship_promises[0].status == "breached"
+        assert repo.replay(scope, world_id, branch_id, from_genesis=True).state_hash == final.state_hash

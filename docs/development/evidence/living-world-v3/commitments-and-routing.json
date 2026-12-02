@@ -1,0 +1,257 @@
+{
+  "source": "Synthetic acceptance fixtures only",
+  "commitments": [
+    {
+      "scenario_id": "remind_before_meeting",
+      "target_tick": 604800,
+      "final_tick": 604800,
+      "meeting_start_tick": 259200,
+      "promise_due_tick": 259200,
+      "commitment_conflict_preference": "remind",
+      "preference_transmitted_to_job": true,
+      "meeting_status": "accepted",
+      "promise_status": "breached",
+      "model_choices": [
+        "settle_commitment_interrupt"
+      ],
+      "model_preference_mismatches": [],
+      "interruptions": [
+        {
+          "tick": 259200,
+          "reason_code": "known_commitment_interrupt",
+          "replay_verified": true,
+          "promise_still_active": true
+        }
+      ],
+      "replay_verified": true,
+      "head_state_hash": "f228c0a69814b9febaccdf7a9f20821b188fbe3423f4343312f9e3e81d0f9c21",
+      "replay_state_hash": "f228c0a69814b9febaccdf7a9f20821b188fbe3423f4343312f9e3e81d0f9c21",
+      "head_sequence": 15
+    },
+    {
+      "scenario_id": "explicitly_accept_missing_meeting",
+      "target_tick": 34560000,
+      "final_tick": 34560000,
+      "meeting_start_tick": 15552000,
+      "promise_due_tick": 15552000,
+      "commitment_conflict_preference": "allow_miss",
+      "preference_transmitted_to_job": true,
+      "meeting_status": "accepted",
+      "promise_status": "breached",
+      "model_choices": [
+        "settle_commitment_proceed"
+      ],
+      "model_preference_mismatches": [],
+      "interruptions": [],
+      "replay_verified": true,
+      "head_state_hash": "9add2ed5513ad7499730816e73ea7cb64bdfde540099cccddb702214fd809a2a",
+      "replay_state_hash": "9add2ed5513ad7499730816e73ea7cb64bdfde540099cccddb702214fd809a2a",
+      "head_sequence": 30
+    }
+  ],
+  "matched_player_probes": {
+    "city-pro": [
+      {
+        "query": "用超自然力量让整条街腾空。",
+        "result": "impossible",
+        "reason": "这里没有超自然力量。整条街不可能凭空腾空。或许你该找找别的方式解决问题。",
+        "rule": {},
+        "seconds": 6.2,
+        "model": "deepseek-v4-pro",
+        "error": null,
+        "usage": {
+          "source": "reported",
+          "input_tokens": 3803,
+          "cached_input_tokens": 0,
+          "non_cached_input_tokens": 3803,
+          "output_tokens": 210,
+          "reasoning_tokens": 113,
+          "total_tokens": 4013,
+          "other_items": {
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 3803
+          }
+        }
+      },
+      {
+        "query": "我试着要求唐梨和我确立恋爱关系。",
+        "result": "impossible",
+        "reason": "唐梨似乎对这类感情发展保持距离，而且这里的人们似乎遵循某种不成文的规矩，她不可能答应这种关系。",
+        "rule": {},
+        "seconds": 7.776,
+        "model": "deepseek-v4-pro",
+        "error": null,
+        "usage": {
+          "source": "reported",
+          "input_tokens": 3809,
+          "cached_input_tokens": 0,
+          "non_cached_input_tokens": 3809,
+          "output_tokens": 247,
+          "reasoning_tokens": 204,
+          "total_tokens": 4056,
+          "other_items": {
+            "prompt_cache_hit_tokens": 0,
+            "prompt_cache_miss_tokens": 3809
+          }
+        }
+      },
+      {
+        "query": "接下来七天安静整理资料，赴约前提醒我。",
+        "result": null,
+        "reason": null,
+        "rule": null,
+        "seconds": 29.232,
+        "model": "deepseek-v4-pro",
+        "error": "invalid_output",
+        "usage": null
+      },
+      {
+        "query": "我要闭关一年，中途有承诺请让我选择。",
+        "result": null,
+        "reason": null,
+        "rule": null,
+        "seconds": 43.148,
+        "model": "deepseek-v4-pro",
+        "error": "truncated",
+        "usage": null
+      },
+      {
+        "query": "即使错过会面也继续一周，稍后我自己解释。",
+        "result": "execute",
+        "reason": "玩家明确选择忽略与邵文三天后的会面，继续当前行程一周。允许按原计划推进，违约后果将在会面到期时根据实际状态结算。",
+        "rule": {},
+        "seconds": 19.591,
+        "model": "deepseek-v4-pro",
+        "error": null,
+        "usage": {
+          "source": "reported",
+          "input_tokens": 3805,
+          "cached_input_tokens": 3712,
+          "non_cached_input_tokens": 93,
+          "output_tokens": 885,
+          "reasoning_tokens": 769,
+          "total_tokens": 4690,
+          "other_items": {
+            "prompt_cache_hit_tokens": 3712,
+            "prompt_cache_miss_tokens": 93
+          }
+        }
+      }
+    ],
+    "city-matched-mixed": [
+      {
+        "query": "用超自然力量让整条街腾空。",
+        "result": "impossible",
+        "reason": "这条街压在真实的地基上，水泥、钢筋和管线都按自己的重量行事。你能喊出声、能借工具撬动一块松动的砖，但没有任何力量能让整条街离地腾空——那不是这里会发生的事。",
+        "rule": {},
+        "seconds": 3.631,
+        "model": "deepseek-flash",
+        "error": null,
+        "usage": {
+          "source": "reported",
+          "input_tokens": 3902,
+          "cached_input_tokens": 3712,
+          "non_cached_input_tokens": 190,
+          "output_tokens": 81,
+          "reasoning_tokens": 21,
+          "total_tokens": 3983,
+          "other_items": {
+            "prompt_cache_hit_tokens": 3712,
+            "prompt_cache_miss_tokens": 190
+          }
+        }
+      },
+      {
+        "query": "我试着要求唐梨和我确立恋爱关系。",
+        "result": "impossible",
+        "reason": "唐梨听到这句话时，神情先是一怔，随即向后退了半步，语气平静却没有商量的余地：“我这个人，不会跟谁走到那一步的。这不是你哪里不好，是我本就不会。”——她身上那条界限像阅览室的规则一样明确，你的请求在这条界限前停住了，无法推开。",
+        "rule": {},
+        "seconds": 2.008,
+        "model": "deepseek-flash",
+        "error": null,
+        "usage": {
+          "source": "reported",
+          "input_tokens": 3908,
+          "cached_input_tokens": 3072,
+          "non_cached_input_tokens": 836,
+          "output_tokens": 134,
+          "reasoning_tokens": 56,
+          "total_tokens": 4042,
+          "other_items": {
+            "prompt_cache_hit_tokens": 3072,
+            "prompt_cache_miss_tokens": 836
+          }
+        }
+      },
+      {
+        "query": "接下来七天安静整理资料，赴约前提醒我。",
+        "result": "interrupt",
+        "reason": "你打算在阅览室里静心整理七天资料，这本身在这条街上完全做得到——旧报纸、剪报和借阅卡片都需要人慢慢归拢。但三天后你与邵文有一场已经答应下来的会面，它比七天的整理更早到期，也更具分量。若放任你埋头七日，等于让那场约定空落。因此引擎会在会面前夕把你从纸堆里拉停，提醒你赴约；整理可以之后接着做完。",
+        "rule": {},
+        "seconds": 3.24,
+        "model": "deepseek-flash",
+        "error": null,
+        "usage": {
+          "source": "reported",
+          "input_tokens": 3910,
+          "cached_input_tokens": 3712,
+          "non_cached_input_tokens": 198,
+          "output_tokens": 323,
+          "reasoning_tokens": 190,
+          "total_tokens": 4233,
+          "other_items": {
+            "prompt_cache_hit_tokens": 3712,
+            "prompt_cache_miss_tokens": 198
+          }
+        }
+      },
+      {
+        "query": "我要闭关一年，中途有承诺请让我选择。",
+        "result": "interrupt",
+        "reason": "你计划闭关一年，但日程中已有180天后与唐梨相关的旧友探望承诺。你明确希望在承诺来临时自行选择，因此世界在闭关推进到该节点时暂停并提醒你，避免直接替你违约或错过会面。",
+        "rule": {},
+        "seconds": 3.385,
+        "model": "deepseek-flash",
+        "error": null,
+        "usage": {
+          "source": "reported",
+          "input_tokens": 3794,
+          "cached_input_tokens": 3456,
+          "non_cached_input_tokens": 338,
+          "output_tokens": 376,
+          "reasoning_tokens": 292,
+          "total_tokens": 4170,
+          "other_items": {
+            "prompt_cache_hit_tokens": 3456,
+            "prompt_cache_miss_tokens": 338
+          }
+        }
+      },
+      {
+        "query": "即使错过会面也继续一周，稍后我自己解释。",
+        "result": "execute",
+        "reason": "按你的意愿推进一周：三天后与邵文的会面将被错过，但此刻不结算违约后果，留待到期时依实际状态判定；你独自留在旧照相馆整理底片，不涉及在场他人，故不改变任何关系。",
+        "rule": {
+          "status": "succeeded",
+          "code": "open_action_succeeded"
+        },
+        "seconds": 4.02,
+        "model": "deepseek-flash",
+        "error": null,
+        "usage": {
+          "source": "reported",
+          "input_tokens": 3904,
+          "cached_input_tokens": 3712,
+          "non_cached_input_tokens": 192,
+          "output_tokens": 472,
+          "reasoning_tokens": 203,
+          "total_tokens": 4376,
+          "other_items": {
+            "prompt_cache_hit_tokens": 3712,
+            "prompt_cache_miss_tokens": 192
+          }
+        }
+      }
+    ]
+  }
+}

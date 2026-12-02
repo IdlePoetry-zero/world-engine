@@ -162,6 +162,12 @@ async def invoke_living_npc_beat(operations, repository, scope, lease, job, deci
                 living_npc_decision="defer",
                 living_npc_state_hash=view.state_hash,
             )
+        source_rows = ((context.get("location") or {}).get("macro_atmosphere") or {}).get(
+            "carried_rumor_sources", [],
+        )
+        source = next((row for row in source_rows
+                       if str(row.get("source_id")) == str(envelope.carried_rumor_source_id)
+                       and row.get("text") == envelope.carried_rumor), None)
         return DecisionResponse(
             request_id=decision.request_id,
             state_version=decision.state_version,
@@ -171,7 +177,10 @@ async def invoke_living_npc_beat(operations, repository, scope, lease, job, deci
             explanation=envelope.reason,
             living_npc_decision="travel",
             living_npc_travel_destination_id=envelope.travel_destination_id,
-            living_npc_carried_rumor=envelope.carried_rumor,
+            living_npc_carried_rumor=source["text"] if source is not None else None,
+            living_npc_carried_rumor_source_id=(
+                envelope.carried_rumor_source_id if source is not None else None
+            ),
             living_npc_state_hash=view.state_hash,
         )
 
@@ -265,7 +274,10 @@ async def invoke_macro_evolution_beat(operations, repository, scope, lease, job,
                                 and (row.valid_until_tick is None or current_tick < row.valid_until_tick)][:12],
         },
     }
-    world_constraints = [c.text for c in read_world_constraints(view.state)]
+    world_constraints = [
+        rule.text for rule in read_world_constraints(view.state)
+        if rule.scope == "global" or rule.scope == "entity" and rule.target_entity_id == region.id
+    ]
     if world_constraints:
         prompt_payload["world_constraints"] = world_constraints
     try:

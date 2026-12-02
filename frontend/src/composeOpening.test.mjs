@@ -26,3 +26,13 @@ test('authoring a new opening preserves travel restrictions, consent scope and p
   assert.equal(template.living_world_profile.macro_clock.category, 'ecology_and_anomaly')
   assert.deepEqual(template.living_world_profile.life_pursuits, ['测绘河道'])
 })
+
+test('world constraints compile selected character aliases and omit blank rules', () => {
+  const { template } = composeOpening('城市', [], [], [], 'p', 'city', undefined, [], [], undefined, [
+    { text: '  保持单身  ', scope: 'entity', target_entity_id: 'mei', hard_guards: ['no_romance'] },
+    { text: '   ' },
+  ])
+  assert.deepEqual(template.scenario.metadata.world_constraints, [
+    { text: '保持单身', scope: 'entity', target_entity_id: { $entity: 'mei' }, hard_guards: ['no_romance'] },
+  ])
+})

@@ -89,6 +89,9 @@ class LongActionPlan(FrozenModel):
     actor_id: UUID
     target_tick: int = Field(ge=-(2**63), le=2**63 - 1)
     activity: ActivityName | Literal["consume", "explore"]
+    commitment_conflict_preference: Literal["remind", "allow_miss"] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     constraints: tuple[PlanConstraint, ...] = Field(default=(), max_length=64)
     stop_conditions: tuple[StopCondition, ...] = Field(default=(), max_length=256)
     route_id: UUID | None = None
@@ -106,6 +109,10 @@ class LongActionPlan(FrozenModel):
 
     @model_validator(mode="after")
     def action_has_parameters(self) -> LongActionPlan:
+        if self.commitment_conflict_preference is not None and self.activity not in {
+            "wait", "rest", "travel", "study", "work",
+        }:
+            raise ValueError("commitment_conflict_preference is only valid for player long actions")
         if self.stationary_only and (self.activity not in {"wait", "rest", "study"} or self.started_tick is None
                                     or self.target_tick - self.started_tick < (60 if self.activity == "rest" else 1)):
             raise ValueError("An explicit stationary action requires a fixed wait, rest or study interval.")
@@ -247,6 +254,7 @@ class DecisionResponse(FrozenModel):
     living_npc_carried_rumor: str | None = Field(
         default=None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
     )
+    living_npc_carried_rumor_source_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     living_npc_state_hash: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda value: value is None)
     macro_evolution_decision: Literal["record", "defer"] | None = Field(
         default=None, exclude_if=lambda value: value is None,
@@ -311,6 +319,12 @@ class DecisionResponse(FrozenModel):
                 self.source == "policy"
                 and self.ambient_outcome is None
                 and self.macro_evolution_decision is None
+                and not (
+                    self.option_id == "living_npc" and self.living_npc_decision == "defer"
+                    and self.living_npc_state_hash is not None and self.living_npc_intent is None
+                    and self.living_npc_travel_destination_id is None
+                    and self.living_npc_carried_rumor is None and self.living_npc_carried_rumor_source_id is None
+                )
             ):
                 raise ValueError("Policy responses require a typed planning, ambient, or macro review.")
             return self
@@ -359,6 +373,9 @@ class SimulationContext(FrozenModel):
         default=None, ge=1, le=2**31 - 1, exclude_if=lambda value: value is None,
     )
     decision_responses: tuple[DecisionResponse, ...] = Field(default=(), max_length=64)
+    handled_commitment_ticks: frozenset[StrictInt] = Field(
+        default_factory=frozenset, exclude_if=lambda value: not value,
+    )
     causal_death_event_ids: dict[UUID, UUID] = Field(default_factory=dict, max_length=1000)
     journey_resolution_receipts: dict[UUID, TravelJourneyChangedEvent] = Field(default_factory=dict, max_length=1000)
     journey_receipt_branch_ids: frozenset[UUID] = frozenset()

@@ -1,9 +1,14 @@
 from __future__ import annotations
 
+import hashlib
+import json
 from decimal import Decimal
 from uuid import UUID, uuid4
 
+import pytest
+
 from world_engine.application.open_action_adjudicator import build_open_action_context
+from world_engine.domain.errors import InvalidEvent
 from world_engine.domain.models import WorldState
 from world_engine.domain.open_actions import (
     OPEN_ACTION_POLICY,
@@ -135,6 +140,29 @@ def _find_command_for_outcome(state: WorldState, actor_id: UUID, target_outcome:
     raise AssertionError(f"Could not find deterministic command seed for {target_outcome}")
 
 
+def _with_pending_echoes(state: WorldState, actor_id: UUID, *, now: int, echoes: list[dict[str, object]]) -> WorldState:
+    actor = state.entities[actor_id]
+    components = dict(actor.components)
+    components["inner_state"] = {"pending_echoes": echoes, "revision": 4}
+    return state.model_copy(
+        update={
+            "current_tick": now,
+            "entities": state.entities | {actor_id: actor.model_copy(update={"components": components})},
+        }
+    )
+
+
+def _pending_echo(echo_id: UUID, target_id: UUID, initiator_id: UUID, *, trigger: int, expires: int, note: str):
+    return {
+        "echo_id": str(echo_id),
+        "target_id": str(target_id),
+        "initiator_id": str(initiator_id),
+        "trigger_after_tick": trigger,
+        "expires_tick": expires,
+        "seed_note": note,
+    }
+
+
 def test_open_action_repair_appliance_consumes_parts_updates_tags_xp_trust_and_replays():
     state, _, _, actor_id, landlord_id, _, radio_id, parts_holder_id = _open_world_state()
     cmd_id = _find_command_for_outcome(
@@ -196,6 +224,19 @@ def test_open_action_repair_appliance_consumes_parts_updates_tags_xp_trust_and_r
     assert landlord_rel.dimensions["trust"] == 18
     witness_owners = {rec.owner_id for rec in after.knowledge if rec.source_event_id == resolved.event_id}
     assert witness_owners == {actor_id, landlord_id}
+    actor_receipt = next(
+        rec for rec in after.knowledge
+        if rec.owner_id == actor_id and rec.source_event_id == resolved.event_id
+    )
+    assert actor_receipt.action_outcome == "succeeded"
+    receipt_context = build_open_action_context(after, actor_id)
+    surfaced_receipt = next(
+        memory for memory in receipt_context["recent_memories"]
+        if memory["claim"] == actor_receipt.claim
+    )
+    assert surfaced_receipt["summary"] == actor_receipt.summary
+    assert surfaced_receipt["action_outcome"] == "succeeded"
+    assert surfaced_receipt["tick"] == resolved.resolved_tick
 
 
 def test_open_action_shared_party_updates_needs_relations_and_context_visibility():
@@ -228,6 +269,31 @@ def test_open_action_shared_party_updates_needs_relations_and_context_visibility
         after = apply_event(after, event)
     assert "tea_party_hosted" in after.entities[place_id].components["open_state_tags"]["tags"]
     assert after.entities[actor_id].components["needs"]["social"]["value"] == 70
+
+
+def test_unwitnessed_open_action_cannot_publish_a_new_rumor():
+    state, place_id, _, actor_id, _, _, _, _ = _open_world_state()
+    summary = "林默独自在家藏起了房东的钥匙。"
+    resolution = RuleEngine().evaluate(
+        state,
+        {
+            "kind": "open_action",
+            "category": "daily_life",
+            "action_summary": summary,
+            "duration_seconds": 600,
+            "difficulty": "trivial",
+            "on_success": {"rumor_seed": summary},
+            "on_partial": {"rumor_seed": summary},
+            "on_failure": {"rumor_seed": summary},
+        },
+        _context(actor_id, UUID(int=901)),
+    )
+    resolved = next(event for event in resolution.events if isinstance(event, OpenActionResolvedEvent))
+    assert resolved.rumor_seed is None
+    after = state
+    for event in resolution.events:
+        after = apply_event(after, event)
+    assert "macro_state" not in after.entities[place_id].components
 
 
 def test_open_action_rejects_insufficient_resources_and_distant_targets():
@@ -384,3 +450,118 @@ def test_open_relation_label_requires_player_agency_and_mutual_partnership():
         outcome = RuleEngine().evaluate(state, intent, _context(actor, uuid4()))
         assert outcome.outcome.code == code
         assert not outcome.events
+
+
+def test_open_action_can_optionally_settle_one_due_echo_and_replay_without_clearing_others():
+    state, _, _, actor, initiator, _, _, _ = _open_world_state()
+    due_id, future_id = uuid4(), uuid4()
+    state = _with_pending_echoes(
+        state,
+        actor,
+        now=1_000,
+        echoes=[
+            _pending_echo(due_id, actor, initiator, trigger=900, expires=5_000, note="答应送回借来的地图"),
+            _pending_echo(future_id, actor, initiator, trigger=2_000, expires=8_000, note="下周再聊新地图"),
+        ],
+    )
+    context = build_open_action_context(state, actor)
+    assert context["actor"]["inner_state"]["due_echoes"] == [
+        {"echo_id": str(due_id), "initiator_id": str(initiator), "seed_note": "答应送回借来的地图"}
+    ]
+
+    command_id = _find_command_for_outcome(state, actor, "succeeded", difficulty="trivial")
+    result = RuleEngine().evaluate(
+        state,
+        {
+            "kind": "open_action",
+            "category": "daily_life",
+            "action_summary": "将借来的地图交还给邻居，并说明迟还的缘由",
+            "duration_seconds": 600,
+            "difficulty": "trivial",
+            "on_success": {
+                "settled_echo_id": str(due_id),
+                "echo_settlement": "地图已经归还，也向邻居解释了迟还的缘由。",
+            },
+        },
+        _context(actor, command_id),
+    )
+    assert result.outcome.status == "succeeded"
+    resolved = next(event for event in result.events if isinstance(event, OpenActionResolvedEvent))
+    assert resolved.settled_echo_id == due_id
+    assert resolved.echo_settlement == "地图已经归还，也向邻居解释了迟还的缘由。"
+
+    after = state
+    replayed = state
+    for event in result.events:
+        after = apply_event(after, event)
+        replayed = apply_event(replayed, event)
+    assert state_hash(after) == state_hash(replayed)
+    remaining = after.entities[actor].components["inner_state"]["pending_echoes"]
+    assert [item["echo_id"] for item in remaining] == [str(future_id)]
+
+    # Fields absent from pre-feature event payloads stay absent when loaded and serialized.
+    legacy_payload = resolved.model_dump(mode="json")
+    legacy_payload.pop("settled_echo_id")
+    legacy_payload.pop("echo_settlement")
+    old_hash = hashlib.sha256(
+        json.dumps(legacy_payload, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest()
+    reloaded = OpenActionResolvedEvent.model_validate(legacy_payload)
+    reserialized = reloaded.model_dump(mode="json")
+    assert reserialized == legacy_payload
+    assert hashlib.sha256(
+        json.dumps(reserialized, sort_keys=True, separators=(",", ":")).encode("utf-8")
+    ).hexdigest() == old_hash
+
+
+def test_open_action_echo_settlement_checks_actor_and_window_in_rules_and_reducer():
+    state, _, _, actor, initiator, _, _, _ = _open_world_state()
+    due_id, future_id, wrong_owner_id, unknown_id = (uuid4() for _ in range(4))
+    state = _with_pending_echoes(
+        state,
+        actor,
+        now=1_000,
+        echoes=[
+            _pending_echo(due_id, actor, initiator, trigger=900, expires=5_000, note="到期的借书约定"),
+            _pending_echo(future_id, actor, initiator, trigger=2_000, expires=8_000, note="尚未到期的约定"),
+            _pending_echo(wrong_owner_id, initiator, actor, trigger=900, expires=5_000, note="附错对象的回响"),
+        ],
+    )
+    intent = {
+        "kind": "open_action",
+        "action_summary": "归还地图并说明迟还原因",
+        "duration_seconds": 600,
+        "difficulty": "trivial",
+        "on_success": {
+            "settled_echo_id": str(due_id),
+            "echo_settlement": "地图已归还，迟还的缘由也已说明。",
+        },
+    }
+    command_id = _find_command_for_outcome(state, actor, "succeeded", difficulty="trivial")
+    result = RuleEngine().evaluate(state, intent, _context(actor, command_id))
+    assert result.outcome.status == "succeeded"
+
+    for invalid_echo_id, expected_code in (
+        (unknown_id, "open_action_echo_unavailable"),
+        (future_id, "open_action_echo_not_due"),
+        (wrong_owner_id, "open_action_echo_unavailable"),
+    ):
+        invalid_intent = {
+            **intent,
+            "on_success": {
+                "settled_echo_id": str(invalid_echo_id),
+                "echo_settlement": "已经处理。",
+            },
+        }
+        rejected = RuleEngine().evaluate(state, invalid_intent, _context(actor, uuid4()))
+        assert rejected.outcome.code == expected_code
+        assert rejected.events == []
+
+    # A forged event cannot bypass either the owner check or the time-window check.
+    for invalid_echo_id in (future_id, wrong_owner_id):
+        replay = state
+        with pytest.raises(InvalidEvent):
+            for event in result.events:
+                if isinstance(event, OpenActionResolvedEvent):
+                    event = event.model_copy(update={"settled_echo_id": invalid_echo_id})
+                replay = apply_event(replay, event)

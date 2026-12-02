@@ -10,7 +10,8 @@ export type Actor = {
 }
 export type OpeningConstraint = {
   text: string
-  scope?: 'global' | 'tier'
+  scope?: 'global' | 'tier' | 'entity'
+  target_entity_id?: string
   target_tier?: 'core' | 'supporting' | 'background'
   hard_guards?: Array<'no_death' | 'no_romance' | 'no_departure'>
 }
@@ -83,6 +84,7 @@ export function composeOpening(
           .map(item => ({
             text: item.text.trim(),
             scope: item.scope ?? 'global',
+            ...(item.scope === 'entity' && item.target_entity_id ? { target_entity_id: ref(item.target_entity_id) } : {}),
             ...(item.target_tier ? { target_tier: item.target_tier } : {}),
             ...(item.hard_guards?.length ? { hard_guards: item.hard_guards } : {}),
           })),

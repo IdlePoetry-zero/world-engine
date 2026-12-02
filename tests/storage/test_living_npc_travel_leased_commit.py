@@ -1,0 +1,130 @@
+from uuid import uuid4
+
+from world_engine.application.simulation_jobs import SimulationJobs
+from world_engine.content.living_world_presets import attach_living_world_v2
+from world_engine.domain.components import PlaceComponent, PlaceRoute
+from world_engine.domain.macro_evolution import MacroStateComponent, RumorNote
+from world_engine.domain.models import AccessScope, NewWorld, JobStatus, WorldEntity, WorldState
+from world_engine.domain.reducers import state_hash
+from world_engine.domain.travel_journey_events import TravelJourneyChangedEvent
+from world_engine.simulation.contracts import DecisionResponse, SimulationResolution, WorldAdvancePlan
+from world_engine.storage.database import Database
+from world_engine.storage.repository import WorldRepository
+
+
+DAY = 86_400
+
+
+def _travel_world():
+    origin_id, destination_id, player_id, npc_id, route_id, rumor_id = (uuid4() for _ in range(6))
+    rumor_text = "有人说旧码头的灯塔仍保留着第一版航图。"
+    state = WorldState(
+        player_id=player_id,
+        metadata={"pack_id": "modern_city", "title": "Living NPC leased travel"},
+        entities={
+            origin_id: WorldEntity(
+                id=origin_id, kind="place", name="Harbor",
+                components={"place": {"place_type": "site"}},
+            ),
+            destination_id: WorldEntity(
+                id=destination_id, kind="place", name="Old Harbor",
+                components={"place": {"place_type": "site"}},
+            ),
+            player_id: WorldEntity(id=player_id, kind="character", name="Player", location_id=origin_id),
+            npc_id: WorldEntity(
+                id=npc_id, kind="character", name="Sora", location_id=origin_id,
+                components={"capabilities": {"grants": ["world.travel"], "restrictions": []}},
+            ),
+        },
+    )
+    state = attach_living_world_v2(state, spotlight_limit=1, npc_beat_days=1, macro_beat_days=30)
+    entities = dict(state.entities)
+    origin = entities[origin_id]
+    components = dict(origin.components)
+    place = PlaceComponent.model_validate(components["place"])
+    components["place"] = place.model_copy(update={"routes": [PlaceRoute(
+        route_id=route_id, from_place_id=origin_id, to_place_id=destination_id,
+        travel_ticks=3600, risk="0",
+    )]}).model_dump(mode="json")
+    macro = MacroStateComponent.model_validate(components["macro_state"])
+    rumor = RumorNote(rumor_id=rumor_id, text=rumor_text, updated_tick=0)
+    components["macro_state"] = macro.model_copy(update={
+        "local_rumors": (rumor,), "public_rumor_ids": (rumor_id,),
+    }).model_dump(mode="json")
+    entities[origin_id] = origin.model_copy(update={"components": components})
+    return state.model_copy(update={"entities": entities}), origin_id, destination_id, npc_id, rumor_id, rumor_text
+
+
+def test_living_npc_travel_commits_departure_and_arrival_under_world_advance_lease():
+    database = Database("sqlite:///:memory:")
+    database.create_schema()
+    try:
+        repository = WorldRepository(database)
+        jobs = SimulationJobs(repository)
+        scope = AccessScope(tenant_id=uuid4(), user_id=uuid4())
+        state, origin_id, destination_id, npc_id, rumor_id, rumor_text = _travel_world()
+        created = repository.create_world(scope, NewWorld(title="Living NPC travel", state=state))
+        target = DAY + 3600
+        job = jobs.enqueue_world_advance(
+            scope, created.world.world_id, created.branch.branch_id,
+            WorldAdvancePlan(started_tick=0, target_tick=target),
+            idempotency_key="living-npc-travel", speed="balanced", depth="standard",
+        )
+        lease = repository.claim_job("living-npc-travel-worker", job_type="simulation.world_advance")
+        assert lease is not None
+
+        decision_request = None
+        for _ in range(8):
+            resolution = jobs.advance(scope, lease)
+            assert isinstance(resolution, SimulationResolution)
+            if resolution.decision_requests:
+                (decision_request,) = resolution.decision_requests
+                break
+        assert decision_request is not None
+        checkpoint = repository.read_world(scope, created.world.world_id, created.branch.branch_id)
+        assert checkpoint.state.current_tick == DAY
+        response = DecisionResponse(
+            request_id=decision_request.request_id,
+            state_version=checkpoint.branch.state_version,
+            at_tick=checkpoint.state.current_tick,
+            source="model",
+            option_id="living_npc",
+            living_npc_decision="travel",
+            living_npc_travel_destination_id=destination_id,
+            living_npc_carried_rumor=rumor_text,
+            living_npc_carried_rumor_source_id=rumor_id,
+            living_npc_state_hash=state_hash(checkpoint.state),
+        )
+
+        departure = jobs.advance(scope, lease, model_decision=response)
+        assert isinstance(departure, SimulationResolution)
+        journey_event = next(
+            event for event in departure.events
+            if isinstance(event, TravelJourneyChangedEvent) and event.operation == "depart"
+        )
+        assert journey_event.actor_id == npc_id
+        assert journey_event.journey.from_place_id == origin_id
+        assert journey_event.journey.to_place_id == destination_id
+        assert journey_event.journey.carried_rumor_source_id == rumor_id
+        assert repository.read_world(scope, created.world.world_id, created.branch.branch_id).state.current_tick == DAY
+
+        arrival_event = None
+        for _ in range(8):
+            resolution = jobs.advance(scope, lease)
+            if isinstance(resolution, JobStatus):
+                break
+            assert isinstance(resolution, SimulationResolution)
+            arrival_event = next((
+                event for event in resolution.events
+                if isinstance(event, TravelJourneyChangedEvent) and event.operation == "arrive"
+            ), arrival_event)
+            if arrival_event is not None:
+                break
+        assert arrival_event is not None
+        arrived = repository.read_world(scope, created.world.world_id, created.branch.branch_id)
+        journey = next(row for row in arrived.state.travel_journeys if row.journey_id == arrival_event.journey.journey_id)
+        assert journey.status == "arrived"
+        assert arrived.state.entities[npc_id].location_id == destination_id
+        assert repository.replay(scope, created.world.world_id, created.branch.branch_id).state_hash == arrived.state_hash
+    finally:
+        database.dispose()

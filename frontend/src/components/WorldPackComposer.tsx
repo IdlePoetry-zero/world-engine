@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import type { WorldPackAuthoringDraft, WorldState } from '../api/client'
 
-import { composeOpening, type Place, type Actor, type Route, type ClockDraft, type OpeningRelation, type SourceCard, type SourceBook, type RouteConstraints } from './composeOpening'
+import { composeOpening, type Place, type Actor, type Route, type ClockDraft, type OpeningRelation, type SourceCard, type SourceBook, type RouteConstraints, type OpeningConstraint } from './composeOpening'
 
 const categories = { economy: '经济', order_and_security: '秩序与安全', faction_power: '势力', culture_and_ideology: '文化', ecology_and_anomaly: '生态与异常', infrastructure: '基础设施' }
 
@@ -16,6 +16,7 @@ export function WorldPackComposer({ state, onApply, busy }: { state?: WorldState
   const [relations, setRelations] = useState<OpeningRelation[]>([])
   const [cards, setCards] = useState<SourceCard[]>([])
   const [book, setBook] = useState<SourceBook>()
+  const [constraints, setConstraints] = useState<OpeningConstraint[]>([])
   const [error, setError] = useState('')
   async function readSource(file: File | undefined, kind: 'card' | 'book') {
     if (!file) return
@@ -77,6 +78,27 @@ export function WorldPackComposer({ state, onApply, busy }: { state?: WorldState
         <label>进程走满时的后果<input maxLength={320} value={clock.consequence} onChange={e=>setClock({...clock,consequence:e.target.value})}/></label>
         <label>总格数<input type="number" min={4} max={12} value={clock.segments} onChange={e=>setClock({...clock,segments:Number(e.target.value)})}/></label>
       </details>
+      <details><summary>世界铁律（可选）</summary>
+        {constraints.map((rule, i) => {
+          const update = (patch: Partial<OpeningConstraint>) => setConstraints(rows => rows.map((value,j) => i === j ? {...value, ...patch} : value))
+          return <fieldset key={i}><legend>设定规则 {i+1}</legend>
+            <label>规则内容<input maxLength={240} value={rule.text} onChange={e=>update({text:e.target.value})}/></label>
+            <label>适用对象<select value={rule.target_entity_id ?? rule.target_tier ?? 'global'} onChange={e=>{
+              const value=e.target.value
+              if(value==='global') update({scope:'global',target_tier:undefined,target_entity_id:undefined})
+              else if(value==='core'||value==='supporting'||value==='background') update({scope:'tier',target_tier:value,target_entity_id:undefined})
+              else update({scope:'entity',target_entity_id:value,target_tier:undefined})
+            }}><option value="global">整个世界</option><option value="core">核心人物</option><option value="supporting">配角</option><option value="background">背景人物</option>
+              {actors.map(actor=><option key={actor.id} value={actor.id}>{actor.name}</option>)}</select></label>
+            {([['no_death','保护常规冲突中的生命'],['no_romance','禁止建立恋爱关系'],['no_departure','禁止主动离开所在地']] as const).map(([guard,label])=>
+              <label key={guard}><input type="checkbox" checked={rule.hard_guards?.includes(guard) ?? false} onChange={e=>update({
+                hard_guards:e.target.checked?[...(rule.hard_guards??[]),guard]:(rule.hard_guards??[]).filter(item=>item!==guard)
+              })}/>{label}</label>)}
+            <button type="button" onClick={()=>setConstraints(rows=>rows.filter((_,j)=>i!==j))}>移除规则</button>
+          </fieldset>
+        })}
+        <button type="button" onClick={()=>setConstraints(rows=>[...rows,{text:'',scope:'global'}])}>添加世界铁律</button>
+      </details>
       {state?.player_id && <details><summary>从当前分支提取开局</summary><p>使用活跃且未隐藏的人物、地点、位置和路线。导出前可在源文档复核，交易、私聊与账本留在原存档。</p><button type="button" onClick={importSetting}>将这些设定载入表单</button></details>}
     </>}
     {step === 1 && <>
@@ -86,7 +108,7 @@ export function WorldPackComposer({ state, onApply, busy }: { state?: WorldState
       <button type="button" disabled={places.length<2} onClick={()=>setRoutes([...routes,{from:places[0].id,to:places[1].id,hours:1}])}>添加单向路线</button>
     </>}
     {step === 2 && <>
-      {actors.map((a,i)=><div key={a.id}><label>人物姓名<input value={a.name} onChange={e=>setActors(actors.map((v,j)=>i===j?{...v,name:e.target.value}:v))}/></label><label>开局地点<select value={a.place} onChange={e=>setActors(actors.map((v,j)=>i===j?{...v,place:e.target.value}:v))}>{options}</select></label><label>长期追求<input maxLength={240} value={a.pursuit} onChange={e=>setActors(actors.map((v,j)=>i===j?{...v,pursuit:e.target.value}:v))}/></label></div>)}
+      {actors.map((a,i)=><div key={a.id}><label>人物姓名<input value={a.name} onChange={e=>setActors(actors.map((v,j)=>i===j?{...v,name:e.target.value}:v))}/></label><label>开局地点<select value={a.place} onChange={e=>setActors(actors.map((v,j)=>i===j?{...v,place:e.target.value}:v))}>{options}</select></label><label>模拟关注度<select value={a.tier ?? 'background'} onChange={e=>setActors(actors.map((v,j)=>i===j?{...v,tier:e.target.value as Actor['tier']}:v))}><option value="core">核心人物</option><option value="supporting">配角</option><option value="background">背景人物</option></select></label><label>长期追求<input maxLength={240} value={a.pursuit} onChange={e=>setActors(actors.map((v,j)=>i===j?{...v,pursuit:e.target.value}:v))}/></label></div>)}
       <button type="button" onClick={()=>setActors([...actors,{id:'a-'+crypto.randomUUID(),name:'新人物',place:places[0].id,pursuit:''}])}>添加人物</button>
       {relations.map((r,i) => {
         const update = (patch: Partial<OpeningRelation>) => setRelations(values => values.map((v,j) => i === j ? {...v,...patch} : v))
@@ -107,6 +129,6 @@ export function WorldPackComposer({ state, onApply, busy }: { state?: WorldState
       <label>玩家角色<select value={player} onChange={e=>setPlayer(e.target.value)}>{actors.map(a=><option key={a.id} value={a.id}>{a.name}</option>)}</select></label>
     </>}
     {error && <p role="alert">{error}</p>}
-    <button type="button" disabled={!valid} onClick={()=>onApply(composeOpening(title,places,actors,routes,player,packId,clock,relations,cards,book))}>用表单生成待验证的世界包</button>
+    <button type="button" disabled={!valid} onClick={()=>onApply(composeOpening(title,places,actors,routes,player,packId,clock,relations,cards,book,constraints))}>用表单生成待验证的世界包</button>
   </fieldset>
 }

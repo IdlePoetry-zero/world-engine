@@ -1556,7 +1556,9 @@ class WorldRepository:
             )
             return self._find_journey_resolution_events_in_session(session, world_id, branch, requested)
 
-    def record_model_decision(self, lease, response, expected_state_version):
+    def record_model_decision(
+        self, lease, response, expected_state_version, *, consume_commitment_proceed: bool = False,
+    ):
         """Durably pin a worker response before its world transaction.
 
         The lease is the internal host authority. A different answer cannot
@@ -1568,6 +1570,12 @@ class WorldRepository:
         parsed = DecisionResponse.model_validate(response.model_dump(mode="python"))
         if parsed.source not in {"model", "policy"}:
             raise InvalidEvent("Only the trusted worker can record a model or policy response.")
+        if consume_commitment_proceed and parsed.source != "model":
+            raise InvalidEvent("Only the model can authorize continuing across a player commitment.")
+        if consume_commitment_proceed and parsed.option_id not in {
+            "settle_commitment_interrupt", "settle_commitment_proceed",
+        }:
+            raise InvalidEvent("The saved player preference can only consume a commitment-boundary decision.")
         document = parsed.model_dump(mode="json")
         with self._transaction(write=True) as session:
             job = self._validate_worker_lease(session, lease, lease.world_id, lease.branch_id)
@@ -1580,6 +1588,10 @@ class WorldRepository:
                     previous = DecisionResponse.model_validate(previous).model_dump(mode="json")
                     if previous != document:
                         raise Conflict("A recorded decision cannot be replaced by another answer.")
+                    if consume_commitment_proceed:
+                        return self._consume_commitment_proceed_decision(
+                            session, job, payload, document, parsed, key,
+                        )
                     return "pending" if key == "pending_decision" else "committed"
             if payload.get("pending_decision") is not None:
                 raise Conflict("Another decision is still pending for this simulation job.")
@@ -1588,9 +1600,60 @@ class WorldRepository:
                 raise StaleVersion(parsed.state_version, branch.state_version)
             if parsed.at_tick != branch.current_tick or job.committed_through_tick != branch.current_tick:
                 raise Conflict("The model response no longer matches the simulation clock.")
+            if consume_commitment_proceed:
+                return self._consume_commitment_proceed_decision(
+                    session, job, payload, document, parsed, None,
+                )
             job.payload_json = {**payload, "pending_decision": document}
             job.updated_at = utc_now()
             return "pending"
+
+    def _consume_commitment_proceed_decision(self, session, job, payload, document, response, existing_key):
+        """Persist an explicitly authorized long-action release at its commitment boundary."""
+        from world_engine.simulation.contracts import LongActionPlan
+
+        if job.job_type != "simulation.long_action":
+            raise InvalidEvent("A player commitment choice belongs to a long-action job.")
+        try:
+            plan = LongActionPlan.model_validate(payload["plan"])
+        except (KeyError, ValidationError) as error:
+            raise InvalidEvent("A player commitment choice requires a valid saved long-action plan.") from error
+        if plan.commitment_conflict_preference != "allow_miss":
+            raise InvalidEvent("Continuing across a player commitment requires explicit saved authorization.")
+        handled = payload.get("handled_commitment_ticks", [])
+        if not isinstance(handled, list) or any(type(value) is not int for value in handled):
+            raise InvalidEvent("The saved handled-commitment cursor is invalid.")
+        tick = response.at_tick
+        if existing_key == "last_decision" and payload.get("last_decision") == document and tick in handled:
+            return "consumed"
+        branch = session.get(BranchRow, job.branch_id)
+        if branch is None:
+            raise Conflict("The player commitment branch no longer exists.")
+        state = self._checked_branch_state(branch)
+        if (
+            branch.state_version != response.state_version
+            or branch.current_tick != tick or job.committed_through_tick != tick
+            or plan.actor_id != state.player_id
+            or plan.started_tick is None or not plan.started_tick <= tick < plan.target_tick
+        ):
+            raise StaleVersion(response.state_version, branch.state_version if branch is not None else -1)
+        from world_engine.domain.world_constraints import collect_upcoming_commitments
+
+        if not any(
+            int(item["due_tick"]) == tick
+            for item in collect_upcoming_commitments(state, plan.actor_id, limit=64, include_current=True)
+        ):
+            raise Conflict("There is no active player commitment at the selected world tick.")
+        handled_ticks = sorted(set(handled) | {tick})
+        next_payload = {
+            key: value for key, value in payload.items()
+            if key != "pending_decision"
+        }
+        next_payload["last_decision"] = document
+        next_payload["handled_commitment_ticks"] = handled_ticks
+        job.payload_json = next_payload
+        job.updated_at = utc_now()
+        return "consumed"
 
     @staticmethod
     def _require_npc_reflection_job(world: WorldRow, role: MembershipRole, scope: AccessScope, job: JobRow) -> None:
@@ -2033,6 +2096,101 @@ class WorldRepository:
         )
         return validate_npc_plan_simulation_batch(state, events, plan, context,
                                                 journey_resolution_receipts=receipts)
+
+    def _validate_living_npc_travel_departure_in_session(
+        self, session, scope, role, world, branch, leased_job, lease, command, events, travel,
+    ) -> None:
+        """Authorize only the exact generated beat batch for a pending NPC travel choice."""
+        from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER, LIVING_NPC_BEAT_VERSION
+        from world_engine.domain.reducers import state_hash
+        from world_engine.simulation.contracts import DecisionResponse, SimulationContext, WorldAdvancePlan
+        from world_engine.simulation.engine import SimulationEngine
+
+        if (
+            lease is None
+            or leased_job.job_type != "simulation.world_advance"
+            or role != MembershipRole.OWNER
+            or world.owner_id != scope.user_id
+            or command.actor_id != scope.user_id
+            or command.command_type != "simulation.window"
+        ):
+            raise AccessDenied("An NPC travel beat requires the canonical owner's world advancement lease.")
+        try:
+            plan = WorldAdvancePlan.model_validate(leased_job.payload_json["plan"])
+            state = self._checked_branch_state(branch)
+            pending = DecisionResponse.model_validate(leased_job.payload_json["pending_decision"])
+        except (KeyError, TypeError, ValueError, ValidationError) as error:
+            raise AccessDenied("An NPC travel beat requires its persisted plan, state, and model decision.") from error
+        if (
+            plan.started_tick is None
+            or not plan.started_tick <= state.current_tick < plan.target_tick
+            or leased_job.committed_through_tick != state.current_tick
+            or command.expected_state_version != branch.state_version
+            or command.command_id != uuid5(leased_job.job_id, f"window:{branch.state_version}")
+            or command.payload != {"job_id": str(leased_job.job_id), "next_tick": str(state.current_tick)}
+            or pending.source != "model"
+            or pending.option_id != "living_npc"
+            or pending.living_npc_decision != "travel"
+            or pending.living_npc_state_hash != state_hash(state)
+            or pending.at_tick != state.current_tick
+            or pending.state_version != branch.state_version
+            or pending.living_npc_travel_destination_id != travel.journey.to_place_id
+            or pending.request_id is None
+            or travel.actor_id == state.player_id
+            or travel.actor_id != travel.journey.actor_id
+            or travel.operation != "depart"
+            or travel.routine_choice is not None
+        ):
+            raise AccessDenied("The NPC departure does not match its current persisted travel decision.")
+        self._require_uncontrolled_npc(session, scope, world, role, travel.actor_id)
+        actor = state.entities.get(travel.actor_id)
+        if actor is None or actor.kind not in {"character", "person"} or actor.status != "active":
+            raise AccessDenied("Only an active uncontrolled NPC can depart from a living NPC beat.")
+
+        schedules = [
+            row for row in state.scheduled_events
+            if row.handler_id == LIVING_NPC_BEAT_HANDLER
+            and row.handler_version == LIVING_NPC_BEAT_VERSION
+            and row.status == "queued"
+            and row.due_tick == state.current_tick
+            and row.payload.get("actor_id") == str(travel.actor_id)
+        ]
+        if len(schedules) != 1:
+            raise AccessDenied("The NPC travel decision has no unique due living beat.")
+
+        world_seed = state.metadata.get("generation_seed")
+        if world_seed is None:
+            world_seed = state.metadata.get("seed")
+        context = SimulationContext(
+            world_id=world.world_id,
+            branch_id=branch.branch_id,
+            command_id=command.command_id,
+            command_actor_id=command.actor_id,
+            state_version=branch.state_version,
+            world_seed=str(world.world_id if world_seed is None or world_seed == "" else world_seed),
+            ruleset_version=world.ruleset_version,
+            speed=leased_job.payload_json.get("speed", "balanced"),
+            depth=leased_job.payload_json.get("depth", "deep"),
+            externally_controlled_actor_ids=frozenset(session.scalars(select(ActorControlRow.actor_id).where(
+                ActorControlRow.world_id == world.world_id,
+            ))),
+            decision_responses=(pending,),
+        )
+        engine = SimulationEngine()
+        request = engine._scheduled_decision_request(state, context, schedules[0])
+        if request.request_id != pending.request_id or request.actor_id != travel.actor_id:
+            raise AccessDenied("The NPC travel decision is not bound to this scheduled actor.")
+        try:
+            expected = engine._living_npc_beat_gate(state, context, request, None)
+        except Exception as error:
+            raise InvalidEvent("The persisted NPC travel decision no longer resolves from this checkpoint.") from error
+        expected_travel = [event for event in expected.events if isinstance(event, TravelJourneyChangedEvent)]
+        if (
+            len(expected_travel) != 1
+            or expected_travel[0] != travel
+            or tuple(events) != expected.events
+        ):
+            raise InvalidEvent("A living NPC departure must exactly match its generated scheduled-beat batch.")
 
     def _find_journey_resolution_events_in_session(self, session, world_id, branch, requested, *, through_seq=None):
         remaining = {str(item) for item in requested}
@@ -2793,6 +2951,18 @@ class WorldRepository:
                         if travel.routine_choice is not None and npc_validation is not None:
                             raise InvalidEvent("An NPC plan departure cannot carry a routine choice.")
                         if travel.operation == "depart" and npc_validation is None:
+                            pending_decision = leased_job.payload_json.get("pending_decision")
+                            if (
+                                lease is not None
+                                and leased_job.job_type == "simulation.world_advance"
+                                and isinstance(pending_decision, dict)
+                                and pending_decision.get("living_npc_decision") == "travel"
+                            ):
+                                self._validate_living_npc_travel_departure_in_session(
+                                    session, scope, role, world, branch, leased_job, lease,
+                                    command, typed_events, travel,
+                                )
+                                continue
                             # A hosted routine shares the active job lease, but it
                             # cannot act as the account's current long-action actor.
                             if (leased_job.job_type == "simulation.world_advance"
@@ -4413,6 +4583,32 @@ class WorldRepository:
             job.status = status.value
             if status is JobStatus.PAUSED and (result or {}).get("reason_code") == "waypoint_opportunity_stale":
                 job.payload_json = {key: value for key, value in job.payload_json.items() if key != "pending_decision"}
+            if status is JobStatus.PAUSED and (result or {}).get("reason_code") == "known_commitment_interrupt":
+                payload = job.payload_json
+                pending = payload.get("pending_decision")
+                from world_engine.simulation.contracts import DecisionResponse, LongActionPlan
+
+                response = DecisionResponse.model_validate(pending) if pending is not None else None
+                try:
+                    plan = LongActionPlan.model_validate(payload["plan"])
+                except (KeyError, ValidationError) as error:
+                    raise InvalidLease("The paused commitment job has no valid saved action plan.") from error
+                if (
+                    plan.commitment_conflict_preference == "allow_miss"
+                    or response is None
+                    or response.option_id not in {"settle_commitment_interrupt", "settle_commitment_proceed"}
+                    or response.source != "model"
+                    or response.at_tick != job.committed_through_tick
+                ):
+                    raise InvalidLease("The paused commitment job has no matching protected-choice decision.")
+                handled = payload.get("handled_commitment_ticks", [])
+                if not isinstance(handled, list) or any(type(value) is not int for value in handled):
+                    raise InvalidLease("The saved handled-commitment cursor is invalid.")
+                job.payload_json = {
+                    **{key: value for key, value in payload.items() if key != "pending_decision"},
+                    "last_decision": response.model_dump(mode="json"),
+                    "handled_commitment_ticks": sorted(set(handled) | {response.at_tick}),
+                }
             job.result_json = result
             if committed_through_tick is not None and committed_through_tick != job.committed_through_tick:
                 raise InvalidLease("Job progress must match the last committed event batch.")

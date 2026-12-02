@@ -31,6 +31,7 @@ from world_engine.domain.institutional_credit_state import CREDIT_MATURITY_HANDL
 from world_engine.domain.promise_trust_settlement import build_trusted_promise_settlement
 from world_engine.domain.story_nodes import STORY_NODE_HANDLER, settle_story_milestone
 from world_engine.domain.modern_opening_goal import opening_arrival_event
+from world_engine.domain.macro_evolution import MacroEvolutionRecordedEvent, RumorNote
 from world_engine.domain.organization_strategy import (
     ORGANIZATION_STRATEGY_REVIEW_HANDLER_ID,
     ORGANIZATION_STRATEGY_REVIEW_HANDLER_VERSION,
@@ -115,6 +116,7 @@ from world_engine.domain.components import (
     NeedValue,
     NeedsComponent,
     NeedPressureComponent,
+    NpcInnerStateComponent,
     HistoricalEvidenceArtifact,
     PlaceComponent,
     PlaceRoute,
@@ -1435,7 +1437,7 @@ class RuleEngine:
                 return self._rejected(
                     context,
                     "world_constraint_no_romance",
-                    "A world constraint prohibits romantic partnership for one of these characters.",
+                    "对方有自己的界限，这段关系无法发展为伴侣。",
                 )
 
         event = RelationshipPartnershipChangedEvent(
@@ -1741,6 +1743,8 @@ class RuleEngine:
         context: RuleContext,
         *,
         itinerary_journey_id: UUID | None = None,
+        carried_rumor: str | None = None,
+        carried_rumor_source_id: UUID | None = None,
     ) -> RuleResolution:
         """Record durable departure without advancing through the route duration.
 
@@ -1812,6 +1816,8 @@ class RuleEngine:
                 route_id=route.route_id,
                 hazard=hazard,
                 hazard_timing=hazard_timing,
+                carried_rumor=carried_rumor,
+                carried_rumor_source_id=carried_rumor_source_id,
             )
         except DomainError:
             return self._rejected(
@@ -1912,6 +1918,27 @@ class RuleEngine:
         )
         if operation == "arrive":
             goal_event = opening_arrival_event(state, actor.id, journey.to_place_id, event.event_id)
+            arrival_events: list[DomainEvent] = [event]
+            if goal_event is not None:
+                arrival_events.append(goal_event)
+            if journey.carried_rumor is not None and journey.carried_rumor_source_id is not None:
+                rumor_event_id = uuid5(event.event_id, "travel.carried_rumor.record")
+                rumor = RumorNote(
+                    rumor_id=uuid5(event.event_id, "travel.carried_rumor.note"),
+                    text=journey.carried_rumor,
+                    subject_ids=(),
+                    source_refs=(journey.carried_rumor_source_id,),
+                    source_event_id=rumor_event_id,
+                    updated_tick=state.current_tick,
+                )
+                arrival_events.append(MacroEvolutionRecordedEvent(
+                    event_id=rumor_event_id,
+                    region_id=journey.to_place_id,
+                    recorded_tick=state.current_tick,
+                    add_rumor=rumor,
+                    reason="A traveler repeated a public rumor from the journey's origin.",
+                    visibility={"policy": "public"},
+                ))
             return self._resolution(
                 state,
                 context,
@@ -1919,7 +1946,7 @@ class RuleEngine:
                 code="travel_arrived",
                 message="The character arrived at the registered destination.",
                 details={"journey_id": str(resolved.journey_id)},
-                events=[event, goal_event] if goal_event is not None else [event],
+                events=arrival_events,
             )
 
         hazard_interruption = (
@@ -2592,7 +2619,7 @@ class RuleEngine:
                         return self._rejected(
                             context,
                             "open_action_constraint_no_romance",
-                            "A world constraint prohibits romantic relations for one of these characters.",
+                            "这段关系已经有明确的界限，无法推进为恋爱关系。",
                         )
                 if label_shift.new_label == "partner" and not any(
                     partnership.status == "active" and {partnership.proposer_id, partnership.partner_id} == {actor.id, target.id}
@@ -2606,6 +2633,31 @@ class RuleEngine:
                         context,
                         "open_action_echo_nonparticipant",
                         "An echo seed target must be the actor or a co-located participant.",
+                    )
+            if branch.settled_echo_id is not None:
+                try:
+                    inner_state = NpcInnerStateComponent.model_validate(actor.components.get("inner_state"))
+                except Exception:
+                    inner_state = None
+                echo = next(
+                    (item for item in inner_state.pending_echoes if item.echo_id == branch.settled_echo_id),
+                    None,
+                ) if inner_state is not None else None
+                if echo is None or echo.target_id != actor.id:
+                    return self._rejected(
+                        context,
+                        "open_action_echo_unavailable",
+                        "The actor can settle only an echo attached to their own inner state.",
+                    )
+                resolution_tick = state.current_tick + duration if advance_clock else state.current_tick
+                if not (
+                    echo.trigger_after_tick <= state.current_tick
+                    and resolution_tick < echo.expires_tick
+                ):
+                    return self._rejected(
+                        context,
+                        "open_action_echo_not_due",
+                        "The referenced echo must be due and still within its resolution window.",
                     )
             return None
 
@@ -2702,8 +2754,16 @@ class RuleEngine:
             inscribe_core_memory=chosen.inscribe_core_memory,
             evolved_life_pursuit=chosen.evolved_life_pursuit,
             reputation_tag=chosen.reputation_tag,
-            rumor_seed=chosen.rumor_seed,
+            rumor_seed=(
+                chosen.rumor_seed
+                if chosen.rumor_seed is not None
+                and intent.participant_ids
+                and chosen.rumor_seed == intent.action_summary
+                else None
+            ),
             echo_seed=chosen.echo_seed,
+            settled_echo_id=chosen.settled_echo_id,
+            echo_settlement=chosen.echo_settlement,
             visibility={"policy": "subject_ids", "subject_ids": visible_subjects},
         )
 
@@ -2838,6 +2898,7 @@ class RuleEngine:
                             "kind": "observation",
                             "claim": chosen.witness_memory,
                             "summary": intent.action_summary,
+                            "action_outcome": outcome,
                             "confidence": "1",
                             "source_event_id": str(resolved_event_id),
                             "source_refs": [str(resolved_event_id)],
@@ -6506,6 +6567,10 @@ def route_access_reason(
         return "route_origin_mismatch", "The character is not at this route's origin."
     if not route.is_open:
         return "route_closed", "The registered route is closed."
+    from world_engine.domain.world_constraints import actor_has_hard_guard
+
+    if actor_has_hard_guard(state, actor.id, "no_departure"):
+        return "world_constraint_no_departure", "依照当前设定，这个人物无法主动离开此地。"
     destination = destination or state.entities.get(route.to_place_id)
     if destination is None or destination.kind not in {"place", "location"}:
         return "destination_unavailable", "The route destination is not a registered place."

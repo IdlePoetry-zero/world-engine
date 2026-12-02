@@ -1,12 +1,21 @@
 from __future__ import annotations
 
+from uuid import uuid4
+
 import pytest
 
 from world_engine.content import ContentCatalog
 from world_engine.content.living_world_presets import attach_living_world_v2
 from world_engine.content.living_world_profiles import GENERIC_LIVING_WORLD_PROFILE
 from world_engine.domain.cultivation_breakthrough import cultivation_breakthrough_policies
+from world_engine.domain.components import NpcInnerStateComponent
 from world_engine.domain.living_world_profiles import LivingWorldProfile
+from world_engine.domain.models import WorldState
+from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER
+from world_engine.domain.world_constraints import (
+    LIVING_WORLD_TIER_PROMOTION_METADATA_KEY,
+    LIVING_WORLD_TIER_PROMOTION_POLICY,
+)
 
 
 @pytest.mark.parametrize("pack_id", ["low_magic_feudal", "modern_city", "long_life_cultivation"])
@@ -82,3 +91,54 @@ def test_catalog_profile_is_opted_in_by_the_latest_background_version():
 
     assert "living_world_profile" not in default.metadata
     assert latest.metadata["living_world_profile"]["profile_id"] == "modern_city"
+
+
+def test_spotlight_selection_keeps_authored_core_before_local_background():
+    home_id, remote_id = uuid4(), uuid4()
+    player_id, local_core_id, remote_core_id, local_background_id = (uuid4() for _ in range(4))
+    opening = WorldState.model_validate({
+        "player_id": str(player_id),
+        "entities": {
+            str(home_id): {"id": str(home_id), "kind": "place", "name": "人里"},
+            str(remote_id): {"id": str(remote_id), "kind": "place", "name": "远方"},
+            str(player_id): {
+                "id": str(player_id), "kind": "character", "name": "玩家",
+                "location_id": str(home_id),
+            },
+            str(local_core_id): {
+                "id": str(local_core_id), "kind": "character", "name": "本地关键人物",
+                "location_id": str(home_id),
+                "components": {"inner_state": NpcInnerStateComponent(
+                    simulation_tier="core",
+                ).model_dump(mode="json")},
+            },
+            str(remote_core_id): {
+                "id": str(remote_core_id), "kind": "character", "name": "远方关键人物",
+                "location_id": str(remote_id),
+                "components": {"inner_state": NpcInnerStateComponent(
+                    simulation_tier="core",
+                ).model_dump(mode="json")},
+            },
+            str(local_background_id): {
+                "id": str(local_background_id), "kind": "character", "name": "本地街坊",
+                "location_id": str(home_id),
+            },
+        },
+    })
+
+    attached = attach_living_world_v2(opening, spotlight_limit=2)
+    assert LIVING_WORLD_TIER_PROMOTION_METADATA_KEY not in opening.metadata
+    assert attached.metadata[LIVING_WORLD_TIER_PROMOTION_METADATA_KEY] == LIVING_WORLD_TIER_PROMOTION_POLICY
+    schedules_by_actor = {
+        row.payload["actor_id"]: row
+        for row in attached.scheduled_events
+        if row.handler_id == LIVING_NPC_BEAT_HANDLER
+    }
+    assert set(schedules_by_actor) == {str(local_core_id), str(remote_core_id)}
+    assert schedules_by_actor[str(local_core_id)].due_tick < schedules_by_actor[str(remote_core_id)].due_tick
+    assert schedules_by_actor[str(local_core_id)].repeat_ticks == 3 * 86_400
+    assert attached.entities[local_core_id].components["inner_state"]["simulation_tier"] == "core"
+    assert attached.entities[remote_core_id].components["inner_state"]["simulation_tier"] == "core"
+    assert attached.entities[local_background_id].components.get("inner_state", {}).get(
+        "simulation_tier", "background",
+    ) == "background"

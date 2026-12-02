@@ -28,6 +28,7 @@ from sqlalchemy.orm import Session
 from world_engine.domain.errors import Conflict, InvalidEvent
 from world_engine.domain.combat_validation import validate_combat_batch
 from world_engine.domain.treatment_validation import validate_treatment_batch
+from world_engine.domain.npc_simulation_tier_events import validate_npc_simulation_tier_promotion_scope
 from world_engine.domain.events import (
     parse_event, validate_adjudication_batch, validate_background_clock_batch,
     validate_historical_evidence_destruction_batch, validate_investigation_case_batch,
@@ -56,7 +57,10 @@ from world_engine.domain.safe_conduct_state import validate_safe_conduct_batch, 
 from world_engine.rules.work_shift_validation import validate_completed_work_shift
 from world_engine.domain.shipment_validation import validate_shipment_spoilage_batch
 from world_engine.domain.market_pricing_validation import validate_market_price_review_batch
-from world_engine.domain.events import validate_npc_attendance_scope, validate_population_membership_batch
+from world_engine.domain.events import (
+    validate_npc_attendance_scope,
+    validate_population_membership_batch,
+)
 from world_engine.simulation.npc_plan_validation import NpcPlanSimulationBatchValidation
 from world_engine.domain.npc_plans import npc_journey_ids
 from world_engine.domain.models import (
@@ -629,6 +633,10 @@ class WorldBackupImporter:
             validate_travel_journey_scope(
                 validated_batch, world_id=first.world_id, branch_id=branch.branch_id, command_id=first.command_id,
                 ruleset_version=first.ruleset_version,
+            )
+            validate_npc_simulation_tier_promotion_scope(
+                validated_batch, world_id=first.world_id, branch_id=branch.branch_id,
+                command_id=first.command_id, ruleset_version=first.ruleset_version,
             )
             validate_waypoint_opportunity_batch(
                 validated_batch, world_id=first.world_id, branch_id=branch.branch_id, command_id=first.command_id,
@@ -1757,6 +1765,11 @@ def _preflight(
                 validate_travel_journey_scope(
                     validated_batch, world_id=event_batch.events[0].world_id, branch_id=branch.branch_id,
                     command_id=event_batch.events[0].command_id, ruleset_version=event_batch.events[0].ruleset_version,
+                )
+                validate_npc_simulation_tier_promotion_scope(
+                    validated_batch, world_id=event_batch.events[0].world_id, branch_id=branch.branch_id,
+                    command_id=event_batch.events[0].command_id,
+                    ruleset_version=event_batch.events[0].ruleset_version,
                 )
                 waypoint_batch_head = event_batch.events[0]
                 validate_waypoint_opportunity_batch(

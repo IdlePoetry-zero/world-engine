@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
@@ -11,6 +12,7 @@ from world_engine.domain.components import PlaceComponent, ProductionComponent
 from world_engine.domain.errors import InvalidEvent
 from world_engine.domain.events import EVENT_TYPES, event_payload
 from world_engine.domain.models import EntityFieldChangedEvent, TimeAdvancedEvent, WorldEntity
+from world_engine.domain.npc_attendance import NpcAttendance
 from world_engine.domain.reducers import apply_event
 from world_engine.simulation import (
     DecisionResponse,
@@ -1023,3 +1025,77 @@ def test_production_uses_finite_site_quota_and_consumes_inventory(full_state: Wo
     assert input_before - input_after.balance == 2
     assert source_after.balance >= -source_after.credit_limit
     assert site.components["production"]["recipes"][0]["recipe_id"] == recipe["recipe_id"]
+
+
+def test_commitment_preference_does_not_trigger_without_a_due_commitment():
+    actor_id = uuid4()
+    state = WorldState(
+        player_id=actor_id,
+        current_tick=0,
+        calendar={"day_seconds": 60},
+        entities={actor_id: WorldEntity(id=actor_id, kind="character", name="玩家")},
+    )
+    plan = LongActionPlan(
+        actor_id=actor_id,
+        started_tick=0,
+        target_tick=300,
+        activity="wait",
+        commitment_conflict_preference="remind",
+    )
+    context = _context().model_copy(update={"allow_autonomous_meeting_attendance": True})
+
+    resolution = SimulationEngine().plan_window(state, plan, context)
+
+    assert resolution.outcome == "completed"
+    assert resolution.next_tick == 300
+    assert resolution.decision_requests == ()
+
+
+def test_travel_and_work_commitment_guards_preserve_legacy_and_safe_boundaries():
+    actor_id, job_id, assignment_id = uuid4(), uuid4(), uuid4()
+    state = SimpleNamespace(
+        player_id=actor_id,
+        current_tick=50,
+        calendar=SimpleNamespace(day_seconds=60),
+        npc_attendance=[NpcAttendance(
+            assignment_id=assignment_id,
+            actor_id=actor_id,
+            workplace_id=uuid4(),
+            window_id=job_id,
+            expected_assignment_revision=1,
+            expected_posting_revision=1,
+            starts_at_tick=0,
+            ends_at_tick=100,
+            work_job_id=job_id,
+            worked_through_tick=50,
+        )],
+    )
+    context = SimpleNamespace(allow_autonomous_meeting_attendance=True)
+    travel_without_preference = LongActionPlan(
+        actor_id=actor_id, started_tick=0, target_tick=300, activity="travel", route_id=uuid4(),
+    )
+    travel_with_preference = travel_without_preference.model_copy(update={
+        "commitment_conflict_preference": "remind",
+    })
+    work_without_preference = LongActionPlan(
+        actor_id=actor_id,
+        started_tick=0,
+        target_tick=300,
+        activity="work",
+        work_schedule={"assignment_id": assignment_id, "first_shift_tick": 0, "repeat_every_days": 2},
+    )
+    work_with_preference = work_without_preference.model_copy(update={
+        "commitment_conflict_preference": "remind",
+    })
+
+    assert not SimulationEngine._player_commitment_guard_enabled(state, travel_without_preference, context)
+    assert SimulationEngine._player_commitment_guard_enabled(state, travel_with_preference, context)
+    assert not SimulationEngine._player_commitment_guard_enabled(state, work_without_preference, context)
+    assert not SimulationEngine._player_commitment_guard_enabled(state, work_with_preference, context)
+    at_shift_end = SimpleNamespace(
+        player_id=actor_id,
+        current_tick=100,
+        calendar=state.calendar,
+        npc_attendance=state.npc_attendance,
+    )
+    assert SimulationEngine._player_commitment_guard_enabled(at_shift_end, work_with_preference, context)

@@ -1,0 +1,174 @@
+{
+  "model_receipts": {
+    "deepseek-flash": 137,
+    "deepseek-v4-pro": 16
+  },
+  "peak_with_cache_yuan": 2.032748,
+  "by_role": {
+    "玩家": {
+      "receipts": 32,
+      "mean_input": 3795,
+      "mean_output": 865,
+      "p50_seconds": 6.52,
+      "p95_seconds": 29.23,
+      "cache_hit_percent": 82.12
+    },
+    "单人": {
+      "receipts": 20,
+      "mean_input": 4437,
+      "mean_output": 838,
+      "p50_seconds": 8.21,
+      "p95_seconds": 12.3,
+      "cache_hit_percent": 75.72
+    },
+    "多人": {
+      "receipts": 71,
+      "mean_input": 4082,
+      "mean_output": 1071,
+      "p50_seconds": 8.86,
+      "p95_seconds": 37.41,
+      "cache_hit_percent": 68.93
+    },
+    "承诺及附属判断": {
+      "receipts": 12,
+      "mean_input": 4974,
+      "mean_output": 327,
+      "p50_seconds": 3.87,
+      "p95_seconds": 8.66,
+      "cache_hit_percent": 45.89
+    },
+    "宏观": {
+      "receipts": 18,
+      "mean_input": 1316,
+      "mean_output": 850,
+      "p50_seconds": 7.29,
+      "p95_seconds": 21.5,
+      "cache_hit_percent": 61.61
+    }
+  },
+  "schema_errors": [
+    {
+      "label": "baseline",
+      "role": "玩家",
+      "world_day": 0.0,
+      "errors": [
+        {
+          "field": "intent/on_success/tag_changes/0/add_tags/0",
+          "type": "string_pattern_mismatch"
+        },
+        {
+          "field": "intent/on_partial/tag_changes/0/add_tags/0",
+          "type": "string_pattern_mismatch"
+        },
+        {
+          "field": "intent/on_failure/tag_changes/0/add_tags/0",
+          "type": "string_pattern_mismatch"
+        }
+      ]
+    },
+    {
+      "label": "city-flash",
+      "role": "单人",
+      "world_day": 1.0,
+      "errors": [
+        {
+          "field": "carried_rumor_source_id_placeholder",
+          "type": "extra_forbidden"
+        }
+      ]
+    },
+    {
+      "label": "city-flash",
+      "role": "多人",
+      "world_day": 1.0416666666666667,
+      "errors": [
+        {
+          "field": "intent/on_failure/relation_shifts/0/delta",
+          "type": "value_error"
+        }
+      ]
+    },
+    {
+      "label": "city-pro",
+      "role": "玩家",
+      "world_day": 0.0,
+      "errors": [
+        {
+          "field": "intent/duration_seconds",
+          "type": "less_than_equal"
+        }
+      ]
+    },
+    {
+      "label": "city-pro",
+      "role": "玩家",
+      "world_day": 0.0,
+      "errors": [
+        {
+          "field": "",
+          "type": "json_invalid"
+        }
+      ]
+    }
+  ],
+  "by_run": {
+    "baseline": {
+      "peak_with_cache_yuan": 0.132858,
+      "receipts": 15
+    },
+    "city-commitment": {
+      "peak_with_cache_yuan": 0.097034,
+      "receipts": 12
+    },
+    "city-flash": {
+      "peak_with_cache_yuan": 0.302823,
+      "receipts": 36
+    },
+    "city-matched-mixed": {
+      "peak_with_cache_yuan": 0.061851,
+      "receipts": 11
+    },
+    "city-matched-pro": {
+      "peak_with_cache_yuan": 0,
+      "receipts": 0
+    },
+    "city-pro": {
+      "peak_with_cache_yuan": 0.211697,
+      "receipts": 5
+    },
+    "city-tuned": {
+      "peak_with_cache_yuan": 0.287888,
+      "receipts": 23
+    },
+    "cultivation-mixed": {
+      "peak_with_cache_yuan": 0.560369,
+      "receipts": 13
+    },
+    "cultivation-tuned": {
+      "peak_with_cache_yuan": 0.1433,
+      "receipts": 13
+    },
+    "station-mixed": {
+      "peak_with_cache_yuan": 0.114706,
+      "receipts": 12
+    },
+    "station-tuned": {
+      "peak_with_cache_yuan": 0.120222,
+      "receipts": 13
+    }
+  },
+  "ledger": {
+    "rejected": {
+      "count": 1,
+      "reserved_or_settled_yuan": 0.0
+    },
+    "settled": {
+      "count": 153,
+      "reserved_or_settled_yuan": 5.239216
+    },
+    "uncertain": {
+      "count": 1,
+      "reserved_or_settled_yuan": 9.520128
+    }
+  }
+}

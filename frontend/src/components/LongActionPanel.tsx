@@ -14,6 +14,7 @@ import { formatTick, formatWorldDuration, formatWorldRelativeTick, isValidCalend
 
 
 type Activity = LongActionRequest['activity']
+type CommitmentConflictPreference = 'remind' | 'allow_miss'
 type TravelPlanMode = 'single' | 'itinerary'
 
 export type TravelDraftControls = { prepareRoute: (routeId: string) => boolean }
@@ -194,6 +195,7 @@ export function LongActionPanel({
   const [travelItinerarySelection, setTravelItinerarySelection] = useState<{ key: string; routeIds: string[]; autoCare: boolean } | null>(null)
   const [studySkillSelection, setStudySkillSelection] = useState<{ actorKey: string; skillId: string } | null>(null)
   const [studySafetyThresholdDraft, setStudySafetyThresholdDraft] = useState<{ actorKey: string; value: string } | null>(null)
+  const [commitmentConflictPreference, setCommitmentConflictPreference] = useState<CommitmentConflictPreference>('remind')
   const [workAssignmentSelection, setWorkAssignmentSelection] = useState<{ key: string; assignmentId: string } | null>(null)
   const [workScheduleDraft, setWorkScheduleDraft] = useState<{ key: string; firstShiftTick: string; repeatEveryDays: string; balanceTarget: string; purchaseTargetListingId: string; purchaseTargetQuantity: string } | null>(null)
 
@@ -687,10 +689,16 @@ export function LongActionPanel({
       profile: { speed: profile.speed, depth: profile.depth },
 
     }
+    const commitmentPreference = durationSeconds > dayLength ? commitmentConflictPreference : undefined
 
     if (progressMode === 'world') return { kind: 'world_advance', body: common }
     if (currentActivity === 'travel') {
-      if (activeJourney) return { kind: 'long_action', body: { ...common, activity: 'travel', route_id: activeJourney.route_id } }
+      if (activeJourney) return { kind: 'long_action', body: {
+        ...common,
+        activity: 'travel',
+        ...(commitmentPreference ? { commitment_conflict_preference: commitmentPreference } : {}),
+        route_id: activeJourney.route_id,
+      } }
       if (selectedTravelMode === 'itinerary') {
         if (!validItineraryPlan) return null
         return {
@@ -698,6 +706,7 @@ export function LongActionPanel({
           body: {
             ...common,
             activity: 'travel',
+            ...(commitmentPreference ? { commitment_conflict_preference: commitmentPreference } : {}),
             route_ids: selectedItineraryRouteIds,
             itinerary_auto_care: selectedItineraryAutoCare,
           },
@@ -705,7 +714,12 @@ export function LongActionPanel({
       }
       const routeId = selectedTravelRoute?.route_id
       if (!routeId) return null
-      return { kind: 'long_action', body: { ...common, activity: 'travel', route_id: routeId } }
+      return { kind: 'long_action', body: {
+        ...common,
+        activity: 'travel',
+        ...(commitmentPreference ? { commitment_conflict_preference: commitmentPreference } : {}),
+        route_id: routeId,
+      } }
     }
     if (currentActivity === 'study') {
       if (!selectedStudySkill) return null
@@ -714,6 +728,7 @@ export function LongActionPanel({
         ...common,
         activity: 'study',
         skill_id: selectedStudySkill.skill_id,
+        ...(commitmentPreference ? { commitment_conflict_preference: commitmentPreference } : {}),
         ...(studySafetyThreshold !== null ? { study_stop_safety_at_or_below: studySafetyThreshold } : {}),
       } }
     }
@@ -724,6 +739,7 @@ export function LongActionPanel({
         body: {
           ...common,
           activity: 'work',
+          ...(commitmentPreference ? { commitment_conflict_preference: commitmentPreference } : {}),
           work_schedule: {
             assignment_id: selectedWorkAssignment.assignment_id,
             first_shift_tick: firstShiftTickNumber,
@@ -735,7 +751,11 @@ export function LongActionPanel({
         },
       }
     }
-    return { kind: 'long_action', body: { ...common, activity: currentActivity } }
+    return { kind: 'long_action', body: {
+      ...common,
+      activity: currentActivity,
+      ...(commitmentPreference ? { commitment_conflict_preference: commitmentPreference } : {}),
+    } }
 
   }
 
@@ -1251,6 +1271,39 @@ export function LongActionPanel({
           </select>
 
         </label>}
+
+        {progressMode === 'character'
+          && ['wait', 'rest', 'travel', 'study', 'work'].includes(currentActivity)
+          && validDuration
+          && durationSeconds > dayLength
+          && <div className="world-advance-warning" role="group" aria-label="遇到已登记约定时的处理方式">
+            <strong>遇到已登记会面或承诺</strong>
+            <label>
+              <input
+                type="radio"
+                name={`commitment-conflict-${worldId}-${branchId ?? 'none'}`}
+                checked={commitmentConflictPreference === 'remind'}
+                onChange={() => setCommitmentConflictPreference('remind')}
+                disabled={Boolean(submission) || submitting}
+              />
+              <span>提醒我并在边界暂停，让我决定如何处理（默认）</span>
+            </label>
+            <label>
+              <input
+                type="radio"
+                name={`commitment-conflict-${worldId}-${branchId ?? 'none'}`}
+                checked={commitmentConflictPreference === 'allow_miss'}
+                onChange={() => setCommitmentConflictPreference('allow_miss')}
+                disabled={Boolean(submission) || submitting}
+              />
+              <span>我明确允许错过约定并继续本次行动</span>
+            </label>
+            <small>
+              只在本次角色行动实际遇到已登记的会面或承诺时生效；约定后果按实际发生事实结算。
+              {currentActivity === 'travel' && '暂停会保留实际行程位置，不会瞬移。'}
+              {currentActivity === 'work' && '排班班次进行中不会被切断；在未上班或班次起止等安全边界处理，班次内约定不会中途打断。'}
+            </small>
+          </div>}
 
         {progressMode === 'character' && currentActivity === 'travel' && !activeJourney && selectedTravelMode === 'single'
           && unavailableSelectedRoute && localTravelOptions.length === 0 && <p role="status">已选路线不可用。请回到场景查看当前可走的路线。</p>}

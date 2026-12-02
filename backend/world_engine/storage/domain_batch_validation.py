@@ -20,6 +20,7 @@ from world_engine.domain.npc_meeting_attendance import (
     NpcMeetingAttendanceDecisionRecordedEvent,
     validate_npc_meeting_attendance_decision_batch,
 )
+from world_engine.domain.npc_simulation_tier_events import validate_npc_simulation_tier_promotion_scope
 from world_engine.domain.occupation_events import validate_occupation_batch
 from world_engine.domain.private_gift_validation import validate_private_gift_batch
 from world_engine.domain.received_supply_goal_receipts import validate_received_supply_goal_receipts
@@ -61,6 +62,13 @@ def validate_commit_preflight_batches(
     remain deterministic when a command contains more than one invalid domain
     fact.
     """
+    validate_npc_simulation_tier_promotion_scope(
+        context.events,
+        world_id=context.world_id,
+        branch_id=context.branch_id,
+        command_id=context.command_id,
+        ruleset_version=context.ruleset_version,
+    )
     validate_kinship_batch(
         context.events,
         world_id=context.world_id,
@@ -155,6 +163,13 @@ def validate_replay_relationship_batches(
     Persisted event facts are checked here; repository-only causation proof,
     lease, and command-row checks stay with the caller.
     """
+    validate_npc_simulation_tier_promotion_scope(
+        context.events,
+        world_id=context.world_id,
+        branch_id=context.branch_id,
+        command_id=context.command_id,
+        ruleset_version=context.ruleset_version,
+    )
     validate_waypoint_opportunity_batch(
         context.events,
         world_id=context.world_id,

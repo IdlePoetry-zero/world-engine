@@ -7,7 +7,8 @@ import pytest
 
 from world_engine.domain.components import CombatEncounterComponent, PlaceComponent, PlaceRoute
 from world_engine.domain.gameplay_events import DamageAppliedEvent
-from world_engine.domain.models import TimeAdvancedEvent, WorldEntity, WorldState
+from world_engine.domain.errors import InvalidEvent
+from world_engine.domain.models import MovementCompletedEvent, TimeAdvancedEvent, WorldEntity, WorldState
 from world_engine.domain.reducers import apply_event
 from world_engine.domain.travel_journey_events import (
     RoutineJourneyChoice,
@@ -16,7 +17,8 @@ from world_engine.domain.travel_journey_events import (
     travel_journey_visibility,
 )
 from world_engine.domain.travel_journeys import COMPACT_ROUTINE_JOURNEY_POLICY
-from world_engine.rules import RuleContext, RuleEngine
+from world_engine.domain.world_constraints import WorldConstraint
+from world_engine.rules import MoveIntent, RuleContext, RuleEngine
 
 
 WORLD_ID = UUID("10000000-0000-4000-8000-000000000001")
@@ -189,6 +191,44 @@ def test_departure_reuses_destination_visibility_and_combat_gates(state, expecte
     assert result.outcome.code == expected_code
     assert result.events == []
     assert result.elapsed_ticks == 0
+
+
+def test_no_departure_hard_guard_blocks_all_route_actions_and_event_replay():
+    state = _state()
+    guard = WorldConstraint(
+        text="Traveler is bound to this place and cannot leave.",
+        hard_guards=("no_departure",),
+    )
+    guarded = state.model_copy(update={
+        "metadata": {"world_constraints": [guard.model_dump(mode="json")]},
+    })
+    engine = RuleEngine()
+
+    durable = engine.evaluate_travel_departure(guarded, ROUTE_ID, _context())
+    assert durable.outcome.status == "rejected"
+    assert durable.outcome.code == "world_constraint_no_departure"
+    assert durable.events == [] and durable.elapsed_ticks == 0
+
+    immediate = engine.evaluate(guarded, MoveIntent(destination_id=DESTINATION_ID), _context())
+    assert immediate.outcome.status == "rejected"
+    assert immediate.outcome.code == "world_constraint_no_departure"
+    assert immediate.events == [] and immediate.elapsed_ticks == 0
+
+    unguarded_departure, = engine.evaluate_travel_departure(state, ROUTE_ID, _context()).events
+    with pytest.raises(InvalidEvent, match="world constraint prohibits this character from departing"):
+        apply_event(guarded, unguarded_departure)
+
+    arrived_state = guarded.model_copy(update={"current_tick": 130})
+    movement = MovementCompletedEvent(
+        actor_id=ACTOR_ID,
+        route_id=ROUTE_ID,
+        from_place_id=ORIGIN_ID,
+        to_place_id=DESTINATION_ID,
+        started_tick=10,
+        arrived_tick=130,
+    )
+    with pytest.raises(InvalidEvent, match="world constraint prohibits this character from departing"):
+        apply_event(arrived_state, movement)
 
 
 def test_arrival_resolves_at_the_due_tick_and_restores_actor_location() -> None:

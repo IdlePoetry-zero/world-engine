@@ -22,6 +22,11 @@ from world_engine.domain.macro_evolution import (
 )
 from world_engine.domain.models import WorldState
 from world_engine.domain.open_actions import build_living_npc_beat_schedule
+from world_engine.domain.world_constraints import (
+    LIVING_WORLD_TIER_PROMOTION_METADATA_KEY,
+    LIVING_WORLD_TIER_PROMOTION_POLICY,
+    entity_simulation_tier,
+)
 from .living_world_profiles import GENERIC_LIVING_WORLD_PROFILE
 
 
@@ -42,6 +47,7 @@ def attach_living_world_v2(
     )
     metadata = dict(state.metadata)
     metadata["living_world_profile"] = profile.model_dump(mode="json")
+    metadata[LIVING_WORLD_TIER_PROMOTION_METADATA_KEY] = LIVING_WORLD_TIER_PROMOTION_POLICY
     player = entities.get(state.player_id)
     starting_place = player.location_id if player else None
 
@@ -50,25 +56,36 @@ def attach_living_world_v2(
         e for e in entities.values()
         if e.kind in {"character", "person"} and e.status == "active" and e.id != state.player_id
     ]
-    npcs.sort(key=lambda e: str(e.id))
-    # Include one local face when available, keeping the remaining slots world-wide.
-    if starting_place is not None:
-        local = next((npc for npc in npcs if npc.location_id == starting_place and not npc.components.get("hidden")), None)
-        if local is not None:
-            npcs.remove(local)
-            npcs.insert(0, local)
+    # Preserve authored high-attention tiers before filling remaining slots with
+    # background residents. Within each tier, prefer one already-local face.
+    tier_order = {"core": 0, "supporting": 1, "background": 2}
+    npcs.sort(key=lambda entity: (
+        tier_order[entity_simulation_tier(entity)],
+        not (starting_place is not None and entity.location_id == starting_place and not entity.components.get("hidden")),
+        str(entity.id),
+    ))
     for idx, npc in enumerate(npcs[:spotlight_limit]):
         components = dict(npc.components)
-        if "inner_state" not in components:
+        if "inner_state" in components:
+            inner = NpcInnerStateComponent.model_validate(components["inner_state"])
+            if not inner.life_pursuit:
+                inner = inner.model_copy(update={
+                    "life_pursuit": profile.life_pursuits[idx % len(profile.life_pursuits)],
+                })
+            if inner.simulation_tier != "core":
+                inner = inner.model_copy(update={"simulation_tier": "core"})
+            components["inner_state"] = inner.model_dump(mode="json")
+        else:
             pursuit = profile.life_pursuits[idx % len(profile.life_pursuits)]
             components["inner_state"] = NpcInnerStateComponent(
                 mood="平静",
                 active_whim="",
                 life_pursuit=pursuit,
                 recent_action_tags=[],
+                simulation_tier="core",
                 revision=1,
             ).model_dump(mode="json")
-            entities[npc.id] = npc.model_copy(update={"components": components})
+        entities[npc.id] = npc.model_copy(update={"components": components})
         first_tick = state.current_tick + day_seconds + (idx * 3600)
         beat = build_living_npc_beat_schedule(
             state,

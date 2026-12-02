@@ -42,11 +42,17 @@ class BudgetRejected(ProviderError):
 class BudgetLedger:
     """SQLite-backed reservations. Uncertain requests permanently retain their reserve."""
 
-    def __init__(self, path: Path, *, cap_micro_yuan: int = DEFAULT_CAP_MICRO_YUAN) -> None:
+    def __init__(self, path: Path, *, cap_micro_yuan: int = DEFAULT_CAP_MICRO_YUAN,
+                 v3_comparison: bool = False) -> None:
         if cap_micro_yuan <= 0:
             raise ValueError("Budget cap must be positive")
         self.path = path.resolve()
         self.cap_micro_yuan = cap_micro_yuan
+        self.scope = "v3_cloud_evaluation" if v3_comparison else "modern_city_continuation"
+        self.models = (MODEL, "deepseek-v4-pro") if v3_comparison else (MODEL,)
+        # Keep the original ledger ceiling and tariff for legacy, model-unspecified reservations.
+        self.input_rate = 9 if v3_comparison else INPUT_RATE_MICRO_YUAN_PER_TOKEN
+        self.output_rate = 27 if v3_comparison else OUTPUT_RATE_MICRO_YUAN_PER_TOKEN
         self._rejected_in_process = Event()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._initialize()
@@ -97,9 +103,9 @@ class BudgetLedger:
                         "OR (status = 'rejected' AND reserved_micro_yuan = 0 AND settled_micro_yuan = 0)))"
                     )
                     db.execute(
-                        "INSERT INTO budget_meta VALUES (1, ?, 'modern_city_continuation', ?, ?, ?, ?, ?, ?, ?, ?, ?)",
-                        (SCHEMA_VERSION, PROVIDER, MODEL, self.cap_micro_yuan,
-                         INPUT_RATE_MICRO_YUAN_PER_TOKEN, OUTPUT_RATE_MICRO_YUAN_PER_TOKEN,
+                        "INSERT INTO budget_meta VALUES (1, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                        (SCHEMA_VERSION, self.scope, PROVIDER, ",".join(self.models), self.cap_micro_yuan,
+                         self.input_rate, self.output_rate,
                          CONTEXT_TOKENS, MAX_OUTPUT_TOKENS, PRICE_SOURCE, PRICING_REVIEWED_ON),
                     )
                 self._validate_schema(db, check_integrity=True)
@@ -117,8 +123,8 @@ class BudgetLedger:
             raise RuntimeError("Budget ledger schema is missing or contains unexpected tables; refusing requests")
         row = db.execute("SELECT * FROM budget_meta WHERE singleton=1").fetchone()
         expected = (
-            SCHEMA_VERSION, "modern_city_continuation", PROVIDER, MODEL, self.cap_micro_yuan,
-            INPUT_RATE_MICRO_YUAN_PER_TOKEN, OUTPUT_RATE_MICRO_YUAN_PER_TOKEN,
+            SCHEMA_VERSION, self.scope, PROVIDER, ",".join(self.models), self.cap_micro_yuan,
+            self.input_rate, self.output_rate,
             CONTEXT_TOKENS, MAX_OUTPUT_TOKENS, PRICE_SOURCE, PRICING_REVIEWED_ON,
         )
         if row is None or tuple(row[key] for key in (
@@ -151,11 +157,19 @@ class BudgetLedger:
             )
         self._rejected_in_process.set()
 
-    def reserve(self, max_tokens: int) -> str:
+    def peak_rates(self, model: str | None = None) -> tuple[int, int]:
+        if model is not None and model not in self.models:
+            raise BudgetRejected("Unknown model tariff")
+        if model == MODEL:
+            return INPUT_RATE_MICRO_YUAN_PER_TOKEN, OUTPUT_RATE_MICRO_YUAN_PER_TOKEN
+        return self.input_rate, self.output_rate
+
+    def reserve(self, max_tokens: int, *, model: str | None = None) -> str:
         if isinstance(max_tokens, bool) or not isinstance(max_tokens, int) or not 1 <= max_tokens <= MAX_OUTPUT_TOKENS:
             self.record_rejection("invalid_max_tokens")
             raise BudgetRejected("Request has no acceptable explicit max_tokens; blocked before transmission")
-        amount = CONTEXT_TOKENS * INPUT_RATE_MICRO_YUAN_PER_TOKEN + max_tokens * OUTPUT_RATE_MICRO_YUAN_PER_TOKEN
+        input_rate, output_rate = self.peak_rates(model)
+        amount = CONTEXT_TOKENS * input_rate + max_tokens * output_rate
         call_id = str(uuid4())
         with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
@@ -173,7 +187,7 @@ class BudgetLedger:
                     )
                     db.commit()
                     self._rejected_in_process.set()
-                    raise BudgetRejected("Full-context peak-price reservation does not fit the remaining 5 RMB grant")
+                    raise BudgetRejected("Full-context peak-price reservation does not fit the remaining authorized budget")
                 db.execute(
                     "INSERT INTO budget_calls VALUES (?, ?, ?, ?, 0, 'reserved', 'awaiting_response')",
                     (call_id, self._now(), max_tokens, amount),
@@ -205,13 +219,17 @@ class BudgetLedger:
                 or completion_tokens < 0 or completion_tokens > max_tokens):
             self.mark_uncertain(call_id, "usage_outside_reserved_bounds")
             return False
-        actual = prompt_tokens * INPUT_RATE_MICRO_YUAN_PER_TOKEN + completion_tokens * OUTPUT_RATE_MICRO_YUAN_PER_TOKEN
         with self._connection() as db:
             db.execute("BEGIN IMMEDIATE")
             try:
                 row = db.execute(
                     "SELECT reserved_micro_yuan, status FROM budget_calls WHERE call_id=?", (call_id,),
                 ).fetchone()
+                # The amount encodes the full context plus the exact requested output cap.
+                # Old comparison reservations used the Pro peak rate and remain intact.
+                flash_bound = CONTEXT_TOKENS * INPUT_RATE_MICRO_YUAN_PER_TOKEN + max_tokens * OUTPUT_RATE_MICRO_YUAN_PER_TOKEN
+                rates = self.peak_rates(MODEL) if row and row["reserved_micro_yuan"] == flash_bound else self.peak_rates()
+                actual = prompt_tokens * rates[0] + completion_tokens * rates[1]
                 if row is None or row["status"] != "reserved" or actual > int(row["reserved_micro_yuan"]):
                     if row is not None and row["status"] == "reserved":
                         db.execute(
@@ -279,7 +297,7 @@ class BudgetedDeepSeekTransport(httpx.AsyncBaseTransport):
         self.inner = inner
 
     @staticmethod
-    def _payload(request: httpx.Request) -> tuple[dict[str, Any], int]:
+    def _payload(request: httpx.Request, models: tuple[str, ...] = (MODEL,)) -> tuple[dict[str, Any], int]:
         url = request.url
         if (request.method != "POST" or url.scheme != "https" or url.host != OFFICIAL_HOST
                 or url.path != "/chat/completions" or url.query or url.fragment
@@ -294,7 +312,7 @@ class BudgetedDeepSeekTransport(httpx.AsyncBaseTransport):
             payload = json.loads(body)
         except (ValueError, TypeError):
             raise BudgetRejected("Request body is not valid JSON") from None
-        if not isinstance(payload, dict) or payload.get("model") != MODEL or payload.get("stream") is not False:
+        if not isinstance(payload, dict) or payload.get("model") not in models or payload.get("stream") is not False:
             raise BudgetRejected("Only non-streaming DeepSeek Flash requests are allowed")
         messages = payload.get("messages")
         if (not isinstance(messages, list) or not messages
@@ -310,7 +328,7 @@ class BudgetedDeepSeekTransport(httpx.AsyncBaseTransport):
     async def handle_async_request(self, request: httpx.Request) -> httpx.Response:
         try:
             await request.aread()
-            _, max_tokens = self._payload(request)
+            payload, max_tokens = self._payload(request, self.ledger.models)
         except BudgetRejected as exc:
             self.ledger.record_rejection("request_outside_guard")
             raise BudgetRejected(str(exc)) from None
@@ -319,7 +337,7 @@ class BudgetedDeepSeekTransport(httpx.AsyncBaseTransport):
             raise
 
         # Each retry reaches this transport independently and gets a new reserve.
-        call_id = self.ledger.reserve(max_tokens)
+        call_id = self.ledger.reserve(max_tokens, model=payload["model"])
         try:
             response = await self.inner.handle_async_request(request)
             body = await response.aread()

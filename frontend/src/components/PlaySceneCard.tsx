@@ -1,4 +1,4 @@
-import { useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import type { CharacterEntity, RelationView, SceneOpportunity, WorldState } from '../api/client'
 import { initials } from '../utils'
 import { formatWorldDuration, formatWorldRelativeTick } from '../worldTime'
@@ -80,6 +80,8 @@ type PlaySceneCardProps = {
   loading: boolean
   viewError: boolean
   stage?: PlaySceneStage
+  clockTick?: bigint | null
+  viewKey?: string
   canPrepareAction: boolean
   canPrepareQuery: boolean
   canPlanRoute: boolean
@@ -93,7 +95,7 @@ type PlaySceneCardProps = {
   onOpenComposer: () => void
 }
 
-export function PlaySceneCard({ state, loading, viewError, stage, canPrepareAction, canPrepareQuery, canPlanRoute, departureHint, onObserve, onOpenCase, onPrepareDraft, onPlanRoute, onOpenInvestigation, onOpenJourney, onOpenComposer }: PlaySceneCardProps) {
+export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clockTick, canPrepareAction, canPrepareQuery, canPlanRoute, departureHint, onObserve, onOpenCase, onPrepareDraft, onPlanRoute, onOpenInvestigation, onOpenJourney, onOpenComposer }: PlaySceneCardProps) {
   const headingId = useId()
   const detailsId = useId()
   const [expanded, setExpanded] = useState(false)
@@ -135,6 +137,23 @@ export function PlaySceneCard({ state, loading, viewError, stage, canPrepareActi
   const available = !loading && !viewError
   const sceneName = available && place ? placeName : available && traveling ? '旅途中' : '当前场景'
   const daySeconds = state?.calendar?.day_seconds ?? 0
+  const currentTick = clockTick ?? null
+  const lastView = useRef<{key: string; tick: bigint} | null>(null)
+  const [absence, setAbsence] = useState<{key: string; from: bigint; to: bigint} | null>(null)
+  useEffect(() => {
+    if (!available || !viewKey || currentTick === null || daySeconds <= 0) return
+    const last = lastView.current
+    if (last?.key === viewKey && currentTick - last.tick >= BigInt(daySeconds)) {
+      setAbsence({key:viewKey, from:last.tick, to:currentTick})
+    } else if (last?.key !== viewKey || currentTick < last.tick) {
+      setAbsence(null)
+    }
+    lastView.current = {key:viewKey, tick:currentTick}
+  }, [available, viewKey, currentTick, daySeconds])
+  const duringAbsence = absence && absence.key === viewKey ? (state?.knowledge ?? []).filter(record => {
+    const tick = exactTick(record.received_tick)
+    return tick !== null && tick > absence.from && tick <= absence.to && (record.summary || record.claim)
+  }).slice(-5).reverse() : []
   const yearDays = state?.calendar?.year_days ?? 0
   const formatDate = (value: unknown) => {
     const tick = exactTick(value)
@@ -206,6 +225,10 @@ export function PlaySceneCard({ state, loading, viewError, stage, canPrepareActi
         {available && localTags.length > 0 && <details><summary>已知的现场变化</summary>
           {localTags.map(item => <p key={item.id}><strong>{item.name}</strong> · {item.tags.join('、')}</p>)}
         </details>}
+        {available && duringAbsence.length > 0 && <section className="play-scene-section" aria-label="快进见闻">
+          <h3><Icon name="timeline" size={16} />这段时间你获知的事</h3>
+          {duringAbsence.map(record => <p key={record.id}><small>{formatDate(record.received_tick)} · {knowledgeLabels[record.kind ?? ''] ?? '所知'}</small> {record.summary || record.claim}</p>)}
+        </section>}
         {available && recollections.length > 0 && <details><summary>角色最近获知的事</summary>
           {recollections.map(k => <p key={k.id}><small>{knowledgeLabels[k.kind ?? ''] ?? '所知'} · {formatDate(k.received_tick)}</small> {k.summary || k.claim}</p>)}
         </details>}

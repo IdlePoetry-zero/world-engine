@@ -10,6 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
 from .components import PlaceComponent
 from .errors import InvalidEvent
+from .macro_evolution import MacroStateComponent
 
 if TYPE_CHECKING:
     from .models import WorldState
@@ -49,11 +50,16 @@ class TravelJourney(BaseModel):
     status: TravelJourneyStatus = "in_transit"
     resolved_tick: TravelJourneyTick | None = None
     stationary_ticks: int = Field(default=0, ge=0, le=_MAX_TICK, exclude_if=lambda value: value == 0)
+    carried_rumor: str | None = Field(default=None, min_length=1, max_length=240,
+                                       exclude_if=lambda value: value is None)
+    carried_rumor_source_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def valid_timing_and_resolution(self) -> TravelJourney:
         if self.from_place_id == self.to_place_id:
             raise ValueError("a travel journey needs distinct endpoints")
+        if (self.carried_rumor is None) != (self.carried_rumor_source_id is None):
+            raise ValueError("a carried rumor requires its public source rumor ID")
         if self.arrival_tick - self.departed_tick <= self.stationary_ticks:
             raise ValueError("a travel journey arrival must follow its departure")
         if self.hazard_tick is not None and not self.departed_tick + self.stationary_ticks < self.hazard_tick <= self.arrival_tick:
@@ -143,6 +149,8 @@ def plan_travel_departure(
     route_id: UUID,
     hazard: bool,
     hazard_timing: TravelHazardTiming | None = None,
+    carried_rumor: str | None = None,
+    carried_rumor_source_id: UUID | None = None,
 ) -> TravelJourney:
     """Plan departure over one exact open route registered at the actor's origin.
 
@@ -160,6 +168,8 @@ def plan_travel_departure(
         raise InvalidEvent("Travel hazard timing version is unsupported.")
     if hazard_timing is not None and not hazard:
         raise InvalidEvent("Travel hazard timing can be specified only for a hazardous departure.")
+    if (carried_rumor is None) != (carried_rumor_source_id is None):
+        raise InvalidEvent("A carried rumor requires its public source rumor ID.")
 
     entities, current_tick, journeys, schedules = _state_parts(state)
     if any(item.journey_id == journey_id for item in journeys):
@@ -192,6 +202,17 @@ def plan_travel_departure(
         raise InvalidEvent("Travel route destination must be an active registered place.")
     if not isinstance(route.travel_ticks, int) or isinstance(route.travel_ticks, bool) or route.travel_ticks <= 0:
         raise InvalidEvent("Travel route duration must be a positive integer number of ticks.")
+    if carried_rumor is not None:
+        try:
+            macro_state = MacroStateComponent.model_validate(origin.components.get("macro_state", {}))
+        except (TypeError, ValueError) as exc:
+            raise InvalidEvent("A carried rumor must come from a valid public rumor at the origin.") from exc
+        source = next((item for item in macro_state.local_rumors
+                       if item.rumor_id == carried_rumor_source_id
+                       and item.rumor_id in macro_state.public_rumor_ids
+                       and item.updated_tick <= current_tick), None)
+        if source is None or source.text != carried_rumor:
+            raise InvalidEvent("A carried rumor must exactly match a currently public rumor at the origin.")
     arrival_tick = current_tick + route.travel_ticks
     if arrival_tick > _MAX_TICK:
         raise InvalidEvent("Travel arrival exceeds the supported world clock.")
@@ -215,6 +236,8 @@ def plan_travel_departure(
             hazard_tick=hazard_tick,
             status="in_transit",
             resolved_tick=None,
+            carried_rumor=carried_rumor,
+            carried_rumor_source_id=carried_rumor_source_id,
         )
     except (TypeError, ValueError) as exc:
         raise InvalidEvent("Travel departure does not fit the registered journey contract.") from exc

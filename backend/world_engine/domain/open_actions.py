@@ -34,7 +34,8 @@ if TYPE_CHECKING:
     from .models import WorldEntity, WorldState
 
 
-OPEN_ACTION_POLICY = "open.action.v1"
+OPEN_ACTION_POLICY = "open.action.v2"
+OPEN_ACTION_POLICIES = frozenset({"open.action.v1", OPEN_ACTION_POLICY})
 OPEN_ACTION_EVENT_TYPE = "core.open_action_resolved.v1"
 OPEN_ACTION_ROLL_LABEL = "open.action"
 LIVING_NPC_BEAT_HANDLER = "world.living_npc_beat"
@@ -218,6 +219,18 @@ class OpenOutcomePrimitives(_OpenActionModel):
     echo_seed: PendingEchoSeed | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
+    settled_echo_id: UUID | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
+    echo_settlement: str | None = Field(
+        default=None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
+    )
+
+    @model_validator(mode="after")
+    def echo_settlement_is_coherent(self) -> OpenOutcomePrimitives:
+        if (self.settled_echo_id is None) != (self.echo_settlement is None):
+            raise ValueError("an echo settlement requires both its echo ID and a short resolution")
+        return self
 
 
 class OpenRelationshipSettlement(_OpenActionModel):
@@ -239,7 +252,7 @@ class OpenActionResolvedEvent(_OpenActionModel):
     branch_id: UUID
     command_id: UUID
     ruleset_version: str = Field(min_length=1, max_length=100)
-    policy_version: Literal["open.action.v1"] = OPEN_ACTION_POLICY
+    policy_version: Literal["open.action.v1", "open.action.v2"] = OPEN_ACTION_POLICY
     actor_id: UUID
     location_id: UUID
     participant_ids: tuple[UUID, ...] = Field(default=(), max_length=8)
@@ -284,6 +297,12 @@ class OpenActionResolvedEvent(_OpenActionModel):
     echo_seed: PendingEchoSeed | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
+    settled_echo_id: UUID | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
+    echo_settlement: str | None = Field(
+        default=None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
+    )
     visibility: JsonObject = Field(default_factory=lambda: {"policy": "author_only"})
 
     @model_validator(mode="after")
@@ -311,6 +330,12 @@ class OpenActionResolvedEvent(_OpenActionModel):
             raise ValueError("open action roll does not match its command digest")
         if self.outcome != open_action_outcome(self.roll, self.chance_percent):
             raise ValueError("open action outcome does not match roll and chance_percent")
+        if (self.settled_echo_id is None) != (self.echo_settlement is None):
+            raise ValueError("an echo settlement requires both its echo ID and a short resolution")
+        if self.policy_version == OPEN_ACTION_POLICY and self.rumor_seed is not None and (
+            not self.participant_ids or self.rumor_seed != self.action_summary
+        ):
+            raise ValueError("a new public rumor must quote a witnessed action summary")
         return self
 
 
@@ -415,6 +440,7 @@ def apply_inner_state_update(
     evolved_life_pursuit: str | None = None,
     reputation_tag: str | None = None,
     add_echo: PendingEchoRecord | None = None,
+    remove_echo_id: UUID | None = None,
     current_tick: int | None = None,
 ) -> dict[str, object]:
     """Update a character's lightweight inner state (mood, active whim, core memories, echoes)."""
@@ -456,7 +482,9 @@ def apply_inner_state_update(
         reputation.append(reputation_tag)
         if len(reputation) > 3:
             reputation = reputation[-3:]
-    if current_tick is not None:
+    if remove_echo_id is not None:
+        echoes = [item for item in echoes if item.echo_id != remove_echo_id]
+    elif current_tick is not None:
         echoes = [item for item in echoes if item.expires_tick > current_tick]
     if add_echo is not None:
         echoes = [item for item in echoes if item.echo_id != add_echo.echo_id]

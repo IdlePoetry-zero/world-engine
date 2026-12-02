@@ -17,6 +17,7 @@ from world_engine.domain.gameplay_events import (
 )
 from world_engine.domain.models import EntityFieldChangedEvent, TimeAdvancedEvent, WorldEntity, WorldState
 from world_engine.domain.reducers import apply_event, author_value_hash
+from world_engine.domain.world_constraints import WorldConstraint
 
 
 def _state() -> tuple[WorldState, UUID, UUID, UUID]:
@@ -131,6 +132,41 @@ def test_protected_cohort_member_keeps_the_combat_injury_and_can_still_die_of_ag
 
     unrelated = damage.model_copy(update={"source_event_ids": [], "expected_population_revision": 1})
     assert apply_event(state, unrelated).entities[target_id].status == "dead"
+
+
+def test_no_death_tier_guard_protects_combat_but_preserves_natural_lifespan():
+    state, actor_id, target_id, cohort_id = _state()
+    target = state.entities[target_id]
+    components = dict(target.components)
+    components["inner_state"] = {"simulation_tier": "core"}
+    entities = dict(state.entities)
+    entities[target_id] = target.model_copy(update={"components": components})
+    constraint = WorldConstraint(
+        text="关键人物不会在常规战斗中意外死亡；自然寿限仍然有效。",
+        scope="tier",
+        target_tier="core",
+        hard_guards=("no_death",),
+    )
+    state = state.model_copy(update={
+        "entities": entities,
+        "metadata": {"world_constraints": [constraint.model_dump(mode="json")]},
+    })
+
+    after_exchange, damage = _lethal_hit(state, actor_id, target_id)
+    incapacitated = apply_event(after_exchange, damage)
+    protected = incapacitated.entities[target_id]
+    assert protected.status == "incapacitated"
+    assert protected.components["health"]["current"] == 1
+    assert incapacitated.entities[cohort_id].components["population"]["headcount"] == 2
+
+    naturally_expired = apply_event(incapacitated, LifeEndedEvent(
+        entity_id=target_id,
+        expected_life_revision=1,
+        expected_population_revision=1,
+    ))
+    assert naturally_expired.entities[target_id].status == "dead"
+    assert naturally_expired.entities[target_id].components["health"]["current"] == 0
+    assert naturally_expired.entities[cohort_id].components["population"]["headcount"] == 1
 
 
 def test_generic_events_cannot_remove_an_incapacitating_injury_or_bypass_recovery():

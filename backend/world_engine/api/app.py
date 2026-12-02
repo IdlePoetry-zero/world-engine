@@ -586,6 +586,7 @@ def create_app(
                 or plan.route_id != body.route_id
                 or itinerary_route_ids != body.route_ids
                 or plan.itinerary_auto_care != body.itinerary_auto_care
+                or plan.commitment_conflict_preference != body.commitment_conflict_preference
                 or plan.skill_id != body.skill_id
                 or plan.stop_conditions != expected_study_stop
                 or _work_schedule_request(plan.work_schedule) != body.work_schedule
@@ -661,6 +662,10 @@ def create_app(
                 plan = build_routine_work_plan(
                     view.state, actor, schedule, body.duration_seconds, visible_market_offers=visible_market_offers,
                 )
+                if body.commitment_conflict_preference is not None:
+                    plan = plan.model_copy(update={
+                        "commitment_conflict_preference": body.commitment_conflict_preference,
+                    })
             except ValueError as error:
                 reason = error.code if isinstance(error, WorkShiftError) else None
                 if reason == "purchase_target_unavailable":
@@ -682,6 +687,7 @@ def create_app(
             plan = LongActionPlan(
                 actor_id=actor, started_tick=start, target_tick=target, activity=body.activity, route_id=body.route_id,
                 skill_id=body.skill_id, travel_itinerary=itinerary,
+                commitment_conflict_preference=body.commitment_conflict_preference,
                 stop_conditions=study_safety_stop(actor, body.study_stop_safety_at_or_below),
                 itinerary_auto_care=body.itinerary_auto_care,
             )

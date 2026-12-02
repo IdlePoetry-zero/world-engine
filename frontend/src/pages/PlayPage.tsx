@@ -588,6 +588,8 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
         loading={loading}
         viewError={Boolean(viewError)}
         stage={sceneStage}
+        clockTick={clockTick}
+        viewKey={JSON.stringify([worldId, branchId, playerId])}
         canPrepareAction={canPrepareSceneDraft && canPrepareAction}
         canPrepareQuery={canPrepareSceneDraft && canPrepareQuery}
         canPlanRoute={canPlanRoute}

@@ -191,6 +191,7 @@ from .components import (
     MarketComponent,
     PlaceComponent,
     PendingEchoRecord,
+    NpcInnerStateComponent,
     PopulationComponent,
     ScheduledEventRecord,
     DailyRoutineComponent,
@@ -223,8 +224,12 @@ from .macro_evolution import (
     append_local_rumor_to_macro_component,
     apply_macro_evolution_to_component,
 )
+from .npc_simulation_tier_events import (
+    NpcSimulationTierPromotedEvent,
+    apply_npc_simulation_tier_promotion,
+)
 from .open_actions import (
-    OPEN_ACTION_POLICY,
+    OPEN_ACTION_POLICIES,
     OpenActionResolvedEvent,
     append_pending_echo_to_inner_state,
     apply_inner_state_update,
@@ -458,6 +463,11 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
         actor = state.entities.get(event.actor_id)
         if actor is None:
             raise InvalidEvent("A travel journey requires a known character.")
+        if event.operation == "depart":
+            from .world_constraints import actor_has_hard_guard
+
+            if actor_has_hard_guard(state, actor.id, "no_departure"):
+                raise InvalidEvent("A world constraint prohibits this character from departing.")
         if event.operation == "delay":
             previous = next((row for row in state.travel_journeys if row.journey_id == journey.journey_id), None)
             if (previous is None or previous.actor_id != actor.id or actor.status != "active"
@@ -481,6 +491,8 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
                 state, journey_id=journey.journey_id, actor_id=event.actor_id,
                 route_id=journey.route_id, hazard=journey.hazard_tick is not None,
                 hazard_timing=event.hazard_timing,
+                carried_rumor=journey.carried_rumor,
+                carried_rumor_source_id=journey.carried_rumor_source_id,
             )
             records = [*state.travel_journeys, planned]
             location_id = None
@@ -861,6 +873,10 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
             raise InvalidEvent("Movement actor must be an existing character.")
         if actor.status in {"dead", "retired"}:
             raise InvalidEvent("A terminal character cannot complete movement.")
+        from .world_constraints import actor_has_hard_guard
+
+        if actor_has_hard_guard(state, actor.id, "no_departure"):
+            raise InvalidEvent("A world constraint prohibits this character from departing.")
         if active_combat_opponent(state, actor) is not None:
             raise InvalidEvent("An active combatant must resolve a registered retreat before movement.")
         if actor.location_id != event.from_place_id:
@@ -1006,7 +1022,7 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
             raise InvalidEvent(f"Open action failed registered-policy validation: {exc}") from exc
         if event.event_id != uuid5(event.command_id, f"{event.ruleset_version}:open_action.resolved"):
             raise InvalidEvent("Open action event id must be bound to its command.")
-        if event.policy_version != OPEN_ACTION_POLICY:
+        if event.policy_version not in OPEN_ACTION_POLICIES:
             raise InvalidEvent("Open action policy version is not registered.")
         if state.current_tick != event.resolved_tick:
             raise InvalidEvent("Open action must resolve at its recorded resolution boundary.")
@@ -1032,6 +1048,22 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
         )
         if event.chance_percent != expected_chance:
             raise InvalidEvent("Open action chance does not match the actor's registered state and difficulty.")
+        if event.settled_echo_id is not None:
+            try:
+                inner_state = NpcInnerStateComponent.model_validate(actor.components.get("inner_state"))
+            except Exception as exc:
+                raise InvalidEvent("Open action echo settlement requires the actor's current inner state.") from exc
+            echo = next(
+                (item for item in inner_state.pending_echoes if item.echo_id == event.settled_echo_id),
+                None,
+            )
+            if echo is None or echo.target_id != actor.id:
+                raise InvalidEvent("Open action may settle only an echo attached to the acting character.")
+            if not (
+                echo.trigger_after_tick <= event.started_tick
+                and event.resolved_tick < echo.expires_tick
+            ):
+                raise InvalidEvent("Open action echo settlement falls outside that echo's due window.")
         entities = dict(state.entities)
         for change in event.applied_tag_changes:
             target = entities.get(change.target_id)
@@ -1103,6 +1135,7 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
             evolved_life_pursuit=event.evolved_life_pursuit,
             reputation_tag=event.reputation_tag,
             add_echo=echo_record if echo_record is not None and echo_record.target_id == actor.id else None,
+            remove_echo_id=event.settled_echo_id,
             current_tick=event.resolved_tick,
         )
         entities[actor.id] = actor_latest.model_copy(update={"components": actor_components})
@@ -1930,6 +1963,9 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
 
     if isinstance(event, ScheduledEventCompletedEvent):
         return _apply_scheduled_event_completion(state, event)
+
+    if isinstance(event, NpcSimulationTierPromotedEvent):
+        return _validated_state(state, apply_npc_simulation_tier_promotion(state, event))
 
     if isinstance(event, ChallengeResolvedEvent):
         attempt = event.attempt
@@ -5858,7 +5894,7 @@ def _canonical_knowledge_record(value: object) -> object:
     if not isinstance(value, dict):
         return value
     result = dict(value)
-    for key in ("fact", "assessment", "disclosure"):
+    for key in ("fact", "assessment", "disclosure", "action_outcome"):
         if result.get(key) is None:
             result.pop(key, None)
     if result.get("disclosure_policy") == "never":

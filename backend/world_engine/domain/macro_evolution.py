@@ -91,6 +91,7 @@ class RumorNote(_MacroModel):
     rumor_id: UUID
     text: str = Field(min_length=1, max_length=240)
     subject_ids: tuple[UUID, ...] = Field(default=(), max_length=4)
+    source_refs: tuple[UUID, ...] = Field(default=(), max_length=16, exclude_if=lambda value: not value)
     source_event_id: UUID | None = None
     updated_tick: StrictInt = Field(ge=-(2**63), le=2**63 - 1)
 

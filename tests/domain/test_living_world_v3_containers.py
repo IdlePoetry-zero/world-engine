@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from uuid import uuid4, uuid5
 
+import pytest
+
 from world_engine.application.open_action_adjudicator import (
     OpenActionAdjudicationEnvelope,
     build_open_action_context,
@@ -17,6 +19,8 @@ from world_engine.domain.macro_evolution import (
     project_public_macro_state,
 )
 from world_engine.domain.models import WorldState
+from world_engine.domain.npc_simulation_tier_events import NpcSimulationTierPromotedEvent
+from world_engine.domain.errors import InvalidEvent
 from world_engine.domain.open_actions import (
     OPEN_ACTION_POLICY,
     OpenActionResolvedEvent,
@@ -28,12 +32,20 @@ from world_engine.domain.open_actions import (
     open_action_roll_digest,
 )
 from world_engine.domain.reducers import apply_event, state_hash
+from world_engine.domain.relationship_promises import (
+    ReturnItemTerms,
+    build_promise_deadline_schedule,
+    create_return_promise,
+)
 from world_engine.domain.world_constraints import (
+    LIVING_WORLD_TIER_PROMOTION_METADATA_KEY,
+    LIVING_WORLD_TIER_PROMOTION_POLICY,
     WorldConstraint,
     actor_has_hard_guard,
     applicable_constraints_for_actor,
     collect_upcoming_commitments,
     plan_supporting_tier_promotions,
+    plan_persisted_supporting_tier_promotions,
     recommended_beat_interval_days,
     suggest_tier_for_npc,
 )
@@ -190,7 +202,7 @@ def test_open_action_core_memory_pursuit_reputation_rumor_and_echo_lifecycle():
         location_id=region_id,
         participant_ids=(friend_id,),
         category="craft_repair",
-        action_summary="在广场修好停摆十年的老座钟",
+        action_summary="林舟把钟楼广场那台停了十年的老座钟修活了。",
         difficulty="standard",
         started_tick=start_tick,
         resolved_tick=resolved_tick,
@@ -327,17 +339,29 @@ def test_world_constraints_hard_guards_tiers_and_home_anchor():
     state = WorldState.model_validate(
         {
             "player_id": str(player_id),
+            "current_tick": 20 * 360 * 86_400,
             "metadata": {"world_constraints": constraints},
             "entities": {
                 str(home_id): {"id": str(home_id), "kind": "place", "name": "钟楼南巷"},
                 str(dock_id): {"id": str(dock_id), "kind": "place", "name": "北码头"},
-                str(player_id): {"id": str(player_id), "kind": "character", "name": "玩家", "location_id": str(dock_id)},
+                str(player_id): {
+                    "id": str(player_id), "kind": "character", "name": "玩家",
+                    "location_id": str(dock_id),
+                    "components": {"life": {
+                        "birth_tick": 0, "lifespan_ticks": 100 * 360 * 86_400,
+                        "life_stage": "adult",
+                    }},
+                },
                 str(core_npc_id): {
                     "id": str(core_npc_id),
                     "kind": "character",
                     "name": "沈禾",
                     "location_id": str(dock_id),
                     "components": {
+                        "life": {
+                            "birth_tick": 0, "lifespan_ticks": 100 * 360 * 86_400,
+                            "life_stage": "adult",
+                        },
                         "inner_state": NpcInnerStateComponent(
                             simulation_tier="core",
                             home_location_id=home_id,
@@ -387,18 +411,18 @@ def test_world_constraints_hard_guards_tiers_and_home_anchor():
         world_id=uuid4(),
         branch_id=uuid4(),
         command_id=uuid4(),
+        actor_id=player_id,
         ruleset_version="0.1.0",
     )
     partnership_res = engine.evaluate(
         state,
-        ProposeRelationshipPartnershipIntent(actor_id=player_id, partner_id=core_npc_id),
+        ProposeRelationshipPartnershipIntent(partner_id=core_npc_id),
         rule_ctx,
     )
-    assert partnership_res.accepted is False
-    assert partnership_res.code == "world_constraint_no_romance"
+    assert partnership_res.outcome.status == "rejected"
+    assert partnership_res.outcome.code == "world_constraint_no_romance"
 
     romantic_open = OpenActionIntent(
-        actor_id=player_id,
         category="social_gathering",
         action_summary="在码头向沈禾表白试探",
         difficulty="standard",
@@ -413,8 +437,8 @@ def test_world_constraints_hard_guards_tiers_and_home_anchor():
         on_failure=OpenOutcomePrimitives(),
     )
     open_res = engine.evaluate(state, romantic_open, rule_ctx)
-    assert open_res.accepted is False
-    assert open_res.code == "open_action_constraint_no_romance"
+    assert open_res.outcome.status == "rejected"
+    assert open_res.outcome.code == "open_action_constraint_no_romance"
 
 
 def test_connected_places_travel_envelope_and_supporting_tier_promotion_planner():
@@ -437,7 +461,13 @@ def test_connected_places_travel_envelope_and_supporting_tier_promotion_planner(
                     "components": {
                         "place": {
                             "place_type": "site",
-                            "routes": [{"to_place_id": str(home_id), "travel_ticks": 1800, "is_open": True}],
+                            "routes": [{
+                                "route_id": str(uuid4()),
+                                "from_place_id": str(dock_id),
+                                "to_place_id": str(home_id),
+                                "travel_ticks": 1800,
+                                "is_open": True,
+                            }],
                         }
                     },
                 },
@@ -490,6 +520,96 @@ def test_connected_places_travel_envelope_and_supporting_tier_promotion_planner(
     assert schedule.payload["check_every_days"] == 10
 
 
+def test_supporting_tier_promotion_is_a_replayable_persistent_state_transition():
+    place_id, player_id, established_id, passerby_id = (uuid4() for _ in range(4))
+    day = 86_400
+    state = WorldState.model_validate(
+        {
+            "player_id": str(player_id),
+            "current_tick": 5 * day,
+            "metadata": {
+                LIVING_WORLD_TIER_PROMOTION_METADATA_KEY: LIVING_WORLD_TIER_PROMOTION_POLICY,
+            },
+            "entities": {
+                str(place_id): {"id": str(place_id), "kind": "place", "name": "老街"},
+                str(player_id): {
+                    "id": str(player_id), "kind": "character", "name": "玩家",
+                    "location_id": str(place_id),
+                },
+                str(established_id): {
+                    "id": str(established_id), "kind": "character", "name": "沈禾",
+                    "location_id": str(place_id),
+                    "components": {"inner_state": NpcInnerStateComponent(
+                        simulation_tier="supporting",
+                    ).model_dump(mode="json")},
+                },
+                str(passerby_id): {
+                    "id": str(passerby_id), "kind": "character", "name": "老陈",
+                    "location_id": str(place_id),
+                    "components": {"inner_state": NpcInnerStateComponent(
+                        public_reputation=["热心修船匠"], revision=4,
+                    ).model_dump(mode="json")},
+                },
+            },
+        }
+    )
+    world_id, branch_id, command_id = uuid4(), uuid4(), uuid4()
+
+    # The cap includes already-supporting NPCs, and a candidate can never jump to core.
+    assert plan_persisted_supporting_tier_promotions(
+        state,
+        world_id=world_id,
+        branch_id=branch_id,
+        command_id=command_id,
+        ruleset_version="1.0.0",
+        max_supporting=1,
+    ) == []
+    promotions = plan_persisted_supporting_tier_promotions(
+        state,
+        world_id=world_id,
+        branch_id=branch_id,
+        command_id=command_id,
+        ruleset_version="1.0.0",
+        max_supporting=2,
+    )
+    assert len(promotions) == 1
+    promotion = promotions[0]
+    assert isinstance(promotion, NpcSimulationTierPromotedEvent)
+    assert promotion.actor_id == passerby_id
+    assert promotion.schedule.payload["check_every_days"] == 10
+    assert promotion.schedule.repeat_ticks == day * 10
+    assert promotion.schedule.due_tick == state.current_tick + day * 10
+    assert promotions == plan_persisted_supporting_tier_promotions(
+        state,
+        world_id=world_id,
+        branch_id=branch_id,
+        command_id=command_id,
+        ruleset_version="1.0.0",
+        max_supporting=2,
+    )
+
+    after = apply_event(state, promotion)
+    replayed = apply_event(state, promotion)
+    assert state_hash(after) == state_hash(replayed)
+    inner = NpcInnerStateComponent.model_validate(after.entities[passerby_id].components["inner_state"])
+    assert inner.simulation_tier == "supporting"
+    assert inner.revision == 5
+    assert inner.last_event_id == promotion.event_id
+    legacy_metadata = dict(state.metadata)
+    legacy_metadata.pop(LIVING_WORLD_TIER_PROMOTION_METADATA_KEY)
+    legacy = state.model_copy(update={"metadata": legacy_metadata})
+    with pytest.raises(InvalidEvent, match="explicit living-world opt-in"):
+        apply_event(legacy, promotion)
+    assert not plan_persisted_supporting_tier_promotions(
+        after,
+        world_id=world_id,
+        branch_id=branch_id,
+        command_id=uuid4(),
+        ruleset_version="1.0.0",
+        max_supporting=2,
+    )
+
+
 def test_upcoming_commitments_conflict_detection_and_interrupt_envelope():
     place_id = uuid4()
     player_id, yy_id, stranger_id = uuid4(), uuid4(), uuid4()
@@ -498,6 +618,20 @@ def test_upcoming_commitments_conflict_detection_and_interrupt_envelope():
     meeting_tick = 13 * day
     echo_tick = 15 * day
     long_span_echo_tick = now + 400 * day
+    promisee_account_id = uuid4()
+    promise = create_return_promise(
+        promise_id=uuid4(),
+        promisor_id=player_id,
+        promisee_id=yy_id,
+        private_text="答应在一百八十天内把借来的灵草还给 YY。",
+        terms=ReturnItemTerms(
+            resource_id="core.herb",
+            quantity="1",
+            promisee_account_id=promisee_account_id,
+        ),
+        created_tick=now,
+        deadline_tick=now + 180 * day,
+    )
     state = WorldState.model_validate(
         {
             "player_id": str(player_id),
@@ -544,7 +678,7 @@ def test_upcoming_commitments_conflict_detection_and_interrupt_envelope():
                     "proposed_tick": 9 * day,
                     "updated_tick": 9 * day + 600,
                     "revision": 2,
-                    "meeting": {"venue_id": str(place_id), "start_tick": meeting_tick},
+                    "meeting": {"venue_id": str(place_id), "start_tick": meeting_tick, "end_tick": meeting_tick + 600},
                 },
                 {
                     "invitation_id": str(uuid4()),
@@ -554,9 +688,17 @@ def test_upcoming_commitments_conflict_detection_and_interrupt_envelope():
                     "proposed_tick": 9 * day,
                     "updated_tick": 9 * day + 600,
                     "revision": 2,
-                    "meeting": {"venue_id": str(place_id), "start_tick": 12 * day},
+                    "meeting": {"venue_id": str(place_id), "start_tick": 12 * day, "end_tick": 12 * day + 600},
                 },
             ],
+            "relationship_promises": [promise.model_dump(mode="json")],
+            "scheduled_events": [build_promise_deadline_schedule(promise).model_dump(mode="json")],
+            "resources": {
+                str(promisee_account_id): {
+                    "resource_id": "core.herb", "balance": "0", "owner_id": str(yy_id),
+                    "account_type": "holder",
+                },
+            },
         }
     )
 
@@ -565,15 +707,30 @@ def test_upcoming_commitments_conflict_detection_and_interrupt_envelope():
     assert [item["kind"] for item in short_commitments] == ["meeting", "echo"]
 
     all_commitments = collect_upcoming_commitments(state, player_id)
-    assert [item["kind"] for item in all_commitments] == ["meeting", "echo", "echo"]
+    assert [item["kind"] for item in all_commitments] == ["meeting", "echo", "promise", "echo"]
     assert all_commitments[0]["due_tick"] == meeting_tick
     assert all_commitments[0]["counterparty_name"] == "YY"
     assert all_commitments[0]["in_days"] == 3.0
-    assert all_commitments[2]["in_days"] == 400.0
-    assert "in_years" in all_commitments[2]
+    assert all_commitments[2]["due_tick"] == promise.deadline_tick + 1
+    assert all_commitments[2]["in_days"] == 180.0
+    assert all_commitments[3]["in_days"] == 400.0
+    assert "in_years" in all_commitments[3]
 
     ctx = build_open_action_context(state, player_id)
-    assert len(ctx["upcoming_commitments"]) == 3
+    assert len(ctx["upcoming_commitments"]) == 4
+
+    # Older snapshots without the optional promise list or v3 inner-state
+    # fields still produce an empty, valid commitment projection.
+    legacy = WorldState.model_validate(
+        {
+            "player_id": str(player_id),
+            "current_tick": now,
+            "entities": {
+                str(player_id): {"id": str(player_id), "kind": "character", "name": "玩家"},
+            },
+        }
+    )
+    assert collect_upcoming_commitments(legacy, player_id) == []
 
     interrupt_env = OpenActionAdjudicationEnvelope(
         decision="interrupt",

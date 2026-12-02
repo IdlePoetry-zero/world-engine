@@ -976,6 +976,9 @@ class KnowledgeRecord(ComponentModel):
     subject_id: UUID | None = None
     claim: str = Field(min_length=1, max_length=4000)
     summary: str | None = Field(default=None, max_length=4000)
+    action_outcome: Literal["succeeded", "partial", "failed"] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     confidence: UnitInterval = Decimal("0.5")
     source_refs: list[UUID] = Field(default_factory=list, max_length=10_000)
     source_event_id: UUID | None = None
@@ -1004,6 +1007,15 @@ class KnowledgeRecord(ComponentModel):
     def has_knowledge_owner(self) -> KnowledgeRecord:
         if self.owner_id is None and self.holder_id is None:
             raise ValueError("knowledge requires an owner_id or holder_id")
+        if self.action_outcome is not None and (
+            self.kind != "observation"
+            or self.owner_id is None
+            or self.holder_id is not None
+            or self.summary is None
+            or self.source_event_id is None
+            or self.visibility.policy != "private"
+        ):
+            raise ValueError("an action outcome requires a source-linked private observation owned by its reader")
         if self.topic_inspection is not None and (
             self.kind != "observation" or self.owner_id is None or self.holder_id is not None
             or self.subject_id is None or len(self.source_refs) != 1 or self.visibility.policy != "subject_ids"

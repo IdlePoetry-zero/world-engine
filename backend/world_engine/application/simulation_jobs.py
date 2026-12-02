@@ -144,12 +144,41 @@ class SimulationJobs:
 
     def _plan_and_commit(self, scope, lease, job, view, model_decision):
         if model_decision is not None:
+            commitment_preference = None
+            if job.job_type == "simulation.long_action":
+                commitment_preference = LongActionPlan.model_validate(job.payload["plan"]).commitment_conflict_preference
+            consume_commitment_proceed = (
+                model_decision.option_id in {
+                    "settle_commitment_interrupt", "settle_commitment_proceed",
+                }
+                and commitment_preference == "allow_miss"
+            )
             recorded = self.repository.record_model_decision(
                 lease, model_decision, expected_state_version=view.branch.state_version,
+                consume_commitment_proceed=consume_commitment_proceed,
             )
-            if recorded == "committed":
+            if recorded == "committed" and not consume_commitment_proceed:
                 return self.repository.read_job(scope, job.job_id)
             job = self.repository.read_job(scope, job.job_id)
+            if consume_commitment_proceed:
+                model_decision = None
+        pending_commitment_proceed = job.payload.get("pending_decision")
+        if (
+            model_decision is None
+            and isinstance(pending_commitment_proceed, dict)
+            and pending_commitment_proceed.get("option_id") in {
+                "settle_commitment_interrupt", "settle_commitment_proceed",
+            }
+        ):
+            pending_plan = LongActionPlan.model_validate(job.payload["plan"])
+            if pending_plan.commitment_conflict_preference == "allow_miss":
+                self.repository.record_model_decision(
+                    lease,
+                    DecisionResponse.model_validate(pending_commitment_proceed),
+                    expected_state_version=view.branch.state_version,
+                    consume_commitment_proceed=True,
+                )
+                job = self.repository.read_job(scope, job.job_id)
         if model_decision is None and job.payload.get("pending_npc_reflection") is not None:
             return self._advance_npc_reflection(scope, lease, job, view.state.current_tick)
         if job.job_type == "simulation.world_advance":
@@ -232,6 +261,12 @@ class SimulationJobs:
             causal_deaths = self.repository.find_death_events(
                 scope, job.world_id, job.branch_id, deceased_officeholders,
             )
+        raw_handled_commitment_ticks = job.payload.get("handled_commitment_ticks", [])
+        if (
+            not isinstance(raw_handled_commitment_ticks, list)
+            or any(type(value) is not int for value in raw_handled_commitment_ticks)
+        ):
+            raise Conflict("The simulation job has an invalid handled-commitment cursor.")
         world_seed = view.state.metadata.get("generation_seed")
         if world_seed is None:
             world_seed = view.state.metadata.get("seed")
@@ -266,6 +301,7 @@ class SimulationJobs:
             allow_npc_routine_mobility=view.world.owner_id == scope.user_id,
             work_job_id=job.job_id if isinstance(plan, LongActionPlan) and plan.work_schedule is not None else None,
             decision_responses=(decision,) if decision is not None else (),
+            handled_commitment_ticks=frozenset(raw_handled_commitment_ticks),
             causal_death_event_ids=causal_deaths,
             journey_resolution_receipts=journey_receipts,
             journey_receipt_branch_ids=frozenset(receipt.branch_id for receipt in journey_receipts.values()),
@@ -424,6 +460,8 @@ class SimulationJobs:
                 return resolution.model_copy(update={"outcome": "advanced", "continuation": plan})
         if status is not None:
             result_fields = resolution.model_dump(mode="json", exclude={"events"})
+            if status is JobStatus.PAUSED and resolution.interruption is not None:
+                result_fields["reason_code"] = resolution.interruption.reason_code
             if itinerary is not None and status is JobStatus.SUCCEEDED:
                 result_fields["reason_code"] = "travel_itinerary_completed"
             try:

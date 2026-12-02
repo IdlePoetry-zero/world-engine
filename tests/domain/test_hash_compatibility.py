@@ -250,7 +250,7 @@ def test_new_knowledge_fact_null_default_preserves_legacy_hash_and_state_json():
     })
     expanded_state = WorldState.model_validate({
         "player_id": actor_id, "entities": entities,
-        "knowledge": [{**legacy_record, "fact": None}],
+        "knowledge": [{**legacy_record, "fact": None, "action_outcome": None}],
     })
     legacy_payload = legacy_state.model_dump(mode="json")
     legacy_payload.pop("investigation_cases", None)
@@ -260,6 +260,7 @@ def test_new_knowledge_fact_null_default_preserves_legacy_hash_and_state_json():
         item.pop("assessment", None)
         item.pop("disclosure", None)
         item.pop("disclosure_policy", None)
+        item.pop("action_outcome", None)
     legacy_digest = hashlib.sha256(
         json.dumps(
             legacy_payload, sort_keys=True, separators=(",", ":"),
@@ -273,6 +274,7 @@ def test_new_knowledge_fact_null_default_preserves_legacy_hash_and_state_json():
     assert "assessment" not in state_json(expanded_state)["knowledge"][0]
     assert "disclosure" not in state_json(expanded_state)["knowledge"][0]
     assert "disclosure_policy" not in state_json(expanded_state)["knowledge"][0]
+    assert "action_outcome" not in state_json(expanded_state)["knowledge"][0]
 
     appended = KnowledgeRecord(
         id=uuid4(), owner_id=actor_id, subject_id=subject_id,
@@ -282,5 +284,6 @@ def test_new_knowledge_fact_null_default_preserves_legacy_hash_and_state_json():
     assert all(
         "fact" not in item and "assessment" not in item
         and "disclosure" not in item and "disclosure_policy" not in item
+        and "action_outcome" not in item
         for item in state_json(updated)["knowledge"]
     )

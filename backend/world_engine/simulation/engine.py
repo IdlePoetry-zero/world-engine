@@ -22,8 +22,15 @@ from world_engine.domain.open_actions import (
     LIVING_NPC_BEAT_HANDLER,
     LIVING_NPC_BEAT_VERSION,
 )
+from world_engine.domain.world_constraints import (
+    LIVING_WORLD_TIER_PROMOTION_METADATA_KEY,
+    LIVING_WORLD_TIER_PROMOTION_POLICY,
+    collect_upcoming_commitments,
+    plan_persisted_supporting_tier_promotions,
+)
 from world_engine.domain.components import (
-    GovernanceComponent, InventoryComponent, LifeComponent, NeedPressureComponent, NeedsComponent, ScheduledEventRecord,
+    GovernanceComponent, InventoryComponent, LifeComponent, NeedPressureComponent, NeedsComponent, PlaceComponent,
+    ScheduledEventRecord,
     leadership_office_ids_held_by,
 )
 from world_engine.domain.social_contact_settlement import (
@@ -363,6 +370,7 @@ class SimulationEngine:
         if isinstance(plan, WorldAdvancePlan):
             return self._plan_world_advance(state, plan, context)
 
+        commitment_guard = self._player_commitment_guard_enabled(state, plan, context)
         if plan.consumption is not None and state.current_tick == plan.target_tick:
             self._reject_unconsumed_decisions(context)
             return self._empty(state, context, outcome="completed", reason="consumption_committed")
@@ -370,9 +378,15 @@ class SimulationEngine:
         due_now = self._next_external_boundary(
             state, state.current_tick, actor_id=plan.actor_id,
             externally_controlled_actor_ids=context.externally_controlled_actor_ids,
+            include_player_commitments=commitment_guard,
+            include_current_commitments=(
+                commitment_guard and state.current_tick not in context.handled_commitment_ticks
+            ),
         )
         if due_now is not None:
             _tick, reason, reference_id, subject_id = due_now
+            if reason == "player_commitment_boundary":
+                return self._player_commitment_conflict_gate(state, plan, context)
             if reason == "npc_plan_due":
                 return self._resolve_npc_plan_execution(state, plan, context, reference_id)
             if reason == "background_deprivation_pending":
@@ -839,6 +853,7 @@ class SimulationEngine:
             external_horizon,
             actor_id=plan.actor_id,
             externally_controlled_actor_ids=context.externally_controlled_actor_ids,
+            include_player_commitments=commitment_guard,
             deferred_travel_schedule_id=travel_resolution_schedule_id(stationary_journey.journey_id) if stationary_journey else None,
             include_meeting_start=context.allow_autonomous_meeting_attendance
             and activity in {"wait", "study", "rest"} and not one_shot,
@@ -2097,6 +2112,7 @@ class SimulationEngine:
         boundary = self._next_external_boundary(
             state, horizon, actor_id=plan.actor_id, externally_controlled_actor_ids=context.externally_controlled_actor_ids,
             include_meeting_start=context.allow_autonomous_meeting_attendance,
+            include_player_commitments=self._player_commitment_guard_enabled(state, plan, context),
             deferred_travel_schedule_id=travel_resolution_schedule_id(journey.journey_id) if journey else None,
         )
         if context.allow_autonomous_vacancy:
@@ -2721,6 +2737,8 @@ class SimulationEngine:
         externally_controlled_actor_ids: frozenset[UUID] = frozenset(),
         deferred_travel_schedule_id: UUID | None = None,
         include_meeting_start: bool = False,
+        include_player_commitments: bool = False,
+        include_current_commitments: bool = False,
     ):
         # (tick, phase rank, negative priority, type rank, stable id, schedule id, subject id)
         candidates: list[tuple[int, int, int, int, str, UUID | None, UUID | None]] = []
@@ -2731,6 +2749,16 @@ class SimulationEngine:
             if meeting_start is not None:
                 candidates.append((meeting_start, 2 * max(_PHASE_ORDER.values()) + 3,
                                    0, 5, "npc-meeting-start", None, None))
+        if include_player_commitments and actor_id is not None and actor_id == state.player_id:
+            for commitment in collect_upcoming_commitments(
+                state, actor_id, limit=64, include_current=include_current_commitments,
+            ):
+                due_tick = int(commitment["due_tick"])
+                if due_tick <= horizon:
+                    commitment_id = UUID(str(commitment["commitment_id"]))
+                    candidates.append((
+                        due_tick, -1, 0, 6, str(commitment_id), commitment_id, actor_id,
+                    ))
         for npc_plan in state.npc_plans:
             if npc_plan.status not in {"ready", "running", "blocked"} or npc_plan.next_review_tick is None:
                 continue
@@ -2829,6 +2857,8 @@ class SimulationEngine:
             reason = "npc_plan_due"
         elif kind_order == 5:
             reason = "npc_meeting_start"
+        elif kind_order == 6:
+            reason = "player_commitment_boundary"
         elif kind_order == 2:
             reason = "background_self_care_boundary"
         elif kind_order == 3:
@@ -2842,6 +2872,136 @@ class SimulationEngine:
             else "scheduled_event_requires_registered_handler"
             )
         return tick, reason, reference, subject
+
+    def _player_commitment_conflict_gate(self, state, plan: LongActionPlan, context: SimulationContext):
+        actor_id = plan.actor_id
+        due_items = [
+            item for item in collect_upcoming_commitments(
+                state, actor_id, limit=64, include_current=True,
+            )
+            if int(item["due_tick"]) == state.current_tick
+        ]
+        if not due_items:
+            return self._empty(
+                state, context, outcome="rule_required", reason="commitment_boundary_unavailable",
+                interruption=Interruption(
+                    kind="rule_required", tick=state.current_tick,
+                    reason_code="commitment_boundary_unavailable", subject_id=actor_id,
+                ),
+            )
+        request_id = self._event_id(
+            context, state.current_tick,
+            "player-commitment-conflict:" + ":".join(
+                sorted(str(item["commitment_id"]) for item in due_items)
+            ),
+        )
+        commitment_lines = "; ".join(
+            f"{item['kind']}，{item['counterparty_name']}：{item['summary']}"
+            for item in due_items
+        )
+        commitment_details = commitment_lines[:650]
+        action_label = {"wait": "等待", "rest": "休息", "study": "学习"}.get(plan.activity, plan.activity)
+        started_tick = plan.started_tick if plan.started_tick is not None else state.current_tick
+        authorized_days = round((plan.target_tick - started_tick) / max(1, state.calendar.day_seconds), 1)
+        remaining_days = round((plan.target_tick - state.current_tick) / max(1, state.calendar.day_seconds), 1)
+        preference = plan.commitment_conflict_preference
+        preference_context = (
+            "玩家明确授权遇到约定后继续原行动；模型建议不能改为暂停。"
+            if preference == "allow_miss"
+            else "玩家已选择在约定边界提醒并暂停；模型建议不能放行。"
+            if preference == "remind"
+            else "玩家没有授权错过约定；默认保护玩家选择权，在边界提醒并暂停。"
+        )
+        request = DecisionRequest(
+            request_id=request_id,
+            kind="player.commitment_conflict",
+            actor_id=actor_id,
+            at_tick=state.current_tick,
+            state_version=context.state_version,
+            title=(
+                f"{preference_context} 玩家此前授权{action_label}约 {authorized_days} 天（边界后还剩约 {remaining_days} 天）；"
+                f"当前世界时刻 {state.current_tick} 遇到已登记约定："
+                f"{due_items[0]['summary']}"
+            )[:240],
+            reason_code="player_commitment_due",
+            options=(
+                DecisionOption(
+                    option_id="settle_commitment_interrupt",
+                    label="在此停下，先处理约定",
+                    effect_summary=(
+                        "在当前精确世界时刻暂停原长行动；不推进到约定之后，也不替玩家履约。"
+                    ),
+                ),
+                DecisionOption(
+                    option_id="settle_commitment_proceed",
+                    label="继续原计划",
+                    effect_summary=(
+                        "允许原长行动越过此节点；之后只按已记录事件和实际发生的出席、交付或逾期事实结算。"
+                        f"当前约定：{commitment_details}"
+                        "不预先捏造违约、关系变化或回响后果。"
+                    ),
+                ),
+            ),
+            evidence_ids=tuple(UUID(str(item["commitment_id"])) for item in due_items),
+        )
+        response = self._matching_response(context, request)
+        if response is None:
+            return self._empty(
+                state, context, outcome="decision_required", reason=request.reason_code,
+                interruption=Interruption(
+                    kind="decision_required", tick=state.current_tick,
+                    reason_code=request.reason_code, subject_id=actor_id,
+                    reference_id=request.request_id,
+                ),
+                decision_requests=(request,),
+            )
+        if response.source != "model":
+            raise StaleDecisionResponse("A player commitment boundary requires its model-owned decision.")
+        if response.option_id not in {"settle_commitment_interrupt", "settle_commitment_proceed"}:
+            raise StaleDecisionResponse("The commitment response does not match its model-owned options.")
+        if plan.commitment_conflict_preference != "allow_miss":
+            return self._empty(
+                state, context, outcome="stopped", reason="known_commitment_interrupt",
+                interruption=Interruption(
+                    kind="boundary", tick=state.current_tick,
+                    reason_code="known_commitment_interrupt", subject_id=actor_id,
+                ),
+                accepted_decisions=(response,),
+            )
+        resumed_context = context.model_copy(update={
+            "decision_responses": (),
+            "handled_commitment_ticks": context.handled_commitment_ticks | {state.current_tick},
+        })
+        resumed = self.plan_window(state, plan, resumed_context)
+        return resumed.model_copy(update={
+            "accepted_decisions": (*resumed.accepted_decisions, response),
+        })
+
+    @staticmethod
+    def _player_commitment_guard_enabled(state, plan: LongActionPlan, context: SimulationContext) -> bool:
+        started_tick = plan.started_tick if plan.started_tick is not None else state.current_tick
+        if not (
+            plan.actor_id == state.player_id
+            and context.allow_autonomous_meeting_attendance
+            and plan.activity in {"wait", "rest", "travel", "study", "work"}
+            and plan.target_tick - started_tick > max(1, state.calendar.day_seconds)
+        ):
+            return False
+        # Older travel/work plans did not ask for commitment handling. Only
+        # explicit preferences opt those activities into the boundary gate;
+        # passive actions keep the protect-the-player default.
+        if plan.activity in {"travel", "work"} and plan.commitment_conflict_preference is None:
+            return False
+        # A recurring work shift is atomic while it is being performed. A
+        # commitment can interrupt at its start or end, but never split an
+        # active shift in the middle.
+        if plan.activity == "work" and any(
+            row.actor_id == plan.actor_id
+            and row.starts_at_tick < state.current_tick < row.ends_at_tick
+            for row in state.npc_attendance
+        ):
+            return False
+        return True
 
     def _next_actor_self_care_boundary(
         self,
@@ -3499,7 +3659,7 @@ class SimulationEngine:
             "background_deprivation_boundary", "background_self_care_boundary", "travel_in_progress",
             "routine_work_shift_start", "routine_work_rest_start", "stop_condition_boundary",
             "itinerary_auto_care_threshold", "autonomous_vacancy_year_boundary",
-            "npc_meeting_start", "npc_routine_boundary", "npc_work_boundary", "work_attendance_boundary",
+            "npc_meeting_start", "player_commitment_boundary", "npc_routine_boundary", "npc_work_boundary", "work_attendance_boundary",
             "stationary_action_window",
         }:
             result = self._resolved(
@@ -3728,13 +3888,47 @@ class SimulationEngine:
                     )
                 events.extend(e for e in res.events if not isinstance(e, TimeAdvancedEvent))
             elif response.living_npc_decision == "travel":
-                from world_engine.domain.macro_evolution import MacroEvolutionRecordedEvent, RumorNote
-                from world_engine.rules.contracts import MoveIntent
+                from world_engine.domain.macro_evolution import MacroStateComponent
 
                 if response.living_npc_travel_destination_id is None:
                     raise StaleDecisionResponse("A travel decision must include its validated destination id.")
+                actor = state.entities.get(actor_id)
+                origin = state.entities.get(actor.location_id) if actor is not None else None
                 try:
-                    move_intent = MoveIntent(destination_id=response.living_npc_travel_destination_id)
+                    place = PlaceComponent.model_validate(origin.components.get("place")) if origin is not None else None
+                except (TypeError, ValueError):
+                    place = None
+                routes = [
+                    route for route in (place.routes if place is not None else ())
+                    if route.to_place_id == response.living_npc_travel_destination_id
+                ]
+                if not routes:
+                    reason = "travel_route_unavailable"
+                    return self._empty(
+                        state, context, outcome="rule_required", reason=reason,
+                        interruption=Interruption(
+                            kind="rule_required", tick=state.current_tick, reason_code=reason,
+                            subject_id=actor_id, reference_id=schedule.id,
+                        ),
+                    )
+                route = min(routes, key=lambda item: (item.travel_ticks, str(item.route_id)))
+                carried_rumor = None
+                carried_rumor_source_id = None
+                if (response.living_npc_carried_rumor is not None
+                    and response.living_npc_carried_rumor_source_id is not None
+                    and origin is not None):
+                    try:
+                        macro_state = MacroStateComponent.model_validate(origin.components.get("macro_state", {}))
+                    except (TypeError, ValueError):
+                        macro_state = None
+                    source = next((item for item in (macro_state.local_rumors if macro_state else ())
+                                   if item.rumor_id == response.living_npc_carried_rumor_source_id
+                                   and item.rumor_id in macro_state.public_rumor_ids
+                                   and item.updated_tick <= state.current_tick), None)
+                    if source is not None and source.text == response.living_npc_carried_rumor:
+                        carried_rumor = source.text
+                        carried_rumor_source_id = source.rumor_id
+                try:
                     rule_ctx = RuleContext(
                         world_id=context.world_id,
                         branch_id=context.branch_id,
@@ -3742,7 +3936,18 @@ class SimulationEngine:
                         actor_id=actor_id,
                         ruleset_version=context.ruleset_version,
                     )
-                    res = self.rule_engine.evaluate(state, move_intent, rule_ctx)
+                    journey_id = uuid5(
+                        schedule.id,
+                        f"living-npc-travel.v1:{schedule.completed_runs}:{actor_id}",
+                    )
+                    res = self.rule_engine.evaluate_travel_departure(
+                        state,
+                        route.route_id,
+                        rule_ctx,
+                        itinerary_journey_id=journey_id,
+                        carried_rumor=carried_rumor,
+                        carried_rumor_source_id=carried_rumor_source_id,
+                    )
                 except Exception as exc:
                     raise StaleDecisionResponse("The living NPC travel outing could not be evaluated.") from exc
                 if res.outcome.status == "rejected":
@@ -3760,25 +3965,6 @@ class SimulationEngine:
                         ),
                     )
                 events.extend(e for e in res.events if not isinstance(e, TimeAdvancedEvent))
-                if response.living_npc_carried_rumor:
-                    rumor_event_id = self._event_id(
-                        context, state.current_tick, f"living_npc.carried_rumor:{schedule.id}:{actor_id}",
-                    )
-                    events.append(
-                        MacroEvolutionRecordedEvent(
-                            event_id=rumor_event_id,
-                            region_id=response.living_npc_travel_destination_id,
-                            recorded_tick=state.current_tick,
-                            add_rumor=RumorNote(
-                                rumor_id=rumor_event_id,
-                                text=response.living_npc_carried_rumor,
-                                subject_ids=(actor_id,),
-                                source_event_id=rumor_event_id,
-                                updated_tick=state.current_tick,
-                            ),
-                            reason="A traveling character carried word-of-mouth to this place.",
-                        )
-                    )
         events.append(
             ScheduledEventCompletedEvent(
                 event_id=self._event_id(context, state.current_tick, f"scheduled.completed:{schedule.id}"),
@@ -3786,6 +3972,23 @@ class SimulationEngine:
                 expected_revision=schedule.revision,
             )
         )
+        if state.metadata.get(LIVING_WORLD_TIER_PROMOTION_METADATA_KEY) == LIVING_WORLD_TIER_PROMOTION_POLICY:
+            projected = state
+            try:
+                for event in events:
+                    projected = apply_event(projected, event)
+                promotions = plan_persisted_supporting_tier_promotions(
+                    projected,
+                    world_id=context.world_id,
+                    branch_id=context.branch_id,
+                    command_id=context.command_id,
+                    ruleset_version=context.ruleset_version,
+                )
+                for promotion in promotions:
+                    projected = apply_event(projected, promotion)
+                    events.append(promotion)
+            except Exception as exc:
+                raise StaleDecisionResponse("Living-world tier promotion no longer matches its committed beat.") from exc
         resolution = RuleResolution(
             events=events,
             elapsed_ticks=0,
