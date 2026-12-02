@@ -55,7 +55,7 @@ class _MacroProposalEnvelope(BaseModel):
     clock_tick_delta: StrictInt = Field(default=0, ge=-3, le=3)
     pulse_text: str | None = Field(default=None, min_length=1, max_length=240)
     pulse_mood_hint: str = Field(default="", max_length=64)
-    pulse_duration_days: StrictInt = Field(default=14, ge=3, le=90)
+    pulse_duration_days: StrictInt = Field(default=14, ge=3, le=3_650)
     rumor_text: str | None = Field(default=None, min_length=1, max_length=240)
 
 

@@ -223,19 +223,30 @@ def collect_upcoming_commitments(
     state: WorldState,
     actor_id: UUID,
     *,
-    horizon_days: int = 14,
+    horizon_days: int | None = None,
+    limit: int = 8,
 ) -> list[dict[str, object]]:
-    """Collect an actor's own upcoming meetings, active promise deadlines, and maturing echoes.
+    """Collect an actor's earliest upcoming meetings, active promise deadlines, and maturing echoes.
 
-    Used by the GM/open-action adjudicator to detect conflicts when a player or NPC plans a
-    delayed or multi-day action (e.g., "talk to XX in 7 days" while having a meeting with YY
-    in 3 days), allowing the GM to either proactively interrupt at `due_tick` or let the action
-    proceed and settle missed-commitment consequences.
+    By default (`horizon_days=None`) there is no fixed day cutoff, so both daily-life schedules
+    (days away) and long-span worlds (months or years away, e.g. multi-year oaths/retreats) are
+    captured chronologically up to `limit` earliest entries.
     """
     day_seconds = max(1, state.calendar.day_seconds)
+    year_days = max(1, state.calendar.year_days)
     now = state.current_tick
-    horizon_tick = now + max(1, horizon_days) * day_seconds
+    horizon_tick = now + max(1, horizon_days) * day_seconds if horizon_days is not None else None
     items: list[dict[str, object]] = []
+
+    def _in_window(due: int) -> bool:
+        return due > now and (horizon_tick is None or due <= horizon_tick)
+
+    def _time_fields(due: int) -> dict[str, object]:
+        days = round((due - now) / day_seconds, 1)
+        fields: dict[str, object] = {"due_tick": due, "in_days": days}
+        if days >= year_days:
+            fields["in_years"] = round(days / year_days, 2)
+        return fields
 
     def _entity_name(entity_id: UUID) -> str:
         ent = state.entities.get(entity_id)
@@ -249,14 +260,13 @@ def collect_upcoming_commitments(
         ):
             continue
         due = invitation.meeting.start_tick
-        if now < due <= horizon_tick:
+        if _in_window(due):
             other_id = invitation.invitee_id if invitation.proposer_id == actor_id else invitation.proposer_id
             items.append(
                 {
                     "kind": "meeting",
                     "status": invitation.status,
-                    "due_tick": due,
-                    "in_days": round((due - now) / day_seconds, 1),
+                    **_time_fields(due),
                     "counterparty_id": str(other_id),
                     "counterparty_name": _entity_name(other_id),
                     "summary": f"与{_entity_name(other_id)}约定的会面（{invitation.status}）",
@@ -270,14 +280,13 @@ def collect_upcoming_commitments(
         ):
             continue
         due = promise.deadline_tick
-        if now < due <= horizon_tick:
+        if _in_window(due):
             other_id = promise.promisee_id if promise.promisor_id == actor_id else promise.promisor_id
             items.append(
                 {
                     "kind": "promise",
                     "status": promise.status,
-                    "due_tick": due,
-                    "in_days": round((due - now) / day_seconds, 1),
+                    **_time_fields(due),
                     "counterparty_id": str(other_id),
                     "counterparty_name": _entity_name(other_id),
                     "summary": promise.private_text[:120],
@@ -289,13 +298,12 @@ def collect_upcoming_commitments(
         try:
             inner = NpcInnerStateComponent.model_validate(actor.components["inner_state"])
             for echo in inner.pending_echoes:
-                if now < echo.trigger_after_tick <= horizon_tick and echo.expires_tick > echo.trigger_after_tick:
+                if _in_window(echo.trigger_after_tick) and echo.expires_tick > echo.trigger_after_tick:
                     items.append(
                         {
                             "kind": "echo",
                             "status": "scheduled",
-                            "due_tick": echo.trigger_after_tick,
-                            "in_days": round((echo.trigger_after_tick - now) / day_seconds, 1),
+                            **_time_fields(echo.trigger_after_tick),
                             "counterparty_id": str(echo.initiator_id),
                             "counterparty_name": _entity_name(echo.initiator_id),
                             "summary": echo.seed_note,
@@ -305,4 +313,4 @@ def collect_upcoming_commitments(
             pass
 
     items.sort(key=lambda row: int(row["due_tick"]))
-    return items[:8]
+    return items[: max(1, limit)]

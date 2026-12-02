@@ -184,11 +184,11 @@ class SkillXpPrimitive(_OpenActionModel):
 
 
 class PendingEchoSeed(_OpenActionModel):
-    """Lightweight async narrative hook planted by an action to resurface days later."""
+    """Lightweight async narrative hook planted by an action to resurface days or years later."""
 
     target_id: UUID | None = None
-    delay_days: StrictInt = Field(default=3, ge=1, le=90)
-    window_days: StrictInt = Field(default=14, ge=1, le=90)
+    delay_days: StrictInt = Field(default=3, ge=1, le=36_500)
+    window_days: StrictInt = Field(default=14, ge=1, le=36_500)
     seed_note: str = Field(min_length=1, max_length=240)
 
 

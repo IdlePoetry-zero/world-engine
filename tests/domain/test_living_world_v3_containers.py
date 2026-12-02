@@ -497,6 +497,7 @@ def test_upcoming_commitments_conflict_detection_and_interrupt_envelope():
     now = 10 * day
     meeting_tick = 13 * day
     echo_tick = 15 * day
+    long_span_echo_tick = now + 400 * day
     state = WorldState.model_validate(
         {
             "player_id": str(player_id),
@@ -518,7 +519,15 @@ def test_upcoming_commitments_conflict_detection_and_interrupt_envelope():
                                     "trigger_after_tick": echo_tick,
                                     "expires_tick": echo_tick + 7 * day,
                                     "seed_note": "YY 会在五天后顺路来茶馆拿回借出的书。",
-                                }
+                                },
+                                {
+                                    "echo_id": str(uuid4()),
+                                    "initiator_id": str(yy_id),
+                                    "target_id": str(player_id),
+                                    "trigger_after_tick": long_span_echo_tick,
+                                    "expires_tick": long_span_echo_tick + 30 * day,
+                                    "seed_note": "一年多后的山门大比之约。",
+                                },
                             ],
                         ).model_dump(mode="json"),
                     },
@@ -551,14 +560,20 @@ def test_upcoming_commitments_conflict_detection_and_interrupt_envelope():
         }
     )
 
-    commitments = collect_upcoming_commitments(state, player_id, horizon_days=10)
-    assert [item["kind"] for item in commitments] == ["meeting", "echo"]
-    assert commitments[0]["due_tick"] == meeting_tick
-    assert commitments[0]["counterparty_name"] == "YY"
-    assert commitments[0]["in_days"] == 3.0
+    # Explicit short horizon still filters if requested; default (None) captures multi-year commitments too.
+    short_commitments = collect_upcoming_commitments(state, player_id, horizon_days=10)
+    assert [item["kind"] for item in short_commitments] == ["meeting", "echo"]
+
+    all_commitments = collect_upcoming_commitments(state, player_id)
+    assert [item["kind"] for item in all_commitments] == ["meeting", "echo", "echo"]
+    assert all_commitments[0]["due_tick"] == meeting_tick
+    assert all_commitments[0]["counterparty_name"] == "YY"
+    assert all_commitments[0]["in_days"] == 3.0
+    assert all_commitments[2]["in_days"] == 400.0
+    assert "in_years" in all_commitments[2]
 
     ctx = build_open_action_context(state, player_id)
-    assert len(ctx["upcoming_commitments"]) == 2
+    assert len(ctx["upcoming_commitments"]) == 3
 
     interrupt_env = OpenActionAdjudicationEnvelope(
         decision="interrupt",
