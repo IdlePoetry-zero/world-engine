@@ -32,6 +32,7 @@ from world_engine.domain.world_constraints import (
     WorldConstraint,
     actor_has_hard_guard,
     applicable_constraints_for_actor,
+    collect_upcoming_commitments,
     plan_supporting_tier_promotions,
     recommended_beat_interval_days,
     suggest_tier_for_npc,
@@ -487,5 +488,86 @@ def test_connected_places_travel_envelope_and_supporting_tier_promotion_planner(
     promoted_id, schedule = promotions[0]
     assert promoted_id == passerby_id
     assert schedule.payload["check_every_days"] == 10
+
+
+def test_upcoming_commitments_conflict_detection_and_interrupt_envelope():
+    place_id = uuid4()
+    player_id, yy_id, stranger_id = uuid4(), uuid4(), uuid4()
+    day = 86400
+    now = 10 * day
+    meeting_tick = 13 * day
+    echo_tick = 15 * day
+    state = WorldState.model_validate(
+        {
+            "player_id": str(player_id),
+            "current_tick": now,
+            "entities": {
+                str(place_id): {"id": str(place_id), "kind": "place", "name": "茶馆"},
+                str(player_id): {
+                    "id": str(player_id),
+                    "kind": "character",
+                    "name": "玩家",
+                    "location_id": str(place_id),
+                    "components": {
+                        "inner_state": NpcInnerStateComponent(
+                            pending_echoes=[
+                                {
+                                    "echo_id": str(uuid4()),
+                                    "initiator_id": str(yy_id),
+                                    "target_id": str(player_id),
+                                    "trigger_after_tick": echo_tick,
+                                    "expires_tick": echo_tick + 7 * day,
+                                    "seed_note": "YY 会在五天后顺路来茶馆拿回借出的书。",
+                                }
+                            ],
+                        ).model_dump(mode="json"),
+                    },
+                },
+                str(yy_id): {"id": str(yy_id), "kind": "character", "name": "YY", "location_id": str(place_id)},
+                str(stranger_id): {"id": str(stranger_id), "kind": "character", "name": "路人", "location_id": str(place_id)},
+            },
+            "relationship_invitations": [
+                {
+                    "invitation_id": str(uuid4()),
+                    "proposer_id": str(player_id),
+                    "invitee_id": str(yy_id),
+                    "status": "accepted",
+                    "proposed_tick": 9 * day,
+                    "updated_tick": 9 * day + 600,
+                    "revision": 2,
+                    "meeting": {"venue_id": str(place_id), "start_tick": meeting_tick},
+                },
+                {
+                    "invitation_id": str(uuid4()),
+                    "proposer_id": str(yy_id),
+                    "invitee_id": str(stranger_id),
+                    "status": "accepted",
+                    "proposed_tick": 9 * day,
+                    "updated_tick": 9 * day + 600,
+                    "revision": 2,
+                    "meeting": {"venue_id": str(place_id), "start_tick": 12 * day},
+                },
+            ],
+        }
+    )
+
+    commitments = collect_upcoming_commitments(state, player_id, horizon_days=10)
+    assert [item["kind"] for item in commitments] == ["meeting", "echo"]
+    assert commitments[0]["due_tick"] == meeting_tick
+    assert commitments[0]["counterparty_name"] == "YY"
+    assert commitments[0]["in_days"] == 3.0
+
+    ctx = build_open_action_context(state, player_id)
+    assert len(ctx["upcoming_commitments"]) == 2
+
+    interrupt_env = OpenActionAdjudicationEnvelope(
+        decision="interrupt",
+        reason="三天后你与 YY 早有约在先，推进到第三天时 YY 按约找上门来。",
+        interrupt_at_tick=meeting_tick,
+        conflict_resolution="interrupt_before_completion",
+    )
+    assert interrupt_env.decision == "interrupt"
+    assert interrupt_env.interrupt_at_tick == meeting_tick
+
 
 

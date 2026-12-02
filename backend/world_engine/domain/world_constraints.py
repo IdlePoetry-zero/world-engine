@@ -217,3 +217,92 @@ def plan_supporting_tier_promotions(
             planned.append((entity_id, schedule))
             remaining_slots -= 1
     return planned
+
+
+def collect_upcoming_commitments(
+    state: WorldState,
+    actor_id: UUID,
+    *,
+    horizon_days: int = 14,
+) -> list[dict[str, object]]:
+    """Collect an actor's own upcoming meetings, active promise deadlines, and maturing echoes.
+
+    Used by the GM/open-action adjudicator to detect conflicts when a player or NPC plans a
+    delayed or multi-day action (e.g., "talk to XX in 7 days" while having a meeting with YY
+    in 3 days), allowing the GM to either proactively interrupt at `due_tick` or let the action
+    proceed and settle missed-commitment consequences.
+    """
+    day_seconds = max(1, state.calendar.day_seconds)
+    now = state.current_tick
+    horizon_tick = now + max(1, horizon_days) * day_seconds
+    items: list[dict[str, object]] = []
+
+    def _entity_name(entity_id: UUID) -> str:
+        ent = state.entities.get(entity_id)
+        return (ent.name or str(entity_id)) if ent is not None else str(entity_id)
+
+    for invitation in state.relationship_invitations:
+        if (
+            invitation.status not in {"accepted", "pending"}
+            or invitation.meeting is None
+            or actor_id not in {invitation.proposer_id, invitation.invitee_id}
+        ):
+            continue
+        due = invitation.meeting.start_tick
+        if now < due <= horizon_tick:
+            other_id = invitation.invitee_id if invitation.proposer_id == actor_id else invitation.proposer_id
+            items.append(
+                {
+                    "kind": "meeting",
+                    "status": invitation.status,
+                    "due_tick": due,
+                    "in_days": round((due - now) / day_seconds, 1),
+                    "counterparty_id": str(other_id),
+                    "counterparty_name": _entity_name(other_id),
+                    "summary": f"与{_entity_name(other_id)}约定的会面（{invitation.status}）",
+                }
+            )
+
+    for promise in state.relationship_promises:
+        if (
+            promise.status != "active"
+            or actor_id not in {promise.promisor_id, promise.promisee_id}
+        ):
+            continue
+        due = promise.deadline_tick
+        if now < due <= horizon_tick:
+            other_id = promise.promisee_id if promise.promisor_id == actor_id else promise.promisor_id
+            items.append(
+                {
+                    "kind": "promise",
+                    "status": promise.status,
+                    "due_tick": due,
+                    "in_days": round((due - now) / day_seconds, 1),
+                    "counterparty_id": str(other_id),
+                    "counterparty_name": _entity_name(other_id),
+                    "summary": promise.private_text[:120],
+                }
+            )
+
+    actor = state.entities.get(actor_id)
+    if actor is not None and actor.components.get("inner_state") is not None:
+        try:
+            inner = NpcInnerStateComponent.model_validate(actor.components["inner_state"])
+            for echo in inner.pending_echoes:
+                if now < echo.trigger_after_tick <= horizon_tick and echo.expires_tick > echo.trigger_after_tick:
+                    items.append(
+                        {
+                            "kind": "echo",
+                            "status": "scheduled",
+                            "due_tick": echo.trigger_after_tick,
+                            "in_days": round((echo.trigger_after_tick - now) / day_seconds, 1),
+                            "counterparty_id": str(echo.initiator_id),
+                            "counterparty_name": _entity_name(echo.initiator_id),
+                            "summary": echo.seed_note,
+                        }
+                    )
+        except Exception:
+            pass
+
+    items.sort(key=lambda row: int(row["due_tick"]))
+    return items[:8]

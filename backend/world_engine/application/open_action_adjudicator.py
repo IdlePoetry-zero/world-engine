@@ -44,7 +44,10 @@ from world_engine.domain.macro_evolution import project_public_macro_state
 from world_engine.domain.models import AccessScope, WorldEntity, WorldState
 from world_engine.domain.open_actions import RELATION_LABEL_DISPLAY
 from world_engine.domain.travel_journeys import active_travel_journey
-from world_engine.domain.world_constraints import applicable_constraints_for_actor
+from world_engine.domain.world_constraints import (
+    applicable_constraints_for_actor,
+    collect_upcoming_commitments,
+)
 from world_engine.rules.contracts import OpenActionIntent
 
 
@@ -53,16 +56,20 @@ class OpenActionModels(Protocol):
 
 
 class OpenActionAdjudicationEnvelope(BaseModel):
-    """Structured LLM response: bounded open action, anchored travel outing, or grounded refusal/deferral."""
+    """Structured LLM response: bounded open action, anchored travel outing, proactive interrupt, or refusal/deferral."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
-    decision: Literal["execute", "travel", "impossible", "defer"]
+    decision: Literal["execute", "travel", "interrupt", "impossible", "defer"]
     reason: str = Field(min_length=1, max_length=600)
     intent: OpenActionIntent | None = None
     travel_destination_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     carried_rumor: str | None = Field(
         default=None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
+    )
+    interrupt_at_tick: int | None = Field(default=None, exclude_if=lambda value: value is None)
+    conflict_resolution: Literal["interrupt_before_completion", "proceed_and_settle_consequences"] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
     )
 
 
@@ -75,7 +82,11 @@ _PLAYER_ADJUDICATOR_SYSTEM_PROMPT = (
     "1. 若该动作违背世界观硬设定（如无魔世界施法）、违背 world_constraints 或客观不可能，返回 decision='impossible' 并用世界内语气说明原因；\n"
     "2. 若合理可行，返回 decision='execute'，并将动作映射到有界的 OpenActionIntent 原语组合：\n"
     "   - 仅使用上下文中真实存在的实体 UUID、资源 ID 与技能 ID，绝不虚构不存在的物品或远方人物；\n"
-    "   - 为 on_success / on_partial / on_failure 分别设计合乎情理的有限后果（状态标签、需求变化、关系维度与标签跃迁、技能经验、同场目击记忆与情绪更新）。"
+    "   - 为 on_success / on_partial / on_failure 分别设计合乎情理的有限后果（状态标签、需求变化、关系维度与标签跃迁、技能经验、同场目击记忆与情绪更新）。\n"
+    "3. 主动打断与日程冲突裁决：若玩家计划跨越一段时间（如“七天后去找 XX”），而 upcoming_commitments 中存在更早的会面约定、承诺截止或到期回响（如三天后与 YY 的会面），"
+    "请你结合情理与紧迫性自主判断：\n"
+    "   - 若应当中途打断（提醒/突发登门/会面节点把玩家拉停），返回 decision='interrupt'，填写对应的 interrupt_at_tick 与 conflict_resolution='interrupt_before_completion'；\n"
+    "   - 若允许玩家按原计划推进并在途中/事后结算违约后果（例如对 YY 爽约导致关系下降），返回 decision='execute' 并填写 conflict_resolution='proceed_and_settle_consequences'。"
 )
 
 _KEY_NPC_DECISION_SYSTEM_PROMPT = (
@@ -465,6 +476,9 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
     actor_constraints = [c.text for c in applicable_constraints_for_actor(state, actor.id)]
     if actor_constraints:
         context["world_constraints"] = actor_constraints
+    upcoming = collect_upcoming_commitments(state, actor.id)
+    if upcoming:
+        context["upcoming_commitments"] = upcoming
     return context
 
 

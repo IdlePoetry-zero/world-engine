@@ -188,7 +188,7 @@ async def invoke_living_npc_beat(operations, repository, scope, lease, job, deci
         source="model",
         option_id="living_npc",
         explanation=envelope.reason,
-        living_npc_decision=envelope.decision,
+        living_npc_decision=envelope.decision if envelope.decision in {"execute", "defer", "impossible"} else "defer",
         living_npc_intent=(
             envelope.intent.model_dump(mode="json")
             if envelope.decision == "execute" and envelope.intent is not None
