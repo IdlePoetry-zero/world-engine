@@ -1252,6 +1252,12 @@ class NpcInnerStateComponent(ComponentModel):
     core_memories: list[str] = Field(default_factory=list, max_length=6, exclude_if=lambda value: not value)
     public_reputation: list[str] = Field(default_factory=list, max_length=3, exclude_if=lambda value: not value)
     pending_echoes: list[PendingEchoRecord] = Field(default_factory=list, max_length=6, exclude_if=lambda value: not value)
+    simulation_tier: Literal["core", "supporting", "background"] = Field(
+        default="background", exclude_if=lambda value: value == "background",
+    )
+    home_location_id: UUID | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     revision: int = Field(default=1, ge=1)
     last_event_id: UUID | None = None
 

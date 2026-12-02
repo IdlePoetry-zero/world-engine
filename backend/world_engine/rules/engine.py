@@ -1426,6 +1426,18 @@ class RuleEngine:
                 "That relationship partnership cannot be changed by this character in the current state.",
             )
 
+        if operation in {"propose", "accept"}:
+            from world_engine.domain.world_constraints import actor_has_hard_guard
+
+            if actor_has_hard_guard(state, resulting.proposer_id, "no_romance") or actor_has_hard_guard(
+                state, resulting.partner_id, "no_romance"
+            ):
+                return self._rejected(
+                    context,
+                    "world_constraint_no_romance",
+                    "A world constraint prohibits romantic partnership for one of these characters.",
+                )
+
         event = RelationshipPartnershipChangedEvent(
             event_id=partnership_event_id(
                 context.command_id, context.ruleset_version, operation, resulting.partnership_id,
@@ -2571,6 +2583,17 @@ class RuleEngine:
                     return self._rejected(context, "open_action_relation_target_unseen", "Relation label target is not visible to this character.")
                 if target.id == state.player_id:
                     return self._rejected(context, "open_action_player_relation_choice", "Only the player may choose their own relationship label.")
+                if label_shift.new_label in {"romantic_interest", "partner"}:
+                    from world_engine.domain.world_constraints import actor_has_hard_guard
+
+                    if actor_has_hard_guard(state, actor.id, "no_romance") or actor_has_hard_guard(
+                        state, target.id, "no_romance"
+                    ):
+                        return self._rejected(
+                            context,
+                            "open_action_constraint_no_romance",
+                            "A world constraint prohibits romantic relations for one of these characters.",
+                        )
                 if label_shift.new_label == "partner" and not any(
                     partnership.status == "active" and {partnership.proposer_id, partnership.partner_id} == {actor.id, target.id}
                     for partnership in state.relationship_partnerships

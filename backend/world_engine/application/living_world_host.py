@@ -33,6 +33,7 @@ from world_engine.domain.macro_evolution import (
     WorldPulseNote,
 )
 from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER
+from world_engine.domain.world_constraints import read_world_constraints
 from world_engine.simulation.contracts import DecisionResponse
 from world_engine.simulation.engine import StaleDecisionResponse
 
@@ -70,7 +71,9 @@ _MACRO_DIRECTOR_SYSTEM_PROMPT = (
     "3. 世界的呼吸感（pulse_text，可选）：可顺手写 1 条贴合本世界观的当下氛围或节律脉动——不必局限于天气或节日，"
     "可以是市井物价波动、街坊热议话题、某种异常气息、换季体感、商队/列车动向或社区筹备中的小事（同时可给 pulse_mood_hint 与 pulse_duration_days）；"
     "若民间自然发酵出值得流传的新传闻，也可顺手填写 1 条 rumor_text。\n"
-    "4. 若这段时间一切平稳且无需更新氛围脉动，返回 decision='defer'。\n"
+    "4. 分层新陈代谢与世界铁律：若上下文提供 world_constraints，它们是最高优先级红线，严禁违反。"
+    "一档关键人物默认不因偶然杂事退场，但仍尊重本世界观的自然寿限与大势（除非铁律显式禁止）；三档背景居民与街坊生态则可更自然地来去更替。\n"
+    "5. 若这段时间一切平稳且无需更新氛围脉动，返回 decision='defer'。\n"
     "岗位公告只证明在招聘；过期见闻只能作为历史。区域只列出部分居民，不能据此推断无人活动。不得虚构不存在的 clock_tick_id。"
 )
 
@@ -235,6 +238,9 @@ async def invoke_macro_evolution_beat(operations, repository, scope, lease, job,
                                 and (row.valid_until_tick is None or current_tick < row.valid_until_tick)][:12],
         },
     }
+    world_constraints = [c.text for c in read_world_constraints(view.state)]
+    if world_constraints:
+        prompt_payload["world_constraints"] = world_constraints
     try:
         request = ModelRequest(
             role_task=RoleTask.SOCIAL_ADJUDICATION,

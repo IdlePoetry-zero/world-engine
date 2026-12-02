@@ -14,15 +14,17 @@
 
 | 文件 | 改动摘要 |
 |---|---|
-| `backend/world_engine/domain/components.py` | 新增 `PendingEchoRecord`；在 `NpcInnerStateComponent` 上新增可选字段 `core_memories`（最多 6 条，永不被 `recent_memories` 挤出）、`public_reputation`（最多 3 条公开口碑标签）、`pending_echoes`（最多 6 条延时回响，全部 `exclude_if`）。 |
+| `backend/world_engine/domain/components.py` | 新增 `PendingEchoRecord`；在 `NpcInnerStateComponent` 上新增可选字段 `core_memories`（最多 6 条）、`public_reputation`（最多 3 条）、`pending_echoes`（最多 6 条）、`simulation_tier`（`core`/`supporting`/`background` 三档推演权重）、`home_location_id`（生活锚点，全部 `exclude_if`）。 |
+| `backend/world_engine/domain/world_constraints.py` | 新增超薄世界铁律与分层推演模块：`WorldConstraint`（支持全局/档位/指定角色自然语言约束 + 可选 `no_death`/`no_romance`/`no_departure` 确定性硬护栏）、`recommended_beat_interval_days`、`suggest_tier_for_npc`（一档关键 NPC 永不降档；三档路人可升格至二档但永不超越一档；一档受日常保护但仍尊重自然寿限，除非显式设 `no_death`）。 |
+| `backend/world_engine/domain/combat.py` | `combat_death_protection_enabled` 自动联动 `actor_has_hard_guard(..., "no_death")`，使自然语言铁律的死亡保护红线在战斗与 reducer 中确定性生效。 |
 | `backend/world_engine/domain/macro_evolution.py` | 新增 `WorldPulseNote`（世界脉动，无枚举，最多 3 条/地）与 `RumorNote`（本地流言，最多 8 条/地）；扩展 `MacroStateComponent`（含 `public_pulse_ids` / `public_rumor_ids` 发布边界）、`MacroEvolutionRecordedEvent`（`add_pulse` / `add_rumor`）、`append_local_rumor_to_macro_component` 与 `project_public_macro_state(..., current_tick=...)`。 |
-| `backend/world_engine/domain/open_actions.py` | 新增 `PendingEchoSeed`；在 `OpenOutcomePrimitives` 与 `OpenActionResolvedEvent` 上扩展 5 个可选搭便车字段：`inscribe_core_memory`、`evolved_life_pursuit`、`reputation_tag`、`rumor_seed`、`echo_seed`；扩展 `apply_inner_state_update` 并新增 `append_pending_echo_to_inner_state`。 |
-| `backend/world_engine/rules/engine.py` | 校验 `echo_seed.target_id` 必须为发起者或同地参与者，并将 5 个可选字段写入 `OpenActionResolvedEvent`。 |
+| `backend/world_engine/domain/open_actions.py` | 新增 `PendingEchoSeed`；在 `OpenOutcomePrimitives` 与 `OpenActionResolvedEvent` 上扩展 5 个可选搭便车字段：`inscribe_core_memory`、`evolved_life_pursuit`、`reputation_tag`、`rumor_seed`、`echo_seed`；扩展 `apply_inner_state_update`（保留 `simulation_tier` 与 `home_location_id`）并新增 `append_pending_echo_to_inner_state`。 |
+| `backend/world_engine/rules/engine.py` | 校验 `echo_seed.target_id` 必须为发起者或同地参与者，将 5 个可选字段写入 `OpenActionResolvedEvent`；同时在 `_relationship_partnership_change` 与 `_evaluate_open_action` 中硬拦截 `no_romance` 铁律。 |
 | `backend/world_engine/domain/reducers.py` | 在 `OpenActionResolvedEvent` reducer 中确定性写入核心记忆、人生追求演化、声望标签、延时回响（支持挂载到本人或同地参与者）以及本地流言（写入当前地点 `macro_state.local_rumors`）。 |
-| `backend/world_engine/application/living_world_host.py` | 在月度 `invoke_macro_evolution_beat` 中搭便车支持 LLM 输出 0–1 条 `pulse_text`（世界脉动）与可选 `rumor_text`（流言），不再局限于四维数值与进程钟。 |
-| `backend/world_engine/application/open_action_adjudicator.py` | 在 `build_open_action_context` 中透出 `core_memories`、`public_reputation`、已到期的 `due_echoes`、`active_pulses`、`local_rumors`、同场人物声望，以及纯只读的 `social_tensions` 摘要（严格遵循可见性，绝不泄露异地角色的具体位置或隐藏角色）；同时去除了 NPC/群像提示词中的官僚播报腔，补充搭便车字段引导。 |
+| `backend/world_engine/application/living_world_host.py` | 在月度 `invoke_macro_evolution_beat` 中搭便车支持 LLM 输出 0–1 条 `pulse_text`（世界脉动）与可选 `rumor_text`（流言），并注入 `world_constraints` 与分层新陈代谢/自然寿限指引。 |
+| `backend/world_engine/application/open_action_adjudicator.py` | 在 `build_open_action_context` 中透出 `core_memories`、`public_reputation`、已到期的 `due_echoes`、`simulation_tier`、`home_location`（含 `currently_at_home` 外出锚点状态）、`world_constraints`、`active_pulses`、`local_rumors`、同场人物声望以及纯只读的 `social_tensions` 摘要；同步更新提示词（铁律最高优先级、锚点出行归家意识、一档尊重自然寿限与去官僚化语气）。 |
 | `backend/world_engine/application/visibility.py` | 向 `project_public_macro_state` 传入 `current_tick=tick` 自动过滤过期脉动，并在 `inner_state` 投影中仅透出 `mood` 与非空的 `public_reputation`。 |
-| `tests/domain/test_living_world_v3_containers.py` | 新增 4 组领域与可见性单元测试：旧组件向后兼容、`WorldPulseNote`+`RumorNote` 重放与过期、`OpenActionResolvedEvent` 全链路（核心记忆/追求/声望/流言/延时回响）、`social_tensions` 与可见性隔离。 |
+| `tests/domain/test_living_world_v3_containers.py` | 新增 5 组领域、规则与可见性单元测试：旧组件向后兼容、`WorldPulseNote`+`RumorNote` 重放与过期、`OpenActionResolvedEvent` 全链路、`social_tensions` 与可见性隔离，以及 `WorldConstraint` 硬护栏（`no_death`/`no_romance`）+ 三档推演 + 生活锚点测试。 |
 
 ## 3. Windows 端校验命令（Python 3.12/3.13 环境）
 

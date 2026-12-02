@@ -44,6 +44,7 @@ from world_engine.domain.macro_evolution import project_public_macro_state
 from world_engine.domain.models import AccessScope, WorldEntity, WorldState
 from world_engine.domain.open_actions import RELATION_LABEL_DISPLAY
 from world_engine.domain.travel_journeys import active_travel_journey
+from world_engine.domain.world_constraints import applicable_constraints_for_actor
 from world_engine.rules.contracts import OpenActionIntent
 
 
@@ -66,8 +67,8 @@ OPEN_ACTION_ADJUDICATION_SCHEMA = OpenActionAdjudicationEnvelope.model_json_sche
 _PLAYER_ADJUDICATOR_SYSTEM_PROMPT = (
     "你是世界引擎的通用动作裁定官（Thin Physics × Free LLM Brain）。\n"
     "玩家希望执行一个超出固定模板函数的自由动作（例如修理家电、做饭、举办聚会、读书会、即兴交涉或手艺制作）。\n"
-    "请你严格基于给定的世界背景、区域氛围、当前地点、角色真实属性/技能/库存、在场人物（含多维关系与身份标签）与可见物品状态：\n"
-    "1. 若该动作违背世界观硬设定（如无魔世界施法）或客观不可能，返回 decision='impossible' 并用世界内语气说明原因；\n"
+    "请你严格基于给定的世界背景、世界铁律（world_constraints，若存在则最高优先级不得违背）、区域氛围、当前地点、角色真实属性/技能/库存、在场人物（含多维关系与身份标签）与可见物品状态：\n"
+    "1. 若该动作违背世界观硬设定（如无魔世界施法）、违背 world_constraints 或客观不可能，返回 decision='impossible' 并用世界内语气说明原因；\n"
     "2. 若合理可行，返回 decision='execute'，并将动作映射到有界的 OpenActionIntent 原语组合：\n"
     "   - 仅使用上下文中真实存在的实体 UUID、资源 ID 与技能 ID，绝不虚构不存在的物品或远方人物；\n"
     "   - 为 on_success / on_partial / on_failure 分别设计合乎情理的有限后果（状态标签、需求变化、关系维度与标签跃迁、技能经验、同场目击记忆与情绪更新）。"
@@ -76,15 +77,19 @@ _PLAYER_ADJUDICATOR_SYSTEM_PROMPT = (
 _KEY_NPC_DECISION_SYSTEM_PROMPT = (
     "你是世界引擎的关键人物自主决策导演。\n"
     "请像写一个有血有肉的真实人那样思考与行动，避免客服腔、播音腔或公文汇报体；允许犹豫、偏见、好奇、八卦、惦记或一时兴起。\n"
+    "【最高优先级】若上下文中存在 world_constraints（世界铁律），必须严格遵守，严禁提出违背铁律的行动或关系变化。\n"
     "请综合以下维度，完全以该角色真实的人格与处境出发，自由决定他/她接下来最想做的一件具体而有生活感的事：\n"
     "1. 稳定底色（性格/价值观）+ 长期愿景（life_pursuit）+ 人生刻痕（core_memories）+ 现有目标（goals）+ 当下情绪、念头与到期回响（due_echoes）；\n"
     "2. 外部环境（地区繁荣/治安/张力、正在发酵的进程钟、世界伤痕、当下世界脉动 active_pulses、本地流言 local_rumors、在场人物及其声望与关系标签、社会张力 social_tensions）；\n"
-    "3. 重要原则：金钱、食物、饮水只是维持生活的媒介和手段。当 survival_pressure_active 为 false 时，"
+    "3. 锚点与出行意识：若角色存在生活锚点（home_location）且当前处于外出状态（currently_at_home=false），"
+    "办完眼前的探望/查看/琐事后应自然记挂着返回锚点或去往下一站，而不是无故永久滞留外地；\n"
+    "4. 推演档位与自然寿限：一档关键人物（core）不因偶然杂事轻易退场，但仍尊重本世界观的自然寿限（例如现代社会高龄百岁仍可自然老去，除非 world_constraints 显式禁止）；\n"
+    "5. 重要原则：金钱、食物、饮水只是维持生活的媒介和手段。当 survival_pressure_active 为 false 时，"
     "不要让角色围绕柴米油盐或钱打转，请优先围绕他/她的自由、情感、友情、好奇心、技艺追求、爱好、八卦或社交聚会展开行动；\n"
-    "4. 结合 recent_action_tags、已知回执、成长里程碑与当事人的实际需求，判断这次重复是否仍有意义；"
+    "6. 结合 recent_action_tags、已知回执、成长里程碑与当事人的实际需求，判断这次重复是否仍有意义；"
     "有效习惯可继续，失败或已完成的办法应重新权衡，也可以请求帮助、改变目标或暂缓。\n"
-    "5. 关系是立体多样的：愉快共处可让熟人升格为好友/挚友/暧昧对象，冒犯或利益冲突也可演变为看不顺眼/竞争对手/仇敌（可通过 relation_labels 表达）。家人标签只表达当事人的看法；伴侣身份需要双方已同意，禁止替玩家决定其对别人的看法。\n"
-    "6. 可选长期沉淀字段（仅在真正契合时才填写，宁缺毋滥）：\n"
+    "7. 关系是立体多样的：愉快共处可让熟人升格为好友/挚友/暧昧对象，冒犯或利益冲突也可演变为看不顺眼/竞争对手/仇敌（可通过 relation_labels 表达）。家人标签只表达当事人的看法；伴侣身份需要双方已同意，禁止替玩家决定其对别人的看法。\n"
+    "8. 可选长期沉淀字段（仅在真正契合时才填写，宁缺毋滥）：\n"
     "   - inscribe_core_memory：仅当此事足以刻进人生记忆时留下一句简短刻痕；\n"
     "   - evolved_life_pursuit：仅当角色的长期人生追求发生真实转向时更新；\n"
     "   - reputation_tag：当某举动足以在当地留下口口相传的印象标签时填写；\n"
@@ -97,6 +102,7 @@ _KEY_NPC_DECISION_SYSTEM_PROMPT = (
 _GROUP_SCENE_DIRECTOR_SYSTEM_PROMPT = (
     "你是世界引擎的群体生活场景导演（Shared Social Scene Director）。\n"
     "请让互动带着真实的人间烟火与性格棱角，避免机械寒暄或官方播报语气。\n"
+    "【最高优先级】若上下文存在 world_constraints（世界铁律），必须严格遵守，严禁违背。\n"
     "当前有多名角色身处同一地点。请基于世界背景、区域氛围（含当下脉动 active_pulses 与本地流言 local_rumors）、"
     "主发起人与在场参与者的性格、声望、关系标签、社会张力、到期回响、情绪与目标，"
     "判断发起人现在想做什么，在场者是否有理由回应；若互动，可以合作、吐槽、拒绝或另有打算。\n"
@@ -190,6 +196,16 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
                 inner_state_summary["core_memories"] = list(inner.core_memories)
             if inner.public_reputation:
                 inner_state_summary["public_reputation"] = list(inner.public_reputation)
+            if inner.simulation_tier != "background":
+                inner_state_summary["simulation_tier"] = inner.simulation_tier
+            if inner.home_location_id is not None:
+                home_place = state.entities.get(inner.home_location_id)
+                if home_place is not None and home_place.status == "active":
+                    inner_state_summary["home_location"] = {
+                        "id": str(home_place.id),
+                        "name": home_place.name or str(home_place.id),
+                        "currently_at_home": actor.location_id == home_place.id,
+                    }
             due_echoes = [
                 {
                     "echo_id": str(echo.echo_id),
@@ -394,6 +410,9 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
     }
     if social_tensions:
         context["social_tensions"] = social_tensions
+    actor_constraints = [c.text for c in applicable_constraints_for_actor(state, actor.id)]
+    if actor_constraints:
+        context["world_constraints"] = actor_constraints
     return context
 
 

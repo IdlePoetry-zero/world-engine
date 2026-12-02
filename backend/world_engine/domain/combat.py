@@ -125,13 +125,14 @@ def combat_damage(actor: WorldEntity, *, weapon_resource_id: str | None = None) 
 
 
 def combat_death_protection_enabled(state: WorldState, target: WorldEntity) -> bool:
+    if target.id == state.player_id or target.status != "active":
+        return False
     capabilities = target.components.get("capabilities")
-    return (
-        target.id != state.player_id
-        and target.status == "active"
-        and isinstance(capabilities, dict)
-        and capabilities.get("combat_death_protection") is True
-    )
+    if isinstance(capabilities, dict) and capabilities.get("combat_death_protection") is True:
+        return True
+    from .world_constraints import actor_has_hard_guard
+
+    return actor_has_hard_guard(state, target.id, "no_death")
 
 
 def active_combat_opponent(state: WorldState, actor: WorldEntity) -> tuple[CombatEncounterComponent, WorldEntity] | None:

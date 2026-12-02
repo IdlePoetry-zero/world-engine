@@ -4,6 +4,7 @@ from uuid import uuid4, uuid5
 
 from world_engine.application.open_action_adjudicator import build_open_action_context
 from world_engine.application.visibility import project_player_state
+from world_engine.domain.combat import combat_death_protection_enabled
 from world_engine.domain.components import NpcInnerStateComponent
 from world_engine.domain.macro_evolution import (
     MacroEvolutionRecordedEvent,
@@ -16,12 +17,23 @@ from world_engine.domain.models import WorldState
 from world_engine.domain.open_actions import (
     OPEN_ACTION_POLICY,
     OpenActionResolvedEvent,
+    OpenOutcomePrimitives,
     PendingEchoSeed,
+    RelationLabelShiftPrimitive,
     open_action_chance,
     open_action_outcome,
     open_action_roll_digest,
 )
 from world_engine.domain.reducers import apply_event, state_hash
+from world_engine.domain.world_constraints import (
+    WorldConstraint,
+    actor_has_hard_guard,
+    applicable_constraints_for_actor,
+    recommended_beat_interval_days,
+    suggest_tier_for_npc,
+)
+from world_engine.rules.contracts import OpenActionIntent, ProposeRelationshipPartnershipIntent, RuleContext
+from world_engine.rules.engine import RuleEngine
 
 
 def test_backward_compatibility_empty_legacy_components():
@@ -30,6 +42,8 @@ def test_backward_compatibility_empty_legacy_components():
     assert "core_memories" not in inner_dump
     assert "public_reputation" not in inner_dump
     assert "pending_echoes" not in inner_dump
+    assert "simulation_tier" not in inner_dump
+    assert "home_location_id" not in inner_dump
 
     macro_dump = MacroStateComponent().model_dump(mode="json")
     assert "active_pulses" not in macro_dump
@@ -282,3 +296,118 @@ def test_social_tensions_summary_and_visibility_safety():
     rival_entry = next(item for item in tensions if item["name"] == "赵岳")
     assert rival_entry["co_located"] is True
     assert rival_entry["days_since_update"] == 2
+
+
+def test_world_constraints_hard_guards_tiers_and_home_anchor():
+    home_id, dock_id = uuid4(), uuid4()
+    player_id, core_npc_id, passerby_id = uuid4(), uuid4(), uuid4()
+    constraints = [
+        WorldConstraint(
+            text="所有关键NPC不得在常规冲突中意外死亡（自然寿限除外）。",
+            scope="tier",
+            target_tier="core",
+            hard_guards=("no_death",),
+        ).model_dump(mode="json"),
+        WorldConstraint(
+            text="沈禾保持单身，禁止恋爱或结婚。",
+            scope="entity",
+            target_entity_id=core_npc_id,
+            hard_guards=("no_romance",),
+        ).model_dump(mode="json"),
+        WorldConstraint(
+            text="保持现实主义日常基调，不出现超自然魔法。",
+            scope="global",
+        ).model_dump(mode="json"),
+    ]
+    state = WorldState.model_validate(
+        {
+            "player_id": str(player_id),
+            "metadata": {"world_constraints": constraints},
+            "entities": {
+                str(home_id): {"id": str(home_id), "kind": "place", "name": "钟楼南巷"},
+                str(dock_id): {"id": str(dock_id), "kind": "place", "name": "北码头"},
+                str(player_id): {"id": str(player_id), "kind": "character", "name": "玩家", "location_id": str(dock_id)},
+                str(core_npc_id): {
+                    "id": str(core_npc_id),
+                    "kind": "character",
+                    "name": "沈禾",
+                    "location_id": str(dock_id),
+                    "components": {
+                        "inner_state": NpcInnerStateComponent(
+                            simulation_tier="core",
+                            home_location_id=home_id,
+                        ).model_dump(mode="json"),
+                    },
+                },
+                str(passerby_id): {
+                    "id": str(passerby_id),
+                    "kind": "character",
+                    "name": "老陈",
+                    "location_id": str(dock_id),
+                    "components": {
+                        "inner_state": NpcInnerStateComponent(
+                            public_reputation=["热心修船匠"],
+                        ).model_dump(mode="json"),
+                    },
+                },
+            },
+        }
+    )
+
+    # Tier cadence & promotion: core stays core; passerby with reputation promotes to supporting (never core).
+    assert recommended_beat_interval_days(state.entities[core_npc_id]) == 3
+    assert recommended_beat_interval_days(state.entities[passerby_id]) == 30
+    assert suggest_tier_for_npc(state, core_npc_id) == "core"
+    assert suggest_tier_for_npc(state, passerby_id) == "supporting"
+
+    # Hard guard: no_death activates combat death protection automatically for core NPC.
+    assert actor_has_hard_guard(state, core_npc_id, "no_death") is True
+    assert combat_death_protection_enabled(state, state.entities[core_npc_id]) is True
+    assert combat_death_protection_enabled(state, state.entities[passerby_id]) is False
+
+    # Context surfaces world_constraints, simulation_tier, and home_location outing status.
+    ctx = build_open_action_context(state, core_npc_id)
+    assert len(applicable_constraints_for_actor(state, core_npc_id)) == 3
+    assert len(ctx["world_constraints"]) == 3
+    assert ctx["actor"]["inner_state"]["simulation_tier"] == "core"
+    assert ctx["actor"]["inner_state"]["home_location"] == {
+        "id": str(home_id),
+        "name": "钟楼南巷",
+        "currently_at_home": False,
+    }
+
+    # Hard guard: no_romance blocks both romantic OpenActionIntent and partnership proposals in RuleEngine.
+    engine = RuleEngine()
+    rule_ctx = RuleContext(
+        world_id=uuid4(),
+        branch_id=uuid4(),
+        command_id=uuid4(),
+        ruleset_version="0.1.0",
+    )
+    partnership_res = engine.evaluate(
+        state,
+        ProposeRelationshipPartnershipIntent(actor_id=player_id, partner_id=core_npc_id),
+        rule_ctx,
+    )
+    assert partnership_res.accepted is False
+    assert partnership_res.code == "world_constraint_no_romance"
+
+    romantic_open = OpenActionIntent(
+        actor_id=player_id,
+        category="social_gathering",
+        action_summary="在码头向沈禾表白试探",
+        difficulty="standard",
+        duration_seconds=300,
+        participant_ids=(core_npc_id,),
+        on_success=OpenOutcomePrimitives(
+            relation_labels=(
+                RelationLabelShiftPrimitive(target_id=core_npc_id, new_label="romantic_interest", reason="互生情愫"),
+            ),
+        ),
+        on_partial=OpenOutcomePrimitives(),
+        on_failure=OpenOutcomePrimitives(),
+    )
+    open_res = engine.evaluate(state, romantic_open, rule_ctx)
+    assert open_res.accepted is False
+    assert open_res.code == "open_action_constraint_no_romance"
+

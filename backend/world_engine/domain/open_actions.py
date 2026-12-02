@@ -424,6 +424,8 @@ def apply_inner_state_update(
         core_memories = list(existing.core_memories)
         reputation = list(existing.public_reputation)
         echoes = list(existing.pending_echoes)
+        simulation_tier = existing.simulation_tier
+        home_location_id = existing.home_location_id
         next_revision = existing.revision + 1
         mood = resulting_mood or existing.mood
         whim = resulting_whim if resulting_whim is not None else existing.active_whim
@@ -433,6 +435,8 @@ def apply_inner_state_update(
         core_memories = []
         reputation = []
         echoes = []
+        simulation_tier = "background"
+        home_location_id = None
         next_revision = 1
         mood = resulting_mood or "平静"
         whim = resulting_whim or ""
@@ -467,6 +471,8 @@ def apply_inner_state_update(
         core_memories=core_memories,
         public_reputation=reputation,
         pending_echoes=echoes,
+        simulation_tier=simulation_tier,
+        home_location_id=home_location_id,
         revision=next_revision,
         last_event_id=event_id,
     ).model_dump(mode="json")
