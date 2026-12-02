@@ -376,18 +376,24 @@ def project_player_state(state: dict[str, Any], actor_id: str) -> dict[str, Any]
             raw_inner_state = entity.get("components", {}).get("inner_state")
             if raw_inner_state is not None:
                 try:
-                    mood = NpcInnerStateComponent.model_validate(raw_inner_state).mood
+                    inner = NpcInnerStateComponent.model_validate(raw_inner_state)
                 except (TypeError, ValueError):
                     pass
                 else:
-                    # Only the observable mood crosses the projection boundary.
-                    entry["components"]["inner_state"] = {"mood": mood}
+                    # Only observable mood and explicitly public reputation cross the projection boundary.
+                    projected_inner: dict[str, Any] = {"mood": inner.mood}
+                    if inner.public_reputation:
+                        projected_inner["public_reputation"] = list(inner.public_reputation)
+                    entry["components"]["inner_state"] = projected_inner
         if (
             not traveling
             and entity_id == location
             and entity.get("kind") in {"place", "location"}
         ):
-            public_macro = project_public_macro_state(entity.get("components", {}).get("macro_state"))
+            public_macro = project_public_macro_state(
+                entity.get("components", {}).get("macro_state"),
+                current_tick=tick,
+            )
             if public_macro is not None:
                 entry["components"]["macro_state"] = public_macro
         capabilities = entry["components"].get("capabilities")

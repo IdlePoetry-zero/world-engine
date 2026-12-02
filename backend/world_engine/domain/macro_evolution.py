@@ -26,6 +26,8 @@ MACRO_EVOLUTION_BEAT_HANDLER = "world.macro_evolution_beat"
 MACRO_EVOLUTION_BEAT_VERSION = "1.0.0"
 MAX_CLOCKS_PER_REGION = 12
 MAX_WORLD_SCARS_PER_REGION = 32
+MAX_PULSES_PER_REGION = 3
+MAX_RUMORS_PER_REGION = 8
 
 MacroClockCategory = Literal[
     "economy",
@@ -74,6 +76,25 @@ class WorldScarRecord(_MacroModel):
     tags: tuple[MacroTagToken, ...] = Field(default=(), max_length=6)
 
 
+class WorldPulseNote(_MacroModel):
+    """Genre-agnostic atmospheric or rhythmic pulse note for a place or region."""
+
+    pulse_id: UUID
+    text: str = Field(min_length=1, max_length=240)
+    mood_hint: str = Field(default="", max_length=64)
+    expires_tick: StrictInt = Field(ge=-(2**63), le=2**63 - 1)
+
+
+class RumorNote(_MacroModel):
+    """Lightweight local word-of-mouth note circulating in a place or region."""
+
+    rumor_id: UUID
+    text: str = Field(min_length=1, max_length=240)
+    subject_ids: tuple[UUID, ...] = Field(default=(), max_length=4)
+    source_event_id: UUID | None = None
+    updated_tick: StrictInt = Field(ge=-(2**63), le=2**63 - 1)
+
+
 class MacroStateComponent(_MacroModel):
     """Reducer-owned structural macro state attached to a place or region."""
 
@@ -83,6 +104,12 @@ class MacroStateComponent(_MacroModel):
     cultural_shift: StrictInt = Field(default=0, ge=0, le=100)
     clocks: tuple[MacroProgressClock, ...] = Field(default=(), max_length=MAX_CLOCKS_PER_REGION)
     world_scars: tuple[WorldScarRecord, ...] = Field(default=(), max_length=MAX_WORLD_SCARS_PER_REGION)
+    active_pulses: tuple[WorldPulseNote, ...] = Field(
+        default=(), max_length=MAX_PULSES_PER_REGION, exclude_if=lambda value: not value,
+    )
+    local_rumors: tuple[RumorNote, ...] = Field(
+        default=(), max_length=MAX_RUMORS_PER_REGION, exclude_if=lambda value: not value,
+    )
     # These IDs/field names are reducer-owned publication metadata. Public views
     # always read their values from the authoritative state above.
     public_indicators: tuple[MacroIndicatorName, ...] = Field(
@@ -93,6 +120,12 @@ class MacroStateComponent(_MacroModel):
     )
     public_scar_ids: tuple[UUID, ...] = Field(
         default=(), max_length=MAX_WORLD_SCARS_PER_REGION, exclude_if=lambda value: not value,
+    )
+    public_pulse_ids: tuple[UUID, ...] = Field(
+        default=(), max_length=MAX_PULSES_PER_REGION, exclude_if=lambda value: not value,
+    )
+    public_rumor_ids: tuple[UUID, ...] = Field(
+        default=(), max_length=MAX_RUMORS_PER_REGION, exclude_if=lambda value: not value,
     )
     revision: StrictInt = Field(default=1, ge=1)
     last_event_id: UUID | None = None
@@ -113,6 +146,8 @@ class MacroEvolutionRecordedEvent(_MacroModel):
     clock_tick_id: UUID | None = None
     clock_tick_delta: StrictInt = Field(default=0, ge=-3, le=3)
     new_scar: WorldScarRecord | None = None
+    add_pulse: WorldPulseNote | None = Field(default=None, exclude_if=lambda value: value is None)
+    add_rumor: RumorNote | None = Field(default=None, exclude_if=lambda value: value is None)
     reason: str = Field(min_length=1, max_length=320)
     visibility: JsonObject = Field(default_factory=lambda: {"policy": "public"})
 
@@ -126,8 +161,12 @@ class MacroEvolutionRecordedEvent(_MacroModel):
             and self.upsert_clock is None
             and self.clock_tick_id is None
             and self.new_scar is None
+            and self.add_pulse is None
+            and self.add_rumor is None
         ):
-            raise ValueError("macro evolution event must carry at least one indicator, clock, or scar change")
+            raise ValueError(
+                "macro evolution event must carry at least one indicator, clock, scar, pulse, or rumor change"
+            )
         if self.clock_tick_id is not None and self.clock_tick_delta == 0:
             raise ValueError("clock_tick_id requires a non-zero clock_tick_delta")
         return self
@@ -136,7 +175,7 @@ class MacroEvolutionRecordedEvent(_MacroModel):
 def apply_macro_evolution_to_component(
     raw_component: object | None, event: MacroEvolutionRecordedEvent,
 ) -> dict[str, object]:
-    """Deterministically advance regional atmosphere, clocks, and irreversible world scars."""
+    """Deterministically advance regional atmosphere, clocks, world scars, pulses, and local rumors."""
     current = (
         MacroStateComponent.model_validate(raw_component)
         if raw_component is not None
@@ -146,6 +185,8 @@ def apply_macro_evolution_to_component(
     public_indicators = set(current.public_indicators)
     public_clock_ids = set(current.public_clock_ids)
     public_scar_ids = set(current.public_scar_ids)
+    public_pulse_ids = set(current.public_pulse_ids)
+    public_rumor_ids = set(current.public_rumor_ids)
     if event.visibility.get("policy") == "public":
         # A public upsert explicitly publishes that clock. A tick only remains
         # public when the clock was already public; its truth comes from the
@@ -163,6 +204,10 @@ def apply_macro_evolution_to_component(
             scar.scar_id == event.event_id for scar in updated_values["world_scars"]
         ):
             public_scar_ids.add(event.event_id)
+        if event.add_pulse is not None:
+            public_pulse_ids.add(event.add_pulse.pulse_id)
+        if event.add_rumor is not None:
+            public_rumor_ids.add(event.add_rumor.rumor_id)
     else:
         for name, delta in (
             ("prosperity", event.prosperity_delta),
@@ -176,18 +221,28 @@ def apply_macro_evolution_to_component(
             public_clock_ids.discard(event.clock_tick_id)
         if event.upsert_clock is not None:
             public_clock_ids.discard(event.upsert_clock.clock_id)
+        if event.add_pulse is not None:
+            public_pulse_ids.discard(event.add_pulse.pulse_id)
+        if event.add_rumor is not None:
+            public_rumor_ids.discard(event.add_rumor.rumor_id)
 
     # Eviction from the bounded authoritative history also evicts publication.
     current_clock_ids = {clock.clock_id for clock in updated_values["clocks"]}
     current_scar_ids = {scar.scar_id for scar in updated_values["world_scars"]}
+    current_pulse_ids = {pulse.pulse_id for pulse in updated_values["active_pulses"]}
+    current_rumor_ids = {rumor.rumor_id for rumor in updated_values["local_rumors"]}
     public_clock_ids.intersection_update(current_clock_ids)
     public_scar_ids.intersection_update(current_scar_ids)
+    public_pulse_ids.intersection_update(current_pulse_ids)
+    public_rumor_ids.intersection_update(current_rumor_ids)
 
     updated = MacroStateComponent(
         **updated_values,
         public_indicators=tuple(name for name in MACRO_INDICATORS if name in public_indicators),
         public_clock_ids=tuple(sorted(public_clock_ids, key=str)),
         public_scar_ids=tuple(sorted(public_scar_ids, key=str)),
+        public_pulse_ids=tuple(sorted(public_pulse_ids, key=str)),
+        public_rumor_ids=tuple(sorted(public_rumor_ids, key=str)),
         revision=current.revision + 1,
         last_event_id=event.event_id,
     )
@@ -200,6 +255,8 @@ def _apply_macro_change(
     """Apply one event to the authoritative macro values."""
     clocks = list(current.clocks)
     scars = list(current.world_scars)
+    pulses = [pulse for pulse in current.active_pulses if pulse.expires_tick > event.recorded_tick]
+    rumors = list(current.local_rumors)
 
     if event.upsert_clock is not None:
         replaced = False
@@ -243,6 +300,19 @@ def _apply_macro_change(
     if len(scars) > MAX_WORLD_SCARS_PER_REGION:
         scars = scars[-MAX_WORLD_SCARS_PER_REGION:]
 
+    if event.add_pulse is not None:
+        pulses = [p for p in pulses if p.pulse_id != event.add_pulse.pulse_id]
+        if event.add_pulse.expires_tick > event.recorded_tick:
+            pulses.append(event.add_pulse)
+        if len(pulses) > MAX_PULSES_PER_REGION:
+            pulses = pulses[-MAX_PULSES_PER_REGION:]
+
+    if event.add_rumor is not None:
+        rumors = [r for r in rumors if r.rumor_id != event.add_rumor.rumor_id]
+        rumors.append(event.add_rumor)
+        if len(rumors) > MAX_RUMORS_PER_REGION:
+            rumors = rumors[-MAX_RUMORS_PER_REGION:]
+
     return {
         "prosperity": max(0, min(100, current.prosperity + event.prosperity_delta)),
         "order": max(0, min(100, current.order + event.order_delta)),
@@ -250,10 +320,50 @@ def _apply_macro_change(
         "cultural_shift": max(0, min(100, current.cultural_shift + event.cultural_shift_delta)),
         "clocks": tuple(clocks),
         "world_scars": tuple(scars),
+        "active_pulses": tuple(pulses),
+        "local_rumors": tuple(rumors),
     }
 
 
-def project_public_macro_state(raw_component: object | None) -> dict[str, Any] | None:
+def append_local_rumor_to_macro_component(
+    raw_component: object | None,
+    rumor: RumorNote,
+    *,
+    is_public: bool = True,
+) -> dict[str, object]:
+    """Deterministically append a local word-of-mouth rumor into a place's macro_state."""
+    current = (
+        MacroStateComponent.model_validate(raw_component)
+        if raw_component is not None
+        else MacroStateComponent()
+    )
+    rumors = [r for r in current.local_rumors if r.rumor_id != rumor.rumor_id]
+    rumors.append(rumor)
+    if len(rumors) > MAX_RUMORS_PER_REGION:
+        rumors = rumors[-MAX_RUMORS_PER_REGION:]
+    surviving_ids = {r.rumor_id for r in rumors}
+    public_rumor_ids = set(current.public_rumor_ids)
+    if is_public:
+        public_rumor_ids.add(rumor.rumor_id)
+    else:
+        public_rumor_ids.discard(rumor.rumor_id)
+    public_rumor_ids.intersection_update(surviving_ids)
+    updated = current.model_copy(
+        update={
+            "local_rumors": tuple(rumors),
+            "public_rumor_ids": tuple(sorted(public_rumor_ids, key=str)),
+            "revision": current.revision + 1,
+            "last_event_id": rumor.source_event_id or current.last_event_id,
+        }
+    )
+    return updated.model_dump(mode="json")
+
+
+def project_public_macro_state(
+    raw_component: object | None,
+    *,
+    current_tick: int | None = None,
+) -> dict[str, Any] | None:
     """Project only explicitly published facts from the authoritative macro state.
 
     Legacy components without publication metadata fail closed. Active clocks omit
@@ -287,9 +397,29 @@ def project_public_macro_state(raw_component: object | None) -> dict[str, Any] |
         for scar in component.world_scars
         if scar.scar_id in component.public_scar_ids
     ][-5:]
-    if not public_indicators and not clocks and not scars:
+    pulses = [
+        {
+            "pulse_id": str(pulse.pulse_id),
+            "text": pulse.text,
+            **({"mood_hint": pulse.mood_hint} if pulse.mood_hint else {}),
+            "expires_tick": str(pulse.expires_tick),
+        }
+        for pulse in component.active_pulses
+        if pulse.pulse_id in component.public_pulse_ids
+        and (current_tick is None or pulse.expires_tick > current_tick)
+    ]
+    rumors = [
+        {
+            "rumor_id": str(rumor.rumor_id),
+            "text": rumor.text,
+            "updated_tick": str(rumor.updated_tick),
+        }
+        for rumor in component.local_rumors
+        if rumor.rumor_id in component.public_rumor_ids
+    ][-6:]
+    if not public_indicators and not clocks and not scars and not pulses and not rumors:
         return None
-    return {
+    projected: dict[str, Any] = {
         **{
             indicator: getattr(component, indicator)
             for indicator in MACRO_INDICATORS
@@ -298,6 +428,11 @@ def project_public_macro_state(raw_component: object | None) -> dict[str, Any] |
         "clocks": clocks,
         "world_scars": scars,
     }
+    if pulses:
+        projected["active_pulses"] = pulses
+    if rumors:
+        projected["local_rumors"] = rumors
+    return projected
 
 
 def build_macro_evolution_schedule(

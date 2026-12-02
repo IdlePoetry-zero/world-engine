@@ -22,6 +22,7 @@ from .components import (
     ExactDecimal,
     NpcInnerStateComponent,
     OpenStateTagsComponent,
+    PendingEchoRecord,
     ResourceName,
     ScheduledEventRecord,
     SkillsComponent,
@@ -182,6 +183,15 @@ class SkillXpPrimitive(_OpenActionModel):
     xp: StrictInt = Field(ge=1, le=MAX_OPEN_ACTION_SKILL_XP)
 
 
+class PendingEchoSeed(_OpenActionModel):
+    """Lightweight async narrative hook planted by an action to resurface days later."""
+
+    target_id: UUID | None = None
+    delay_days: StrictInt = Field(default=3, ge=1, le=90)
+    window_days: StrictInt = Field(default=14, ge=1, le=90)
+    seed_note: str = Field(min_length=1, max_length=240)
+
+
 class OpenOutcomePrimitives(_OpenActionModel):
     """Bounded world effects applied when an open action resolves to one outcome branch."""
 
@@ -193,6 +203,21 @@ class OpenOutcomePrimitives(_OpenActionModel):
     witness_memory: str | None = Field(default=None, min_length=1, max_length=320)
     resulting_mood: str | None = Field(default=None, min_length=1, max_length=64)
     resulting_whim: str | None = Field(default=None, max_length=240)
+    inscribe_core_memory: str | None = Field(
+        default=None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
+    )
+    evolved_life_pursuit: str | None = Field(
+        default=None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
+    )
+    reputation_tag: str | None = Field(
+        default=None, min_length=1, max_length=80, exclude_if=lambda value: value is None,
+    )
+    rumor_seed: str | None = Field(
+        default=None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
+    )
+    echo_seed: PendingEchoSeed | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
 
 
 class OpenRelationshipSettlement(_OpenActionModel):
@@ -244,6 +269,21 @@ class OpenActionResolvedEvent(_OpenActionModel):
     applied_skill_xp: tuple[SkillXpPrimitive, ...] = Field(default=(), max_length=3)
     resulting_mood: str | None = Field(default=None, min_length=1, max_length=64)
     resulting_whim: str | None = Field(default=None, max_length=240)
+    inscribe_core_memory: str | None = Field(
+        default=None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
+    )
+    evolved_life_pursuit: str | None = Field(
+        default=None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
+    )
+    reputation_tag: str | None = Field(
+        default=None, min_length=1, max_length=80, exclude_if=lambda value: value is None,
+    )
+    rumor_seed: str | None = Field(
+        default=None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
+    )
+    echo_seed: PendingEchoSeed | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     visibility: JsonObject = Field(default_factory=lambda: {"policy": "author_only"})
 
     @model_validator(mode="after")
@@ -371,30 +411,91 @@ def apply_inner_state_update(
     resulting_mood: str | None,
     resulting_whim: str | None,
     event_id: UUID,
+    inscribe_core_memory: str | None = None,
+    evolved_life_pursuit: str | None = None,
+    reputation_tag: str | None = None,
+    add_echo: PendingEchoRecord | None = None,
+    current_tick: int | None = None,
 ) -> dict[str, object]:
-    """Update a character's lightweight inner state (mood, active whim, recent action trail)."""
+    """Update a character's lightweight inner state (mood, active whim, core memories, echoes)."""
     if raw_component is not None:
         existing = NpcInnerStateComponent.model_validate(raw_component)
         recent = list(existing.recent_action_tags)
+        core_memories = list(existing.core_memories)
+        reputation = list(existing.public_reputation)
+        echoes = list(existing.pending_echoes)
         next_revision = existing.revision + 1
         mood = resulting_mood or existing.mood
         whim = resulting_whim if resulting_whim is not None else existing.active_whim
-        pursuit = existing.life_pursuit
+        pursuit = evolved_life_pursuit if evolved_life_pursuit is not None else existing.life_pursuit
     else:
         recent = []
+        core_memories = []
+        reputation = []
+        echoes = []
         next_revision = 1
         mood = resulting_mood or "平静"
         whim = resulting_whim or ""
-        pursuit = ""
+        pursuit = evolved_life_pursuit or ""
     recent.append(action_tag[:80])
     if len(recent) > 6:
         recent = recent[-6:]
+    if inscribe_core_memory:
+        if inscribe_core_memory in core_memories:
+            core_memories.remove(inscribe_core_memory)
+        core_memories.append(inscribe_core_memory)
+        if len(core_memories) > 6:
+            core_memories = core_memories[-6:]
+    if reputation_tag:
+        if reputation_tag in reputation:
+            reputation.remove(reputation_tag)
+        reputation.append(reputation_tag)
+        if len(reputation) > 3:
+            reputation = reputation[-3:]
+    if current_tick is not None:
+        echoes = [item for item in echoes if item.expires_tick > current_tick]
+    if add_echo is not None:
+        echoes = [item for item in echoes if item.echo_id != add_echo.echo_id]
+        echoes.append(add_echo)
+        if len(echoes) > 6:
+            echoes = echoes[-6:]
     return NpcInnerStateComponent(
         mood=mood,
         active_whim=whim,
         life_pursuit=pursuit,
         recent_action_tags=recent,
+        core_memories=core_memories,
+        public_reputation=reputation,
+        pending_echoes=echoes,
         revision=next_revision,
+        last_event_id=event_id,
+    ).model_dump(mode="json")
+
+
+def append_pending_echo_to_inner_state(
+    raw_component: object | None,
+    echo: PendingEchoRecord,
+    *,
+    current_tick: int,
+    event_id: UUID,
+) -> dict[str, object]:
+    """Attach a lightweight async narrative echo onto a character's inner_state."""
+    if raw_component is not None:
+        existing = NpcInnerStateComponent.model_validate(raw_component)
+        echoes = [item for item in existing.pending_echoes if item.expires_tick > current_tick and item.echo_id != echo.echo_id]
+        echoes.append(echo)
+        if len(echoes) > 6:
+            echoes = echoes[-6:]
+        return existing.model_copy(
+            update={
+                "pending_echoes": echoes,
+                "revision": existing.revision + 1,
+                "last_event_id": event_id,
+            }
+        ).model_dump(mode="json")
+    return NpcInnerStateComponent(
+        pending_echoes=[echo],
+        revision=1,
         last_event_id=event_id,
     ).model_dump(mode="json")
 

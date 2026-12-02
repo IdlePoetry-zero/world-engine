@@ -190,6 +190,7 @@ from .components import (
     InjuryRecord,
     MarketComponent,
     PlaceComponent,
+    PendingEchoRecord,
     PopulationComponent,
     ScheduledEventRecord,
     DailyRoutineComponent,
@@ -218,11 +219,14 @@ from .inventory import FifoLotAllocation, allocate_fifo_lots, reduce_fifo_invent
 from .background_routine import advance_background_routine
 from .macro_evolution import (
     MacroEvolutionRecordedEvent,
+    RumorNote,
+    append_local_rumor_to_macro_component,
     apply_macro_evolution_to_component,
 )
 from .open_actions import (
     OPEN_ACTION_POLICY,
     OpenActionResolvedEvent,
+    append_pending_echo_to_inner_state,
     apply_inner_state_update,
     apply_tag_change_to_component,
     open_action_chance,
@@ -1068,7 +1072,25 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
                 if (outcome.before, outcome.after, outcome.reason) != (verified.current_score, verified.resulting_score, verified.outcome):
                     raise InvalidEvent("Open relationship settlement differs from its bounded curve.")
 
-        # Update actor's lightweight inner state (mood, active whim, recent action trail).
+        echo_record: PendingEchoRecord | None = None
+        if event.echo_seed is not None:
+            echo_target_id = event.echo_seed.target_id or actor.id
+            if echo_target_id != actor.id and echo_target_id not in event.participant_ids:
+                raise InvalidEvent("Open action echo target must be the actor or an active participant.")
+            day_seconds = state.calendar.day_seconds
+            trigger_after = event.resolved_tick + event.echo_seed.delay_days * day_seconds
+            expires_at = trigger_after + event.echo_seed.window_days * day_seconds
+            echo_record = PendingEchoRecord(
+                echo_id=uuid5(event.event_id, "open_action.echo"),
+                initiator_id=actor.id,
+                target_id=echo_target_id,
+                trigger_after_tick=trigger_after,
+                expires_tick=expires_at,
+                seed_note=event.echo_seed.seed_note,
+                source_event_id=event.event_id,
+            )
+
+        # Update actor's lightweight inner state (mood, whim, core memories, pursuit, reputation, echoes).
         actor_latest = entities[actor.id]
         actor_components = dict(actor_latest.components)
         actor_components["inner_state"] = apply_inner_state_update(
@@ -1077,8 +1099,41 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
             resulting_mood=event.resulting_mood,
             resulting_whim=event.resulting_whim,
             event_id=event.event_id,
+            inscribe_core_memory=event.inscribe_core_memory,
+            evolved_life_pursuit=event.evolved_life_pursuit,
+            reputation_tag=event.reputation_tag,
+            add_echo=echo_record if echo_record is not None and echo_record.target_id == actor.id else None,
+            current_tick=event.resolved_tick,
         )
         entities[actor.id] = actor_latest.model_copy(update={"components": actor_components})
+
+        if echo_record is not None and echo_record.target_id != actor.id:
+            target_latest = entities[echo_record.target_id]
+            target_components = dict(target_latest.components)
+            target_components["inner_state"] = append_pending_echo_to_inner_state(
+                target_components.get("inner_state"),
+                echo_record,
+                current_tick=event.resolved_tick,
+                event_id=event.event_id,
+            )
+            entities[target_latest.id] = target_latest.model_copy(update={"components": target_components})
+
+        if event.rumor_seed is not None:
+            loc_latest = entities[location.id]
+            loc_components = dict(loc_latest.components)
+            rumor = RumorNote(
+                rumor_id=uuid5(event.event_id, "open_action.rumor"),
+                text=event.rumor_seed,
+                subject_ids=tuple((actor.id, *event.participant_ids)[:4]),
+                source_event_id=event.event_id,
+                updated_tick=event.resolved_tick,
+            )
+            loc_components["macro_state"] = append_local_rumor_to_macro_component(
+                loc_components.get("macro_state"),
+                rumor,
+                is_public=True,
+            )
+            entities[loc_latest.id] = loc_latest.model_copy(update={"components": loc_components})
 
         updates: dict[str, object] = {"entities": entities}
         if event.applied_relation_labels:

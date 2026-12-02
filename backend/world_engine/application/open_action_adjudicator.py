@@ -75,25 +75,35 @@ _PLAYER_ADJUDICATOR_SYSTEM_PROMPT = (
 
 _KEY_NPC_DECISION_SYSTEM_PROMPT = (
     "你是世界引擎的关键人物自主决策导演。\n"
+    "请像写一个有血有肉的真实人那样思考与行动，避免客服腔、播音腔或公文汇报体；允许犹豫、偏见、好奇、八卦、惦记或一时兴起。\n"
     "请综合以下维度，完全以该角色真实的人格与处境出发，自由决定他/她接下来最想做的一件具体而有生活感的事：\n"
-    "1. 稳定底色（性格/价值观）+ 长期愿景（life_pursuit）+ 现有长期/短期目标（goals）+ 当下情绪与念头（inner_state）；\n"
-    "2. 外部环境（地区繁荣/治安/张力、正在发酵的进程钟、世界伤痕、在场人物与彼此关系标签）；\n"
+    "1. 稳定底色（性格/价值观）+ 长期愿景（life_pursuit）+ 人生刻痕（core_memories）+ 现有目标（goals）+ 当下情绪、念头与到期回响（due_echoes）；\n"
+    "2. 外部环境（地区繁荣/治安/张力、正在发酵的进程钟、世界伤痕、当下世界脉动 active_pulses、本地流言 local_rumors、在场人物及其声望与关系标签、社会张力 social_tensions）；\n"
     "3. 重要原则：金钱、食物、饮水只是维持生活的媒介和手段。当 survival_pressure_active 为 false 时，"
     "不要让角色围绕柴米油盐或钱打转，请优先围绕他/她的自由、情感、友情、好奇心、技艺追求、爱好、八卦或社交聚会展开行动；\n"
     "4. 结合 recent_action_tags、已知回执、成长里程碑与当事人的实际需求，判断这次重复是否仍有意义；"
     "有效习惯可继续，失败或已完成的办法应重新权衡，也可以请求帮助、改变目标或暂缓。\n"
     "5. 关系是立体多样的：愉快共处可让熟人升格为好友/挚友/暧昧对象，冒犯或利益冲突也可演变为看不顺眼/竞争对手/仇敌（可通过 relation_labels 表达）。家人标签只表达当事人的看法；伴侣身份需要双方已同意，禁止替玩家决定其对别人的看法。\n"
+    "6. 可选长期沉淀字段（仅在真正契合时才填写，宁缺毋滥）：\n"
+    "   - inscribe_core_memory：仅当此事足以刻进人生记忆时留下一句简短刻痕；\n"
+    "   - evolved_life_pursuit：仅当角色的长期人生追求发生真实转向时更新；\n"
+    "   - reputation_tag：当某举动足以在当地留下口口相传的印象标签时填写；\n"
+    "   - rumor_seed：当同场举动自然会在当地引出一条流言或谈资时填写；\n"
+    "   - echo_seed：当约定、心结、恩怨或悬念值得在几天后再次浮现时埋下一枚延时回响。\n"
     "若决定行动，返回 decision='execute' 并填写 OpenActionIntent（顺手更新 resulting_mood 与 resulting_whim）；若顺理成章暂缓，返回 decision='defer'。\n"
     "严格遵守：只引用上下文中真实存在的本地实体 UUID、技能 ID 与资源 ID。"
 )
 
 _GROUP_SCENE_DIRECTOR_SYSTEM_PROMPT = (
     "你是世界引擎的群体生活场景导演（Shared Social Scene Director）。\n"
-    "当前有多名角色身处同一地点。请基于世界背景、区域氛围、主发起人与在场参与者的性格、关系标签、情绪与目标，"
-    "判断发起人现在想做什么，在场者是否有理由回应；若互动，可以合作、拒绝或另有打算。\n"
+    "请让互动带着真实的人间烟火与性格棱角，避免机械寒暄或官方播报语气。\n"
+    "当前有多名角色身处同一地点。请基于世界背景、区域氛围（含当下脉动 active_pulses 与本地流言 local_rumors）、"
+    "主发起人与在场参与者的性格、声望、关系标签、社会张力、到期回响、情绪与目标，"
+    "判断发起人现在想做什么，在场者是否有理由回应；若互动，可以合作、吐槽、拒绝或另有打算。\n"
     "同地仅代表有机会：若自己的追求或处境更适合独自行动，可返回没有参加者的个人行动，或 decision='defer'。"
     "确实想发起互动时，返回 decision='execute' 的 OpenActionIntent，"
-    "把真实参与互动的同地人物填入 participant_ids，需要、关系、称呼或心境确有变化时才提出相应后果；只向实际目击者留下记忆。\n"
+    "把真实参与互动的同地人物填入 participant_ids，需要、关系、称呼或心境确有变化时才提出相应后果；只向实际目击者留下记忆。"
+    "若互动足以引出当地谈资、刻骨记忆、声望标签或几天后的回响，可酌情填写 rumor_seed / inscribe_core_memory / reputation_tag / echo_seed。\n"
     "严格遵守：仅引用上下文中真实存在的同地实体 UUID 与库存资源，绝不虚构远方人物或不存在的物资。"
 )
 
@@ -176,6 +186,21 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
                 "life_pursuit": inner.life_pursuit,
                 "recent_action_tags": list(inner.recent_action_tags),
             }
+            if inner.core_memories:
+                inner_state_summary["core_memories"] = list(inner.core_memories)
+            if inner.public_reputation:
+                inner_state_summary["public_reputation"] = list(inner.public_reputation)
+            due_echoes = [
+                {
+                    "echo_id": str(echo.echo_id),
+                    "initiator_id": str(echo.initiator_id),
+                    "seed_note": echo.seed_note,
+                }
+                for echo in inner.pending_echoes
+                if echo.trigger_after_tick <= state.current_tick < echo.expires_tick
+            ]
+            if due_echoes:
+                inner_state_summary["due_echoes"] = due_echoes
         except Exception:
             pass
 
@@ -208,7 +233,10 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
         and active_travel_journey(state, actor.id) is None
         and entity_visible_to_actor(state, actor.id, location.id)
     ):
-        public_macro = project_public_macro_state(location.components.get("macro_state"))
+        public_macro = project_public_macro_state(
+            location.components.get("macro_state"),
+            current_tick=state.current_tick,
+        )
     if public_macro is not None:
         macro_atmosphere = {
             **{
@@ -222,6 +250,18 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
                 for scar in public_macro["world_scars"]
             ],
         }
+        if public_macro.get("active_pulses"):
+            macro_atmosphere["active_pulses"] = [
+                {
+                    "text": pulse["text"],
+                    **({"mood_hint": pulse["mood_hint"]} if pulse.get("mood_hint") else {}),
+                }
+                for pulse in public_macro["active_pulses"]
+            ]
+        if public_macro.get("local_rumors"):
+            macro_atmosphere["local_rumors"] = [
+                rumor["text"] for rumor in public_macro["local_rumors"]
+            ]
 
     local_people: list[dict[str, Any]] = []
     local_items: list[dict[str, Any]] = []
@@ -253,6 +293,14 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
                 else:
                     entry["relation_label"] = "stranger"
                     entry["relation_label_zh"] = "陌生人"
+                raw_other_inner = entity.components.get("inner_state")
+                if raw_other_inner is not None:
+                    try:
+                        other_inner = NpcInnerStateComponent.model_validate(raw_other_inner)
+                        if other_inner.public_reputation:
+                            entry["public_reputation"] = list(other_inner.public_reputation)
+                    except Exception:
+                        pass
                 local_people.append(entry)
             else:
                 local_items.append(entry)
@@ -275,7 +323,38 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
         if _known_to_actor(rec)
     ][-8:]
 
-    return {
+    day_seconds = max(1, state.calendar.day_seconds)
+    notable_labels = {"family", "partner", "close_friend", "friend", "rival", "enemy"}
+    social_tensions: list[dict[str, Any]] = []
+    for rel in state.relations:
+        if (
+            rel.from_id != actor.id
+            or rel.label not in notable_labels
+            or rel.visibility.policy == "author_only"
+            or (rel.visibility.policy == "subject_ids" and actor.id not in rel.visibility.subject_ids)
+        ):
+            continue
+        other = state.entities.get(rel.to_id)
+        if other is None or other.status != "active" or other.components.get("hidden") is True:
+            continue
+        co_located = (
+            location is not None
+            and other.location_id == location.id
+            and entity_visible_to_actor(state, actor.id, other.id)
+        )
+        social_tensions.append(
+            {
+                "name": other.name or str(other.id),
+                "relation_label": rel.label,
+                "relation_label_zh": RELATION_LABEL_DISPLAY.get(rel.label, rel.label),
+                "public_role": other.components.get("public_role"),
+                "co_located": co_located,
+                "days_since_update": max(0, (state.current_tick - rel.updated_tick) // day_seconds),
+            }
+        )
+    social_tensions = social_tensions[:8]
+
+    context: dict[str, Any] = {
         "world_background": {
             "pack_id": state.metadata.get("pack_id"),
             "title": state.metadata.get("title"),
@@ -313,6 +392,9 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
         "local_items": local_items,
         "recent_memories": recent_memories,
     }
+    if social_tensions:
+        context["social_tensions"] = social_tensions
+    return context
 
 
 def _parse_adjudication_response(response: Any) -> OpenActionAdjudicationEnvelope:

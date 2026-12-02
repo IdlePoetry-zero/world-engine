@@ -2576,6 +2576,14 @@ class RuleEngine:
                     for partnership in state.relationship_partnerships
                 ):
                     return self._rejected(context, "open_action_partnership_unconfirmed", "A partner label requires a mutually accepted partnership.")
+            if branch.echo_seed is not None and branch.echo_seed.target_id is not None:
+                echo_target_id = branch.echo_seed.target_id
+                if echo_target_id != actor.id and echo_target_id not in intent.participant_ids:
+                    return self._rejected(
+                        context,
+                        "open_action_echo_nonparticipant",
+                        "An echo seed target must be the actor or a co-located participant.",
+                    )
             return None
 
         for branch in (intent.on_success, intent.on_partial, intent.on_failure):
@@ -2668,6 +2676,11 @@ class RuleEngine:
             applied_skill_xp=chosen.skill_xp,
             resulting_mood=chosen.resulting_mood,
             resulting_whim=chosen.resulting_whim,
+            inscribe_core_memory=chosen.inscribe_core_memory,
+            evolved_life_pursuit=chosen.evolved_life_pursuit,
+            reputation_tag=chosen.reputation_tag,
+            rumor_seed=chosen.rumor_seed,
+            echo_seed=chosen.echo_seed,
             visibility={"policy": "subject_ids", "subject_ids": visible_subjects},
         )
 

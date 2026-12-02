@@ -1,0 +1,284 @@
+from __future__ import annotations
+
+from uuid import uuid4, uuid5
+
+from world_engine.application.open_action_adjudicator import build_open_action_context
+from world_engine.application.visibility import project_player_state
+from world_engine.domain.components import NpcInnerStateComponent
+from world_engine.domain.macro_evolution import (
+    MacroEvolutionRecordedEvent,
+    MacroStateComponent,
+    RumorNote,
+    WorldPulseNote,
+    project_public_macro_state,
+)
+from world_engine.domain.models import WorldState
+from world_engine.domain.open_actions import (
+    OPEN_ACTION_POLICY,
+    OpenActionResolvedEvent,
+    PendingEchoSeed,
+    open_action_chance,
+    open_action_outcome,
+    open_action_roll_digest,
+)
+from world_engine.domain.reducers import apply_event, state_hash
+
+
+def test_backward_compatibility_empty_legacy_components():
+    """Empty v3 fields must be excluded from serialized JSON to preserve legacy snapshot hashes."""
+    inner_dump = NpcInnerStateComponent().model_dump(mode="json")
+    assert "core_memories" not in inner_dump
+    assert "public_reputation" not in inner_dump
+    assert "pending_echoes" not in inner_dump
+
+    macro_dump = MacroStateComponent().model_dump(mode="json")
+    assert "active_pulses" not in macro_dump
+    assert "local_rumors" not in macro_dump
+    assert "public_pulse_ids" not in macro_dump
+    assert "public_rumor_ids" not in macro_dump
+
+
+def test_world_pulse_and_local_rumor_macro_evolution_expiry_and_replay():
+    region_id, actor_id = uuid4(), uuid4()
+    pulse_id, private_pulse_id, rumor_id = uuid4(), uuid4(), uuid4()
+    state = WorldState.model_validate(
+        {
+            "player_id": str(actor_id),
+            "current_tick": 1000,
+            "entities": {
+                str(region_id): {
+                    "id": str(region_id),
+                    "kind": "place",
+                    "name": "老街市集",
+                    "components": {"place": {"place_type": "site", "routes": []}},
+                },
+                str(actor_id): {
+                    "id": str(actor_id),
+                    "kind": "character",
+                    "name": "阿青",
+                    "location_id": str(region_id),
+                },
+            },
+        }
+    )
+
+    public_event = MacroEvolutionRecordedEvent(
+        region_id=region_id,
+        recorded_tick=1000,
+        add_pulse=WorldPulseNote(
+            pulse_id=pulse_id,
+            text="连绵梅雨让石板路泛着潮气，茶馆里挤满躲雨闲聊的街坊。",
+            mood_hint="慵懒怀旧",
+            expires_tick=1000 + 7 * 86400,
+        ),
+        add_rumor=RumorNote(
+            rumor_id=rumor_id,
+            text="听说北码头昨晚停了一艘挂蓝灯的怪船。",
+            updated_tick=1000,
+        ),
+        reason="梅雨季市井气氛变化。",
+    )
+    private_event = MacroEvolutionRecordedEvent(
+        region_id=region_id,
+        recorded_tick=1000,
+        add_pulse=WorldPulseNote(
+            pulse_id=private_pulse_id,
+            text="地下暗渠里悄然聚集了异样雾气。",
+            expires_tick=1000 + 7 * 86400,
+        ),
+        reason="非公开异常脉动。",
+        visibility={"policy": "author_only"},
+    )
+
+    after = apply_event(apply_event(state, public_event), private_event)
+    replayed = apply_event(apply_event(state, public_event), private_event)
+    assert state_hash(after) == state_hash(replayed)
+
+    raw_macro = after.entities[region_id].components["macro_state"]
+    projected_now = project_public_macro_state(raw_macro, current_tick=1000 + 86400)
+    assert projected_now is not None
+    assert len(projected_now["active_pulses"]) == 1
+    assert projected_now["active_pulses"][0]["pulse_id"] == str(pulse_id)
+    assert projected_now["local_rumors"][0]["text"] == "听说北码头昨晚停了一艘挂蓝灯的怪船。"
+
+    # Expired pulses automatically drop out of public projection without mutating history.
+    projected_expired = project_public_macro_state(raw_macro, current_tick=1000 + 10 * 86400)
+    assert projected_expired is not None
+    assert "active_pulses" not in projected_expired
+    assert len(projected_expired["local_rumors"]) == 1
+
+    # Context builder surfaces both active_pulses and local_rumors.
+    ctx = build_open_action_context(after, actor_id)
+    macro_ctx = ctx["location"]["macro_atmosphere"]
+    assert macro_ctx["active_pulses"][0]["mood_hint"] == "慵懒怀旧"
+    assert "蓝灯" in macro_ctx["local_rumors"][0]
+
+
+def test_open_action_core_memory_pursuit_reputation_rumor_and_echo_lifecycle():
+    world_id, branch_id, command_id = uuid4(), uuid4(), uuid4()
+    region_id, actor_id, friend_id = uuid4(), uuid4(), uuid4()
+    ruleset_version = "0.1.0"
+    start_tick = 10_000
+    resolved_tick = start_tick + 600
+
+    state = WorldState.model_validate(
+        {
+            "player_id": str(actor_id),
+            "current_tick": resolved_tick,
+            "entities": {
+                str(region_id): {
+                    "id": str(region_id),
+                    "kind": "place",
+                    "name": "钟楼广场",
+                    "components": {"place": {"place_type": "site", "routes": []}},
+                },
+                str(actor_id): {
+                    "id": str(actor_id),
+                    "kind": "character",
+                    "name": "林舟",
+                    "location_id": str(region_id),
+                },
+                str(friend_id): {
+                    "id": str(friend_id),
+                    "kind": "character",
+                    "name": "沈禾",
+                    "location_id": str(region_id),
+                },
+            },
+        }
+    )
+
+    actor = state.entities[actor_id]
+    chance = open_action_chance(actor, difficulty="standard")
+    digest = open_action_roll_digest(
+        world_id=world_id,
+        branch_id=branch_id,
+        command_id=command_id,
+        ruleset_version=ruleset_version,
+    )
+    roll = int(digest, 16) % 100 + 1
+    outcome = open_action_outcome(roll, chance)
+    event_id = uuid5(command_id, f"{ruleset_version}:open_action.resolved")
+
+    event = OpenActionResolvedEvent(
+        event_id=event_id,
+        world_id=world_id,
+        branch_id=branch_id,
+        command_id=command_id,
+        ruleset_version=ruleset_version,
+        policy_version=OPEN_ACTION_POLICY,
+        actor_id=actor_id,
+        location_id=region_id,
+        participant_ids=(friend_id,),
+        category="craft_repair",
+        action_summary="在广场修好停摆十年的老座钟",
+        difficulty="standard",
+        started_tick=start_tick,
+        resolved_tick=resolved_tick,
+        chance_percent=chance,
+        roll=roll,
+        roll_digest=digest,
+        outcome=outcome,
+        resulting_mood="畅快",
+        resulting_whim="想去听听老钟敲响整点",
+        inscribe_core_memory="在沈禾的见证下亲手让停摆十年的钟楼老钟重新走动。",
+        evolved_life_pursuit="修复整座城里被遗忘的旧机械与旧记忆",
+        reputation_tag="修钟巧手",
+        rumor_seed="林舟把钟楼广场那台停了十年的老座钟修活了。",
+        echo_seed=PendingEchoSeed(
+            target_id=friend_id,
+            delay_days=3,
+            window_days=10,
+            seed_note="沈禾答应三天后带一盒旧齿轮来回礼。",
+        ),
+        visibility={"policy": "subject_ids", "subject_ids": sorted((str(actor_id), str(friend_id)))},
+    )
+
+    after = apply_event(state, event)
+    assert state_hash(after) == state_hash(apply_event(state, event))
+
+    actor_inner = NpcInnerStateComponent.model_validate(after.entities[actor_id].components["inner_state"])
+    assert actor_inner.core_memories == ["在沈禾的见证下亲手让停摆十年的钟楼老钟重新走动。"]
+    assert actor_inner.life_pursuit == "修复整座城里被遗忘的旧机械与旧记忆"
+    assert actor_inner.public_reputation == ["修钟巧手"]
+
+    friend_inner = NpcInnerStateComponent.model_validate(after.entities[friend_id].components["inner_state"])
+    assert len(friend_inner.pending_echoes) == 1
+    assert friend_inner.pending_echoes[0].seed_note == "沈禾答应三天后带一盒旧齿轮来回礼。"
+
+    # Before 3 days: echo is NOT due yet.
+    ctx_early = build_open_action_context(after, friend_id)
+    assert "due_echoes" not in ctx_early["actor"]["inner_state"]
+    # Co-located people see actor's public reputation and location's rumor_seed.
+    co_actor = next(p for p in ctx_early["co_located_people"] if p["id"] == str(actor_id))
+    assert co_actor["public_reputation"] == ["修钟巧手"]
+    assert any("老座钟修活了" in r for r in ctx_early["location"]["macro_atmosphere"]["local_rumors"])
+
+    # After 4 days: echo matures and surfaces in friend's context.
+    matured_state = after.model_copy(update={"current_tick": resolved_tick + 4 * 86400})
+    ctx_due = build_open_action_context(matured_state, friend_id)
+    assert len(ctx_due["actor"]["inner_state"]["due_echoes"]) == 1
+    assert "旧齿轮" in ctx_due["actor"]["inner_state"]["due_echoes"][0]["seed_note"]
+
+    # Visibility projection exposes public_reputation without leaking private core_memories or echoes.
+    projected = project_player_state(matured_state.model_dump(mode="json"), str(friend_id))
+    actor_proj_inner = projected["entities"][str(actor_id)]["components"]["inner_state"]
+    assert actor_proj_inner == {"mood": "畅快", "public_reputation": ["修钟巧手"]}
+
+
+def test_social_tensions_summary_and_visibility_safety():
+    place_a, place_b = uuid4(), uuid4()
+    actor_id, sister_id, rival_id, hidden_id = uuid4(), uuid4(), uuid4(), uuid4()
+    day = 86400
+    state = WorldState.model_validate(
+        {
+            "player_id": str(actor_id),
+            "current_tick": 20 * day,
+            "entities": {
+                str(place_a): {"id": str(place_a), "kind": "place", "name": "南巷"},
+                str(place_b): {"id": str(place_b), "kind": "place", "name": "北港"},
+                str(actor_id): {"id": str(actor_id), "kind": "character", "name": "周明", "location_id": str(place_a)},
+                str(sister_id): {
+                    "id": str(sister_id), "kind": "character", "name": "周岚",
+                    "location_id": str(place_b), "components": {"public_role": "码头会计"},
+                },
+                str(rival_id): {
+                    "id": str(rival_id), "kind": "character", "name": "赵岳",
+                    "location_id": str(place_a), "components": {"public_role": "商会执事"},
+                },
+                str(hidden_id): {
+                    "id": str(hidden_id), "kind": "character", "name": "暗影密探",
+                    "location_id": str(place_a), "components": {"hidden": True},
+                },
+            },
+            "relations": [
+                {
+                    "id": str(uuid4()), "from_id": str(actor_id), "to_id": str(sister_id),
+                    "label": "family", "updated_tick": 5 * day,
+                    "visibility": {"policy": "subject_ids", "subject_ids": [str(actor_id), str(sister_id)]},
+                },
+                {
+                    "id": str(uuid4()), "from_id": str(actor_id), "to_id": str(rival_id),
+                    "label": "rival", "updated_tick": 18 * day,
+                    "visibility": {"policy": "public"},
+                },
+                {
+                    "id": str(uuid4()), "from_id": str(actor_id), "to_id": str(hidden_id),
+                    "label": "enemy", "updated_tick": 19 * day,
+                    "visibility": {"policy": "public"},
+                },
+            ],
+        }
+    )
+
+    ctx = build_open_action_context(state, actor_id)
+    tensions = ctx["social_tensions"]
+    names = {item["name"] for item in tensions}
+    assert names == {"周岚", "赵岳"}
+    sister_entry = next(item for item in tensions if item["name"] == "周岚")
+    assert sister_entry["co_located"] is False
+    assert sister_entry["days_since_update"] == 15
+    assert "北港" not in str(sister_entry)
+    rival_entry = next(item for item in tensions if item["name"] == "赵岳")
+    assert rival_entry["co_located"] is True
+    assert rival_entry["days_since_update"] == 2

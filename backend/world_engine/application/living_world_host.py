@@ -29,6 +29,8 @@ from world_engine.domain.macro_evolution import (
     MacroEvolutionRecordedEvent,
     MacroProgressClock,
     MacroStateComponent,
+    RumorNote,
+    WorldPulseNote,
 )
 from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER
 from world_engine.simulation.contracts import DecisionResponse
@@ -50,18 +52,25 @@ class _MacroProposalEnvelope(BaseModel):
     new_clock_consequence: str | None = Field(default=None, min_length=1, max_length=320)
     clock_tick_id: UUID | None = None
     clock_tick_delta: StrictInt = Field(default=0, ge=-3, le=3)
+    pulse_text: str | None = Field(default=None, min_length=1, max_length=240)
+    pulse_mood_hint: str = Field(default="", max_length=64)
+    pulse_duration_days: StrictInt = Field(default=14, ge=3, le=90)
+    rumor_text: str | None = Field(default=None, min_length=1, max_length=240)
 
 
 _MACRO_PROPOSAL_SCHEMA = _MacroProposalEnvelope.model_json_schema()
 
 _MACRO_DIRECTOR_SYSTEM_PROMPT = (
     "你是世界引擎的宏观演化导演（Macro Evolution Director）。\n"
-    "请结合该地区当前的宏观四维状态（繁荣/治安/张力/思潮）、活跃进程钟、历史世界伤痕、本地居民和组织情况，"
-    "评估过去一个周期内真实发生的缓慢结构变化：\n"
+    "请结合该地区当前的宏观四维状态（繁荣/治安/张力/思潮）、活跃进程钟、历史世界伤痕、已有世界脉动（active_pulses）、"
+    "本地流言（local_rumors）、居民和组织情况，评估过去一个周期内真实发生的缓慢结构变化与当下生活气息：\n"
     "1. 进程钟（Progress Clock）是双向动态的：若有人持续维护或条件好转，可用负数 clock_tick_delta（如 -1）回退进度；"
     "若放任不管或矛盾累积，可用正数（如 +1）推进进度；填满格数将触发不可逆的世界伤痕。\n"
     "2. 若当前没有活跃进程钟但地区存在潜在矛盾或新机遇，可提议 1 个新的进程钟（填写 new_clock_title/category/consequence）。\n"
-    "3. 若这段时间一切平稳无显著变化，返回 decision='defer'。\n"
+    "3. 世界的呼吸感（pulse_text，可选）：可顺手写 1 条贴合本世界观的当下氛围或节律脉动——不必局限于天气或节日，"
+    "可以是市井物价波动、街坊热议话题、某种异常气息、换季体感、商队/列车动向或社区筹备中的小事（同时可给 pulse_mood_hint 与 pulse_duration_days）；"
+    "若民间自然发酵出值得流传的新传闻，也可顺手填写 1 条 rumor_text。\n"
+    "4. 若这段时间一切平稳且无需更新氛围脉动，返回 decision='defer'。\n"
     "岗位公告只证明在招聘；过期见闻只能作为历史。区域只列出部分居民，不能据此推断无人活动。不得虚构不存在的 clock_tick_id。"
 )
 
@@ -213,7 +222,10 @@ async def invoke_macro_evolution_beat(operations, repository, scope, lease, job,
             "id": str(region.id),
             "name": region.name or str(region.id),
             "description": region.components.get("public_description"),
-            "macro_state": macro.model_dump(mode="json", exclude={"public_indicators", "public_clock_ids", "public_scar_ids"}),
+            "macro_state": macro.model_dump(
+                mode="json",
+                exclude={"public_indicators", "public_clock_ids", "public_scar_ids", "public_pulse_ids", "public_rumor_ids"},
+            ),
             "sample_residents": local_residents,
             "local_organizations": [{"name": e.name, "public_role": e.components.get("public_role")} for e in organizations[:12]],
             "recent_local_observations": observations,
@@ -291,6 +303,22 @@ async def invoke_macro_evolution_beat(operations, repository, scope, lease, job,
     tick_id = proposal.clock_tick_id if proposal.clock_tick_id in valid_clock_ids else None
     tick_delta = proposal.clock_tick_delta if tick_id is not None else 0
 
+    add_pulse = None
+    if proposal.pulse_text:
+        add_pulse = WorldPulseNote(
+            pulse_id=uuid5(schedule.id, f"pulse:{schedule.completed_runs}:{proposal.pulse_text}"),
+            text=proposal.pulse_text,
+            mood_hint=proposal.pulse_mood_hint,
+            expires_tick=view.state.current_tick + proposal.pulse_duration_days * view.state.calendar.day_seconds,
+        )
+    add_rumor = None
+    if proposal.rumor_text:
+        add_rumor = RumorNote(
+            rumor_id=uuid5(schedule.id, f"rumor:{schedule.completed_runs}:{proposal.rumor_text}"),
+            text=proposal.rumor_text,
+            updated_tick=view.state.current_tick,
+        )
+
     try:
         event = MacroEvolutionRecordedEvent(
             event_id=uuid5(schedule.id, f"macro:{lease.branch_id}:{schedule.completed_runs}"),
@@ -303,6 +331,8 @@ async def invoke_macro_evolution_beat(operations, repository, scope, lease, job,
             upsert_clock=upsert_clock,
             clock_tick_id=tick_id,
             clock_tick_delta=tick_delta,
+            add_pulse=add_pulse,
+            add_rumor=add_rumor,
             reason=proposal.reason,
         )
     except Exception as error:

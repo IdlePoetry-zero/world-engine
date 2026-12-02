@@ -1224,6 +1224,24 @@ class ScheduledEventRecord(ComponentModel):
         return self
 
 
+class PendingEchoRecord(ComponentModel):
+    """Lightweight async narrative hook that matures after a future world tick."""
+
+    echo_id: UUID
+    initiator_id: UUID
+    target_id: UUID
+    trigger_after_tick: Tick
+    expires_tick: Tick
+    seed_note: str = Field(min_length=1, max_length=240)
+    source_event_id: UUID | None = None
+
+    @model_validator(mode="after")
+    def echo_window_is_valid(self) -> PendingEchoRecord:
+        if self.expires_tick <= self.trigger_after_tick:
+            raise ValueError("echo expires_tick must be greater than trigger_after_tick")
+        return self
+
+
 class NpcInnerStateComponent(ComponentModel):
     """Lightweight reducer-owned inner state driving human-like NPC continuity."""
 
@@ -1231,6 +1249,9 @@ class NpcInnerStateComponent(ComponentModel):
     active_whim: str = Field(default="", max_length=240)
     life_pursuit: str = Field(default="", max_length=240)
     recent_action_tags: list[str] = Field(default_factory=list, max_length=6)
+    core_memories: list[str] = Field(default_factory=list, max_length=6, exclude_if=lambda value: not value)
+    public_reputation: list[str] = Field(default_factory=list, max_length=3, exclude_if=lambda value: not value)
+    pending_echoes: list[PendingEchoRecord] = Field(default_factory=list, max_length=6, exclude_if=lambda value: not value)
     revision: int = Field(default=1, ge=1)
     last_event_id: UUID | None = None
 
