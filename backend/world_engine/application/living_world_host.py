@@ -148,6 +148,33 @@ async def invoke_living_npc_beat(operations, repository, scope, lease, job, deci
             living_npc_state_hash=view.state_hash,
         )
 
+    if envelope.decision == "travel":
+        connected = (context.get("location") or {}).get("connected_places") or []
+        valid_dest_ids = {str(place["id"]) for place in connected}
+        if envelope.travel_destination_id is None or str(envelope.travel_destination_id) not in valid_dest_ids:
+            return DecisionResponse(
+                request_id=decision.request_id,
+                state_version=decision.state_version,
+                at_tick=decision.at_tick,
+                source="policy",
+                option_id="living_npc",
+                explanation="Travel destination not directly reachable; deferred safely.",
+                living_npc_decision="defer",
+                living_npc_state_hash=view.state_hash,
+            )
+        return DecisionResponse(
+            request_id=decision.request_id,
+            state_version=decision.state_version,
+            at_tick=decision.at_tick,
+            source="model",
+            option_id="living_npc",
+            explanation=envelope.reason,
+            living_npc_decision="travel",
+            living_npc_travel_destination_id=envelope.travel_destination_id,
+            living_npc_carried_rumor=envelope.carried_rumor,
+            living_npc_state_hash=view.state_hash,
+        )
+
     if envelope.intent and any(str(value) in controlled_ids for value in envelope.intent.participant_ids):
         return DecisionResponse(
             request_id=decision.request_id, state_version=decision.state_version, at_tick=decision.at_tick,

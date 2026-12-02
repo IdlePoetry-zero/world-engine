@@ -176,3 +176,24 @@ test('player recap uses projected memories and excludes distant entity tags', ()
   assert.match(html, /修好的钟/)
   assert.doesNotMatch(html, /unknown_remote/)
 })
+
+test('scene displays local active pulses, local rumors, and public reputation without leaking distant ones', () => {
+  const copy = structuredClone(projection)
+  copy.entities.market.components.macro_state.active_pulses = [
+    { text: '梅雨让石板路潮湿起来，茶馆里挤满闲聊的街坊。', mood_hint: '慵懒怀旧' },
+  ]
+  copy.entities.market.components.macro_state.local_rumors = [
+    { text: '北码头昨晚停了一艘挂蓝灯的怪船。', updated_tick: '72300' },
+  ]
+  copy.entities.station.components.macro_state.local_rumors = [
+    { text: '不应显示的远方流言', updated_tick: '72300' },
+  ]
+  copy.entities.clerk.components.inner_state.public_reputation = ['修钟巧手']
+  copy.entities.distant.components.inner_state.public_reputation = ['远方恶名']
+  const html = render(copy)
+  for (const text of ['当下脉动', '梅雨让石板路潮湿起来', '慵懒怀旧', '街头流言', '北码头昨晚停了一艘挂蓝灯的怪船', '口碑 · 修钟巧手']) {
+    assert.ok(html.includes(text), `expected ${text}`)
+  }
+  assert.ok(!html.includes('不应显示的远方流言'))
+  assert.ok(!html.includes('远方恶名'))
+})

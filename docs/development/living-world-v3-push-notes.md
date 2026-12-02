@@ -24,7 +24,10 @@
 | `backend/world_engine/application/living_world_host.py` | 在月度 `invoke_macro_evolution_beat` 中搭便车支持 LLM 输出 0–1 条 `pulse_text`（世界脉动）与可选 `rumor_text`（流言），并注入 `world_constraints` 与分层新陈代谢/自然寿限指引。 |
 | `backend/world_engine/application/open_action_adjudicator.py` | 在 `build_open_action_context` 中透出 `core_memories`、`public_reputation`、已到期的 `due_echoes`、`simulation_tier`、`home_location`（含 `currently_at_home` 外出锚点状态）、`world_constraints`、`active_pulses`、`local_rumors`、同场人物声望以及纯只读的 `social_tensions` 摘要；同步更新提示词（铁律最高优先级、锚点出行归家意识、一档尊重自然寿限与去官僚化语气）。 |
 | `backend/world_engine/application/visibility.py` | 向 `project_public_macro_state` 传入 `current_tick=tick` 自动过滤过期脉动，并在 `inner_state` 投影中仅透出 `mood` 与非空的 `public_reputation`。 |
-| `tests/domain/test_living_world_v3_containers.py` | 新增 5 组领域、规则与可见性单元测试：旧组件向后兼容、`WorldPulseNote`+`RumorNote` 重放与过期、`OpenActionResolvedEvent` 全链路、`social_tensions` 与可见性隔离，以及 `WorldConstraint` 硬护栏（`no_death`/`no_romance`）+ 三档推演 + 生活锚点测试。 |
+| `backend/world_engine/simulation/contracts.py` & `backend/world_engine/simulation/engine.py` | `living_npc_beat` 支持 `decision="travel"` + `living_npc_travel_destination_id` + `living_npc_carried_rumor`：通过真实 `MoveIntent` 执行带锚点的跨地出行，并可将 NPC 主观视角带出的 1 条流言写入目的地 `macro_state.local_rumors`。 |
+| `frontend/src/components/PlaySceneCard.tsx` & `PlaySceneCard.test.mjs` | 前端感知层直接渲染当前地点的「当下脉动（`active_pulses`）」与「街头流言（`local_rumors`）」，并在玩家/同场人物信息中展示「口碑（`public_reputation`）」，同时保持远方地点与人物严格隔离。 |
+| `frontend/src/components/composeOpening.ts` | 支持在世界包编排器中可选声明角色 `tier`（自动写入 `simulation_tier` 与 `home_location_id` 生活锚点）与开局 `constraints`（`world_constraints`）。 |
+| `tests/domain/test_living_world_v3_containers.py` | 新增 6 组领域、规则与可见性单元测试：旧组件向后兼容、`WorldPulseNote`+`RumorNote` 重放与过期、`OpenActionResolvedEvent` 全链路、`social_tensions` 与可见性隔离、`WorldConstraint` 硬护栏 + 三档推演 + 生活锚点，以及 `connected_places` 跨地出行信封与二档自动升格调度规划。 |
 
 ## 3. Windows 端校验命令（Python 3.12/3.13 环境）
 

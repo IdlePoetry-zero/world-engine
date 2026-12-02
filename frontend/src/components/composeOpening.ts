@@ -1,7 +1,19 @@
 import type { WorldPackAuthoringDraft } from '../api/client'
 
 export type Place = { id: string; name: string }
-export type Actor = { id: string; name: string; place: string; pursuit: string }
+export type Actor = {
+  id: string
+  name: string
+  place: string
+  pursuit: string
+  tier?: 'core' | 'supporting' | 'background'
+}
+export type OpeningConstraint = {
+  text: string
+  scope?: 'global' | 'tier'
+  target_tier?: 'core' | 'supporting' | 'background'
+  hard_guards?: Array<'no_death' | 'no_romance' | 'no_departure'>
+}
 export type RouteConstraints = {
   capacity?: number | null
   risk?: number | string
@@ -19,6 +31,7 @@ const ref = (id: string) => ({ $entity: id })
 export function composeOpening(
   title: string, places: Place[], actors: Actor[], routes: Route[], player: string, packId: string,
   clock?: ClockDraft, relations: OpeningRelation[] = [], cards: SourceCard[] = [], book?: SourceBook,
+  constraints: OpeningConstraint[] = [],
 ): WorldPackAuthoringDraft {
   const pursuits = [...new Set(actors.map(actor => actor.pursuit.trim()).filter(Boolean))]
   const profile = pursuits.length || clock?.title.trim() ? {
@@ -47,14 +60,34 @@ export function composeOpening(
         alias: place.id, name: place.name, kind: 'place',
         components: { place: { place_type: 'site', routes: outgoing.get(place.id) ?? [] } },
       })),
-      ...actors.map(actor => ({
-        alias: actor.id, name: actor.name, kind: 'character', location_id: ref(actor.place),
-        components: {
-          capabilities: { grants: ['world.travel'] },
-          ...(actor.pursuit.trim() ? { inner_state: { life_pursuit: actor.pursuit.trim() } } : {}),
-        },
-      })),
+      ...actors.map(actor => {
+        const innerState: Record<string, unknown> = {}
+        if (actor.pursuit.trim()) innerState.life_pursuit = actor.pursuit.trim()
+        if (actor.tier && actor.tier !== 'background') {
+          innerState.simulation_tier = actor.tier
+          innerState.home_location_id = ref(actor.place)
+        }
+        return {
+          alias: actor.id, name: actor.name, kind: 'character', location_id: ref(actor.place),
+          components: {
+            capabilities: { grants: ['world.travel'] },
+            ...(Object.keys(innerState).length ? { inner_state: innerState } : {}),
+          },
+        }
+      }),
     ],
+    ...(constraints.length ? {
+      metadata: {
+        world_constraints: constraints
+          .filter(item => item.text.trim())
+          .map(item => ({
+            text: item.text.trim(),
+            scope: item.scope ?? 'global',
+            ...(item.target_tier ? { target_tier: item.target_tier } : {}),
+            ...(item.hard_guards?.length ? { hard_guards: item.hard_guards } : {}),
+          })),
+      },
+    } : {}),
     relations: relations.map(relation => ({
       id: relation.id, from_id: ref(relation.from), to_id: ref(relation.to),
       label: relation.label, dimensions: { trust: relation.trust },

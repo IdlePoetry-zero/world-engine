@@ -53,13 +53,17 @@ class OpenActionModels(Protocol):
 
 
 class OpenActionAdjudicationEnvelope(BaseModel):
-    """Structured LLM response: either a bounded open action or a grounded refusal/deferral."""
+    """Structured LLM response: bounded open action, anchored travel outing, or grounded refusal/deferral."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
-    decision: Literal["execute", "impossible", "defer"]
+    decision: Literal["execute", "travel", "impossible", "defer"]
     reason: str = Field(min_length=1, max_length=600)
     intent: OpenActionIntent | None = None
+    travel_destination_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    carried_rumor: str | None = Field(
+        default=None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
+    )
 
 
 OPEN_ACTION_ADJUDICATION_SCHEMA = OpenActionAdjudicationEnvelope.model_json_schema()
@@ -82,7 +86,9 @@ _KEY_NPC_DECISION_SYSTEM_PROMPT = (
     "1. 稳定底色（性格/价值观）+ 长期愿景（life_pursuit）+ 人生刻痕（core_memories）+ 现有目标（goals）+ 当下情绪、念头与到期回响（due_echoes）；\n"
     "2. 外部环境（地区繁荣/治安/张力、正在发酵的进程钟、世界伤痕、当下世界脉动 active_pulses、本地流言 local_rumors、在场人物及其声望与关系标签、社会张力 social_tensions）；\n"
     "3. 锚点与出行意识：若角色存在生活锚点（home_location）且当前处于外出状态（currently_at_home=false），"
-    "办完眼前的探望/查看/琐事后应自然记挂着返回锚点或去往下一站，而不是无故永久滞留外地；\n"
+    "办完眼前的探望/查看/琐事后应自然记挂着返回锚点或去往下一站，而不是无故永久滞留外地；"
+    "当确有充分理由前往相连地点（探望亲友、查看流言、办事或返回锚点）时，可返回 decision='travel' 并从 location.connected_places 中选择真实存在的 travel_destination_id，"
+    "同时可顺手填写 1 条 carried_rumor（带着该角色主观口吻与视角带往目的地的街头见闻/流言）；\n"
     "4. 推演档位与自然寿限：一档关键人物（core）不因偶然杂事轻易退场，但仍尊重本世界观的自然寿限（例如现代社会高龄百岁仍可自然老去，除非 world_constraints 显式禁止）；\n"
     "5. 重要原则：金钱、食物、饮水只是维持生活的媒介和手段。当 survival_pressure_active 为 false 时，"
     "不要让角色围绕柴米油盐或钱打转，请优先围绕他/她的自由、情感、友情、好奇心、技艺追求、爱好、八卦或社交聚会展开行动；\n"
@@ -370,6 +376,62 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
         )
     social_tensions = social_tensions[:8]
 
+    connected_places: list[dict[str, Any]] = []
+    home_loc_id = None
+    if actor.components.get("inner_state") is not None:
+        try:
+            home_loc_id = NpcInnerStateComponent.model_validate(actor.components["inner_state"]).home_location_id
+        except Exception:
+            home_loc_id = None
+    if location is not None:
+        raw_place = location.components.get("place")
+        routes = raw_place.get("routes", []) if isinstance(raw_place, dict) else []
+        seen_dests: set[UUID] = set()
+        for route in routes:
+            if not isinstance(route, dict) or route.get("is_open") is False:
+                continue
+            raw_dest = route.get("to_place_id")
+            if raw_dest is None:
+                continue
+            try:
+                dest_id = raw_dest if isinstance(raw_dest, UUID) else UUID(str(raw_dest))
+            except Exception:
+                continue
+            if dest_id in seen_dests or dest_id == location.id:
+                continue
+            dest = state.entities.get(dest_id)
+            if (
+                dest is None
+                or dest.status != "active"
+                or dest.kind not in {"place", "location"}
+                or dest.components.get("hidden") is True
+            ):
+                continue
+            seen_dests.add(dest_id)
+            connected_places.append(
+                {
+                    "id": str(dest.id),
+                    "name": dest.name or str(dest.id),
+                    "is_home": dest.id == home_loc_id,
+                }
+            )
+            if len(connected_places) >= 8:
+                break
+
+    location_payload: dict[str, Any] | None = (
+        {
+            "id": str(location.id),
+            "name": location.name or str(location.id),
+            "public_description": location.components.get("public_description"),
+            "state_tags": _tags(location),
+            "macro_atmosphere": macro_atmosphere,
+        }
+        if location is not None
+        else None
+    )
+    if location_payload is not None and connected_places:
+        location_payload["connected_places"] = connected_places
+
     context: dict[str, Any] = {
         "world_background": {
             "pack_id": state.metadata.get("pack_id"),
@@ -393,17 +455,7 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
             "inventory": inventory_balances,
             "state_tags": _tags(actor),
         },
-        "location": (
-            {
-                "id": str(location.id),
-                "name": location.name or str(location.id),
-                "public_description": location.components.get("public_description"),
-                "state_tags": _tags(location),
-                "macro_atmosphere": macro_atmosphere,
-            }
-            if location is not None
-            else None
-        ),
+        "location": location_payload,
         "co_located_people": local_people,
         "local_items": local_items,
         "recent_memories": recent_memories,

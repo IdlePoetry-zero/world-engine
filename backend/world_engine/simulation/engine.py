@@ -3727,6 +3727,58 @@ class SimulationEngine:
                         ),
                     )
                 events.extend(e for e in res.events if not isinstance(e, TimeAdvancedEvent))
+            elif response.living_npc_decision == "travel":
+                from world_engine.domain.macro_evolution import MacroEvolutionRecordedEvent, RumorNote
+                from world_engine.rules.contracts import MoveIntent
+
+                if response.living_npc_travel_destination_id is None:
+                    raise StaleDecisionResponse("A travel decision must include its validated destination id.")
+                try:
+                    move_intent = MoveIntent(destination_id=response.living_npc_travel_destination_id)
+                    rule_ctx = RuleContext(
+                        world_id=context.world_id,
+                        branch_id=context.branch_id,
+                        command_id=context.command_id,
+                        actor_id=actor_id,
+                        ruleset_version=context.ruleset_version,
+                    )
+                    res = self.rule_engine.evaluate(state, move_intent, rule_ctx)
+                except Exception as exc:
+                    raise StaleDecisionResponse("The living NPC travel outing could not be evaluated.") from exc
+                if res.outcome.status == "rejected":
+                    return self._empty(
+                        state,
+                        context,
+                        outcome="rule_required",
+                        reason=res.outcome.code,
+                        interruption=Interruption(
+                            kind="rule_required",
+                            tick=state.current_tick,
+                            reason_code=res.outcome.code,
+                            subject_id=actor_id,
+                            reference_id=schedule.id,
+                        ),
+                    )
+                events.extend(e for e in res.events if not isinstance(e, TimeAdvancedEvent))
+                if response.living_npc_carried_rumor:
+                    rumor_event_id = self._event_id(
+                        context, state.current_tick, f"living_npc.carried_rumor:{schedule.id}:{actor_id}",
+                    )
+                    events.append(
+                        MacroEvolutionRecordedEvent(
+                            event_id=rumor_event_id,
+                            region_id=response.living_npc_travel_destination_id,
+                            recorded_tick=state.current_tick,
+                            add_rumor=RumorNote(
+                                rumor_id=rumor_event_id,
+                                text=response.living_npc_carried_rumor,
+                                subject_ids=(actor_id,),
+                                source_event_id=rumor_event_id,
+                                updated_tick=state.current_tick,
+                            ),
+                            reason="A traveling character carried word-of-mouth to this place.",
+                        )
+                    )
         events.append(
             ScheduledEventCompletedEvent(
                 event_id=self._event_id(context, state.current_tick, f"scheduled.completed:{schedule.id}"),

@@ -239,10 +239,14 @@ class DecisionResponse(FrozenModel):
     ambient_state_hash: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda value: value is None)
     ambient_model_call_id: str | None = Field(default=None, min_length=1, max_length=128,
                                                pattern=r"^[a-zA-Z0-9_.:-]+$", exclude_if=lambda value: value is None)
-    living_npc_decision: Literal["execute", "defer", "impossible"] | None = Field(
+    living_npc_decision: Literal["execute", "travel", "defer", "impossible"] | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
     living_npc_intent: dict[str, Any] | None = Field(default=None, exclude_if=lambda value: value is None)
+    living_npc_travel_destination_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    living_npc_carried_rumor: str | None = Field(
+        default=None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
+    )
     living_npc_state_hash: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda value: value is None)
     macro_evolution_decision: Literal["record", "defer"] | None = Field(
         default=None, exclude_if=lambda value: value is None,

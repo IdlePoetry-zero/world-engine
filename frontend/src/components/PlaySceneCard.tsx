@@ -62,10 +62,14 @@ const macroClockCategoryLabels: Record<string, string> = {
 
 type MacroClockView = { title: string; category?: string; progress: number; segments: number }
 type WorldScarView = { title: string; summary: string; applied_tick?: string | number }
+type WorldPulseView = { text: string; mood_hint?: string }
+type LocalRumorView = { text: string; updated_tick?: string | number }
 type MacroStateView = {
   metrics: { label: string; value: number }[]
   clocks: MacroClockView[]
   worldScars: WorldScarView[]
+  activePulses: WorldPulseView[]
+  localRumors: LocalRumorView[]
 }
 
 export type SceneDraftSource = { kind: 'opportunity' | 'investigation' | 'person'; id: string }
@@ -122,6 +126,7 @@ export function PlaySceneCard({ state, loading, viewError, stage, canPrepareActi
   const recollections = (state?.knowledge ?? []).filter(k => k.summary || k.claim).slice(-8).reverse()
   const description = publicText(place?.components?.public_description)
   const playerMood = innerMood(player)
+  const playerReputation = innerReputation(player)
   const playerStatus = playerStatusView(player, state)
   const macro = place ? macroStateView(place.components?.macro_state) : undefined
   const currentStage = place && stage?.placeId === place.id ? stage : undefined
@@ -155,6 +160,7 @@ export function PlaySceneCard({ state, loading, viewError, stage, canPrepareActi
         <Icon name="user" size={16} />
         <span>扮演 <strong>{player.name?.trim() || '未命名人物'}</strong></span>
         {playerMood && <small className="play-scene-mood">心境 · {playerMood}</small>}
+        {playerReputation.length > 0 && <small className="play-scene-mood">口碑 · {playerReputation.join(' / ')}</small>}
         <small>{actorStatusLabels[player.status ?? ''] ?? '状态未知'}</small>
       </div>}
       {available && playerStatus && <details className="play-scene-player-status">
@@ -208,6 +214,23 @@ export function PlaySceneCard({ state, loading, viewError, stage, canPrepareActi
           {macro.metrics.length > 0 && <dl className="play-scene-macro-metrics">
             {macro.metrics.map(({ label, value }) => <div key={label}><dt>{label}</dt><dd>{value}/100</dd></div>)}
           </dl>}
+          {macro.activePulses.length > 0 && <div className="play-scene-macro-list">
+            <strong>当下脉动</strong>
+            <SceneList label="脉动" items={macro.activePulses} render={(pulse, index) => <article key={`${pulse.text}:${index}`} className="play-scene-macro-entry">
+              <span>{pulse.text}</span>
+              {pulse.mood_hint && <small>{pulse.mood_hint}</small>}
+            </article>} />
+          </div>}
+          {macro.localRumors.length > 0 && <div className="play-scene-macro-list">
+            <strong>街头流言</strong>
+            <SceneList label="流言" items={macro.localRumors} render={(rumor, index) => {
+              const updatedDate = formatDate(rumor.updated_tick)
+              return <article key={`${rumor.text}:${index}`} className="play-scene-macro-entry">
+                <span>{rumor.text}</span>
+                {updatedDate && <small>{updatedDate}</small>}
+              </article>
+            }} />
+          </div>}
           {macro.clocks.length > 0 && <div className="play-scene-macro-list">
             <strong>进行中的进程</strong>
             <SceneList label="进程" items={macro.clocks} render={(clock, index) => <article key={`${clock.title}:${index}`} className="play-scene-macro-entry">
@@ -349,6 +372,7 @@ function ScenePerson({ person, relation, state, formatDate, canTalk, onPrepareDr
   const name = person.name?.trim()
   const role = publicText(person.components?.public_role)
   const mood = innerMood(person)
+  const reputation = innerReputation(person)
   const dimensions = Object.entries(relation?.dimensions ?? {})
   const relationType = publicText(relation?.label_display) || relationTypeLabels[relation?.label ?? '']
   const schedule = state?.scene_npc_readback?.[person.id]?.public_schedule ?? []
@@ -365,7 +389,7 @@ function ScenePerson({ person, relation, state, formatDate, canTalk, onPrepareDr
   return <article className="play-scene-person">
     <div className="play-scene-person-row">
       <span className="play-scene-initial" aria-hidden="true">{initials(name ?? '未')}</span>
-      <span><strong>{name || '未命名人物'}</strong>{role && <small>{role}</small>}{relationType && <small className="play-scene-person-relation">关系 · {relationType}</small>}{mood && <small className="play-scene-person-mood">心境 · {mood}</small>}</span>
+      <span><strong>{name || '未命名人物'}</strong>{role && <small>{role}</small>}{relationType && <small className="play-scene-person-relation">关系 · {relationType}</small>}{mood && <small className="play-scene-person-mood">心境 · {mood}</small>}{reputation.length > 0 && <small className="play-scene-person-mood">口碑 · {reputation.join(' / ')}</small>}</span>
       {name && person.status === 'active' && <button type="button" className="play-scene-talk" aria-label={`与${name}交谈`} disabled={!canTalk} onClick={() => onPrepareDraft({ mode: 'roleplay', text: `我向「${name}」开口：“你好。”`, source: { kind: 'person', id: person.id } })}><Icon name="message" size={15} />交谈</button>}
     </div>
     {(schedule.length > 0 || knownChanges.length > 0 || promises.length > 0 || meetings.length > 0 || lastContact) && <details className="play-scene-relation play-scene-person-readback">
@@ -482,6 +506,14 @@ function innerMood(person?: CharacterEntity) {
   return publicText((innerState as Record<string, unknown>).mood)
 }
 
+function innerReputation(person?: CharacterEntity): string[] {
+  const innerState = person?.components?.inner_state
+  if (!innerState || typeof innerState !== 'object' || Array.isArray(innerState)) return []
+  const raw = (innerState as Record<string, unknown>).public_reputation
+  if (!Array.isArray(raw)) return []
+  return raw.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).map(item => item.trim()).slice(0, 3)
+}
+
 function macroStateView(value: unknown): MacroStateView | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const macro = value as Record<string, unknown>
@@ -509,7 +541,23 @@ function macroStateView(value: unknown): MacroStateView | undefined {
     const rightTick = exactTick(right.applied_tick)
     return leftTick === null || rightTick === null ? 0 : leftTick > rightTick ? -1 : leftTick < rightTick ? 1 : 0
   }) : []
-  return metrics.length || clocks.length || worldScars.length ? { metrics, clocks, worldScars } : undefined
+  const activePulses = Array.isArray(macro.active_pulses) ? macro.active_pulses.flatMap((item): WorldPulseView[] => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+    const pulse = item as Record<string, unknown>
+    if (typeof pulse.text !== 'string' || !pulse.text.trim()) return []
+    const moodHint = typeof pulse.mood_hint === 'string' && pulse.mood_hint.trim() ? pulse.mood_hint.trim() : undefined
+    return [{ text: pulse.text.trim(), mood_hint: moodHint }]
+  }) : []
+  const localRumors = Array.isArray(macro.local_rumors) ? macro.local_rumors.flatMap((item): LocalRumorView[] => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+    const rumor = item as Record<string, unknown>
+    if (typeof rumor.text !== 'string' || !rumor.text.trim()) return []
+    const updatedTick = typeof rumor.updated_tick === 'string' || typeof rumor.updated_tick === 'number' ? rumor.updated_tick : undefined
+    return [{ text: rumor.text.trim(), updated_tick: updatedTick }]
+  }) : []
+  return metrics.length || clocks.length || worldScars.length || activePulses.length || localRumors.length
+    ? { metrics, clocks, worldScars, activePulses, localRumors }
+    : undefined
 }
 
 function formatSceneClock(seconds: number) {

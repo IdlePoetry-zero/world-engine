@@ -2,7 +2,10 @@ from __future__ import annotations
 
 from uuid import uuid4, uuid5
 
-from world_engine.application.open_action_adjudicator import build_open_action_context
+from world_engine.application.open_action_adjudicator import (
+    OpenActionAdjudicationEnvelope,
+    build_open_action_context,
+)
 from world_engine.application.visibility import project_player_state
 from world_engine.domain.combat import combat_death_protection_enabled
 from world_engine.domain.components import NpcInnerStateComponent
@@ -29,6 +32,7 @@ from world_engine.domain.world_constraints import (
     WorldConstraint,
     actor_has_hard_guard,
     applicable_constraints_for_actor,
+    plan_supporting_tier_promotions,
     recommended_beat_interval_days,
     suggest_tier_for_npc,
 )
@@ -410,4 +414,78 @@ def test_world_constraints_hard_guards_tiers_and_home_anchor():
     open_res = engine.evaluate(state, romantic_open, rule_ctx)
     assert open_res.accepted is False
     assert open_res.code == "open_action_constraint_no_romance"
+
+
+def test_connected_places_travel_envelope_and_supporting_tier_promotion_planner():
+    home_id, dock_id = uuid4(), uuid4()
+    player_id, core_npc_id, passerby_id = uuid4(), uuid4(), uuid4()
+    state = WorldState.model_validate(
+        {
+            "player_id": str(player_id),
+            "entities": {
+                str(home_id): {
+                    "id": str(home_id),
+                    "kind": "place",
+                    "name": "老街",
+                    "components": {"place": {"place_type": "site", "routes": []}},
+                },
+                str(dock_id): {
+                    "id": str(dock_id),
+                    "kind": "place",
+                    "name": "北码头",
+                    "components": {
+                        "place": {
+                            "place_type": "site",
+                            "routes": [{"to_place_id": str(home_id), "travel_ticks": 1800, "is_open": True}],
+                        }
+                    },
+                },
+                str(player_id): {"id": str(player_id), "kind": "character", "name": "玩家", "location_id": str(dock_id)},
+                str(core_npc_id): {
+                    "id": str(core_npc_id),
+                    "kind": "character",
+                    "name": "沈禾",
+                    "location_id": str(dock_id),
+                    "components": {
+                        "inner_state": NpcInnerStateComponent(
+                            simulation_tier="core",
+                            home_location_id=home_id,
+                        ).model_dump(mode="json"),
+                    },
+                },
+                str(passerby_id): {
+                    "id": str(passerby_id),
+                    "kind": "character",
+                    "name": "老陈",
+                    "location_id": str(dock_id),
+                    "components": {
+                        "inner_state": NpcInnerStateComponent(
+                            public_reputation=["热心修船匠"],
+                        ).model_dump(mode="json"),
+                    },
+                },
+            },
+        }
+    )
+
+    ctx = build_open_action_context(state, core_npc_id)
+    assert ctx["location"]["connected_places"] == [
+        {"id": str(home_id), "name": "老街", "is_home": True},
+    ]
+
+    envelope = OpenActionAdjudicationEnvelope(
+        decision="travel",
+        reason="看完怪船准备回老街把听来的消息讲给街坊。",
+        travel_destination_id=home_id,
+        carried_rumor="沈禾回老街说北码头那艘蓝灯船其实装满了旧钟零件。",
+    )
+    assert envelope.decision == "travel"
+    assert envelope.travel_destination_id == home_id
+
+    promotions = plan_supporting_tier_promotions(state, first_tick=86400, max_supporting=4)
+    assert len(promotions) == 1
+    promoted_id, schedule = promotions[0]
+    assert promoted_id == passerby_id
+    assert schedule.payload["check_every_days"] == 10
+
 

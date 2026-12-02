@@ -157,3 +157,63 @@ def suggest_tier_for_npc(
         ):
             return "supporting"
     return "background"
+
+
+def plan_supporting_tier_promotions(
+    state: WorldState,
+    *,
+    first_tick: int,
+    max_supporting: int = 6,
+) -> list[tuple[UUID, object]]:
+    """Deterministically plan Tier-2 (`supporting`) living-NPC beat schedules for newly eligible passersby.
+
+    - Never touches or crowds out Tier-1 (`core`) NPCs.
+    - Skips NPCs that already have a queued living-NPC beat schedule.
+    - Uses Tier-2 cadence (`TIER_BEAT_INTERVAL_DAYS['supporting']`, 10 days).
+    """
+    from .open_actions import LIVING_NPC_BEAT_HANDLER, build_living_npc_beat_schedule
+
+    already_scheduled: set[UUID] = set()
+    for row in state.scheduled_events:
+        if row.handler_id == LIVING_NPC_BEAT_HANDLER and row.status in {"queued", "running"}:
+            raw_actor = row.payload.get("actor_id")
+            if raw_actor is not None:
+                try:
+                    already_scheduled.add(UUID(str(raw_actor)))
+                except Exception:
+                    continue
+
+    existing_supporting = sum(
+        1
+        for other in state.entities.values()
+        if other.status == "active"
+        and other.kind in {"character", "person"}
+        and entity_simulation_tier(other) == "supporting"
+    )
+    remaining_slots = max(0, max_supporting - existing_supporting)
+    if remaining_slots == 0:
+        return []
+
+    planned: list[tuple[UUID, object]] = []
+    for entity_id in sorted(state.entities.keys(), key=str):
+        if remaining_slots <= 0:
+            break
+        entity = state.entities[entity_id]
+        if (
+            entity.status != "active"
+            or entity.kind not in {"character", "person"}
+            or entity_id == state.player_id
+            or entity_id in already_scheduled
+            or entity_simulation_tier(entity) != "background"
+        ):
+            continue
+        if suggest_tier_for_npc(state, entity_id, max_supporting=max_supporting) == "supporting":
+            schedule = build_living_npc_beat_schedule(
+                state,
+                entity_id,
+                first_tick=first_tick,
+                check_every_days=TIER_BEAT_INTERVAL_DAYS["supporting"],
+            )
+            planned.append((entity_id, schedule))
+            remaining_slots -= 1
+    return planned
