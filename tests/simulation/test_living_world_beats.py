@@ -2,6 +2,8 @@ from __future__ import annotations
 
 from uuid import UUID, uuid4
 
+import pytest
+
 from world_engine.content.living_world_presets import attach_living_world_v2
 from world_engine.domain.components import NpcInnerStateComponent, PlaceRoute
 from world_engine.domain.macro_evolution import (
@@ -14,6 +16,10 @@ from world_engine.domain.macro_evolution import (
 from world_engine.domain.models import TimeAdvancedEvent, WorldEntity, WorldState
 from world_engine.domain.npc_simulation_tier_events import NpcSimulationTierPromotedEvent
 from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER, OpenActionResolvedEvent
+from world_engine.domain.gameplay_events import (
+    LivingNpcActionRejectedEvent,
+    ScheduledEventCompletedEvent,
+)
 from world_engine.domain.reducers import apply_event, state_hash
 from world_engine.domain.world_constraints import LIVING_WORLD_TIER_PROMOTION_METADATA_KEY
 from world_engine.domain.travel_journey_events import TravelJourneyChangedEvent
@@ -176,6 +182,62 @@ def test_simulation_engine_settles_living_npc_and_macro_beats_deterministically(
     assert any(isinstance(e, MacroEvolutionRecordedEvent) for e in m_gate.events)
 
 
+def test_living_npc_rule_rejection_is_audited_and_consumes_only_its_beat():
+    world, _place_id, npc_id, companion_id = _world()
+    schedule = next(
+        row for row in world.scheduled_events
+        if row.handler_id == LIVING_NPC_BEAT_HANDLER and row.payload["actor_id"] == str(npc_id)
+    )
+    due = world.model_copy(update={"current_tick": schedule.due_tick})
+    engine = SimulationEngine()
+    context = SimulationContext(
+        world_id=UUID(int=51), branch_id=UUID(int=52), command_id=UUID(int=53),
+        ruleset_version="1.0.0", state_version=7, world_seed="living-rejection-seed",
+    )
+    request = engine._scheduled_decision_request(due, context, schedule)
+    response = DecisionResponse(
+        request_id=request.request_id,
+        state_version=context.state_version,
+        at_tick=due.current_tick,
+        source="model",
+        option_id="living_npc",
+        living_npc_decision="execute",
+        living_npc_state_hash=state_hash(due),
+        living_npc_intent={
+            "kind": "open_action",
+            "category": "social_gathering",
+            "action_summary": "在茶馆和苏青一起读书喝茶",
+            "duration_seconds": 3600,
+            "difficulty": "trivial",
+            "participant_ids": [str(companion_id)],
+            "on_success": {
+                "relation_labels": [{"target_id": str(uuid4()), "new_label": "friend", "reason": "书友相投"}],
+            },
+        },
+    )
+    resolution = engine._living_npc_beat_gate(
+        due, context.model_copy(update={"decision_responses": (response,)}), request, None,
+    )
+
+    assert resolution.outcome == "completed"
+    receipt, completion = resolution.events
+    assert isinstance(receipt, LivingNpcActionRejectedEvent)
+    assert isinstance(completion, ScheduledEventCompletedEvent)
+    assert receipt.rule_code == "open_action_relation_nonparticipant"
+    assert receipt.decision == "execute"
+    assert receipt.request_id == request.request_id
+    assert receipt.decision_state_hash == state_hash(due)
+
+    after = due
+    for event in resolution.events:
+        after = apply_event(after, event)
+    schedule_only = apply_event(due, completion)
+    assert state_hash(after) == state_hash(schedule_only)
+    advanced_schedule = next(row for row in after.scheduled_events if row.id == schedule.id)
+    assert advanced_schedule.completed_runs == schedule.completed_runs + 1
+    assert advanced_schedule.due_tick > schedule.due_tick
+
+
 def test_living_npc_beat_promotes_eligible_npc_only_in_opted_in_worlds():
     world, place_id, npc_id, _companion_id = _world()
     passerby_id = uuid4()
@@ -258,7 +320,7 @@ def test_living_npc_beat_promotes_eligible_npc_only_in_opted_in_worlds():
     ) == "background"
 
 
-def _living_npc_travel(risk: str):
+def _living_npc_travel(risk: str, *, route_available: bool = True, travel_permission: bool = True):
     world, origin_id, actor_id, _ = _world()
     beat = next(
         row for row in world.scheduled_events
@@ -269,13 +331,16 @@ def _living_npc_travel(risk: str):
     raw = world.model_dump(mode="json")
     raw["current_tick"] = beat.due_tick
     origin = raw["entities"][str(origin_id)]
-    origin["components"]["place"]["routes"] = [PlaceRoute(
-        route_id=route_id,
-        from_place_id=origin_id,
-        to_place_id=destination_id,
-        travel_ticks=600,
-        risk=risk,
-    ).model_dump(mode="json")]
+    origin["components"]["place"]["routes"] = (
+        [PlaceRoute(
+            route_id=route_id,
+            from_place_id=origin_id,
+            to_place_id=destination_id,
+            travel_ticks=600,
+            risk=risk,
+        ).model_dump(mode="json")]
+        if route_available else []
+    )
     macro = MacroStateComponent.model_validate(origin["components"]["macro_state"])
     rumor = RumorNote(
         rumor_id=source_id,
@@ -295,7 +360,7 @@ def _living_npc_travel(risk: str):
         "components": {"place": {"place_type": "site", "routes": []}},
     }
     raw["entities"][str(actor_id)]["components"]["capabilities"] = {
-        "grants": ["world.travel"],
+        "grants": ["world.travel"] if travel_permission else [],
         "restrictions": [],
     }
     state = WorldState.model_validate(raw)
@@ -325,6 +390,35 @@ def _living_npc_travel(risk: str):
         state, context.model_copy(update={"decision_responses": (response,)}), request, None,
     )
     return engine, state, context, departure, origin_id, actor_id, destination_id, source_id, rumor_text
+
+
+@pytest.mark.parametrize(
+    ("route_available", "travel_permission", "expected_code"),
+    [
+        (False, True, "travel_route_unavailable"),
+        (True, False, "travel_capability_required"),
+    ],
+)
+def test_living_npc_rejected_travel_consumes_beat_without_departure(
+    route_available, travel_permission, expected_code,
+):
+    _engine, initial, _context, resolution, _origin, _actor, _destination, _source, _text = _living_npc_travel(
+        "0", route_available=route_available, travel_permission=travel_permission,
+    )
+
+    assert resolution.outcome == "completed"
+    receipt, completion = resolution.events
+    assert isinstance(receipt, LivingNpcActionRejectedEvent)
+    assert isinstance(completion, ScheduledEventCompletedEvent)
+    assert receipt.decision == "travel"
+    assert receipt.rule_code == expected_code
+    assert not any(isinstance(event, TravelJourneyChangedEvent) for event in resolution.events)
+
+    after = initial
+    for event in resolution.events:
+        after = apply_event(after, event)
+    schedule_only = apply_event(initial, completion)
+    assert state_hash(after) == state_hash(schedule_only)
 
 
 def test_living_npc_travel_is_durable_and_publishes_only_at_replayable_arrival():

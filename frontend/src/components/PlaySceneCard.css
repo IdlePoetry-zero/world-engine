@@ -192,6 +192,10 @@
 .play-scene-macro-list .play-scene-list { margin-top: 2px; }
 .play-scene-macro-entry { display: grid; gap: 2px; padding: 7px 8px; background: #fcf7ea; border: 1px solid var(--scene-paper-line); border-radius: 4px; overflow-wrap: anywhere; }
 .play-scene-macro-entry > span, .play-scene-macro-entry > small { color: var(--scene-muted); font-size: 12px; }
+.play-scene-letter .play-scene-observe { justify-self: start; }
+.play-scene-letter-reply, .play-scene-letter-reply-form { display: grid; gap: 5px; margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--scene-paper-line); }
+.play-scene-letter-reply > strong, .play-scene-letter-reply-form label > span { color: var(--scene-green); font-size: 12px; }
+.play-scene-letter-reply-form textarea { width: 100%; min-height: 72px; resize: vertical; padding: 7px 8px; color: var(--scene-ink); background: #fffaf0; border: 1px solid var(--scene-paper-line); border-radius: 4px; font: inherit; font-size: 13px; line-height: 1.5; }
 
 .scene-play .scene-story { min-height: 580px; }
 .scene-play .scene-story .conversation-head { min-height: 60px; padding: 0 19px; border-color: var(--scene-paper-line); }

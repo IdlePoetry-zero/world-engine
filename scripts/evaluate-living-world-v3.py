@@ -14,7 +14,6 @@ import httpx
 from budgeted_cloud_retest import BudgetLedger, BudgetedDeepSeekTransport
 from world_engine.adapters.credentials import WindowsCredentialStore
 from world_engine.adapters.models import (
-    GenerationProfile,
     ModelGateway,
     ProviderKind,
     RoleTask,
@@ -234,6 +233,7 @@ class EvaluationTransport(httpx.AsyncHTTPTransport):
                 status=response.status_code,
                 model=data.get("model"),
                 usage=data.get("usage"),
+                finish_reason=((data.get("choices") or [{}])[0]).get("finish_reason"),
                 reply=message.get("content"),
                 error=(data.get("error") or {}).get("code"),
             ),
@@ -242,7 +242,7 @@ class EvaluationTransport(httpx.AsyncHTTPTransport):
 
 
 class Evaluator:
-    def __init__(self, label, routing):
+    def __init__(self, label, routing, *, budget_ledger=None):
         self.folder = DATA / label
         self.folder.mkdir(parents=True, exist_ok=True)
         self.routing = routing
@@ -252,8 +252,12 @@ class Evaluator:
         self.config = replace(
             store.config(store.provider(self.scope, "deepseek")), max_retries=0
         )
-        self.ledger = BudgetLedger(
-            DATA / "total.sqlite3", cap_micro_yuan=20_000_000, v3_comparison=True
+        # A reconciled V3 ledger exists on installations that initially shared V3 and V4.
+        # Older V3-only installations keep their original ledger and its reservations.
+        v3_only = DATA / "v3-only.sqlite3"
+        self.ledger = budget_ledger or BudgetLedger(
+            v3_only if v3_only.is_file() else DATA / "total.sqlite3",
+            cap_micro_yuan=20_000_000, v3_comparison=True,
         )
         self.starting_uncertain = self.ledger.summary()["uncertain_calls"]
         self.inner = EvaluationTransport(self.folder)
@@ -283,7 +287,7 @@ class Evaluator:
             if self.ledger.summary()["remaining_micro_yuan"] < input_rate * 1_048_576 + 3072 * output_rate:
                 model = "deepseek-flash"
         request = replace(
-            request, model=model, profile=GenerationProfile(max_output_tokens=3072)
+            request, model=model, profile=replace(request.profile, max_output_tokens=3072)
         )
         try:
             context = json.loads(request.messages[-1].content)
@@ -295,6 +299,10 @@ class Evaluator:
             role=request.role_task.value,
             model=model,
             preferred_model=preferred_model,
+            request_speed=request.profile.speed.value,
+            schema_ref=request.schema_ref,
+            schema_title=(request.output_schema or {}).get("title"),
+            deadline_seconds=request.timeout_policy.deadline_seconds if request.timeout_policy else None,
             context=context,
             request_id=request.trace_context.request_id,
             system_sha=hashlib.sha256(request.messages[0].content.encode()).hexdigest(),
@@ -424,8 +432,8 @@ class Evaluator:
                     "Budget guard stopped the evaluation; inspect the ledger"
                 )
 
-    async def world(self, theme, days, *, solo_focus=False):
-        state, people = opening(theme)
+    async def world(self, theme, days, *, solo_focus=False, opening_factory=opening, resume_rule_pause=False):
+        state, people = opening_factory(theme)
         if solo_focus:
             # Ask one spotlight character directly even when peers are in the room.
             # The character may still invite anyone eligible or choose to do nothing.
@@ -471,6 +479,8 @@ class Evaluator:
                 speed="balanced",
                 depth="standard",
             )
+        if resume_rule_pause and job.status.value == "paused" and (job.result or {}).get("outcome") == "rule_required":
+            job = repo.control_job(self.scope, job.job_id, "resume")
         lease = repo.claim_job("v3-eval", job_type=job.job_type, lease_seconds=180)
         if lease is None and job.status.value != "succeeded":
             raise RuntimeError(
@@ -525,6 +535,7 @@ class Evaluator:
                 self.folder / "events.jsonl",
                 dict(
                     outcome=result.outcome,
+                    reason=result.metrics.integration_boundary,
                     events=[e.model_dump(mode="json") for e in result.events],
                 ),
             )

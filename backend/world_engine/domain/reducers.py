@@ -19,6 +19,15 @@ from pydantic import TypeAdapter
 from pydantic_core import to_json, to_jsonable_python
 
 from .ambient_events import AmbientEventResolvedEvent, resolve_ambient_event_state
+from .async_letters import (
+    AsyncLetterChangedEvent,
+    AsyncLetterFollowupOpportunityScheduledEvent,
+    create_async_letter,
+    deliver_letters_for_actor,
+    known_letter_recipient_ids,
+    metadata_with_async_letters,
+    plan_async_letter_followup_opportunity,
+)
 from .social_contact_settlement import SocialContactSettledEvent, resolve_social_contact_state
 from .social_request_events import SocialRequestChangedEvent
 from .social_requests import (
@@ -172,12 +181,18 @@ from .gameplay_events import (
     ProductionQuotaRenewedEvent,
     RenewableResourceHarvestedEvent,
     ScheduledEventCompletedEvent,
+    LivingNpcActionRejectedEvent,
     ConsumedResourceFlow,
     MovementCompletedEvent,
     validate_author_replacement,
     validate_replacement,
 )
 from .cultivation_breakthrough_events import CultivationBreakthroughResolvedEvent
+from .artifacts import (
+    ARTIFACT_TRACKING_VERSION,
+    effective_artifact_location_id,
+    synchronize_carried_artifacts,
+)
 from .components import (
     COMPONENT_REGISTRY,
     CapabilitiesComponent,
@@ -198,6 +213,7 @@ from .components import (
     DailyRoutineComponent,
     PopulationAgeCohort,
     HistoricalEvidenceArtifact,
+    NarrativeArtifactComponent,
     NeedsComponent,
     NeedPressureComponent,
     ProgressionComponent,
@@ -221,6 +237,7 @@ from .inventory import FifoLotAllocation, allocate_fifo_lots, reduce_fifo_invent
 from .background_routine import advance_background_routine
 from .macro_evolution import (
     MacroEvolutionRecordedEvent,
+    ORGANIZATION_KINDS,
     RumorNote,
     append_local_rumor_to_macro_component,
     apply_macro_evolution_to_component,
@@ -544,7 +561,16 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
         if planned != journey:
             raise InvalidEvent("Stored journey does not match its authoritative transition.")
         entities = {**state.entities, actor.id: actor.model_copy(update={"location_id": location_id})}
-        updated = _validated_state(state, {"entities": entities, "travel_journeys": records, "scheduled_events": schedules})
+        entities = synchronize_carried_artifacts(entities, actor.id, location_id)
+        updates: dict[str, object] = {"entities": entities, "travel_journeys": records, "scheduled_events": schedules}
+        if event.operation in {"arrive", "interrupt"} and location_id is not None:
+            letters = deliver_letters_for_actor(
+                state.async_letters, actor_id=actor.id, place_id=location_id,
+                tick=state.current_tick, event_id=event.event_id,
+            )
+            if letters != state.async_letters:
+                updates["metadata"] = metadata_with_async_letters(state.metadata, letters)
+        updated = _validated_state(state, updates)
         if event.operation in {"arrive", "interrupt"}:
             from .npc_plan_review import wake_npc_social_response_after_scene_change
 
@@ -714,6 +740,124 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
         except (TypeError, ValueError) as exc:
             raise InvalidEvent("Social request transition could not be recomputed from current state.") from exc
         return _validated_state(state, updates)
+    if isinstance(event, AsyncLetterChangedEvent):
+        try:
+            event = AsyncLetterChangedEvent.model_validate(event.model_dump(mode="python"))
+            actor = state.entities.get(event.actor_id)
+            letter = event.resulting_letter
+            if (
+                actor is None or actor.kind not in {"character", "person"}
+                or actor.status != "active"
+                or event.operation == "send" and letter.sent_tick != state.current_tick
+            ):
+                raise InvalidEvent("An async letter transition must use its active actor and current tick.")
+            letters = list(state.async_letters)
+            existing = next((row for row in letters if row.letter_id == letter.letter_id), None)
+            if event.operation == "read":
+                if (
+                    existing is None or existing.revision != event.expected_revision
+                    or existing.recipient_id != actor.id or existing.delivered_tick is None
+                    or existing.read_tick is not None
+                ):
+                    raise InvalidEvent("A read receipt must target the recipient's current delivered letter.")
+                expected = existing.model_copy(update={
+                    "read_tick": state.current_tick,
+                    "revision": existing.revision + 1,
+                    "last_event_id": event.event_id,
+                })
+                if expected != letter or event.related_letter is not None:
+                    raise InvalidEvent("A read receipt must make only its exact one-revision change.")
+                letters = [expected if row.letter_id == expected.letter_id else row for row in letters]
+            else:
+                if existing is not None or letter.sender_id != actor.id:
+                    raise InvalidEvent("A new async letter must have a unique ID and match its active sender.")
+                recipient = state.entities.get(letter.recipient_id)
+                origin = state.entities.get(letter.origin_place_id)
+                if (
+                    recipient is None or recipient.kind not in {"character", "person"}
+                    or recipient.status != "active" or recipient.components.get("hidden") is True
+                    or origin is None or origin.kind not in {"place", "location"}
+                    or origin.status != "active" or actor.location_id != origin.id
+                ):
+                    raise InvalidEvent("An async letter requires an active recipient and a real writing place.")
+                if letter.reply_to_letter_id is None:
+                    if event.related_letter is not None or event.expected_revision != 0:
+                        raise InvalidEvent("A new async letter cannot invent a reply receipt.")
+                    if recipient.id not in known_letter_recipient_ids(state, actor.id):
+                        raise InvalidEvent("A new async letter can only address a person the sender knows.")
+                    expected = create_async_letter(
+                        state,
+                        letter_id=letter.letter_id,
+                        event_id=event.event_id,
+                        sender_id=actor.id,
+                        recipient_id=recipient.id,
+                        origin_place_id=origin.id,
+                        text=letter.text,
+                        sent_tick=state.current_tick,
+                        source_event_id=letter.source_event_id,
+                    )
+                    if expected != letter:
+                        raise InvalidEvent("Async letter delivery does not match the world's configured delivery setting.")
+                    letters.append(letter)
+                else:
+                    parent = next((row for row in letters if row.letter_id == letter.reply_to_letter_id), None)
+                    if (
+                        parent is None or event.related_letter is None
+                        or event.expected_revision != parent.revision
+                        or parent.recipient_id != actor.id or parent.sender_id != recipient.id
+                        or parent.delivered_tick is None or parent.reply_letter_id is not None
+                    ):
+                        raise InvalidEvent("A reply must address the sender of an already delivered, unanswered letter.")
+                    expected_reply = create_async_letter(
+                        state,
+                        letter_id=letter.letter_id,
+                        event_id=event.event_id,
+                        sender_id=actor.id,
+                        recipient_id=parent.sender_id,
+                        origin_place_id=origin.id,
+                        text=letter.text,
+                        sent_tick=state.current_tick,
+                        reply_to_letter_id=parent.letter_id,
+                    )
+                    expected_parent = parent.model_copy(update={
+                        "read_tick": parent.read_tick if parent.read_tick is not None else state.current_tick,
+                        "reply_letter_id": letter.letter_id,
+                        "revision": parent.revision + 1,
+                        "last_event_id": event.event_id,
+                    })
+                    if expected_reply != letter or expected_parent != event.related_letter:
+                        raise InvalidEvent("A letter reply does not match its parent or the world's delivery setting.")
+                    letters = [expected_parent if row.letter_id == parent.letter_id else row for row in letters]
+                    letters.append(expected_reply)
+            return _validated_state(state, {"metadata": metadata_with_async_letters(state.metadata, letters)})
+        except InvalidEvent:
+            raise
+        except (TypeError, ValueError, KeyError) as exc:
+            raise InvalidEvent("Async letter transition could not be recomputed from current state.") from exc
+    if isinstance(event, AsyncLetterFollowupOpportunityScheduledEvent):
+        try:
+            event = AsyncLetterFollowupOpportunityScheduledEvent.model_validate(event.model_dump(mode="python"))
+            letter = next((item for item in state.async_letters if item.letter_id == event.letter_id), None)
+            if letter is None or letter.last_event_id != event.delivery_event_id:
+                raise InvalidEvent("A letter follow-up must name the exact event that delivered its unread letter.")
+            expected = plan_async_letter_followup_opportunity(
+                state,
+                letter,
+                world_id=event.world_id,
+                branch_id=event.branch_id,
+                command_id=event.command_id,
+                ruleset_version=event.ruleset_version,
+                delivery_event_id=event.delivery_event_id,
+            )
+            if expected != event or event.schedule.due_tick <= state.current_tick:
+                raise InvalidEvent("A letter follow-up must match the eligible recipient and normal beat cadence.")
+            if any(row.id == event.schedule.id for row in state.scheduled_events):
+                raise InvalidEvent("A letter follow-up schedule ID is already registered.")
+            return _validated_state(state, {"scheduled_events": [*state.scheduled_events, event.schedule]})
+        except InvalidEvent:
+            raise
+        except (TypeError, ValueError, KeyError) as exc:
+            raise InvalidEvent("A letter follow-up opportunity could not be recomputed from current state.") from exc
     if isinstance(event, SafeConductChangedEvent):
         return _validated_state(state, {"safe_conduct_treaties": apply_safe_conduct(state, event)})
     if isinstance(event, NpcPlanCreatedEvent):
@@ -910,7 +1054,15 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
             **state.entities,
             event.actor_id: actor.model_copy(update={"location_id": event.to_place_id}),
         }
-        updated = _validated_state(state, {"entities": entities})
+        entities = synchronize_carried_artifacts(entities, actor.id, event.to_place_id)
+        letters = deliver_letters_for_actor(
+            state.async_letters, actor_id=actor.id, place_id=event.to_place_id,
+            tick=event.arrived_tick, event_id=event.event_id,
+        )
+        updates: dict[str, object] = {"entities": entities}
+        if letters != state.async_letters:
+            updates["metadata"] = metadata_with_async_letters(state.metadata, letters)
+        updated = _validated_state(state, updates)
         from .npc_plan_review import wake_npc_social_response_after_scene_change
 
         return wake_npc_social_response_after_scene_change(updated, actor.id)
@@ -1156,21 +1308,36 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
 
         if event.create_artifact is not None:
             holder_id = event.create_artifact.holder_id or actor.id
-            if holder_id not in {actor.id, location.id} and holder_id not in event.participant_ids:
-                raise InvalidEvent("Created narrative artifact holder must be co-located.")
+            if holder_id == location.id:
+                holder_location_id = location.id
+            else:
+                holder = entities.get(holder_id)
+                if (
+                    holder is None
+                    or holder.kind not in {"character", "person"}
+                    or holder.status != "active"
+                    or holder.location_id != location.id
+                    or (holder.id != actor.id and holder.id not in event.participant_ids)
+                ):
+                    raise InvalidEvent("Created narrative artifact holder must be an active co-located character or place.")
+                holder_location_id = holder.location_id
+            artifact_component = NarrativeArtifactComponent(
+                holder_id=holder_id,
+                origin_event_id=event.event_id,
+                created_tick=event.resolved_tick,
+                tracking_version=(
+                    ARTIFACT_TRACKING_VERSION if event.artifact_tracking_version is not None else None
+                ),
+            )
             artifact_id = uuid5(event.event_id, "open_action.artifact")
             entities[artifact_id] = WorldEntity(
                 id=artifact_id,
                 kind="item",
                 name=event.create_artifact.name,
-                location_id=location.id,
+                location_id=holder_location_id if event.artifact_tracking_version is not None else location.id,
                 components={
                     "public_description": event.create_artifact.description,
-                    "narrative_artifact": {
-                        "holder_id": str(holder_id),
-                        "origin_event_id": str(event.event_id),
-                        "created_tick": event.resolved_tick,
-                    },
+                    "narrative_artifact": artifact_component.model_dump(mode="json"),
                 },
             )
 
@@ -1181,18 +1348,56 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
                 artifact is None
                 or artifact.status != "active"
                 or artifact.kind != "item"
-                or artifact.location_id != location.id
+                or effective_artifact_location_id(entities, artifact) != location.id
             ):
                 raise InvalidEvent("Transferred narrative artifact must be an active co-located item.")
-            if new_holder_id not in {actor.id, location.id} and new_holder_id not in event.participant_ids:
-                raise InvalidEvent("Transferred narrative artifact target holder must be co-located.")
+            try:
+                artifact_state = NarrativeArtifactComponent.model_validate(
+                    artifact.components.get("narrative_artifact"),
+                )
+            except Exception as exc:
+                raise InvalidEvent("Transferred item has no valid current holder.") from exc
+            current_holder = entities.get(artifact_state.holder_id)
+            if (
+                current_holder is None
+                or current_holder.kind not in {"character", "person", "place", "location"}
+                or (current_holder.kind in {"character", "person"} and current_holder.id != actor.id)
+                or (current_holder.kind in {"place", "location"} and current_holder.id != location.id)
+            ):
+                raise InvalidEvent("Only the current item holder can authorize a transfer.")
+            if new_holder_id == location.id:
+                new_holder_location_id = location.id
+            else:
+                new_holder = entities.get(new_holder_id)
+                if (
+                    new_holder is None
+                    or new_holder.kind not in {"character", "person"}
+                    or new_holder.status != "active"
+                    or new_holder.location_id != location.id
+                    or (new_holder.id != actor.id and new_holder.id not in event.participant_ids)
+                ):
+                    raise InvalidEvent("Transferred narrative artifact target holder must be active and co-located.")
+                new_holder_location_id = new_holder.location_id
+            updated_artifact_state = artifact_state.model_copy(update={
+                "holder_id": new_holder_id,
+                "last_transfer_event_id": event.event_id,
+                "updated_tick": event.resolved_tick,
+                "tracking_version": (
+                    ARTIFACT_TRACKING_VERSION
+                    if event.artifact_tracking_version is not None or artifact_state.tracking_version is not None
+                    else None
+                ),
+            })
             artifact_components = dict(artifact.components)
-            meta = dict(artifact_components.get("narrative_artifact") or {})
-            meta["holder_id"] = str(new_holder_id)
-            meta["last_transfer_event_id"] = str(event.event_id)
-            meta["updated_tick"] = event.resolved_tick
-            artifact_components["narrative_artifact"] = meta
-            entities[artifact.id] = artifact.model_copy(update={"components": artifact_components})
+            artifact_components["narrative_artifact"] = updated_artifact_state.model_dump(mode="json")
+            entities[artifact.id] = artifact.model_copy(update={
+                "location_id": (
+                    new_holder_location_id
+                    if updated_artifact_state.tracking_version is not None
+                    else artifact.location_id
+                ),
+                "components": artifact_components,
+            })
 
         if event.leave_note is not None:
             recipient = entities.get(event.leave_note.recipient_id)
@@ -1270,6 +1475,13 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
         if region is None or region.kind not in {"place", "location"} or region.status != "active":
             raise InvalidEvent("Macro evolution requires an active place or region entity.")
         entities = dict(state.entities)
+        stance = event.add_org_stance
+        if stance is not None and stance.organization_id is not None:
+            author = entities.get(stance.organization_id)
+            if (author is None or author.kind not in ORGANIZATION_KINDS or author.location_id != region.id
+                    or author.status != "active" or stance.org_name != (author.name or str(author.id))
+                    or (author.components.get("hidden") and event.visibility.get("policy") == "public")):
+                raise InvalidEvent("The stance must belong to its registered local organization.")
         region_components = dict(region.components)
         region_components["macro_state"] = apply_macro_evolution_to_component(
             region_components.get("macro_state"), event,
@@ -2033,6 +2245,15 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
 
     if isinstance(event, ScheduledEventCompletedEvent):
         return _apply_scheduled_event_completion(state, event)
+
+    if isinstance(event, LivingNpcActionRejectedEvent):
+        expected_event_id = uuid5(
+            event.command_id,
+            f"{event.ruleset_version}:living_npc_action_rejected:{event.scheduled_event_id}",
+        )
+        if event.event_id != expected_event_id:
+            raise InvalidEvent("Living NPC rejection receipt id must be bound to its command and scheduled beat.")
+        return state
 
     if isinstance(event, NpcSimulationTierPromotedEvent):
         return _validated_state(state, apply_npc_simulation_tier_promotion(state, event))

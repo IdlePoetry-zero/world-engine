@@ -1,0 +1,365 @@
+{
+  "roles": {
+    "intent": {
+      "calls": 52,
+      "mean_input": 7578,
+      "mean_output": 444,
+      "p50": 3.178,
+      "p95": 6.822,
+      "max_seconds": 11.346,
+      "cache_percent": 84.65,
+      "peak_yuan": 0.318889
+    },
+    "commitment": {
+      "calls": 10,
+      "mean_input": 474,
+      "mean_output": 70,
+      "p50": 1.388,
+      "p95": 2.568,
+      "max_seconds": 2.568,
+      "cache_percent": 35.12,
+      "peak_yuan": 0.011791
+    },
+    "solo": {
+      "calls": 12,
+      "mean_input": 6372,
+      "mean_output": 909,
+      "p50": 6.827,
+      "p95": 13.862,
+      "max_seconds": 13.862,
+      "cache_percent": 63.61,
+      "peak_yuan": 0.144874
+    },
+    "ensemble": {
+      "calls": 103,
+      "mean_input": 6094,
+      "mean_output": 552,
+      "p50": 3.788,
+      "p95": 5.754,
+      "max_seconds": 10.348,
+      "cache_percent": 61.93,
+      "peak_yuan": 0.948487
+    },
+    "macro": {
+      "calls": 15,
+      "mean_input": 1720,
+      "mean_output": 991,
+      "p50": 5.143,
+      "p95": 11.617,
+      "max_seconds": 11.617,
+      "cache_percent": 69.45,
+      "peak_yuan": 0.135385
+    },
+    "npc_decision": {
+      "calls": 32,
+      "mean_input": 6183,
+      "mean_output": 524,
+      "p50": 3.997,
+      "p95": 11.467,
+      "max_seconds": 13.137,
+      "cache_percent": 55.69,
+      "peak_yuan": 0.313808
+    },
+    "npc_plan_review": {
+      "calls": 6,
+      "mean_input": 1237,
+      "mean_output": 1528,
+      "p50": 9.088,
+      "p95": 17.842,
+      "max_seconds": 17.842,
+      "cache_percent": 34.5,
+      "peak_yuan": 0.083158
+    },
+    "social_adjudication": {
+      "calls": 13,
+      "mean_input": 1742,
+      "mean_output": 311,
+      "p50": 2.992,
+      "p95": 3.782,
+      "max_seconds": 3.782,
+      "cache_percent": 46.91,
+      "peak_yuan": 0.056773
+    },
+    "gm_answer": {
+      "calls": 8,
+      "mean_input": 6069,
+      "mean_output": 927,
+      "p50": 7.217,
+      "p95": 8.115,
+      "max_seconds": 8.115,
+      "cache_percent": 44.29,
+      "peak_yuan": 0.114302
+    }
+  },
+  "providers_with_usage": 251,
+  "peak_yuan": 2.127466,
+  "validation_errors": [
+    {
+      "run": "v4-city-baseline",
+      "call": 15,
+      "role": "ensemble",
+      "error": "invalid_output"
+    },
+    {
+      "run": "v4-city-baseline",
+      "call": 34,
+      "role": "ensemble",
+      "error": "invalid_output"
+    },
+    {
+      "run": "v4-city-baseline",
+      "call": 49,
+      "role": "ensemble",
+      "error": "invalid_output"
+    },
+    {
+      "run": "v4-city-chapters",
+      "call": 9,
+      "role": "ensemble",
+      "error": "invalid_output"
+    },
+    {
+      "run": "v4-city-chapters",
+      "call": 19,
+      "role": "ensemble",
+      "error": "invalid_output"
+    },
+    {
+      "run": "v4-letter-normal-beats",
+      "call": 8,
+      "role": "ensemble",
+      "error": "invalid_output"
+    },
+    {
+      "run": "v4-letter-normal-beats",
+      "call": 14,
+      "role": "macro",
+      "error": "invalid_output"
+    },
+    {
+      "run": "v4-letter-normal-beats",
+      "call": 18,
+      "role": "ensemble",
+      "error": "invalid_output"
+    },
+    {
+      "run": "v4-letter-normal-beats",
+      "call": 22,
+      "role": "ensemble",
+      "error": "invalid_output"
+    }
+  ],
+  "missing_usage": [
+    {
+      "run": "v4-letter-routed",
+      "call": 1,
+      "error": "network",
+      "seconds": 5.945
+    }
+  ],
+  "labels": [
+    "v4-artifact",
+    "v4-artifact-paper",
+    "v4-artifact-registered",
+    "v4-artifact-retest",
+    "v4-artifact-stock",
+    "v4-cache-compact",
+    "v4-city-baseline",
+    "v4-city-chapters",
+    "v4-city-retest",
+    "v4-commitment-boundaries",
+    "v4-commitment-final",
+    "v4-commitments",
+    "v4-commitments-retest",
+    "v4-dialogue-first",
+    "v4-dialogue-retest",
+    "v4-letter",
+    "v4-letter-delivery",
+    "v4-letter-live",
+    "v4-letter-normal-beats",
+    "v4-letter-opportunity",
+    "v4-letter-routed"
+  ],
+  "structured_calls": 251,
+  "structured_failures": 9,
+  "first_pass_schema_percent": 96.41,
+  "world_actions": {
+    "v4-city-baseline": {
+      "periods": {
+        "first_30_days": {
+          "resolved_actions": 16,
+          "new_echoes": 6,
+          "rare_actions": 2,
+          "rare_percent": 12.5,
+          "rare_field_counts": {
+            "inscribe_core_memory": 0,
+            "evolved_life_pursuit": 0,
+            "reputation_tag": 0,
+            "inscribe_chapter_memory": 2
+          }
+        },
+        "entire_save": {
+          "resolved_actions": 35,
+          "new_echoes": 13,
+          "rare_actions": 9,
+          "rare_percent": 25.71,
+          "rare_field_counts": {
+            "inscribe_core_memory": 0,
+            "evolved_life_pursuit": 0,
+            "reputation_tag": 0,
+            "inscribe_chapter_memory": 9
+          }
+        }
+      },
+      "new_echo_settlements": [
+        {
+          "seed_event": "2b049bc7-4d8a-5421-89f6-e50879c3bafd",
+          "settlement_event": "f3994692-ef76-5f31-bcb4-f7012f0cd891",
+          "seed_day": 7.0,
+          "settlement_day": 13.041666666666666,
+          "seed": "底片边缘编号对上了，但还缺修理铺老门牌的实物照片，唐梨答应回去翻旧相册。",
+          "settlement": "旧相册翻出了能对上编号的那张门牌照，修理铺老门牌的事算是有了实物依据。"
+        },
+        {
+          "seed_event": "7070ed52-a7c6-5b9a-8fa3-e6177da76fad",
+          "settlement_event": "586f921d-fbd7-5012-81a7-5a5422fb6b13",
+          "seed_day": 10.0,
+          "settlement_day": 25.041666666666668,
+          "seed": "下次给唐梨带底片编号的誊抄小条，看谁先认出修理铺的老门牌。",
+          "settlement": "邵文的底片编号誊抄小条到手，修理铺老门牌对上了，只差唐梨把说明收尾。"
+        },
+        {
+          "seed_event": "6f4d2758-888c-56b9-904e-333e1d5e91f6",
+          "settlement_event": "2b834c83-d4e1-50ed-8233-ca280565487a",
+          "seed_day": 34.041666666666664,
+          "settlement_day": 40.0,
+          "seed": "唐梨与邵文约好，递完意见页就去旧照相馆翻那间修理铺的送洗存根。",
+          "settlement": "唐梨递完意见页，与邵文照约动身去旧照相馆翻送洗存根。"
+        }
+      ]
+    },
+    "v4-city-chapters": {
+      "periods": {
+        "first_30_days": {
+          "resolved_actions": 18,
+          "new_echoes": 14,
+          "rare_actions": 4,
+          "rare_percent": 22.22,
+          "rare_field_counts": {
+            "inscribe_core_memory": 0,
+            "evolved_life_pursuit": 0,
+            "reputation_tag": 0,
+            "inscribe_chapter_memory": 4
+          }
+        },
+        "entire_save": {
+          "resolved_actions": 18,
+          "new_echoes": 14,
+          "rare_actions": 4,
+          "rare_percent": 22.22,
+          "rare_field_counts": {
+            "inscribe_core_memory": 0,
+            "evolved_life_pursuit": 0,
+            "reputation_tag": 0,
+            "inscribe_chapter_memory": 4
+          }
+        }
+      },
+      "new_echo_settlements": [
+        {
+          "seed_event": "a8a2e7b2-eb7e-5fa0-8c5a-c31ae6d8bc28",
+          "settlement_event": "5260fde3-27bb-5070-a4b3-0c8a5dc92382",
+          "seed_day": 1.0416666666666667,
+          "settlement_day": 11.041666666666666,
+          "seed": "周远答应回头说说夜班借书的具体麻烦，等他有空再细谈。",
+          "settlement": "夜班借书的麻烦讲了一部分，署名的事仍没定论，唐梨说条款还得再对一对。"
+        },
+        {
+          "seed_event": "b43fc93d-f7c9-5524-bc49-1cbe9c0a090c",
+          "settlement_event": "d04ac372-e1a7-51d6-95e1-c274a2c33a78",
+          "seed_day": 13.0,
+          "settlement_day": 17.0,
+          "seed": "安宁抄给邵文的铺名末尾几字看不清，她说过两天找老登记员问问，让他跑城西前回来对一声。",
+          "settlement": "两人说定先找管旧登记的老登记员辨认抄件末尾的字，再谈城西那一趟。"
+        },
+        {
+          "seed_event": "d04ac372-e1a7-51d6-95e1-c274a2c33a78",
+          "settlement_event": "043f0300-fcd3-5b5c-b0fd-038a049fce5d",
+          "seed_day": 17.0,
+          "settlement_day": 19.0,
+          "seed": "老登记员是否认出了抄件末尾那几个字，安宁和邵文还得对一声。",
+          "settlement": "老登记员认出了抄件末尾那几个字，城西那家修车铺的铺名确认无误，邵文可以放心跑这一趟了。"
+        },
+        {
+          "seed_event": "d8591cf4-ddb2-59d8-8990-c828efd09499",
+          "settlement_event": "53eefd01-7bf1-51be-8d8a-97857f4fe01f",
+          "seed_day": 13.041666666666666,
+          "settlement_day": 21.041666666666668,
+          "seed": "条款对清了，接下来要看周远到底肯不肯在申请上署名，理事会下回开会前得有个说法。",
+          "settlement": "署名的事定了，周远答应联名，接下来的说法要等理事会开会才见分晓。"
+        }
+      ]
+    },
+    "v4-city-retest": {
+      "periods": {
+        "first_30_days": {
+          "resolved_actions": 21,
+          "new_echoes": 12,
+          "rare_actions": 11,
+          "rare_percent": 52.38,
+          "rare_field_counts": {
+            "inscribe_core_memory": 1,
+            "evolved_life_pursuit": 2,
+            "reputation_tag": 0,
+            "inscribe_chapter_memory": 10
+          }
+        },
+        "entire_save": {
+          "resolved_actions": 21,
+          "new_echoes": 12,
+          "rare_actions": 11,
+          "rare_percent": 52.38,
+          "rare_field_counts": {
+            "inscribe_core_memory": 1,
+            "evolved_life_pursuit": 2,
+            "reputation_tag": 0,
+            "inscribe_chapter_memory": 10
+          }
+        }
+      },
+      "new_echo_settlements": [
+        {
+          "seed_event": "25688cae-a968-59fe-a53d-5e004d238326",
+          "settlement_event": "035050da-0750-5118-9dab-6ca8c7082814",
+          "seed_day": 1.0,
+          "settlement_day": 7.0,
+          "seed": "带上这张有修理铺招牌的底片，去公交修理棚比一比门脸和屋檐下的铁字。",
+          "settlement": "带着有招牌的底片到修理棚比对了门脸与檐下铁字，方位基本确认。"
+        },
+        {
+          "seed_event": "2778d57b-51f7-5b71-ba40-8e33ececb2f7",
+          "settlement_event": "aab277b8-41a6-589f-9a12-a42dcf90caec",
+          "seed_day": 13.0,
+          "settlement_day": 17.0,
+          "seed": "等老工人翻出门牌旧称呼，再和安宁一起把底片街景对到今天的路口。",
+          "settlement": "两人把老工人提到的街角叫法和门牌号整理成单子，底片上的街景算是能落到今天的哪条路口了。"
+        },
+        {
+          "seed_event": "1bb61c67-6c3e-50ce-9a80-76d5bafe584e",
+          "settlement_event": "24fae666-2363-5a20-b91d-a0bff08d084f",
+          "seed_day": 25.041666666666668,
+          "settlement_day": 28.041666666666668,
+          "seed": "回理事会补齐夜班窗口方案的受理凭据，问清答复由谁通知。",
+          "settlement": "理事会补给了受理回执，答复由值班联系人转告，唐梨当场记下。"
+        }
+      ]
+    }
+  },
+  "v4_independent_cny_budget": {
+    "cap": 20,
+    "settled_conservative": 3.960862,
+    "unresolved_reservations": 2.121728,
+    "remaining": 13.91741,
+    "previous_version_charges": 0
+  }
+}

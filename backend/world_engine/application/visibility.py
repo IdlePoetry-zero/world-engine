@@ -13,9 +13,11 @@ from typing import Any
 from uuid import UUID
 
 from world_engine.agents import AgentKnowledge, AgentVisibleEntity
+from world_engine.domain.async_letters import project_async_letters_for_actor
 from world_engine.domain.components import (
     GovernanceComponent, KnowledgeRecord, LifeComponent, MarketComponent, NpcInnerStateComponent, OpenStateTagsComponent, SkillsComponent,
 )
+from world_engine.domain.artifacts import artifact_holder_id, effective_artifact_location_id
 from world_engine.domain.errors import InvalidEvent
 from world_engine.domain.leadership_ballots import vacant_leadership_office_holder
 from world_engine.domain.models import CalendarConfig, WorldState
@@ -348,16 +350,24 @@ def project_player_state(state: dict[str, Any], actor_id: str) -> dict[str, Any]
             continue
         own = entity_id == actor_id
         place = entity.get("kind") in {"place", "location"} and entity_id in known_places
-        present = bool(location) and entity.get("location_id") == location
+        holder_id = artifact_holder_id(entity)
+        carried = holder_id is not None and str(holder_id) == str(actor_id)
+        effective_location = effective_artifact_location_id(entities, entity) if holder_id is not None else entity.get("location_id")
+        present = bool(location) and str(effective_location) == location
         # Hidden entities require an observation/reveal event before inclusion.
-        if not own and entity_id not in observed_entities and entity.get("components", {}).get("hidden", False):
+        if (not own and not carried and entity_id not in observed_entities
+                and entity.get("components", {}).get("hidden", False)):
             continue
-        if not (own or place or present):
+        if not (own or place or present or carried):
             continue
         allowed = SELF_COMPONENTS if own else PUBLIC_COMPONENTS
+        if carried and entity.get("kind") == "item":
+            allowed = PUBLIC_COMPONENTS | frozenset({"narrative_artifact"})
         entry = {key: deepcopy(entity[key]) for key in ("id", "kind", "name") if key in entity}
-        if own or present or entity_id == location:
+        if own or present or entity_id == location or carried:
             entry.update({key: deepcopy(entity[key]) for key in ("location_id", "status") if key in entity})
+            if holder_id is not None:
+                entry["location_id"] = str(effective_location) if effective_location is not None else None
         entry["components"] = {
             key: deepcopy(value)
             for key, value in entity.get("components", {}).items()
@@ -595,6 +605,7 @@ def project_player_state(state: dict[str, Any], actor_id: str) -> dict[str, Any]
         "own_shipments": _participant_shipments(entities, actor_id, actor),
         "own_promises": _participant_promises(state, actor_id),
         "social_requests": _participant_social_requests(state, actor_id),
+        "own_private_letters": project_async_letters_for_actor(state, actor_id),
         "own_combat_truces": [
             own for value in state.get("combat_truce_offers", [])
             if (own := _combat_truce_for_actor(value, actor_id)) is not None

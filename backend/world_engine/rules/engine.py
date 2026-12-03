@@ -39,6 +39,7 @@ from world_engine.domain.organization_strategy import (
     organization_strategy_review_event_id,
 )
 from world_engine.domain.organization_strategy_events import OrganizationStrategyReviewResolvedEvent
+from world_engine.domain.artifacts import ARTIFACT_TRACKING_VERSION, effective_artifact_location_id
 from world_engine.domain.npc_commitments import MEETING_COMMITMENT_HANDLER, MEETING_COMMITMENT_VERSION
 from world_engine.domain.shipment_relief import plan_shipment_relief
 from world_engine.domain.shipment_relief_events import (
@@ -118,6 +119,7 @@ from world_engine.domain.components import (
     NeedPressureComponent,
     NpcInnerStateComponent,
     HistoricalEvidenceArtifact,
+    NarrativeArtifactComponent,
     PlaceComponent,
     PlaceRoute,
     ProductionRecipe,
@@ -266,6 +268,16 @@ from world_engine.domain.combat import (
     combat_death_protection_enabled,
 )
 from world_engine.domain.relationship_policy import settle_relationship_change
+from world_engine.domain.async_letters import (
+    AsyncLetterChangedEvent,
+    AsyncLetterRecord,
+    plan_async_letter_arrival_opportunities,
+    plan_async_letter_followup_opportunity,
+    async_letter_event_id,
+    async_letter_visibility,
+    create_async_letter,
+    known_letter_recipient_ids,
+)
 from world_engine.domain.open_actions import (
     OPEN_ACTION_POLICY,
     OPEN_ACTION_ROLL_LABEL,
@@ -293,6 +305,7 @@ from world_engine.domain.reducers import apply_event
 
 from .contracts import (
     ACTION_INTENT_ADAPTER,
+    AsyncLetterIntent,
     ActionIntent,
     AttemptCultivationBreakthroughIntent,
     AttendRelationshipMeetingIntent,
@@ -1030,6 +1043,8 @@ class RuleEngine:
             return self._explore(state, actor, action, context)
         if isinstance(action, SpeakIntent):
             return self._speak(state, actor, action, context)
+        if isinstance(action, AsyncLetterIntent):
+            return self._async_letter_action(state, actor, action, context)
         if isinstance(action, ImprovisedCheckIntent):
             return self._improvised_check(state, actor, action, context)
         if isinstance(action, OpenActionIntent):
@@ -1919,6 +1934,17 @@ class RuleEngine:
         if operation == "arrive":
             goal_event = opening_arrival_event(state, actor.id, journey.to_place_id, event.event_id)
             arrival_events: list[DomainEvent] = [event]
+            arrival_events.extend(plan_async_letter_arrival_opportunities(
+                state,
+                actor_id=actor.id,
+                place_id=journey.to_place_id,
+                tick=state.current_tick,
+                delivery_event_id=event.event_id,
+                world_id=context.world_id,
+                branch_id=context.branch_id,
+                command_id=context.command_id,
+                ruleset_version=context.ruleset_version,
+            ))
             if goal_event is not None:
                 arrival_events.append(goal_event)
             if journey.carried_rumor is not None and journey.carried_rumor_source_id is not None:
@@ -2152,6 +2178,17 @@ class RuleEngine:
             arrived_tick=state.current_tick + route.travel_ticks,
         )
         followup.append(movement)
+        followup.extend(plan_async_letter_arrival_opportunities(
+            state,
+            actor_id=actor.id,
+            place_id=intent.destination_id,
+            tick=movement.arrived_tick,
+            delivery_event_id=movement.event_id,
+            world_id=context.world_id,
+            branch_id=context.branch_id,
+            command_id=context.command_id,
+            ruleset_version=context.ruleset_version,
+        ))
         goal_event = opening_arrival_event(state, actor.id, intent.destination_id, movement.event_id)
         if goal_event is not None:
             followup.append(goal_event)
@@ -2673,18 +2710,49 @@ class RuleEngine:
                     artifact is None
                     or artifact.status != "active"
                     or artifact.kind != "item"
-                    or artifact.location_id != location.id
+                    or effective_artifact_location_id(state.entities, artifact) != location.id
                 ):
                     return self._rejected(
                         context,
                         "open_action_artifact_unavailable",
                         "Only an active co-located item entity can be transferred.",
                     )
-                if artifact.components.get("hidden") is True and artifact.id not in observed:
+                try:
+                    artifact_state = NarrativeArtifactComponent.model_validate(
+                        artifact.components.get("narrative_artifact"),
+                    )
+                except Exception:
+                    return self._rejected(
+                        context,
+                        "open_action_artifact_unavailable",
+                        "The item has no valid current holder.",
+                    )
+                current_holder = state.entities.get(artifact_state.holder_id)
+                if current_holder is None or current_holder.kind not in {
+                    "character", "person", "place", "location",
+                }:
+                    return self._rejected(
+                        context,
+                        "open_action_artifact_unavailable",
+                        "The item has no valid current holder.",
+                    )
+                if current_holder.kind in {"character", "person"} and current_holder.id != actor.id:
+                    return self._rejected(
+                        context,
+                        "open_action_artifact_not_holder",
+                        "Only the current holder can transfer a carried item.",
+                    )
+                if current_holder.kind in {"place", "location"} and current_holder.id != location.id:
+                    return self._rejected(
+                        context,
+                        "open_action_artifact_unavailable",
+                        "The item is not held at this place.",
+                    )
+                if not entity_visible_to_actor(state, actor.id, artifact.id):
                     return self._rejected(
                         context,
                         "open_action_artifact_unseen",
-                        "Hidden artifacts cannot be transferred before observation.",
+                        "The item is not visible to this character.",
                     )
                 new_holder = branch.transfer_artifact.new_holder_id
                 if new_holder not in {actor.id, location.id} and new_holder not in intent.participant_ids:
@@ -2706,6 +2774,26 @@ class RuleEngine:
                         context,
                         "open_action_note_recipient_unavailable",
                         "An asynchronous note requires an active, non-hidden character recipient.",
+                    )
+                if recipient.id not in known_letter_recipient_ids(state, actor.id):
+                    return self._rejected(
+                        context,
+                        "open_action_note_recipient_unknown",
+                        "A private letter can only be addressed to a person this character already knows.",
+                    )
+            if branch.letter_action is not None:
+                letter = next(
+                    (item for item in state.async_letters if item.letter_id == branch.letter_action.letter_id), None,
+                )
+                if (
+                    letter is None or letter.recipient_id != actor.id or letter.delivered_tick is None
+                    or branch.letter_action.operation == "read" and letter.read_tick is not None
+                    or branch.letter_action.operation == "reply" and letter.reply_letter_id is not None
+                ):
+                    return self._rejected(
+                        context,
+                        "open_action_letter_unavailable",
+                        "Only an unread or unanswered letter already delivered to this character can be used here.",
                     )
             return None
 
@@ -2764,6 +2852,47 @@ class RuleEngine:
             else intent.on_partial if outcome == "partial"
             else intent.on_failure
         )
+        private_letter_branches = (intent.on_success, intent.on_partial, intent.on_failure)
+        has_private_letter_action = any(
+            branch.leave_note is not None or branch.letter_action is not None
+            for branch in private_letter_branches
+        )
+        selected_letter_action = chosen.letter_action
+        selected_letter_send = chosen.leave_note is not None
+        private_letter_action = has_private_letter_action
+        safe_action_summary = intent.action_summary
+        if private_letter_action:
+            if selected_letter_send:
+                safe_action_summary = "把一封封好的信留在当前地点"
+            elif selected_letter_action is not None and selected_letter_action.operation == "read":
+                safe_action_summary = "在当前位置阅读一封已递达的信"
+            elif selected_letter_action is not None and selected_letter_action.operation == "reply":
+                safe_action_summary = "在当前位置写下回信并留待递送"
+            else:
+                safe_action_summary = "在当前位置处理一封信件"
+            # A letter intent can carry arbitrary narrative side effects even on its
+            # failed branch. Keep the physical action and its material cost while
+            # preventing those freeform effects from reaching witnesses or context.
+            chosen = chosen.model_copy(update={
+                "tag_changes": (),
+                "need_shifts": (),
+                "relation_shifts": (),
+                "relation_labels": (),
+                "skill_xp": (),
+                "witness_memory": None,
+                "resulting_mood": None,
+                "resulting_whim": None,
+                "inscribe_chapter_memory": None,
+                "inscribe_core_memory": None,
+                "evolved_life_pursuit": None,
+                "reputation_tag": None,
+                "rumor_seed": None,
+                "echo_seed": None,
+                "settled_echo_id": None,
+                "echo_settlement": None,
+                "create_artifact": None,
+                "transfer_artifact": None,
+            })
 
         end_tick = state.current_tick + duration if advance_clock else state.current_tick
         record_tick = end_tick
@@ -2780,7 +2909,7 @@ class RuleEngine:
             location_id=location.id,
             participant_ids=intent.participant_ids,
             category=intent.category,
-            action_summary=intent.action_summary,
+            action_summary=safe_action_summary,
             difficulty=intent.difficulty,
             skill_id=intent.skill_id,
             attribute_id=intent.attribute_id,
@@ -2797,25 +2926,34 @@ class RuleEngine:
             applied_relation_shifts=chosen.relation_shifts,
             applied_relation_labels=chosen.relation_labels,
             applied_skill_xp=chosen.skill_xp,
-            resulting_mood=chosen.resulting_mood,
-            resulting_whim=chosen.resulting_whim,
-            inscribe_chapter_memory=chosen.inscribe_chapter_memory,
-            inscribe_core_memory=chosen.inscribe_core_memory,
-            evolved_life_pursuit=chosen.evolved_life_pursuit,
-            reputation_tag=chosen.reputation_tag,
+            resulting_mood=None if private_letter_action else chosen.resulting_mood,
+            resulting_whim=None if private_letter_action else chosen.resulting_whim,
+            inscribe_chapter_memory=None if private_letter_action else chosen.inscribe_chapter_memory,
+            inscribe_core_memory=None if private_letter_action else chosen.inscribe_core_memory,
+            evolved_life_pursuit=None if private_letter_action else chosen.evolved_life_pursuit,
+            reputation_tag=None if private_letter_action else chosen.reputation_tag,
             rumor_seed=(
                 chosen.rumor_seed
-                if chosen.rumor_seed is not None
+                if not private_letter_action
+                and chosen.rumor_seed is not None
                 and intent.participant_ids
                 and chosen.rumor_seed == intent.action_summary
                 else None
             ),
-            echo_seed=chosen.echo_seed,
-            settled_echo_id=chosen.settled_echo_id,
-            echo_settlement=chosen.echo_settlement,
-            create_artifact=chosen.create_artifact,
-            transfer_artifact=chosen.transfer_artifact,
-            leave_note=chosen.leave_note,
+            echo_seed=None if private_letter_action else chosen.echo_seed,
+            settled_echo_id=None if private_letter_action else chosen.settled_echo_id,
+            echo_settlement=None if private_letter_action else chosen.echo_settlement,
+            create_artifact=None if private_letter_action else chosen.create_artifact,
+            transfer_artifact=None if private_letter_action else chosen.transfer_artifact,
+            artifact_tracking_version=(
+                ARTIFACT_TRACKING_VERSION
+                if not private_letter_action
+                and (chosen.create_artifact is not None or chosen.transfer_artifact is not None)
+                else None
+            ),
+            # New letter bodies are committed through a separate pair-private event.
+            # v1/v2 events retain their historical inbox semantics in the reducer.
+            leave_note=None,
             visibility={"policy": "subject_ids", "subject_ids": visible_subjects},
         )
 
@@ -2853,6 +2991,86 @@ class RuleEngine:
         events: list[DomainEvent] = [
             item for item in (inventory_event, consumed_event, *established_events, resolved_event) if item is not None
         ]
+
+        if chosen.letter_action is not None:
+            try:
+                letter_event = self._letter_action_event(
+                    state,
+                    actor,
+                    chosen.letter_action.letter_id,
+                    chosen.letter_action.operation,
+                    reply_text=chosen.letter_action.reply_text,
+                    context=context,
+                    sent_tick=record_tick,
+                )
+            except ValueError:
+                return self._rejected(
+                    context, "open_action_letter_unavailable",
+                    "Only a delivered letter addressed to this character can be read or answered.",
+                )
+            events.append(letter_event)
+            if chosen.letter_action.operation == "reply" and letter_event.resulting_letter.delivered_tick is not None:
+                opportunity = plan_async_letter_followup_opportunity(
+                    state,
+                    letter_event.resulting_letter,
+                    world_id=context.world_id,
+                    branch_id=context.branch_id,
+                    command_id=context.command_id,
+                    ruleset_version=context.ruleset_version,
+                    delivery_event_id=letter_event.event_id,
+                )
+                if opportunity is not None:
+                    events.append(opportunity)
+        elif chosen.leave_note is not None:
+            try:
+                letter_id = uuid5(
+                    context.command_id,
+                    f"{context.ruleset_version}:async_letter.open_action:{resolved_event_id}",
+                )
+                send_event_id = async_letter_event_id(
+                    context.command_id, context.ruleset_version, "send", letter_id, 0,
+                )
+                record = create_async_letter(
+                    state,
+                    letter_id=letter_id,
+                    event_id=send_event_id,
+                    sender_id=actor.id,
+                    recipient_id=chosen.leave_note.recipient_id,
+                    origin_place_id=location.id,
+                    text=chosen.leave_note.text,
+                    sent_tick=record_tick,
+                    source_event_id=resolved_event_id,
+                )
+                letter_event = AsyncLetterChangedEvent(
+                    event_id=send_event_id,
+                    world_id=context.world_id,
+                    branch_id=context.branch_id,
+                    command_id=context.command_id,
+                    ruleset_version=context.ruleset_version,
+                    actor_id=actor.id,
+                    operation="send",
+                    expected_revision=0,
+                    resulting_letter=record,
+                    visibility=async_letter_visibility(actor.id, chosen.leave_note.recipient_id),
+                )
+            except (KeyError, ValueError):
+                return self._rejected(
+                    context, "open_action_note_recipient_unknown",
+                    "The private letter could not be resolved under this world's delivery rules.",
+                )
+            events.append(letter_event)
+            if record.delivered_tick is not None:
+                opportunity = plan_async_letter_followup_opportunity(
+                    state,
+                    record,
+                    world_id=context.world_id,
+                    branch_id=context.branch_id,
+                    command_id=context.command_id,
+                    ruleset_version=context.ruleset_version,
+                    delivery_event_id=letter_event.event_id,
+                )
+                if opportunity is not None:
+                    events.append(opportunity)
 
         # Apply bounded skill XP gains to existing registered skills.
         if chosen.skill_xp and actor.components.get("skills") is not None:
@@ -2937,7 +3155,7 @@ class RuleEngine:
             })
 
         # Record scoped witness memories for actor + co-located participants only.
-        if chosen.witness_memory:
+        if chosen.witness_memory and not private_letter_action:
             witness_ids = (actor.id, *intent.participant_ids)
             for idx, witness_id in enumerate(witness_ids):
                 events.append(
@@ -2960,6 +3178,22 @@ class RuleEngine:
                         visibility={"policy": "subject_ids", "subject_ids": [str(witness_id)]},
                     )
                 )
+
+        if resolved_event.settled_echo_id and resolved_event.echo_settlement:
+            # The closed reminder leaves the active queue. Keep its conclusion with its owner
+            # even when this outcome contains no public witness memory.
+            events.append(KnowledgeAcquiredEvent(
+                event_id=self._event_id(context, "open_action.echo_closed"),
+                record={
+                    "id": str(self._event_id(context, "open_action.echo_closed.record")),
+                    "owner_id": str(actor.id), "subject_id": str(actor.id), "kind": "observation",
+                    "summary": "已办结：" + resolved_event.echo_settlement, "claim": resolved_event.echo_settlement,
+                    "action_outcome": outcome, "confidence": "1", "received_tick": record_tick,
+                    "source_event_id": str(resolved_event_id), "source_refs": [str(resolved_event_id)],
+                    "visibility": {"policy": "private"},
+                },
+                visibility={"policy": "subject_ids", "subject_ids": [str(actor.id)]},
+            ))
 
         # A no-clock NPC beat carries only logical duration; passive time costs are settled by the world clock.
         needs_event, deprivation = (
@@ -3024,7 +3258,7 @@ class RuleEngine:
             events.append(life_event)
 
         code = f"open_action_{outcome}"
-        message = f"{intent.action_summary} ({outcome})."
+        message = f"{safe_action_summary} ({outcome})."
         return self._resolution(
             state,
             context,
@@ -3163,6 +3397,136 @@ class RuleEngine:
             code="private_speech_recorded",
             message="The private utterance was recorded as a memory for its named audience.",
             details={"recipient_count": len(intent.target_ids)},
+            events=events,
+        )
+
+    def _letter_action_event(
+        self,
+        state: WorldState,
+        actor: WorldEntity,
+        letter_id: UUID,
+        operation: str,
+        *,
+        reply_text: str | None,
+        context: RuleContext,
+        sent_tick: int,
+    ) -> AsyncLetterChangedEvent:
+        letter = next((item for item in state.async_letters if item.letter_id == letter_id), None)
+        if (
+            letter is None or letter.recipient_id != actor.id or letter.delivered_tick is None
+            or letter.read_tick is not None and operation == "read"
+        ):
+            raise ValueError("the letter is not available to this recipient")
+        if operation == "read":
+            event_id = async_letter_event_id(
+                context.command_id, context.ruleset_version, "read", letter.letter_id, letter.revision,
+            )
+            resulting = letter.model_copy(update={
+                "read_tick": sent_tick,
+                "revision": letter.revision + 1,
+                "last_event_id": event_id,
+            })
+            return AsyncLetterChangedEvent(
+                event_id=event_id,
+                world_id=context.world_id,
+                branch_id=context.branch_id,
+                command_id=context.command_id,
+                ruleset_version=context.ruleset_version,
+                actor_id=actor.id,
+                operation="read",
+                expected_revision=letter.revision,
+                resulting_letter=resulting,
+                visibility=async_letter_visibility(letter.sender_id, letter.recipient_id),
+            )
+        if operation != "reply" or not isinstance(reply_text, str) or not reply_text.strip():
+            raise ValueError("a reply requires private text")
+        if letter.reply_letter_id is not None:
+            raise ValueError("the letter already has a reply")
+        origin = state.entities.get(actor.location_id) if actor.location_id is not None else None
+        if origin is None or origin.kind not in {"place", "location"} or origin.status != "active":
+            raise ValueError("a reply must be written at an active place")
+        reply_id = uuid5(
+            context.command_id,
+            f"{context.ruleset_version}:async_letter.reply:{letter.letter_id}:{letter.revision}",
+        )
+        event_id = async_letter_event_id(
+            context.command_id, context.ruleset_version, "send", reply_id, letter.revision,
+        )
+        reply = create_async_letter(
+            state,
+            letter_id=reply_id,
+            event_id=event_id,
+            sender_id=actor.id,
+            recipient_id=letter.sender_id,
+            origin_place_id=origin.id,
+            text=reply_text,
+            sent_tick=sent_tick,
+            reply_to_letter_id=letter.letter_id,
+        )
+        parent_after_reply = letter.model_copy(update={
+            "read_tick": letter.read_tick if letter.read_tick is not None else sent_tick,
+            "reply_letter_id": reply_id,
+            "revision": letter.revision + 1,
+            "last_event_id": event_id,
+        })
+        return AsyncLetterChangedEvent(
+            event_id=event_id,
+            world_id=context.world_id,
+            branch_id=context.branch_id,
+            command_id=context.command_id,
+            ruleset_version=context.ruleset_version,
+            actor_id=actor.id,
+            operation="send",
+            expected_revision=letter.revision,
+            resulting_letter=reply,
+            related_letter=parent_after_reply,
+            visibility=async_letter_visibility(letter.sender_id, letter.recipient_id),
+        )
+
+    def _async_letter_action(
+        self,
+        state: WorldState,
+        actor: WorldEntity,
+        intent: AsyncLetterIntent,
+        context: RuleContext,
+    ) -> RuleResolution:
+        try:
+            event = self._letter_action_event(
+                state,
+                actor,
+                intent.letter_id,
+                intent.operation,
+                reply_text=intent.reply_text,
+                context=context,
+                sent_tick=state.current_tick,
+            )
+        except (KeyError, ValueError):
+            return self._rejected(
+                context,
+                "async_letter_unavailable",
+                "Only a letter delivered to this character can be read or answered.",
+            )
+        events: list[DomainEvent] = [event]
+        if intent.operation == "reply" and event.resulting_letter.delivered_tick is not None:
+            opportunity = plan_async_letter_followup_opportunity(
+                state,
+                event.resulting_letter,
+                world_id=context.world_id,
+                branch_id=context.branch_id,
+                command_id=context.command_id,
+                ruleset_version=context.ruleset_version,
+                delivery_event_id=event.event_id,
+            )
+            if opportunity is not None:
+                events.append(opportunity)
+        return self._resolution(
+            state,
+            context,
+            status="succeeded",
+            code=f"async_letter_{intent.operation}",
+            message=("A delivered private letter was marked read." if intent.operation == "read"
+                     else "A private reply was recorded under this world's delivery rules."),
+            details={"letter_id": str(intent.letter_id)},
             events=events,
         )
 

@@ -943,6 +943,32 @@ class HistoricalEvidenceArtifact(ComponentModel):
         return self
 
 
+class NarrativeArtifactComponent(BaseModel):
+    """Typed holder and provenance data for one unique physical item.
+
+    This component keeps the pre-existing JSON shape stable: optional fields
+    are omitted when absent, and legacy artifacts therefore retain their
+    original state hashes during replay.
+    """
+
+    model_config = ConfigDict(
+        extra="forbid",
+        frozen=True,
+        str_strip_whitespace=True,
+        validate_assignment=True,
+        allow_inf_nan=False,
+    )
+
+    holder_id: UUID
+    origin_event_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    created_tick: Tick | None = Field(default=None, exclude_if=lambda value: value is None)
+    last_transfer_event_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    updated_tick: Tick | None = Field(default=None, exclude_if=lambda value: value is None)
+    tracking_version: Literal["held_item_location.v1"] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
+
+
 class RelationshipDisclosureReceipt(BaseModel):
     """Immutable provenance for one recipient's report of a partner's words."""
 
@@ -1364,6 +1390,7 @@ COMPONENT_REGISTRY: dict[str, ComponentSpec] = {
     "hidden": ComponentSpec(StrictBool, _ALL_ENTITIES, replaceable=False),
     "parent_id": ComponentSpec(UUID, _ALL_ENTITIES, replaceable=False),
     "historical_evidence": ComponentSpec(HistoricalEvidenceArtifact, frozenset({"item"}), replaceable=False),
+    "narrative_artifact": ComponentSpec(NarrativeArtifactComponent, frozenset({"item"}), replaceable=False),
     "investigation_case": ComponentSpec(InvestigationCaseDefinition, frozenset({"item"}), replaceable=False),
     "open_state_tags": ComponentSpec(OpenStateTagsComponent, _ALL_ENTITIES, replaceable=False),
     "inner_state": ComponentSpec(NpcInnerStateComponent, _CHARACTERS, replaceable=False),

@@ -62,6 +62,7 @@ function render(state, props = {}) {
     canPrepareAction: true,
     canPlanRoute: true,
     onPrepareDraft() {},
+    onPrepareAction() {},
     onPlanRoute() {},
     onOpenInvestigation() {},
     onOpenJourney() {},
@@ -147,6 +148,33 @@ test('travel shows the known destination and arrival without showing previous lo
   assert.ok(!traveling.includes('河堤修缮'))
   assert.ok(!traveling.includes('旧桥坍塌'))
   assert.doesNotMatch(traveling, /店员|建立私人案卷|可走路线/)
+})
+
+test('delivered private letters show read and reply controls from the player projection', () => {
+  const letter = {
+    letter_id: 'letter-private-id',
+    sender_id: 'clerk',
+    sender_name: '店员',
+    recipient_id: 'player',
+    recipient_name: '行者',
+    text: '底片已经洗好了。',
+    sent_tick: '72000',
+    delivery_status: 'delivered',
+    can_read: true,
+    can_reply: true,
+  }
+  const html = render({ ...projection, own_private_letters: [letter] })
+  assert.match(html, /私人信件/)
+  assert.match(html, /底片已经洗好了。/)
+  assert.match(html, /阅读并标记已读/)
+  assert.match(html, /写一段回信/)
+  assert.match(html, /预览回信/)
+  assert.doesNotMatch(html, /letter-private-id/)
+
+  const pendingHtml = render({ ...projection, own_private_letters: [{
+    ...letter, delivery_status: 'pending_delivery', can_read: false, can_reply: false,
+  }] })
+  assert.doesNotMatch(pendingHtml, /底片已经洗好了。/)
 })
 
 test('a present character shows public hours, the player’s own promises and dated known changes', () => {

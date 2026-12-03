@@ -26,10 +26,12 @@ from world_engine.application.worker_lease import safe_failure_trace
 from world_engine.domain.macro_evolution import (
     MACRO_EVOLUTION_BEAT_HANDLER,
     MacroClockCategory,
+    ORGANIZATION_KINDS,
     MacroEvolutionRecordedEvent,
     MacroProgressClock,
     MacroStateComponent,
     OrgStanceNote,
+    project_public_macro_state,
     RumorNote,
     WorldPulseNote,
 )
@@ -58,6 +60,7 @@ class _MacroProposalEnvelope(BaseModel):
     pulse_mood_hint: str = Field(default="", max_length=64)
     pulse_duration_days: StrictInt = Field(default=14, ge=3, le=3_650)
     rumor_text: str | None = Field(default=None, min_length=1, max_length=240)
+    org_stance_organization_id: UUID | None = None
     org_stance_name: str | None = Field(default=None, min_length=1, max_length=120)
     org_stance_summary: str | None = Field(default=None, min_length=1, max_length=240)
     org_stance_clock_id: UUID | None = None
@@ -72,10 +75,10 @@ _MACRO_DIRECTOR_SYSTEM_PROMPT = (
     "1. 进程钟（Progress Clock）是双向动态的：若有人持续维护或条件好转，可用负数 clock_tick_delta（如 -1）回退进度；"
     "若放任不管或矛盾累积，可用正数（如 +1）推进进度；填满格数将触发不可逆的世界伤痕。\n"
     "2. 若当前没有活跃进程钟但地区存在潜在矛盾或新机遇，可提议 1 个新的进程钟（填写 new_clock_title/category/consequence）。\n"
-    "3. 世界的呼吸感（pulse_text，可选）与组织集体动向（org_stance_name / org_stance_summary，可选）："
+    "3. 世界的呼吸感（pulse_text，可选）与组织集体动向（org_stance_organization_id / org_stance_summary，可选）："
     "可顺手写 1 条贴合本世界观的当下氛围脉动（pulse_text）或民间传闻（rumor_text）；"
     "若某个活跃进程钟推进到关键节点，或本地组织/社区/行业/宗门自然做出公开集体反应（如贴出告示、调班、限流、募捐、征集线索），"
-    "可顺手填写 org_stance_name 与 org_stance_summary（可关联已有 org_stance_clock_id）。\n"
+    "仅在 local_organizations 中确有该组织时复制 org_stance_organization_id 与 org_stance_summary。说明其根据何种事实作了什么公开决定；不替机构宣称执行了未结算的交易或调班。若是对某一进程的回应，org_stance_clock_id 原样复制该进程 ID。\n"
     "4. 分层新陈代谢与世界铁律：若上下文提供 world_constraints，它们是最高优先级红线，严禁违反。"
     "一档关键人物默认不因偶然杂事退场，但仍尊重本世界观的自然寿限与大势（除非铁律显式禁止）；三档背景居民与街坊生态则可更自然地来去更替。\n"
     "5. 若这段时间一切平稳且无需更新氛围脉动，返回 decision='defer'。\n"
@@ -254,7 +257,7 @@ async def invoke_macro_evolution_beat(operations, repository, scope, lease, job,
         for row in view.state.ambient_events if row.proposal.kind == "local_observation"
         and row.proposal.place_id == region.id and row.start_tick <= current_tick
     ][-8:]
-    organizations = [e for e in visible_locals if e.kind in {"organization", "government", "company", "faction", "polity"}]
+    organizations = [e for e in visible_locals if e.kind in ORGANIZATION_KINDS]
     public_employers = {e.id for e in organizations}
     prompt_payload: dict[str, Any] = {
         "world": {
@@ -275,10 +278,12 @@ async def invoke_macro_evolution_beat(operations, repository, scope, lease, job,
                     "public_pulse_ids",
                     "public_rumor_ids",
                     "public_org_stance_ids",
+                    "org_stances",
                 },
             ),
+            "current_public_stances": (project_public_macro_state(raw_macro, current_tick=current_tick) or {}).get("org_stances", []),
             "sample_residents": local_residents,
-            "local_organizations": [{"name": e.name, "public_role": e.components.get("public_role")} for e in organizations[:12]],
+            "local_organizations": [{"id": str(e.id), "name": e.name, "public_role": e.components.get("public_role")} for e in organizations[:12]],
             "recent_local_observations": observations,
             "open_local_jobs": [row.title for row in view.state.work_postings if row.location_id == region.id
                                 and row.employer_id in public_employers and row.status == "open"
@@ -383,7 +388,8 @@ async def invoke_macro_evolution_beat(operations, repository, scope, lease, job,
             updated_tick=view.state.current_tick,
         )
     add_org_stance = None
-    if proposal.org_stance_name and proposal.org_stance_summary:
+    organization = next((e for e in organizations[:12] if e.id == proposal.org_stance_organization_id), None)
+    if organization is not None and proposal.org_stance_summary:
         related_clock_id = (
             proposal.org_stance_clock_id
             if proposal.org_stance_clock_id in valid_clock_ids
@@ -392,9 +398,10 @@ async def invoke_macro_evolution_beat(operations, repository, scope, lease, job,
         add_org_stance = OrgStanceNote(
             stance_id=uuid5(
                 schedule.id,
-                f"org_stance:{schedule.completed_runs}:{proposal.org_stance_name}:{proposal.org_stance_summary}",
+                f"org_stance:{schedule.completed_runs}:{organization.id}",
             ),
-            org_name=proposal.org_stance_name,
+            organization_id=organization.id,
+            org_name=organization.name or str(organization.id),
             summary=proposal.org_stance_summary,
             related_clock_id=related_clock_id,
             updated_tick=view.state.current_tick,

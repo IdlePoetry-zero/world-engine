@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import hashlib
+import json
 from decimal import Decimal, localcontext
-from typing import Literal
+from typing import Any, Literal
 from uuid import UUID, uuid4, uuid5
 
 from pydantic import Field, StrictInt, field_validator, model_validator
@@ -961,6 +963,36 @@ class ScheduledEventCompletedEvent(ContractModel):
     scheduled_event_id: UUID
     expected_revision: int = Field(ge=1)
     visibility: JsonObject = Field(default_factory=lambda: {"policy": "author_only"})
+
+
+class LivingNpcActionRejectedEvent(ContractModel):
+    """Trusted receipt for an autonomous NPC action refused by registered rules."""
+
+    type: Literal["core.living_npc_action_rejected.v1"] = "core.living_npc_action_rejected.v1"
+    event_id: UUID
+    world_id: UUID
+    branch_id: UUID
+    command_id: UUID
+    ruleset_version: str = Field(min_length=1, max_length=100)
+    scheduled_event_id: UUID
+    expected_revision: int = Field(ge=1)
+    actor_id: UUID
+    request_id: UUID
+    decision: Literal["execute", "travel"]
+    decision_state_hash: str = Field(pattern=r"^[0-9a-f]{64}$")
+    decision_digest: str = Field(pattern=r"^[0-9a-f]{64}$")
+    rule_code: str = Field(min_length=1, max_length=120, pattern=r"^[a-zA-Z][a-zA-Z0-9_.-]*$")
+    visibility: JsonObject = Field(default_factory=lambda: {"policy": "author_only"})
+
+
+def living_npc_rejection_event_id(command_id: UUID, ruleset_version: str, schedule_id: UUID) -> UUID:
+    return uuid5(command_id, f"{ruleset_version}:living_npc_action_rejected:{schedule_id}")
+
+
+def living_npc_decision_digest(decision: Any) -> str:
+    payload = decision.model_dump(mode="json") if hasattr(decision, "model_dump") else decision
+    canonical = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=False)
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 class ResourceAccountOpenedEvent(ContractModel):

@@ -21,6 +21,7 @@ from sqlalchemy.orm import Session, aliased, defer
 
 from world_engine.domain.ambient_events import AmbientEventResolvedEvent
 from world_engine.domain.social_contact_settlement import SocialContactSettledEvent
+from world_engine.domain.gameplay_events import LivingNpcActionRejectedEvent
 from world_engine.domain.errors import (
     AccessDenied,
     BranchBusy,
@@ -2192,6 +2193,113 @@ class WorldRepository:
         ):
             raise InvalidEvent("A living NPC departure must exactly match its generated scheduled-beat batch.")
 
+    def _validate_living_npc_action_rejection_in_session(
+        self, session, scope, role, world, branch, leased_job, lease, command, events, receipt,
+    ) -> None:
+        """Recompute a rejected autonomous choice before accepting its receipt and consumed beat."""
+        from world_engine.domain.gameplay_events import (
+            LivingNpcActionRejectedEvent,
+            ScheduledEventCompletedEvent,
+            living_npc_decision_digest,
+        )
+        from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER, LIVING_NPC_BEAT_VERSION
+        from world_engine.domain.reducers import state_hash
+        from world_engine.simulation.contracts import DecisionResponse, SimulationContext, WorldAdvancePlan
+        from world_engine.simulation.engine import SimulationEngine
+
+        if (
+            not isinstance(receipt, LivingNpcActionRejectedEvent)
+            or lease is None
+            or leased_job.job_type != "simulation.world_advance"
+            or role != MembershipRole.OWNER
+            or world.owner_id != scope.user_id
+            or command.actor_id != scope.user_id
+            or command.command_type != "simulation.window"
+        ):
+            raise AccessDenied("A living NPC rejection receipt requires the canonical owner's world advancement lease.")
+        try:
+            plan = WorldAdvancePlan.model_validate(leased_job.payload_json["plan"])
+            state = self._checked_branch_state(branch)
+            pending = DecisionResponse.model_validate(leased_job.payload_json["pending_decision"])
+        except (KeyError, TypeError, ValueError, ValidationError) as error:
+            raise AccessDenied("A living NPC rejection receipt requires its persisted plan, state, and model decision.") from error
+
+        if (
+            plan.started_tick is None
+            or not plan.started_tick <= state.current_tick < plan.target_tick
+            or leased_job.committed_through_tick != state.current_tick
+            or command.expected_state_version != branch.state_version
+            or command.command_id != uuid5(leased_job.job_id, f"window:{branch.state_version}")
+            or command.payload != {"job_id": str(leased_job.job_id), "next_tick": str(state.current_tick)}
+            or (receipt.world_id, receipt.branch_id, receipt.command_id, receipt.ruleset_version)
+            != (world.world_id, branch.branch_id, command.command_id, world.ruleset_version)
+            or pending.source != "model"
+            or pending.option_id != "living_npc"
+            or pending.living_npc_decision != receipt.decision
+            or pending.living_npc_state_hash != state_hash(state)
+            or receipt.decision_state_hash != pending.living_npc_state_hash
+            or receipt.decision_digest != living_npc_decision_digest(pending)
+            or pending.at_tick != state.current_tick
+            or pending.state_version != branch.state_version
+            or pending.request_id != receipt.request_id
+            or receipt.actor_id == state.player_id
+        ):
+            raise AccessDenied("The rejection receipt does not match its current persisted autonomous decision.")
+        self._require_uncontrolled_npc(session, scope, world, role, receipt.actor_id)
+        actor = state.entities.get(receipt.actor_id)
+        if actor is None or actor.kind not in {"character", "person"} or actor.status != "active":
+            raise AccessDenied("Only an active uncontrolled NPC can consume a rejected living beat.")
+
+        schedules = [
+            row for row in state.scheduled_events
+            if row.handler_id == LIVING_NPC_BEAT_HANDLER
+            and row.handler_version == LIVING_NPC_BEAT_VERSION
+            and row.status == "queued"
+            and row.due_tick == state.current_tick
+            and row.id == receipt.scheduled_event_id
+            and row.revision == receipt.expected_revision
+            and row.payload.get("actor_id") == str(receipt.actor_id)
+        ]
+        if len(schedules) != 1:
+            raise AccessDenied("The rejection receipt has no unique due living beat for its actor.")
+
+        world_seed = state.metadata.get("generation_seed")
+        if world_seed is None:
+            world_seed = state.metadata.get("seed")
+        context = SimulationContext(
+            world_id=world.world_id,
+            branch_id=branch.branch_id,
+            command_id=command.command_id,
+            command_actor_id=command.actor_id,
+            state_version=branch.state_version,
+            world_seed=str(world.world_id if world_seed is None or world_seed == "" else world_seed),
+            ruleset_version=world.ruleset_version,
+            speed=leased_job.payload_json.get("speed", "balanced"),
+            depth=leased_job.payload_json.get("depth", "deep"),
+            externally_controlled_actor_ids=frozenset(session.scalars(select(ActorControlRow.actor_id).where(
+                ActorControlRow.world_id == world.world_id,
+            ))),
+            decision_responses=(pending,),
+        )
+        engine = SimulationEngine()
+        request = engine._scheduled_decision_request(state, context, schedules[0])
+        if request.request_id != pending.request_id or request.actor_id != receipt.actor_id:
+            raise AccessDenied("The rejection receipt is not bound to this scheduled actor decision.")
+        try:
+            expected = engine._living_npc_beat_gate(state, context, request, None)
+        except Exception as error:
+            raise InvalidEvent("The persisted NPC rejection no longer resolves from this checkpoint.") from error
+        expected_receipts = [event for event in expected.events if isinstance(event, LivingNpcActionRejectedEvent)]
+        if (
+            expected.outcome not in {"completed", "advanced"}
+            or len(expected_receipts) != 1
+            or expected_receipts[0] != receipt
+            or len(expected.events) != 2
+            or not isinstance(expected.events[1], ScheduledEventCompletedEvent)
+            or tuple(events) != expected.events
+        ):
+            raise InvalidEvent("A living NPC rule rejection must exactly match its effect-free consumed-beat batch.")
+
     def _find_journey_resolution_events_in_session(self, session, world_id, branch, requested, *, through_seq=None):
         remaining = {str(item) for item in requested}
         found = {}
@@ -2883,6 +2991,16 @@ class WorldRepository:
                             raise AccessDenied("Autonomous attendance requires the canonical world owner.")
                         if isinstance(event, NpcAttendanceStartedEvent):
                             self._require_uncontrolled_npc(session, scope, world, role, event.attendance.actor_id)
+                rejection_receipts = [
+                    event for event in typed_events if isinstance(event, LivingNpcActionRejectedEvent)
+                ]
+                if rejection_receipts:
+                    if len(rejection_receipts) != 1:
+                        raise InvalidEvent("A command cannot repeat a living NPC rejection receipt.")
+                    self._validate_living_npc_action_rejection_in_session(
+                        session, scope, role, world, branch, leased_job, lease,
+                        command, typed_events, rejection_receipts[0],
+                    )
                 travel_events = [event for event in typed_events if isinstance(event, TravelJourneyChangedEvent)]
                 itinerary_cursor_to_write = None
                 itinerary_care_projection = None

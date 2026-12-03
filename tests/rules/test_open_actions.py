@@ -498,6 +498,8 @@ def test_open_action_can_optionally_settle_one_due_echo_and_replay_without_clear
     assert state_hash(after) == state_hash(replayed)
     remaining = after.entities[actor].components["inner_state"]["pending_echoes"]
     assert [item["echo_id"] for item in remaining] == [str(future_id)]
+    closure, = [k for k in after.knowledge if k.claim == resolved.echo_settlement]
+    assert closure.owner_id == actor and closure.source_event_id == resolved.event_id
 
     # Fields absent from pre-feature event payloads stay absent when loaded and serialized.
     legacy_payload = resolved.model_dump(mode="json")

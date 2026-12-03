@@ -6,6 +6,7 @@ import base64
 import binascii
 import hashlib
 import json
+from collections.abc import Mapping
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation, localcontext
 from enum import StrEnum
@@ -16,6 +17,14 @@ from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationInfo, fi
 from pydantic_core import to_jsonable_python
 
 from .ambient_events import AmbientEventRecord, AmbientEventResolvedEvent
+from .async_letters import (
+    ASYNC_LETTER_STORE_METADATA_KEY,
+    AsyncLetterChangedEvent,
+    AsyncLetterFollowupOpportunityScheduledEvent,
+    AsyncLetterRecord,
+    AsyncLetterStore,
+    async_letters_from_metadata,
+)
 from .social_contact_settlement import SocialContactSettledEvent
 from .social_request_events import SocialRequestChangedEvent
 from .social_requests import SocialRequestRecord, require_social_request_state
@@ -30,6 +39,7 @@ from .components import (
     GoalCondition,
     GoalRecord,
     HistoricalEvidenceArtifact,
+    NarrativeArtifactComponent,
     InvestigationCaseDefinition,
     HealthComponent,
     InventoryComponent,
@@ -51,6 +61,7 @@ from .components import (
     validate_components,
 )
 from .json_types import JsonObject, JsonScalar, JsonValue
+from .artifacts import effective_artifact_location_id
 from .investigation_cases import AccusationRepairOffer, InvestigationCaseFile, PublicAccusationCorrection
 from .family_kinship import MAX_KINSHIP_LINKS, KinshipLink, validate_kinship_graph
 from .family_events import KinshipLinkEndedEvent, KinshipLinkRecordedEvent
@@ -392,6 +403,34 @@ class WorldState(ContractModel):
     calendar: CalendarConfig = Field(default_factory=CalendarConfig)
     metadata: JsonObject = Field(default_factory=dict)
 
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_legacy_async_letters(cls, value: object) -> object:
+        """Move pre-container letter snapshots into the versioned metadata store."""
+        if not isinstance(value, Mapping) or "async_letters" not in value:
+            return value
+        payload = dict(value)
+        legacy_rows = payload.pop("async_letters")
+        raw_metadata = payload.get("metadata", {})
+        if not isinstance(raw_metadata, Mapping):
+            raise ValueError("World metadata must be a mapping when migrating async letters.")
+        metadata = dict(raw_metadata)
+        legacy_store = AsyncLetterStore(records=legacy_rows)
+        existing = metadata.get(ASYNC_LETTER_STORE_METADATA_KEY)
+        if existing is not None:
+            existing_store = AsyncLetterStore.model_validate(existing)
+            if legacy_store.records and legacy_store.records != existing_store.records:
+                raise ValueError("Legacy and versioned async-letter stores disagree.")
+        elif legacy_store.records:
+            metadata[ASYNC_LETTER_STORE_METADATA_KEY] = legacy_store.model_dump(mode="json")
+        payload["metadata"] = metadata
+        return payload
+
+    @property
+    def async_letters(self) -> list[AsyncLetterRecord]:
+        """Read-only compatibility view over private letters in metadata."""
+        return async_letters_from_metadata(self.metadata)
+
     @model_validator(mode="after")
     def validate_state_invariants(self, info: ValidationInfo) -> WorldState:
         if info.mode == "json":
@@ -615,6 +654,42 @@ class WorldState(ContractModel):
                 ):
                     raise ValueError("A collaborative activity must reference a registered active place.")
             social_request_ids.add(request.request_id)
+        async_letters = self.async_letters
+        async_letter_by_id: dict[UUID, AsyncLetterRecord] = {}
+        for letter in async_letters:
+            if letter.letter_id in async_letter_by_id:
+                raise ValueError("Async letter IDs must be unique within a world.")
+            if max(letter.sent_tick, letter.delivered_tick or letter.sent_tick, letter.read_tick or letter.sent_tick) > self.current_tick:
+                raise ValueError("An async letter cannot record a future delivery or read receipt.")
+            participants = (letter.sender_id, letter.recipient_id)
+            if any(
+                self.entities.get(person_id) is None
+                or self.entities[person_id].kind not in {"character", "person"}
+                for person_id in participants
+            ):
+                raise ValueError("Async letters must refer to registered characters.")
+            origin = self.entities.get(letter.origin_place_id)
+            if origin is None or origin.kind not in {"place", "location"}:
+                raise ValueError("An async letter must name a registered origin place.")
+            if letter.delivery_place_id is not None:
+                delivery_place = self.entities.get(letter.delivery_place_id)
+                if delivery_place is None or delivery_place.kind not in {"place", "location"}:
+                    raise ValueError("An async letter must name a registered pickup place.")
+            async_letter_by_id[letter.letter_id] = letter
+        for letter in async_letters:
+            if letter.reply_to_letter_id is not None:
+                parent = async_letter_by_id.get(letter.reply_to_letter_id)
+                if (
+                    parent is None
+                    or parent.sender_id != letter.recipient_id
+                    or parent.recipient_id != letter.sender_id
+                    or parent.reply_letter_id != letter.letter_id
+                ):
+                    raise ValueError("An async letter reply must link to its pair-private parent receipt.")
+            if letter.reply_letter_id is not None:
+                reply = async_letter_by_id.get(letter.reply_letter_id)
+                if reply is None or reply.reply_to_letter_id != letter.letter_id:
+                    raise ValueError("An async letter reply receipt must reference a retained linked reply.")
         if historical_evidence_ids & knowledge_ids:
             raise ValueError("historical evidence IDs must not collide with knowledge record IDs")
         case_file_ids: set[UUID] = set()
@@ -1215,6 +1290,7 @@ from .gameplay_events import (
     OrganizationMemberResignedEvent,
     ProductionQuotaRenewedEvent,
     ScheduledEventCompletedEvent,
+    LivingNpcActionRejectedEvent,
     KnowledgeAcquiredEvent,
     MovementCompletedEvent,
     MarketTradeExecutedEvent,
@@ -1266,11 +1342,14 @@ type DomainEvent = Annotated[
     | AmbientEventResolvedEvent
     | SocialContactSettledEvent
     | SocialRequestChangedEvent
+    | AsyncLetterChangedEvent
+    | AsyncLetterFollowupOpportunityScheduledEvent
     | SafeConductChangedEvent
     | OrganizationMemberResignedEvent
     | ProductionQuotaRenewedEvent
     | RenewableResourceHarvestedEvent
     | ScheduledEventCompletedEvent
+    | LivingNpcActionRejectedEvent
     | StoryMilestoneResolvedEvent
     | ChallengeResolvedEvent
     | ContestChangedEvent
@@ -1566,6 +1645,7 @@ def _validate_entity_components(
     validated_populations: dict[UUID, PopulationComponent | None] = {}
     renewable_source_owners: dict[UUID, UUID] = {}
     renewable_recipient_accounts: dict[UUID, tuple[UUID, str]] = {}
+    artifact_origin_events: set[UUID] = set()
 
     def require_character(reference: UUID, description: str) -> None:
         target = entities.get(reference)
@@ -1584,6 +1664,17 @@ def _validate_entity_components(
 
     for entity_id, entity in entities.items():
         components = entity.components
+        artifact = _component_as(entity, "narrative_artifact", NarrativeArtifactComponent)
+        if artifact is not None:
+            holder = entities.get(artifact.holder_id)
+            if holder is None or holder.kind not in {"character", "person", "place", "location"}:
+                raise ValueError(f"narrative artifact {entity_id} must reference a current character or place holder")
+            if artifact.origin_event_id is not None:
+                if artifact.origin_event_id in artifact_origin_events:
+                    raise ValueError("narrative artifact origin event IDs must be unique within a world")
+                artifact_origin_events.add(artifact.origin_event_id)
+            if artifact.tracking_version is not None and entity.location_id != effective_artifact_location_id(entities, entity):
+                raise ValueError(f"tracked narrative artifact {entity_id} location must match its current holder")
         needs = _component_as(entity, "needs", NeedsComponent)
         need_pressure = _component_as(entity, "need_pressure", NeedPressureComponent)
         if need_pressure is not None:

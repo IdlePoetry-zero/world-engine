@@ -35,6 +35,8 @@ from world_engine.adapters.models import (
 )
 from world_engine.domain.components import (
     AttributesComponent,
+    InventoryComponent,
+    NarrativeArtifactComponent,
     NeedsComponent,
     NpcInnerStateComponent,
     OpenStateTagsComponent,
@@ -42,7 +44,14 @@ from world_engine.domain.components import (
     ProgressionComponent,
     SkillsComponent,
 )
+from world_engine.domain.artifacts import effective_artifact_location_id
 from world_engine.domain.investigation import entity_visible_to_actor
+from world_engine.domain.async_letters import (
+    known_letter_recipient_ids,
+    letter_delivery_settings,
+    project_async_letters_for_actor,
+)
+from world_engine.domain.remote_contact import remote_contacts
 from world_engine.domain.macro_evolution import MacroStateComponent, project_public_macro_state
 from world_engine.domain.models import AccessScope, WorldEntity, WorldState
 from world_engine.domain.open_actions import RELATION_LABEL_DISPLAY
@@ -100,7 +109,16 @@ _EFFECT_GUIDANCE = (
     "relation_shifts 与 relation_labels 的 target_id 必须已列在 participant_ids；后者只能列在场且主动参与的人。"
     "引擎标签用简短 ASCII 标识（例如 observed），中文叙事写在 action_summary 或 witness_memory。"
     "若结果确实回应了 actor.inner_state.due_echoes 中的未了事项，在该结果分支原样复制 settled_echo_id，并用 echo_settlement 交代结果；尚未解决就继续保留。"
+    "回响属于 execute 的 intent.on_success、on_partial 或 on_failure。travel 只代表出发，抵达办妥后才可在新的行动中结案。"
+    "echo_seed 的正文键是 seed_note，所有语言使用同一键。"
     "没有实际材料、见证或交接记录时，不凭叙述创造物品或事后结果。"
+    "制成可辨认实物时，在实际制成的结果分支用 create_artifact；当面交接既有实物用 transfer_artifact。"
+    "inventory 是账面持有量；若另列 consumable_inventory，resource_costs 只能使用其中实际可消耗的数量。"
+    "先看 recent_memories 中哪些结论已经办结，也看其他人在你面前完成了什么。"
+    "可基于这些结论办下一件事、离开现场或转向别的兴趣。把同一件材料重新摆开、换措辞或换人追问，不能算新证据。"
+    "单次问答、确认分工、递交前的准备，只写 witness_memory 或留下待办。"
+    "阶段回忆录 inscribe_chapter_memory 用来压缩已经结束的一段经历：先查旧章和有日期的不同经历，"
+    "只有能说清这段经历从什么处境走到什么不同的处境，才写一句；不要把上一章换词重写。"
 )
 
 
@@ -137,7 +155,7 @@ _KEY_NPC_DECISION_SYSTEM_PROMPT = (
     "6. 先读 recent_memories：这里只包含当前角色本人持有或记录的可见记忆；summary 是当时行动与对象，claim 是当时结论/见证结果，"
     "action_outcome 是成功、部分或失败（旧记忆可能缺失），tick 是发生时刻。对照同一对象和问题；若已得到明确相同答案，"
     "除非有新证据、新来源、关键情况变化或有实际后果的核实目的，否则不要重问，也不要只换询问对象。确需复核时，action_summary 要说清新理由和待核差异；"
-    "否则转做其他有意义的事、求助或暂缓。若出现 routine_rut_hint，或最近 2–3 次行动已集中围绕同一人/同一物件展开，请主动切换生活重心——转向其他爱好、换位搭档闲聊、回应当前 active_pulses/local_rumors 带来的新话题或外出换换环境。也要结合 recent_action_tags、成长里程碑与当事人的实际需求，判断习惯是否仍有意义。\n"
+    "否则转做其他有意义的事、求助或暂缓。若出现 routine_rut_hint，或最近 2–3 次行动已集中围绕同一人/同一物件展开，先查本人回执；若已有结论而缺乏新证据或新的核实目的，可换生活重心——转向其他爱好、换位搭档闲聊、回应当前 active_pulses/local_rumors 带来的新话题或外出换换环境。也要结合 recent_action_tags、成长里程碑与当事人的实际需求，判断习惯是否仍有意义。\n"
     "7. 关系、流言与口碑联动：愉快共处可让熟人升格为好友/挚友/暧昧对象，冒犯或利益冲突也可演变为看不顺眼/竞争对手/仇敌（可通过 relation_labels 表达）。家人标签只表达当事人的看法；伴侣身份需要双方已同意，禁止替玩家决定其对别人的看法。"
     "当本地出现新的 local_rumors（含外地旅人带来的传闻）或同场人物带有 public_reputation 时，陌生人或街坊可自然据此议论、带着自己的性格与猜测通过 rumor_seed 留下一条主观转述的新谈资，或据此在 relation_shifts / relation_labels 中重估对当事人的态度。\n"
     "8. 叙事接力与长期沉淀字段：\n"
@@ -145,8 +163,8 @@ _KEY_NPC_DECISION_SYSTEM_PROMPT = (
     "   - rumor_seed：当同场举动或议论自然会在当地引出一条流言或主观转述谈资时填写；\n"
     "   - reputation_tag：当角色真正完成拿手活、赢得旁人称赞或留下鲜明公众印象时，可顺手记一句简短口碑标签；\n"
     "   - inscribe_chapter_memory（阶段回忆录）：当一段跨数周或跨月的经历/调查告一段落时，用一句话压缩存档，防止长期失忆；\n"
-    "   - create_artifact / transfer_artifact（唯一叙事物件）：当角色真实绘出路线图、冲印底片、写下信函或把随身信物交给同场人物/留在原地时使用（遵守唯一守恒）；\n"
-    "   - leave_note（异步留信/捎话）：当想联系的人物不在场或外出旅行时，可留下一张字条或托人捎话（recipient_id 填上下文中已知的非隐藏人物 UUID）；若 actor.inner_state.unread_notes 中有未读留言，请自然回应；\n"
+    "   - create_artifact / transfer_artifact（唯一叙事物件）：当角色真实绘出路线图、冲印底片或把随身信物交给同场人物时使用。私信走 leave_note / letter_action，物件描述、旁观记忆、公开流言均不可透露正文或其转述；\n"
+    "   - leave_note（异步写信）：只能填 known_letter_recipients 中的人物 UUID。信件依照 letter_delivery_rules 送达；本地取信信件先留在指定地点，收件人实际到场后才进入收件箱，不得把字条直接塞进不在场人物的 inbox；已送达的信可用 letter_action.operation=read 提交已读，或用 reply 写一封按同一投递规则递送的回信。\n"
     "   - inscribe_core_memory / evolved_life_pursuit（稀缺克制）：仅在真正留下心理刻痕或人生追求发生真实转向时填写，不必强行戏剧化。\n"
     "若决定行动，返回 decision='execute' 并填写 OpenActionIntent（顺手更新 resulting_mood 与 resulting_whim）；若顺理成章暂缓，返回 decision='defer'。\n"
     "严格遵守：只引用上下文中真实存在的本地实体 UUID、技能 ID 与资源 ID。"
@@ -163,7 +181,7 @@ _GROUP_SCENE_DIRECTOR_SYSTEM_PROMPT = (
     "发起人的 recent_memories 只包含发起人本人持有或记录的可见记忆：summary 是当时行动与对象，claim 是结论/见证结果，"
     "action_outcome 是成功、部分或失败（旧记忆可能缺失），tick 是发生时刻；co_located_people 不提供他人的私人记忆，不要替他们虚构已知信息。"
     "若同一对象和问题已有明确相同答案，除非有新证据、新来源、关键情况变化或有实际后果的核实目的，不要重问，也不要只换另一个人套问。"
-    "确需复核时，action_summary 要说清新理由和待核差异；若出现 routine_rut_hint 或近几次互动已围绕同一话题/搭档打转，请主动切换新话题、换位搭档、议论当地 active_pulses/local_rumors 或暂缓。\n"
+    "确需复核时，action_summary 要说清新理由和待核差异；若出现 routine_rut_hint 或近几次互动已围绕同一话题/搭档打转，先核对已有结论，若这次无新依据或不同目标，可切换新话题、换位搭档、议论当地 active_pulses/local_rumors 或暂缓。\n"
     "同地仅代表有机会：若自己的追求或处境更适合独自行动，可返回没有参加者的个人行动，或 decision='defer'。"
     "若要亲自前往别处，选择 decision='travel' 并原样复制 connected_places 中的目的地 ID。"
     "说要出门只是一项邀约，execute 的描述不能把任何人直接移到异地；同行者各自决定。"
@@ -182,9 +200,6 @@ def _detect_recent_rut(recent_action_tags: list[str]) -> str | None:
     if len(recent_action_tags) < 2:
         return None
     tail = recent_action_tags[-3:]
-    categories = [tag.split(":", 1)[0] for tag in tail]
-    if len(tail) == 3 and len(set(categories)) == 1:
-        return "最近三次行动都落在同一类别，若无紧迫新线索，可主动切换生活重心、换位搭档闲聊、回应当前脉动/流言或外出换换环境。"
     prev_text = tail[-2].split(":", 1)[-1]
     curr_text = tail[-1].split(":", 1)[-1]
     prev_bigrams = {prev_text[i : i + 2] for i in range(max(0, len(prev_text) - 1))}
@@ -204,9 +219,19 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
     location = state.entities.get(actor.location_id) if actor.location_id is not None else None
 
     inventory_balances: dict[str, str] = {}
+    consumption_sinks = set()
     for account in state.resources.values():
         if account.owner_id == actor.id and account.account_type == "holder" and account.balance > 0:
             inventory_balances[account.resource_id] = str(account.balance)
+        elif account.account_type == "consumption_sink":
+            consumption_sinks.add(account.resource_id)
+    available_lots = {}
+    if inventory_balances:
+        inventory = InventoryComponent.model_validate(actor.components.get("inventory", {}))
+        for lot in inventory.lots:
+            if lot.resource_id in consumption_sinks and (lot.expiry_tick is None or lot.expiry_tick > state.current_tick):
+                available_lots[lot.resource_id] = available_lots.get(lot.resource_id, 0) + lot.quantity
+    spendable = {key: str(amount) for key, amount in available_lots.items() if key in inventory_balances}
 
     skills_summary: dict[str, str] = {}
     if actor.components.get("skills") is not None:
@@ -315,6 +340,13 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
             ]
             if due_echoes:
                 inner_state_summary["due_echoes"] = due_echoes
+            upcoming = [
+                {"seed_note": echo.seed_note, "trigger_after_tick": echo.trigger_after_tick}
+                for echo in inner.pending_echoes
+                if echo.target_id == actor.id and state.current_tick < echo.trigger_after_tick
+            ]
+            if upcoming:
+                inner_state_summary["upcoming_reminders"] = upcoming[:4]
             rut_hint = _detect_recent_rut(list(inner.recent_action_tags))
             if rut_hint is not None:
                 inner_state_summary["routine_rut_hint"] = rut_hint
@@ -379,11 +411,6 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
             macro_atmosphere["local_rumors"] = [
                 rumor["text"] for rumor in public_macro["local_rumors"]
             ]
-        if public_macro.get("org_stances"):
-            macro_atmosphere["org_stances"] = [
-                {"org_name": stance["org_name"], "summary": stance["summary"]}
-                for stance in public_macro["org_stances"]
-            ]
             try:
                 macro_state = MacroStateComponent.model_validate(location.components.get("macro_state", {}))
             except (TypeError, ValueError):
@@ -397,64 +424,82 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
                     and rumor.rumor_id in macro_state.public_rumor_ids
                     and rumor.updated_tick <= state.current_tick
                 ]
+        if public_macro.get("org_stances"):
+            macro_atmosphere["org_stances"] = [
+                {key: stance[key] for key in ("org_name", "summary", "organization_id", "related_clock_id") if key in stance}
+                for stance in public_macro["org_stances"]
+            ]
 
     local_people: list[dict[str, Any]] = []
     local_items: list[dict[str, Any]] = []
-    if location is not None:
-        for entity in state.entities.values():
-            if entity.id == actor.id or entity.status != "active" or entity.location_id != location.id:
+    for entity in state.entities.values():
+        if entity.id == actor.id or entity.status != "active":
+            continue
+        raw_artifact = entity.components.get("narrative_artifact")
+        try:
+            artifact_state = (
+                NarrativeArtifactComponent.model_validate(raw_artifact)
+                if raw_artifact is not None else None
+            )
+        except Exception:
+            artifact_state = None
+        carried_by_actor = artifact_state is not None and artifact_state.holder_id == actor.id
+        effective_location_id = (
+            effective_artifact_location_id(state.entities, entity)
+            if artifact_state is not None else entity.location_id
+        )
+        if entity.kind in {"character", "person"}:
+            if location is None or entity.location_id != location.id:
                 continue
-            if not entity_visible_to_actor(state, actor.id, entity.id):
-                continue
-            entry: dict[str, Any] = {
-                "id": str(entity.id),
-                "name": entity.name or str(entity.id),
-                "kind": entity.kind,
-                "public_role": entity.components.get("public_role"),
-                "public_description": entity.components.get("public_description"),
-                "state_tags": _tags(entity),
-            }
-            if entity.kind in {"character", "person"}:
-                rel = next(
-                    (r for r in state.relations if r.from_id == actor.id and r.to_id == entity.id
-                     and r.visibility.policy != "author_only"
-                     and (r.visibility.policy != "subject_ids" or actor.id in r.visibility.subject_ids)),
-                    None,
-                )
-                if rel is not None:
-                    entry["relation_label"] = rel.label or "acquaintance"
-                    entry["relation_label_zh"] = RELATION_LABEL_DISPLAY.get(rel.label, rel.label or "熟人")
-                    entry["relation_towards_other"] = {k: str(v) for k, v in rel.dimensions.items()}
-                else:
-                    entry["relation_label"] = "stranger"
-                    entry["relation_label_zh"] = "陌生人"
-                participant_rules = [
-                    rule.text for rule in applicable_constraints_for_actor(state, entity.id)
-                    if rule.scope != "global"
-                ]
-                if participant_rules:
-                    entry["world_constraints"] = participant_rules
-                raw_other_inner = entity.components.get("inner_state")
-                if raw_other_inner is not None:
-                    try:
-                        other_inner = NpcInnerStateComponent.model_validate(raw_other_inner)
-                        if other_inner.public_reputation:
-                            entry["public_reputation"] = list(other_inner.public_reputation)
-                    except Exception:
-                        pass
-                local_people.append(entry)
+        elif not carried_by_actor and (location is None or effective_location_id != location.id):
+            continue
+        if not entity_visible_to_actor(state, actor.id, entity.id):
+            continue
+        entry: dict[str, Any] = {
+            "id": str(entity.id),
+            "name": entity.name or str(entity.id),
+            "kind": entity.kind,
+            "public_role": entity.components.get("public_role"),
+            "public_description": entity.components.get("public_description"),
+            "state_tags": _tags(entity),
+        }
+        if entity.kind in {"character", "person"}:
+            rel = next(
+                (r for r in state.relations if r.from_id == actor.id and r.to_id == entity.id
+                 and r.visibility.policy != "author_only"
+                 and (r.visibility.policy != "subject_ids" or actor.id in r.visibility.subject_ids)),
+                None,
+            )
+            if rel is not None:
+                entry["relation_label"] = rel.label or "acquaintance"
+                entry["relation_label_zh"] = RELATION_LABEL_DISPLAY.get(rel.label, rel.label or "熟人")
+                entry["relation_towards_other"] = {k: str(v) for k, v in rel.dimensions.items()}
             else:
-                raw_artifact = entity.components.get("narrative_artifact")
-                if isinstance(raw_artifact, dict) and raw_artifact.get("holder_id"):
-                    holder_id = str(raw_artifact["holder_id"])
-                    entry["holder_id"] = holder_id
-                    try:
-                        holder_entity = state.entities.get(UUID(holder_id))
-                        if holder_entity is not None:
-                            entry["holder_name"] = holder_entity.name or holder_id
-                    except Exception:
-                        pass
-                local_items.append(entry)
+                entry["relation_label"] = "stranger"
+                entry["relation_label_zh"] = "陌生人"
+            participant_rules = [
+                rule.text for rule in applicable_constraints_for_actor(state, entity.id)
+                if rule.scope != "global"
+            ]
+            if participant_rules:
+                entry["world_constraints"] = participant_rules
+            raw_other_inner = entity.components.get("inner_state")
+            if raw_other_inner is not None:
+                try:
+                    other_inner = NpcInnerStateComponent.model_validate(raw_other_inner)
+                    if other_inner.public_reputation:
+                        entry["public_reputation"] = list(other_inner.public_reputation)
+                except Exception:
+                    pass
+            local_people.append(entry)
+        else:
+            if artifact_state is not None:
+                holder_id = str(artifact_state.holder_id)
+                entry["holder_id"] = holder_id
+                holder_entity = state.entities.get(artifact_state.holder_id)
+                if holder_entity is not None and entity_visible_to_actor(state, actor.id, holder_entity.id):
+                    entry["holder_name"] = holder_entity.name or holder_id
+            local_items.append(entry)
 
     def _known_to_actor(rec: Any) -> bool:
         if (
@@ -595,12 +640,29 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
             "critical_needs": need_pressures,
             "progression": progression,
             "inventory": inventory_balances,
+            **({"consumable_inventory": spendable} if spendable != inventory_balances else {}),
             "state_tags": _tags(actor),
         },
         "location": location_payload,
         "co_located_people": local_people,
         "local_items": local_items,
         "recent_memories": recent_memories,
+    }
+    known_letter_ids = known_letter_recipient_ids(state, actor.id)
+    context["known_letter_recipients"] = [
+        {"id": str(person.id), "name": person.name or str(person.id),
+         "remote_contact": person.id in remote_contacts(state, actor.id)}
+        for person_id in sorted(known_letter_ids, key=str)
+        if (person := state.entities.get(person_id)) is not None
+    ]
+    context["private_letters"] = project_async_letters_for_actor(state, actor.id)
+    delivery_mode, pickup_place_id = letter_delivery_settings(state.metadata)
+    pickup_place = state.entities.get(pickup_place_id) if pickup_place_id is not None else None
+    context["letter_delivery_rules"] = {
+        "mode": delivery_mode,
+        "pickup_place_id": str(pickup_place.id) if pickup_place is not None else None,
+        "remote_contact_channel": state.metadata.get("remote_contact_channel"),
+        "local_delivery_condition": "recipient_arrives_at_pickup_place",
     }
     if social_tensions:
         context["social_tensions"] = social_tensions

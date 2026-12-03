@@ -4,6 +4,7 @@ import asyncio
 from dataclasses import dataclass, replace
 from datetime import datetime, timedelta, timezone
 import importlib.util
+import json
 from pathlib import Path
 from types import SimpleNamespace
 import sys
@@ -50,6 +51,16 @@ from world_engine.storage.repository import WorldRepository
 def _load_probe_runner():
     script = Path(__file__).resolve().parents[2] / "scripts" / "probe-world-advance.py"
     spec = importlib.util.spec_from_file_location("probe_world_advance_test_module", script)
+    assert spec is not None and spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+def _load_commitment_cache_retest():
+    script = Path(__file__).resolve().parents[2] / "scripts" / "v4_commitment_cache_receipt_retest.py"
+    spec = importlib.util.spec_from_file_location("v4_commitment_cache_receipt_retest_test_module", script)
     assert spec is not None and spec.loader is not None
     module = importlib.util.module_from_spec(spec)
     sys.modules[spec.name] = module
@@ -222,6 +233,182 @@ def _call_context():
         ),
     )
     return scope, lease, job, decision
+
+
+def _commitment_decision(preference: str):
+    authorization = {
+        "remind": "玩家已选择在约定边界提醒并暂停；模型建议不能放行。",
+        "allow_miss": "玩家明确授权遇到约定后继续原行动；模型建议不能改为暂停。",
+    }[preference]
+    tick, authorized_days, days_after = (
+        (259_200, "7.0", "4.0")
+        if preference == "remind"
+        else (15_552_000, "400.0", "220.0")
+    )
+    title = (
+        f"{authorization} 玩家此前授权等待约 {authorized_days} 天"
+        f"（边界后还剩约 {days_after} 天）；当前世界时刻 {tick} 遇到已登记约定："
+        "与同伴约定的会面（accepted）"
+    )
+    return DecisionRequest(
+        request_id=uuid4(),
+        kind="player.commitment_conflict",
+        decision_owner="model",
+        actor_id=uuid4(),
+        at_tick=tick,
+        state_version=8,
+        title=title,
+        reason_code="player_commitment_due",
+        options=(
+            DecisionOption(
+                option_id="settle_commitment_interrupt",
+                label="在此停下，先处理约定",
+                effect_summary="在当前精确世界时刻暂停原长行动；不推进到约定之后，也不替玩家履约。",
+            ),
+            DecisionOption(
+                option_id="settle_commitment_proceed",
+                label="继续原计划",
+                effect_summary=(
+                    "允许原长行动越过此节点；之后只按已记录事件和实际发生的出席、交付或逾期事实结算。"
+                    "当前约定：meeting，同伴：与同伴约定的会面（accepted）; promise，同伴：归还借来的灵草。"
+                    "不预先捏造违约、关系变化或回响后果。"
+                ),
+            ),
+        ),
+    )
+
+
+@pytest.mark.parametrize(
+    ("preference", "expected_option"),
+    [
+        ("remind", "settle_commitment_interrupt"),
+        ("allow_miss", "settle_commitment_proceed"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_commitment_prompt_compacts_duplicate_prose_without_losing_authorization_or_consequences(
+    preference,
+    expected_option,
+):
+    class RecordingOperations:
+        request = None
+
+        async def generate(self, _scope, request):
+            self.request = request
+            return SimpleNamespace(normalized_output={"option_id": expected_option})
+
+    operations = RecordingOperations()
+    scope, lease, job, _ = _call_context()
+    decision = _commitment_decision(preference)
+
+    response = await invoke_model_decision(operations, scope, lease, job, decision)
+
+    payload = json.loads(operations.request.messages[-1].content)
+    original_payload = {
+        "options": [option.model_dump(mode="json") for option in decision.options],
+        "title": decision.title,
+    }
+    assert payload["authorization"] == preference
+    assert payload["action"] == "等待"
+    assert payload["boundary_tick"] == decision.at_tick
+    assert "meeting，同伴" in payload["commitments"]
+    assert "promise，同伴" in payload["commitments"]
+    assert "options" not in payload
+    assert len(operations.request.messages[-1].content) < len(
+        json.dumps(original_payload, ensure_ascii=False)
+    )
+    system_prompt = operations.request.messages[0].content
+    assert "只有当前请求或已保存计划明确授权错过" in system_prompt
+    assert "默认先停下" in system_prompt
+    assert "不得预判爽约、关系变化或回响后果" in system_prompt
+    assert "settle_commitment_interrupt" in system_prompt
+    assert "settle_commitment_proceed" in system_prompt
+    assert response.option_id == expected_option
+
+
+@pytest.mark.asyncio
+async def test_unrecognized_legacy_commitment_title_keeps_original_request_shape():
+    class RecordingOperations:
+        request = None
+
+        async def generate(self, _scope, request):
+            self.request = request
+            return SimpleNamespace(normalized_output={"option_id": "settle_commitment_interrupt"})
+
+    operations = RecordingOperations()
+    scope, lease, job, _ = _call_context()
+    decision = _commitment_decision("remind").model_copy(update={"title": "Legacy commitment boundary"})
+
+    await invoke_model_decision(operations, scope, lease, job, decision)
+
+    assert json.loads(operations.request.messages[-1].content) == {
+        "options": [option.model_dump(mode="json") for option in decision.options],
+        "title": "Legacy commitment boundary",
+    }
+
+
+@pytest.mark.asyncio
+async def test_receipt_retest_uses_two_distinct_saved_requests_through_production_entry(tmp_path):
+    retest = _load_commitment_cache_retest()
+    source = tmp_path / "saved-evidence.jsonl"
+    records = [
+        {
+            "kind": "model_boundary_decision",
+            "scenario_id": preference,
+            "request": _commitment_decision(preference).model_dump(mode="json"),
+        }
+        for preference in ("remind", "allow_miss")
+    ]
+    source.write_text(
+        "\n".join(json.dumps(record, ensure_ascii=False) for record in records),
+        encoding="utf-8",
+    )
+
+    class OfflineReceiptApp:
+        def __init__(self):
+            self.scope = AccessScope(tenant_id=uuid4(), user_id=uuid4())
+            self.folder = tmp_path
+            self.requests = []
+
+        async def generate(self, _scope, request):
+            payload = json.loads(request.messages[-1].content)
+            self.requests.append((request, payload))
+            option_id = (
+                "settle_commitment_interrupt"
+                if payload["authorization"] == "remind"
+                else "settle_commitment_proceed"
+            )
+            trace = SimpleNamespace(
+                request_id=f"stub-{len(self.requests)}",
+                reported_model="offline-stub",
+                requested_model="offline-stub",
+                usage=SimpleNamespace(
+                    input_tokens=320,
+                    cached_input_tokens=256 if len(self.requests) == 2 else 0,
+                    non_cached_input_tokens=64 if len(self.requests) == 2 else 320,
+                    output_tokens=8,
+                ),
+            )
+            return SimpleNamespace(
+                normalized_output={"option_id": option_id},
+                call_trace=trace,
+            )
+
+    app = OfflineReceiptApp()
+    report = await retest.run(app, evidence_files=[source])
+
+    assert report["status"] == "completed"
+    assert report["retest_label"] == "receipt-retest"
+    assert len(app.requests) == 2
+    assert app.requests[0][1]["authorization"] == "remind"
+    assert app.requests[1][1]["authorization"] == "allow_miss"
+    assert app.requests[0][0].messages[-1].content != app.requests[1][0].messages[-1].content
+    assert all(row["matches_explicit_preference"] for row in report["requests"])
+    assert report["cache"]["cached_input_tokens"] == 256
+    assert (tmp_path / "v4-commitment-cache-receipt-retest.json").is_file()
+    repeated_report = await retest.run(app, evidence_files=[source])
+    assert repeated_report["reused_existing_receipt"] is True
+    assert len(app.requests) == 2
 
 
 @pytest.mark.asyncio

@@ -594,6 +594,7 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
         canPrepareQuery={canPrepareSceneDraft && canPrepareQuery}
         canPlanRoute={canPlanRoute}
         onPrepareDraft={({ mode: draftMode, text, source }) => { if (canPrepareSceneDraft) prepareDraft(text, draftMode, source) }}
+        onPrepareAction={(text, action) => { if (canPrepareSceneDraft && canPrepareAction) prepareActionDraft(text, action) }}
         onObserve={() => send(undefined, { mode: 'ask_gm', text: '观察周围', scene_observation: true })}
         onOpenCase={openCase}
         onPlanRoute={planRoute}

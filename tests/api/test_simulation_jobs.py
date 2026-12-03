@@ -922,7 +922,9 @@ def test_long_action_model_decides_at_actual_promise_boundary_and_uses_recorded_
         class CommitmentChoiceModel:
             async def generate(self, _scope, model_request):
                 payload = json.loads(model_request.messages[1].content)
-                assert payload["title"]
+                assert payload["authorization"] == (preference or "unspecified")
+                assert payload["boundary_tick"] == due_tick
+                assert "promise" in payload["commitments"]
                 assert model_request.output_schema["properties"]["option_id"]["enum"] == [
                     "settle_commitment_interrupt", "settle_commitment_proceed",
                 ]

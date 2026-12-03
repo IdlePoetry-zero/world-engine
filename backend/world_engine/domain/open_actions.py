@@ -35,8 +35,8 @@ if TYPE_CHECKING:
     from .models import WorldEntity, WorldState
 
 
-OPEN_ACTION_POLICY = "open.action.v2"
-OPEN_ACTION_POLICIES = frozenset({"open.action.v1", OPEN_ACTION_POLICY})
+OPEN_ACTION_POLICY = "open.action.v3"
+OPEN_ACTION_POLICIES = frozenset({"open.action.v1", "open.action.v2", OPEN_ACTION_POLICY})
 OPEN_ACTION_EVENT_TYPE = "core.open_action_resolved.v1"
 OPEN_ACTION_ROLL_LABEL = "open.action"
 LIVING_NPC_BEAT_HANDLER = "world.living_npc_beat"
@@ -210,10 +210,24 @@ class ArtifactTransferPrimitive(_OpenActionModel):
 
 
 class AsyncNotePrimitive(_OpenActionModel):
-    """Leave an asynchronous written note or courier message for an active character."""
+    """Write a private asynchronous letter addressed to a known active character."""
 
     recipient_id: UUID
     text: str = Field(min_length=1, max_length=320)
+
+
+class AsyncLetterActionPrimitive(_OpenActionModel):
+    """Read a delivered letter or reply to one through the world's delivery rules."""
+
+    operation: Literal["read", "reply"]
+    letter_id: UUID
+    reply_text: str | None = Field(default=None, min_length=1, max_length=320)
+
+    @model_validator(mode="after")
+    def reply_text_matches_operation(self) -> AsyncLetterActionPrimitive:
+        if (self.operation == "reply") != (self.reply_text is not None):
+            raise ValueError("a letter reply requires a private reply text, while a read does not")
+        return self
 
 
 class OpenOutcomePrimitives(_OpenActionModel):
@@ -260,11 +274,16 @@ class OpenOutcomePrimitives(_OpenActionModel):
     leave_note: AsyncNotePrimitive | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
+    letter_action: AsyncLetterActionPrimitive | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
 
     @model_validator(mode="after")
     def echo_settlement_is_coherent(self) -> OpenOutcomePrimitives:
         if (self.settled_echo_id is None) != (self.echo_settlement is None):
             raise ValueError("an echo settlement requires both its echo ID and a short resolution")
+        if self.leave_note is not None and self.letter_action is not None:
+            raise ValueError("one open-action outcome can perform only one async letter operation")
         return self
 
 
@@ -287,7 +306,7 @@ class OpenActionResolvedEvent(_OpenActionModel):
     branch_id: UUID
     command_id: UUID
     ruleset_version: str = Field(min_length=1, max_length=100)
-    policy_version: Literal["open.action.v1", "open.action.v2"] = OPEN_ACTION_POLICY
+    policy_version: Literal["open.action.v1", "open.action.v2", "open.action.v3"] = OPEN_ACTION_POLICY
     actor_id: UUID
     location_id: UUID
     participant_ids: tuple[UUID, ...] = Field(default=(), max_length=8)
@@ -347,6 +366,9 @@ class OpenActionResolvedEvent(_OpenActionModel):
     transfer_artifact: ArtifactTransferPrimitive | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
+    artifact_tracking_version: Literal["held_item_location.v1"] | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
     leave_note: AsyncNotePrimitive | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
@@ -354,6 +376,8 @@ class OpenActionResolvedEvent(_OpenActionModel):
 
     @model_validator(mode="after")
     def open_action_is_coherent(self) -> OpenActionResolvedEvent:
+        if self.policy_version == "open.action.v3" and self.leave_note is not None:
+            raise ValueError("new private letters must use a pair-private async-letter event")
         if self.logical_duration_seconds is not None:
             if self.resolved_tick != self.started_tick:
                 raise ValueError("logical-duration open actions must use one world-time boundary")
@@ -379,7 +403,11 @@ class OpenActionResolvedEvent(_OpenActionModel):
             raise ValueError("open action outcome does not match roll and chance_percent")
         if (self.settled_echo_id is None) != (self.echo_settlement is None):
             raise ValueError("an echo settlement requires both its echo ID and a short resolution")
-        if self.policy_version == OPEN_ACTION_POLICY and self.rumor_seed is not None and (
+        if self.artifact_tracking_version is not None and not (
+            self.create_artifact is not None or self.transfer_artifact is not None
+        ):
+            raise ValueError("artifact tracking requires an artifact creation or transfer")
+        if self.policy_version in {"open.action.v2", "open.action.v3"} and self.rumor_seed is not None and (
             not self.participant_ids or self.rumor_seed != self.action_summary
         ):
             raise ValueError("a new public rumor must quote a witnessed action summary")

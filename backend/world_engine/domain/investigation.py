@@ -8,6 +8,8 @@ from uuid import UUID
 
 from pydantic import BaseModel, ConfigDict, Field
 
+from .artifacts import artifact_holder_id, effective_artifact_location_id
+
 
 WorldTick = Annotated[int, Field(ge=-(2**63), le=2**63 - 1)]
 WEIGH_EVIDENCE_POLICY = "investigation.weigh_evidence.v1"
@@ -177,10 +179,12 @@ def entity_visible_to_actor(state: VisibilityState, actor_id: UUID, entity_id: U
     if isinstance(raw_known_places, (list, tuple, set)):
         known_places.update(str(value) for value in raw_known_places)
     is_known_place = entity.kind in {"place", "location"} and str(entity.id) in known_places
-    is_present = actor.location_id is not None and entity.location_id == actor.location_id
-    if entity.id != actor.id and not is_known_place and not is_present:
+    carried_by_actor = artifact_holder_id(entity) == actor_id
+    item_location = effective_artifact_location_id(state.entities, entity)
+    is_present = actor.location_id is not None and item_location == actor.location_id
+    if entity.id != actor.id and not is_known_place and not is_present and not carried_by_actor:
         return False
-    if entity.components.get("hidden") is True and not any(
+    if entity.components.get("hidden") is True and not carried_by_actor and not any(
         record.subject_id == entity.id
         and known_observation(record, actor_id, state.current_tick)
         for record in state.knowledge

@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef, useState } from 'react'
-import type { CharacterEntity, RelationView, SceneOpportunity, WorldState } from '../api/client'
+import type { CharacterEntity, OwnPrivateLetter, RelationView, SceneOpportunity, SceneRecordAction, WorldState } from '../api/client'
 import { initials } from '../utils'
 import { formatWorldDuration, formatWorldRelativeTick } from '../worldTime'
 import { Icon } from './Icon'
@@ -60,11 +60,11 @@ const macroClockCategoryLabels: Record<string, string> = {
   culture_and_ideology: '文化与理念', ecology_and_anomaly: '生态与异象', infrastructure: '基础设施',
 }
 
-type MacroClockView = { title: string; category?: string; progress: number; segments: number }
+type MacroClockView = { id?: string; title: string; category?: string; progress: number; segments: number }
 type WorldScarView = { title: string; summary: string; applied_tick?: string | number }
 type WorldPulseView = { text: string; mood_hint?: string }
 type LocalRumorView = { text: string; updated_tick?: string | number; carried_from_elsewhere?: boolean }
-type OrgStanceView = { org_name: string; summary: string; updated_tick?: string | number }
+type OrgStanceView = { clockTitle?: string; org_name: string; summary: string; updated_tick?: string | number }
 type UnreadNoteView = { note_id: string; sender_name: string; text: string; sent_tick?: string | number }
 type MacroStateView = {
   metrics: { label: string; value: number }[]
@@ -92,16 +92,18 @@ type PlaySceneCardProps = {
   onObserve: () => void
   onOpenCase: (anchorId: string, title: string) => void
   onPrepareDraft: (draft: SceneDraft) => void
+  onPrepareAction: (text: string, action?: SceneRecordAction) => void
   onPlanRoute: (routeId: string) => void
   onOpenInvestigation: () => void
   onOpenJourney: () => void
   onOpenComposer: () => void
 }
 
-export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clockTick, canPrepareAction, canPrepareQuery, canPlanRoute, departureHint, onObserve, onOpenCase, onPrepareDraft, onPlanRoute, onOpenInvestigation, onOpenJourney, onOpenComposer }: PlaySceneCardProps) {
+export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clockTick, canPrepareAction, canPrepareQuery, canPlanRoute, departureHint, onObserve, onOpenCase, onPrepareDraft, onPrepareAction, onPlanRoute, onOpenInvestigation, onOpenJourney, onOpenComposer }: PlaySceneCardProps) {
   const headingId = useId()
   const detailsId = useId()
   const [expanded, setExpanded] = useState(false)
+  const [letterReplyDrafts, setLetterReplyDrafts] = useState<Record<string, string>>({})
   const castSection = useRef<HTMLElement>(null)
   const showPeople = () => {
     setExpanded(true)
@@ -133,6 +135,9 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
   const playerMood = innerMood(player)
   const playerReputation = innerReputation(player)
   const playerUnreadNotes = innerUnreadNotes(player)
+  const privateLetters = (state?.own_private_letters ?? []).filter(letter =>
+    letter.recipient_id !== player?.id || letter.delivery_status === 'delivered'
+  )
   const playerStatus = playerStatusView(player, state)
   const macro = place ? macroStateView(place.components?.macro_state) : undefined
   const openingLead = place && macro ? sceneAtmosphereLead(placeName, macro) : ''
@@ -239,6 +244,47 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
             </article>
           }} />
         </section>}
+        {available && player && privateLetters.length > 0 && <section className="play-scene-section" aria-label="私人信件">
+          <h3><Icon name="message" size={16} />私人信件</h3>
+          <div className="play-scene-list">
+            {privateLetters.map((letter: OwnPrivateLetter) => {
+              const incoming = letter.recipient_id === player.id
+              const letterDate = formatDate(letter.sent_tick)
+              const replyText = letterReplyDrafts[letter.letter_id] ?? ''
+              return <article key={letter.letter_id} className="play-scene-macro-entry play-scene-letter">
+                <strong>{incoming ? letter.sender_name : `寄给${letter.recipient_name}`}</strong>
+                <span>{letter.text}</span>
+                {letterDate && <small>{letterDate}</small>}
+                {incoming && <small>{letter.read_tick != null ? '已阅读' : '待阅读'}</small>}
+                {!incoming && letter.delivery_status === 'pending_delivery' && <small>
+                  {letter.pickup_place_name ? `等待对方到${letter.pickup_place_name}取信` : '等待对方到指定地点取信'}
+                </small>}
+                {!incoming && letter.delivery_status === 'delivered' && <small>已送达</small>}
+                {incoming && letter.can_read && <button type="button" className="play-scene-observe" disabled={!canPrepareAction}
+                  onClick={() => onPrepareAction(`阅读${letter.sender_name}留给我的信并标记已读。`, {
+                    kind: 'async_letter', letter_id: letter.letter_id, operation: 'read',
+                  })}>阅读并标记已读<Icon name="arrow-right" size={15} /></button>}
+                {!incoming && letter.reply_received && letter.reply_text && <div className="play-scene-letter-reply">
+                  <strong>{letter.recipient_name}的回信</strong>
+                  <span>{letter.reply_text}</span>
+                  {letter.reply_delivered_tick && <small>已送达</small>}
+                </div>}
+                {incoming && letter.can_reply && <div className="play-scene-letter-reply-form">
+                  <label>
+                    <span>写一段回信</span>
+                    <textarea maxLength={320} value={replyText} disabled={!canPrepareAction}
+                      onChange={event => setLetterReplyDrafts(current => ({ ...current, [letter.letter_id]: event.target.value }))}
+                      aria-label={`给${letter.sender_name}写回信`} />
+                  </label>
+                  <button type="button" className="play-scene-observe" disabled={!canPrepareAction || !replyText.trim()}
+                    onClick={() => onPrepareAction(`给${letter.sender_name}回信。`, {
+                      kind: 'async_letter', letter_id: letter.letter_id, operation: 'reply', reply_text: replyText.trim(),
+                    })}>预览回信<Icon name="arrow-right" size={15} /></button>
+                </div>}
+              </article>
+            })}
+          </div>
+        </section>}
         {available && localTags.length > 0 && <details><summary>已知的现场变化</summary>
           {localTags.map(item => <p key={item.id}><strong>{item.name}</strong> · {item.tags.join('、')}</p>)}
         </details>}
@@ -279,6 +325,7 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
               return <article key={`${stance.org_name}:${index}`} className="play-scene-macro-entry">
                 <strong>{stance.org_name}</strong>
                 <span>{stance.summary}</span>
+                {stance.clockTitle && <small>相关进程 · {stance.clockTitle}</small>}
                 {updatedDate && <small>{updatedDate}</small>}
               </article>
             }} />
@@ -583,9 +630,12 @@ function innerUnreadNotes(person?: CharacterEntity): UnreadNoteView[] {
 
 function sceneAtmosphereLead(placeName: string, macro: MacroStateView): string {
   const fragments: string[] = []
-  if (macro.activePulses[0]) fragments.push(macro.activePulses[0].text)
-  if (macro.orgStances[0]) fragments.push(`${macro.orgStances[0].org_name}近来${macro.orgStances[0].summary}`)
-  else if (macro.localRumors[0]) fragments.push(`街坊正传：${macro.localRumors[0].text}`)
+  const pulse = macro.activePulses.at(-1)
+  const stance = macro.orgStances.at(-1)
+  const rumor = macro.localRumors.at(-1)
+  if (pulse) fragments.push(pulse.text)
+  if (stance) fragments.push(stance.summary.startsWith(stance.org_name) ? stance.summary : stance.org_name + ' · ' + stance.summary)
+  else if (rumor) fragments.push('当地传闻：' + rumor.text)
   if (!fragments.length) return ''
   return `${placeName}眼下：${fragments.join('；')}`
 }
@@ -603,7 +653,7 @@ function macroStateView(value: unknown): MacroStateView | undefined {
     if (typeof clock.title !== 'string' || !clock.title.trim() || typeof clock.progress !== 'number' || typeof clock.segments !== 'number'
       || !Number.isSafeInteger(clock.progress) || !Number.isSafeInteger(clock.segments) || clock.progress < 0
       || clock.segments <= 0 || clock.progress > clock.segments) return []
-    return [{ title: clock.title, category: typeof clock.category === 'string' ? clock.category : undefined,
+    return [{ id: typeof clock.clock_id === 'string' ? clock.clock_id : undefined, title: clock.title, category: typeof clock.category === 'string' ? clock.category : undefined,
       progress: clock.progress, segments: clock.segments }]
   }) : []
   const worldScars = Array.isArray(macro.world_scars) ? macro.world_scars.flatMap((value): WorldScarView[] => {
@@ -636,7 +686,8 @@ function macroStateView(value: unknown): MacroStateView | undefined {
     const stance = item as Record<string, unknown>
     if (typeof stance.org_name !== 'string' || !stance.org_name.trim() || typeof stance.summary !== 'string' || !stance.summary.trim()) return []
     const updatedTick = typeof stance.updated_tick === 'string' || typeof stance.updated_tick === 'number' ? stance.updated_tick : undefined
-    return [{ org_name: stance.org_name.trim(), summary: stance.summary.trim(), updated_tick: updatedTick }]
+    const linkedClock = typeof stance.related_clock_id === 'string' ? clocks.find(clock => clock.id === stance.related_clock_id) : undefined
+    return [{ org_name: stance.org_name.trim(), summary: stance.summary.trim(), updated_tick: updatedTick, clockTitle: linkedClock?.title }]
   }) : []
   return metrics.length || clocks.length || worldScars.length || activePulses.length || localRumors.length || orgStances.length
     ? { metrics, clocks, worldScars, activePulses, localRumors, orgStances }

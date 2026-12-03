@@ -1,12 +1,15 @@
 from pydantic import TypeAdapter, ValidationError
 import pytest
 
+from world_engine.application.actions import action_command_payload
 from world_engine.application.scene_actions import (
     SceneActionSelection,
     scene_action_intent,
     scene_action_review,
     scene_action_source_text,
 )
+from world_engine.domain.open_actions import AsyncNotePrimitive, OpenOutcomePrimitives
+from world_engine.rules.contracts import AsyncLetterIntent, OpenActionIntent
 
 
 _SELECTIONS = TypeAdapter(SceneActionSelection)
@@ -31,6 +34,63 @@ def test_revisioned_scene_choices_keep_decimal_versions_exact():
             "expected_revision": "9007199254740993",
             "choice": "accept",
         })
+
+
+def test_async_letter_scene_actions_require_the_players_delivered_projection():
+    letter_id = "72345678-1234-4234-8234-123456789012"
+    read = scene_action_intent(_SELECTIONS.validate_python({
+        "kind": "async_letter", "letter_id": letter_id, "operation": "read",
+    }))
+    reply = scene_action_intent(_SELECTIONS.validate_python({
+        "kind": "async_letter", "letter_id": letter_id, "operation": "reply",
+        "reply_text": "我收到信了。",
+    }))
+    view = {"own_private_letters": [{
+        "letter_id": letter_id,
+        "sender_id": "sender",
+        "sender_name": "寄信人",
+        "recipient_id": "player",
+        "text": "底片已经洗好，请到修理棚取件。",
+        "can_read": True,
+        "can_reply": True,
+    }]}
+
+    assert read.operation == "read" and read.reply_text is None
+    assert scene_action_review(read, view, "player") == "阅读寄信人的信并标记已读：「底片已经洗好，请到修理棚取件。」"
+    assert scene_action_source_text(read, "阅读寄信人的信") == "阅读寄信人的信 我已阅读并确认这封信。"
+    assert scene_action_review(reply, view, "player") == "给寄信人回信：「我收到信了。」"
+    assert scene_action_source_text(reply, "给寄信人回信") == "给寄信人回信 我的回信原文是：「我收到信了。」"
+
+    pending = {"own_private_letters": [view["own_private_letters"][0] | {"can_read": False, "can_reply": False}]}
+    assert scene_action_review(read, pending, "player") is None
+    assert scene_action_review(reply, pending, "player") is None
+    assert scene_action_review(read, view, "someone-else") is None
+    with pytest.raises(ValidationError):
+        _SELECTIONS.validate_python({"kind": "async_letter", "letter_id": letter_id, "operation": "reply"})
+
+
+def test_letter_command_audit_payload_redacts_bodies_and_adjudicated_paraphrases():
+    recipient = "82345678-1234-4234-8234-123456789012"
+    body = "底片已经显影完成，请你到修理棚取走。"
+    paraphrase = "底片已经洗好，等安宁到棚里取件。"
+    action = OpenActionIntent(
+        action_summary=paraphrase,
+        on_success=OpenOutcomePrimitives(
+            leave_note=AsyncNotePrimitive(recipient_id=recipient, text=body),
+            witness_memory=paraphrase,
+            rumor_seed=paraphrase,
+        ),
+    )
+    payload = action_command_payload(action)
+    serialized = str(payload)
+    assert payload["action_summary"] == "处理一封信件"
+    assert payload["on_success"]["leave_note"]["text"] == "[stored in pair-private letter event]"
+    assert body not in serialized and paraphrase not in serialized
+
+    reply_payload = action_command_payload(AsyncLetterIntent(
+        operation="reply", letter_id=recipient, reply_text="我收到你的信了。",
+    ))
+    assert reply_payload["reply_text"] == "[stored in pair-private letter event]"
 
 
 def test_proposal_and_npc_requests_require_exact_options_and_self_decide():

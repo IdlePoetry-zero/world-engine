@@ -6,6 +6,7 @@ from decimal import Decimal, InvalidOperation
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from world_engine.rules.contracts import (
+    AsyncLetterIntent,
     AttendRelationshipMeetingIntent,
     AttemptCultivationBreakthroughIntent,
     AttachCaseEvidenceIntent,
@@ -248,6 +249,28 @@ class ResolvePrivateGiftSelection(RevisionSelection):
         )
 
 
+class AsyncLetterSelection(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
+
+    kind: Literal["async_letter"]
+    letter_id: str
+    operation: Literal["read", "reply"]
+    reply_text: str | None = Field(default=None, min_length=1, max_length=320)
+
+    @model_validator(mode="after")
+    def reply_text_matches_operation(self):
+        if (self.operation == "reply") != (self.reply_text is not None):
+            raise ValueError("a scene letter reply needs text, while a read must omit it")
+        return self
+
+    def rule_intent(self) -> AsyncLetterIntent:
+        return AsyncLetterIntent(
+            operation=self.operation,
+            letter_id=self.letter_id,
+            reply_text=self.reply_text,
+        )
+
+
 class ResolveRelationshipPartnershipSelection(RevisionSelection):
     kind: Literal["resolve_relationship_partnership"]
     partnership_id: str
@@ -393,7 +416,7 @@ SceneIntent = Annotated[
     | CloseLeadershipBallotIntent | RequestLeadershipBallotVoteIntent
     | ProposeSafeConductIntent | ResolveSafeConductIntent | RequestSafeConductResponseIntent
     | AttendRelationshipMeetingIntent | RecordMeetingReflectionIntent | RequestMeetingReflectionIntent
-    | RequestRelationshipMeetingAttendanceIntent | RequestRelationshipReplyIntent,
+    | RequestRelationshipMeetingAttendanceIntent | RequestRelationshipReplyIntent | AsyncLetterIntent,
     Field(discriminator="kind"),
 ]
 
@@ -415,7 +438,8 @@ SceneActionSelection = Annotated[
     | RequestLeadershipBallotVoteSelection | RequestSafeConductResponseSelection
     | RequestRelationshipPartnershipResponseSelection | DiscloseRelationshipPartnershipSelection
     | UpdateRelationshipPartnershipProposalSelection | RequestPrivateGiftReplySelection
-    | ResolveAccusationRepairSelection | RequestAccusationRepairResponseSelection | WeighEvidenceIntent,
+    | ResolveAccusationRepairSelection | RequestAccusationRepairResponseSelection | WeighEvidenceIntent
+    | AsyncLetterSelection,
     Field(discriminator="kind"),
 ]
 
@@ -428,6 +452,10 @@ def scene_action_intent(selection):
 
 def scene_action_source_text(action, summary: str) -> str:
     """Keep hidden, rule-facing evidence compatible with the normal action checks."""
+    if action.kind == "async_letter":
+        if action.operation == "read":
+            return f"{summary} 我已阅读并确认这封信。"
+        return f"{summary} 我的回信原文是：「{action.reply_text}」"
     if action.kind == "resolve_safe_conduct":
         return f"{summary} {action.treaty_id}"
     if action.kind == "offer_institutional_credit":
@@ -486,6 +514,18 @@ def _invitation_pending(record, view):
 def scene_action_review(action, view, actor_id):
     """Return a human review only when this exact choice is in the player's projection."""
     kind = action.kind
+    if kind == "async_letter":
+        letter = _record(view.get("own_private_letters"), "letter_id", action.letter_id)
+        if letter is None or letter.get("recipient_id") != actor_id:
+            return None
+        sender_name = letter.get("sender_name") or "寄信人"
+        if action.operation == "read":
+            if letter.get("can_read") is not True or action.reply_text is not None:
+                return None
+            return f"阅读{sender_name}的信并标记已读：「{letter.get('text', '')}」"
+        if action.operation == "reply" and letter.get("can_reply") is True and action.reply_text:
+            return f"给{sender_name}回信：「{action.reply_text}」"
+        return None
     if kind == "attempt_cultivation_breakthrough":
         option = _record(view.get("cultivation_breakthrough_options"), "policy_id", action.policy_id)
         if option is None or option.get("available") is not True:

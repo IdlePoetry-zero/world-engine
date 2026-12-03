@@ -43,12 +43,12 @@ class BudgetLedger:
     """SQLite-backed reservations. Uncertain requests permanently retain their reserve."""
 
     def __init__(self, path: Path, *, cap_micro_yuan: int = DEFAULT_CAP_MICRO_YUAN,
-                 v3_comparison: bool = False) -> None:
+                 v3_comparison: bool = False, scope_name: str | None = None) -> None:
         if cap_micro_yuan <= 0:
             raise ValueError("Budget cap must be positive")
         self.path = path.resolve()
         self.cap_micro_yuan = cap_micro_yuan
-        self.scope = "v3_cloud_evaluation" if v3_comparison else "modern_city_continuation"
+        self.scope = scope_name or ("v3_cloud_evaluation" if v3_comparison else "modern_city_continuation")
         self.models = (MODEL, "deepseek-v4-pro") if v3_comparison else (MODEL,)
         # Keep the original ledger ceiling and tariff for legacy, model-unspecified reservations.
         self.input_rate = 9 if v3_comparison else INPUT_RATE_MICRO_YUAN_PER_TOKEN

@@ -15,6 +15,12 @@ from .adjudication import (
     source_text_digest,
 )
 from .ambient_events import AMBIENT_EVENT_RESOLVED, AmbientEventResolvedEvent
+from .async_letters import (
+    ASYNC_LETTER_CHANGED_EVENT_TYPE,
+    ASYNC_LETTER_FOLLOWUP_EVENT_TYPE,
+    AsyncLetterChangedEvent,
+    AsyncLetterFollowupOpportunityScheduledEvent,
+)
 from .social_contact_settlement import SOCIAL_CONTACT_SETTLED, SocialContactSettledEvent
 from .social_request_events import SOCIAL_REQUEST_CHANGED_EVENT_TYPE, SocialRequestChangedEvent
 from .combat_truce import COMBAT_TRUCE_CHANGED_EVENT_TYPE, CombatTruceChangedEvent
@@ -131,6 +137,7 @@ from .models import (
     RenewableResourceHarvestedEvent,
     ProductionQuotaRenewedEvent,
     ScheduledEventCompletedEvent,
+    LivingNpcActionRejectedEvent,
     MovementCompletedEvent,
     MarketTradeExecutedEvent,
     ResourceTransferredEvent,
@@ -212,11 +219,14 @@ EVENT_TYPES: dict[str, type] = {
     AMBIENT_EVENT_RESOLVED: AmbientEventResolvedEvent,
     SOCIAL_CONTACT_SETTLED: SocialContactSettledEvent,
     SOCIAL_REQUEST_CHANGED_EVENT_TYPE: SocialRequestChangedEvent,
+    ASYNC_LETTER_CHANGED_EVENT_TYPE: AsyncLetterChangedEvent,
+    ASYNC_LETTER_FOLLOWUP_EVENT_TYPE: AsyncLetterFollowupOpportunityScheduledEvent,
     SAFE_CONDUCT_CHANGED_EVENT_TYPE: SafeConductChangedEvent,
     "core.organization_member_resigned.v1": OrganizationMemberResignedEvent,
     "core.production_quota_renewed.v1": ProductionQuotaRenewedEvent,
     "core.renewable_resource_harvested.v1": RenewableResourceHarvestedEvent,
     "core.scheduled_event_completed.v1": ScheduledEventCompletedEvent,
+    "core.living_npc_action_rejected.v1": LivingNpcActionRejectedEvent,
     "core.resource_account_opened.v1": ResourceAccountOpenedEvent,
     "core.environmental_source_account_opened.v1": EnvironmentalSourceAccountOpenedEvent,
     "core.knowledge_acquired.v1": KnowledgeAcquiredEvent,

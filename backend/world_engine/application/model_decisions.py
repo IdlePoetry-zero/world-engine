@@ -44,6 +44,92 @@ class InvalidModelDecisionOutput(ValueError):
     """The provider returned an option outside the request's allowlist."""
 
 
+_COMMITMENT_AUTHORIZATION_PREFIXES = (
+    (
+        "玩家明确授权遇到约定后继续原行动；模型建议不能改为暂停。",
+        "allow_miss",
+    ),
+    (
+        "玩家已选择在约定边界提醒并暂停；模型建议不能放行。",
+        "remind",
+    ),
+    (
+        "玩家没有授权错过约定；默认保护玩家选择权，在边界提醒并暂停。",
+        "unspecified",
+    ),
+)
+_COMMITMENT_TITLE_CONTEXT = re.compile(
+    r"玩家此前授权(?P<action>.+?)约 (?P<days>\d+(?:\.\d+)?) 天"
+    r"（边界后还剩约 (?P<remaining>\d+(?:\.\d+)?) 天）；"
+    r"当前世界时刻 (?P<tick>\d+) 遇到已登记约定：.+"
+)
+_COMMITMENT_PROCEED_EFFECT_PREFIX = (
+    "允许原长行动越过此节点；之后只按已记录事件和实际发生的出席、交付或逾期事实结算。"
+)
+_COMMITMENT_PROCEED_EFFECT_SUFFIX = "不预先捏造违约、关系变化或回响后果。"
+_COMMITMENT_INTERRUPT_OPTION_ID = "settle_commitment_interrupt"
+_COMMITMENT_PROCEED_OPTION_ID = "settle_commitment_proceed"
+
+
+def _compact_commitment_prompt_data(
+    decision: DecisionRequest,
+    options: list[dict[str, Any]],
+) -> dict[str, object] | None:
+    """Remove duplicated option prose only for the current registered request shape.
+
+    Unknown titles or option wording retain the original payload, which keeps
+    older callers and future option variants readable without reinterpretation.
+    """
+    if decision.kind != "player.commitment_conflict":
+        return None
+    by_id = {option.get("option_id"): option for option in options}
+    if set(by_id) != {_COMMITMENT_INTERRUPT_OPTION_ID, _COMMITMENT_PROCEED_OPTION_ID}:
+        return None
+
+    title = decision.title.strip()
+    authorization = None
+    for prefix, preference in _COMMITMENT_AUTHORIZATION_PREFIXES:
+        if title.startswith(prefix):
+            authorization = preference
+            title = title[len(prefix):].strip()
+            break
+    if authorization is None:
+        return None
+    title_match = _COMMITMENT_TITLE_CONTEXT.fullmatch(title)
+    if title_match is None or int(title_match.group("tick")) != decision.at_tick:
+        return None
+
+    interrupt = by_id[_COMMITMENT_INTERRUPT_OPTION_ID]
+    interrupt_effect = interrupt.get("effect_summary", "")
+    if not all(token in interrupt_effect for token in (
+        "当前精确世界时刻暂停原长行动",
+        "不推进到约定之后",
+        "不替玩家履约",
+    )):
+        return None
+
+    proceed_effect = by_id[_COMMITMENT_PROCEED_OPTION_ID].get("effect_summary", "")
+    if not proceed_effect.startswith(_COMMITMENT_PROCEED_EFFECT_PREFIX):
+        return None
+    if not proceed_effect.endswith(_COMMITMENT_PROCEED_EFFECT_SUFFIX):
+        return None
+    marker = "当前约定："
+    if marker not in proceed_effect:
+        return None
+    commitments = proceed_effect.split(marker, 1)[1][:-len(_COMMITMENT_PROCEED_EFFECT_SUFFIX)].strip()
+    if not commitments:
+        return None
+
+    return {
+        "commitments": commitments,
+        "action": title_match.group("action"),
+        "authorized_days": title_match.group("days").removesuffix(".0"),
+        "days_after_boundary": title_match.group("remaining").removesuffix(".0"),
+        "boundary_tick": decision.at_tick,
+        "authorization": authorization,
+    }
+
+
 async def invoke_npc_planning(operations, repository, scope, lease, job, decision, *, registry=None) -> DecisionResponse:
     """Resolve one fresh, private NPC planning review using the common planner.
 
@@ -351,10 +437,14 @@ async def invoke_model_decision(
             "1. 结合约定内容、原行动和双方处境，判断是否应先停下处理，或继续玩家已授权的计划。\n"
             "2. 原计划时长很长不等于玩家允许错过已登记约定；只有当前请求或已保存计划明确授权错过此约定，才可以据此选择继续。\n"
             "3. 没有明示授权时，默认先停下，保留玩家处理约定的机会。\n"
-            "4. 若已存在明确授权，再结合约定内容和双方处境判断；此刻赴约或回应是关键、延误会让约定失去意义时仍应停下。\n"
+            "4. 已保存的明确偏好具有约束力。选择提醒就暂停；明确允许错过就继续。不能因为你认为这次会面重要而改写玩家的选择。\n"
             "5. 选择继续只代表放行原计划，不得预判爽约、关系变化或回响后果；后果由之后的已记录事实决定。\n"
-            "6. 只返回包含 option_id 的严格 JSON，不输出多余字段或解释文本。"
+            "6. settle_commitment_interrupt 表示此刻暂停，不越过节点或代玩家履约；settle_commitment_proceed 只放行计划，后果依实际记录。\n"
+            "7. 只返回包含 option_id 的严格 JSON，不输出多余字段或解释文本。"
         )
+        compact_commitment_data = _compact_commitment_prompt_data(decision, options)
+        if compact_commitment_data is not None:
+            prompt_data = compact_commitment_data
     if npc_meeting_context is not None:
         system_prompt = (
             '扮演资料里的赴约人物，按其自身意愿、关系和当前情形决定是否赴约。'
@@ -368,7 +458,12 @@ async def invoke_model_decision(
             ChatMessage("system", system_prompt),
             ChatMessage(
                 "user",
-                json.dumps(prompt_data, ensure_ascii=False),
+                json.dumps(
+                    prompt_data,
+                    ensure_ascii=False,
+                    separators=(",", ":") if decision.kind == "player.commitment_conflict"
+                    and compact_commitment_data is not None else None,
+                ),
             ),
         ),
         output_schema=schema,

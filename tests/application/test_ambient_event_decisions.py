@@ -95,6 +95,37 @@ def _request_context():
     )
 
 
+def test_organization_planner_receives_only_its_own_published_local_stance():
+    place, org, leader, other_org = [uuid4() for _ in range(4)]
+    notes = [
+        dict(stance_id=uuid4(), organization_id=author, org_name=name, summary=summary, updated_tick=5)
+        for author, name, summary in [
+            (org, "Guild", "Public request for workshop samples"),
+            (org, "Guild", "Private draft"),
+            (other_org, "Council", "Other organization's request"),
+        ]
+    ]
+    state = WorldState(current_tick=10, entities={
+        place: WorldEntity(id=place, kind="place", name="Workshop", components={"macro_state": {
+            "org_stances": notes, "public_org_stance_ids": [notes[0]["stance_id"], notes[2]["stance_id"]],
+        }}),
+        org: WorldEntity(id=org, kind="company", name="Guild", location_id=place, components={
+            "governance": {"members": [str(leader)], "leader_id": str(leader)},
+        }),
+        other_org: WorldEntity(id=other_org, kind="organization", name="Council", location_id=place),
+        leader: WorldEntity(id=leader, kind="character", name="Steward", location_id=place),
+    })
+    policy = AmbientEventPolicy(scope_kind="organization", scope_id=org, check_every_days=1, chance_basis_points=10000)
+    models = StubModels(_result({"decision": "abstain"}))
+    asyncio.run(propose_ambient_event(
+        models, AccessScope(tenant_id=uuid4(), user_id=uuid4()), state, policy,
+        {leader: place}, _request_context(), due_tick=10,
+    ))
+    payload = json.loads(models.calls[0][1].messages[1].content)
+    assert [n["summary"] for n in payload["own_public_stances"]] == [notes[0]["summary"]]
+    assert "Private draft" not in str(payload)
+
+
 def test_invitation_cannot_open_in_the_name_of_a_different_registered_author():
     state, policy, author, place, _, other = _fixture_state()
     for description, expected in [

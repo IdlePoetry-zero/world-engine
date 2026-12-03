@@ -97,10 +97,14 @@ class RumorNote(_MacroModel):
     updated_tick: StrictInt = Field(ge=-(2**63), le=2**63 - 1)
 
 
+ORGANIZATION_KINDS = frozenset({"organization", "government", "company", "faction", "polity"})
+
+
 class OrgStanceNote(_MacroModel):
     """Meso-level collective stance or public notice from a local organization or community."""
 
     stance_id: UUID
+    organization_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     org_name: str = Field(min_length=1, max_length=120)
     summary: str = Field(min_length=1, max_length=240)
     related_clock_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -457,13 +461,14 @@ def project_public_macro_state(
     org_stances = [
         {
             "stance_id": str(stance.stance_id),
+            **({"organization_id": str(stance.organization_id)} if stance.organization_id else {}),
             "org_name": stance.org_name,
             "summary": stance.summary,
             "updated_tick": str(stance.updated_tick),
-            **({"related_clock_id": str(stance.related_clock_id)} if stance.related_clock_id else {}),
+            **({"related_clock_id": str(stance.related_clock_id)} if stance.related_clock_id in component.public_clock_ids else {}),
         }
         for stance in component.org_stances
-        if stance.stance_id in component.public_org_stance_ids
+        if stance.stance_id in component.public_org_stance_ids and (current_tick is None or stance.updated_tick <= current_tick)
     ][-6:]
     if not public_indicators and not clocks and not scars and not pulses and not rumors and not org_stances:
         return None

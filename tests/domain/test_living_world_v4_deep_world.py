@@ -1,10 +1,16 @@
 from __future__ import annotations
 
+import json
 from uuid import uuid4, uuid5
+
+import pytest
+from pydantic import ValidationError
 
 from world_engine.application.open_action_adjudicator import build_open_action_context
 from world_engine.application.visibility import project_player_state
-from world_engine.domain.components import NpcInnerStateComponent
+from world_engine.domain.async_letters import AsyncLetterChangedEvent
+from world_engine.domain.components import KnowledgeRecord, NpcInnerStateComponent, PlaceComponent, PlaceRoute
+from world_engine.domain.gameplay_events import MovementCompletedEvent
 from world_engine.domain.macro_evolution import (
     MacroEvolutionRecordedEvent,
     MacroStateComponent,
@@ -12,9 +18,8 @@ from world_engine.domain.macro_evolution import (
     RumorNote,
     project_public_macro_state,
 )
-from world_engine.domain.models import WorldState
+from world_engine.domain.models import TimeAdvancedEvent, WorldState
 from world_engine.domain.open_actions import (
-    OPEN_ACTION_POLICY,
     ArtifactTransferPrimitive,
     AsyncNotePrimitive,
     NarrativeArtifactCreationPrimitive,
@@ -25,11 +30,15 @@ from world_engine.domain.open_actions import (
     open_action_roll_digest,
 )
 from world_engine.domain.reducers import apply_event, state_hash
-from world_engine.rules.contracts import OpenActionIntent, RuleContext
+from world_engine.rules.contracts import AsyncLetterIntent, OpenActionIntent, RuleContext
 from world_engine.rules.engine import RuleEngine
 
 
 def test_v4_backward_compatibility_empty_fields_excluded():
+    assert "async_letters" not in WorldState.model_fields
+    assert WorldState().async_letters == []
+    assert "private_letter_store" not in WorldState().model_dump(mode="json")["metadata"]
+
     inner_dump = NpcInnerStateComponent().model_dump(mode="json")
     assert "chapter_memories" not in inner_dump
     assert "inbox_notes" not in inner_dump
@@ -144,7 +153,8 @@ def test_narrative_artifact_creation_transfer_chapter_memory_and_async_note():
         branch_id=branch_id,
         command_id=cmd1,
         ruleset_version=ruleset_version,
-        policy_version=OPEN_ACTION_POLICY,
+        # Archived v2 events could carry a private note inside the resolved action.
+        policy_version="open.action.v2",
         actor_id=actor_id,
         location_id=place_a,
         participant_ids=(friend_id,),
@@ -169,6 +179,10 @@ def test_narrative_artifact_creation_transfer_chapter_memory_and_async_note():
         ),
         visibility={"policy": "subject_ids", "subject_ids": sorted((str(actor_id), str(friend_id)))},
     )
+    with pytest.raises(ValidationError):
+        OpenActionResolvedEvent.model_validate(ev1.model_dump(mode="python") | {
+            "rumor_seed": "这句没有出现在见证行动摘要里。",
+        })
 
     after_create = apply_event(state, ev1)
     assert state_hash(after_create) == state_hash(apply_event(state, ev1))
@@ -199,9 +213,16 @@ def test_narrative_artifact_creation_transfer_chapter_memory_and_async_note():
 
     # 2. Conservatively transfer the unique artifact to Tang Li via RuleEngine + reducer.
     engine = RuleEngine()
-    cmd2 = uuid4()
+    chance = open_action_chance(after_create.entities[actor_id], difficulty="trivial")
+    # Exercise a completed handover regardless of the randomly generated fixture IDs.
+    for attempt in range(1000):
+        cmd2 = uuid5(cmd1, f"handover-{attempt}")
+        digest = open_action_roll_digest(world_id=world_id, branch_id=branch_id, command_id=cmd2, ruleset_version=ruleset_version)
+        if open_action_outcome(int(digest, 16) % 100 + 1, chance) == "succeeded":
+            break
+    else:
+        raise AssertionError("No successful fixture roll")
     transfer_intent = OpenActionIntent(
-        actor_id=actor_id,
         category="daily_life",
         action_summary="把缺角旧站牌底片郑重交给唐梨保管",
         difficulty="trivial",
@@ -218,10 +239,159 @@ def test_narrative_artifact_creation_transfer_chapter_memory_and_async_note():
     res = engine.evaluate(
         after_create,
         transfer_intent,
-        RuleContext(world_id=world_id, branch_id=branch_id, command_id=cmd2, ruleset_version=ruleset_version),
+        RuleContext(world_id=world_id, branch_id=branch_id, actor_id=actor_id, command_id=cmd2, ruleset_version=ruleset_version),
     )
-    assert res.accepted is True
+    assert any(event.type == "core.open_action_resolved.v1" for event in res.events), res.outcome
     after_transfer = after_create
     for ev in res.events:
         after_transfer = apply_event(after_transfer, ev)
     assert after_transfer.entities[artifact_id].components["narrative_artifact"]["holder_id"] == str(friend_id)
+
+
+def test_async_letter_stays_at_origin_until_arrival_then_read_and_reply_commit_privately():
+    world_id, branch_id = uuid4(), uuid4()
+    place_a, place_b, sender_id, recipient_id, friend_id = (uuid4() for _ in range(5))
+    route_ab, route_ba = uuid4(), uuid4()
+    state = WorldState.model_validate({
+        "player_id": str(recipient_id),
+        "current_tick": 1_000,
+        "entities": {
+            str(place_a): {
+                "id": str(place_a), "kind": "place", "name": "照相馆",
+                "components": {"place": PlaceComponent(routes=[PlaceRoute(
+                    route_id=route_ab, from_place_id=place_a, to_place_id=place_b, travel_ticks=300,
+                )]).model_dump(mode="json")},
+            },
+            str(place_b): {
+                "id": str(place_b), "kind": "place", "name": "修理棚",
+                "components": {"place": PlaceComponent(routes=[PlaceRoute(
+                    route_id=route_ba, from_place_id=place_b, to_place_id=place_a, travel_ticks=300,
+                )]).model_dump(mode="json")},
+            },
+            str(sender_id): {"id": str(sender_id), "kind": "character", "name": "邵文", "location_id": str(place_a)},
+            str(recipient_id): {"id": str(recipient_id), "kind": "character", "name": "安宁", "location_id": str(place_b)},
+            str(friend_id): {"id": str(friend_id), "kind": "character", "name": "唐梨", "location_id": str(place_a)},
+        },
+        "knowledge": [KnowledgeRecord(
+            id=uuid4(), holder_id=sender_id, subject_id=recipient_id, claim="邵文认识安宁。",
+            kind="memory", received_tick=1_000,
+        ).model_dump(mode="json")],
+    })
+    sender_context = RuleContext(
+        world_id=world_id, branch_id=branch_id, actor_id=sender_id,
+        command_id=uuid4(), ruleset_version="1.0.0",
+    )
+    recipient_id_for_letter = recipient_id
+    engine = RuleEngine()
+    opening_command = sender_context.command_id
+    for attempt in range(1000):
+        opening_command = uuid5(sender_context.command_id, f"letter-{attempt}")
+        digest = open_action_roll_digest(
+            world_id=world_id, branch_id=branch_id, command_id=opening_command, ruleset_version="1.0.0",
+        )
+        if open_action_outcome(int(digest, 16) % 100 + 1, open_action_chance(
+            state.entities[sender_id], difficulty="trivial",
+        )) == "succeeded":
+            break
+    else:
+        raise AssertionError("No successful fixture roll")
+    private_body = "底片已经显影完成，请你到修理棚取走。"
+    private_paraphrase = "底片洗好了，等安宁到修理棚时交给她。"
+    send = engine.evaluate(state, OpenActionIntent(
+        category="daily_life",
+        action_summary="底片洗好了，等安宁到修理棚时来拿",
+        participant_ids=(friend_id,),
+        duration_seconds=60,
+        difficulty="trivial",
+        on_success=OpenOutcomePrimitives(leave_note=AsyncNotePrimitive(
+            recipient_id=recipient_id_for_letter,
+            text=private_body,
+        ), witness_memory=private_paraphrase, rumor_seed="底片处理完成，通知安宁到修理棚取件。",
+            resulting_whim=private_paraphrase, inscribe_core_memory=private_paraphrase),
+    ), sender_context.model_copy(update={"command_id": opening_command}))
+    assert send.outcome.status == "succeeded"
+    action_event = next(event for event in send.events if isinstance(event, OpenActionResolvedEvent))
+    assert action_event.policy_version == "open.action.v3"
+    assert action_event.leave_note is None
+    assert action_event.action_summary == "把一封封好的信留在当前地点"
+    assert "witness_memory" not in action_event.model_dump(mode="json")
+    assert action_event.rumor_seed is None
+    assert action_event.resulting_whim is None
+    assert action_event.inscribe_core_memory is None
+    with pytest.raises(ValidationError):
+        OpenActionResolvedEvent.model_validate(action_event.model_dump(mode="python") | {
+            "rumor_seed": "这句没有出现在见证行动摘要里。",
+        })
+    assert any(isinstance(event, AsyncLetterChangedEvent) and event.operation == "send" for event in send.events)
+    after_send = state
+    for event in send.events:
+        after_send = apply_event(after_send, event)
+    (letter,) = after_send.async_letters
+    stored_state = after_send.model_dump(mode="json")
+    assert "async_letters" not in stored_state
+    assert stored_state["metadata"]["private_letter_store"]["version"] == "async_letters.v1"
+    assert letter.delivery_place_id == place_a
+    assert letter.delivered_tick is None
+    assert after_send.entities[recipient_id].components.get("inner_state", {}).get("inbox_notes", []) == []
+    assert project_player_state(after_send.model_dump(mode="json"), str(recipient_id))["own_private_letters"] == []
+    observer_projection = project_player_state(after_send.model_dump(mode="json"), str(friend_id))
+    observer_context = build_open_action_context(after_send, friend_id)
+    observer_context_json = json.dumps(observer_context, ensure_ascii=False)
+    observer_records = [
+        record.model_dump(mode="json") for record in after_send.knowledge if record.holder_id == friend_id
+    ]
+    observer_surfaces = json.dumps(
+        {"projection": observer_projection, "context": observer_context, "records": observer_records},
+        ensure_ascii=False,
+    )
+    assert "action_summary" not in observer_context_json
+    for private_phrase in (private_body, private_paraphrase, "等安宁到修理棚时来拿", "通知安宁到修理棚取件"):
+        assert private_phrase not in observer_surfaces
+    assert not any(event.type == "core.knowledge_acquired.v1" for event in send.events)
+
+    arrived_tick = after_send.current_tick + 300
+    advanced = apply_event(after_send, TimeAdvancedEvent(to_tick=arrived_tick))
+    movement = MovementCompletedEvent(
+        actor_id=recipient_id, route_id=route_ba, from_place_id=place_b, to_place_id=place_a,
+        started_tick=after_send.current_tick, arrived_tick=arrived_tick,
+    )
+    arrived = apply_event(advanced, movement)
+    delivered = arrived.async_letters[0]
+    assert delivered.delivered_tick == arrived_tick
+    recipient_projection = project_player_state(arrived.model_dump(mode="json"), str(recipient_id))
+    assert recipient_projection["own_private_letters"][0]["can_read"] is True
+    assert recipient_projection["own_private_letters"][0]["text"] == delivered.text
+    assert project_player_state(arrived.model_dump(mode="json"), str(friend_id))["own_private_letters"] == []
+
+    read = engine.evaluate(arrived, AsyncLetterIntent(
+        operation="read", letter_id=delivered.letter_id,
+    ), RuleContext(
+        world_id=world_id, branch_id=branch_id, actor_id=recipient_id,
+        command_id=uuid4(), ruleset_version="1.0.0",
+    ))
+    assert read.outcome.status == "succeeded"
+    after_read = arrived
+    for event in read.events:
+        after_read = apply_event(after_read, event)
+    assert after_read.async_letters[0].read_tick == arrived_tick
+
+    reply = engine.evaluate(after_read, AsyncLetterIntent(
+        operation="reply", letter_id=delivered.letter_id, reply_text="我到了照相馆，我们现在一起看底片。",
+    ), RuleContext(
+        world_id=world_id, branch_id=branch_id, actor_id=recipient_id,
+        command_id=uuid4(), ruleset_version="1.0.0",
+    ))
+    assert reply.outcome.status == "succeeded"
+    after_reply = after_read
+    for event in reply.events:
+        after_reply = apply_event(after_reply, event)
+    assert after_reply.async_letters[0].reply_letter_id is not None
+    response_letter = next(row for row in after_reply.async_letters if row.reply_to_letter_id == delivered.letter_id)
+    assert response_letter.delivered_tick == arrived_tick
+    sender_projection = project_player_state(after_reply.model_dump(mode="json"), str(sender_id))
+    assert any(row.get("reply_text") == response_letter.text for row in sender_projection["own_private_letters"])
+
+    replayed = state
+    for event in (*send.events, TimeAdvancedEvent(to_tick=arrived_tick), movement, *read.events, *reply.events):
+        replayed = apply_event(replayed, event)
+    assert state_hash(after_reply) == state_hash(replayed)

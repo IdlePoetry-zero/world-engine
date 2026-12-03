@@ -52,6 +52,7 @@ from world_engine.domain.ambient_events import (
 )
 from world_engine.domain.errors import NotFound
 from world_engine.domain.institutional_finance import assess_institutional_finance
+from world_engine.domain.macro_evolution import project_public_macro_state
 from world_engine.domain.models import AccessScope, EventRecord, WorldEntity, WorldState
 
 
@@ -383,6 +384,13 @@ def _validate_inputs(
             allowed_initiators=agenda_authors if state.metadata.get(AMBIENT_FOLLOWUP_POLICY) is True else None,
             prior_events=prior_events,
         )
+        organization = state.entities.get(policy.scope_id)
+        region = state.entities.get(organization.location_id) if organization is not None else None
+        if region is not None and "macro_state" in region.components:
+            published = project_public_macro_state(region.components["macro_state"], current_tick=state.current_tick) or {}
+            statements = [row for row in published.get("org_stances", []) if row.get("organization_id") == str(policy.scope_id)]
+            if statements:
+                prompt_data["own_public_stances"] = statements
         prompt_data["organization_strategy"] = _organization_strategy_context(state, policy.scope_id)
         prompt_data["organization_finance"] = _organization_finance_context(state, policy.scope_id)
         if state.metadata.get("ambient_mission_context_v1") is True:

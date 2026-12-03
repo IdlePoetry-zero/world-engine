@@ -190,6 +190,21 @@ class SpeakIntent(IntentModel):
         return self
 
 
+class AsyncLetterIntent(IntentModel):
+    """Read a physically delivered or registered-contact private letter, or send a reply."""
+
+    kind: Literal["async_letter"] = "async_letter"
+    operation: Literal["read", "reply"]
+    letter_id: UUID
+    reply_text: str | None = Field(default=None, min_length=1, max_length=320)
+
+    @model_validator(mode="after")
+    def reply_text_matches_operation(self) -> AsyncLetterIntent:
+        if (self.operation == "reply") != (self.reply_text is not None):
+            raise ValueError("a letter reply needs reply_text and a read action must omit it")
+        return self
+
+
 class ImprovisedCheckIntent(IntentModel):
     """One limited check against a registered competency and visible object."""
 
@@ -722,6 +737,7 @@ ActionIntent = Annotated[
     | RetreatIntent
     | ExploreIntent
     | SpeakIntent
+    | AsyncLetterIntent
     | ImprovisedCheckIntent
     | OpenActionIntent
     | WeighEvidenceIntent

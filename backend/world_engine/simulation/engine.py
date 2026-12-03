@@ -3828,7 +3828,12 @@ class SimulationEngine:
         )
 
     def _living_npc_beat_gate(self, state, context, request, continuation):
-        from world_engine.domain.gameplay_events import ScheduledEventCompletedEvent
+        from world_engine.domain.gameplay_events import (
+            LivingNpcActionRejectedEvent,
+            ScheduledEventCompletedEvent,
+            living_npc_decision_digest,
+            living_npc_rejection_event_id,
+        )
         from world_engine.domain.models import TimeAdvancedEvent
         from world_engine.rules.contracts import OpenActionIntent, RuleContext
 
@@ -3848,6 +3853,27 @@ class SimulationEngine:
                     decision_requests=(request,),
                 )
         events = []
+        rejection_receipt = None
+
+        def rejected_receipt(rule_code, decision):
+            return LivingNpcActionRejectedEvent(
+                event_id=living_npc_rejection_event_id(
+                    context.command_id, context.ruleset_version, schedule.id,
+                ),
+                world_id=context.world_id,
+                branch_id=context.branch_id,
+                command_id=context.command_id,
+                ruleset_version=context.ruleset_version,
+                scheduled_event_id=schedule.id,
+                expected_revision=schedule.revision,
+                actor_id=actor_id,
+                request_id=response.request_id,
+                decision=decision,
+                decision_state_hash=response.living_npc_state_hash,
+                decision_digest=living_npc_decision_digest(response),
+                rule_code=rule_code,
+            )
+
         if response is not None:
             if response.living_npc_state_hash != state_hash(state):
                 raise StaleDecisionResponse("The living NPC beat response does not match the current state.")
@@ -3873,20 +3899,9 @@ class SimulationEngine:
                 except Exception as exc:
                     raise StaleDecisionResponse("The living NPC action could not be validated or evaluated.") from exc
                 if res.outcome.status == "rejected":
-                    return self._empty(
-                        state,
-                        context,
-                        outcome="rule_required",
-                        reason=res.outcome.code,
-                        interruption=Interruption(
-                            kind="rule_required",
-                            tick=state.current_tick,
-                            reason_code=res.outcome.code,
-                            subject_id=actor_id,
-                            reference_id=schedule.id,
-                        ),
-                    )
-                events.extend(e for e in res.events if not isinstance(e, TimeAdvancedEvent))
+                    rejection_receipt = rejected_receipt(res.outcome.code, "execute")
+                else:
+                    events.extend(e for e in res.events if not isinstance(e, TimeAdvancedEvent))
             elif response.living_npc_decision == "travel":
                 from world_engine.domain.macro_evolution import MacroStateComponent
 
@@ -3903,68 +3918,53 @@ class SimulationEngine:
                     if route.to_place_id == response.living_npc_travel_destination_id
                 ]
                 if not routes:
-                    reason = "travel_route_unavailable"
-                    return self._empty(
-                        state, context, outcome="rule_required", reason=reason,
-                        interruption=Interruption(
-                            kind="rule_required", tick=state.current_tick, reason_code=reason,
-                            subject_id=actor_id, reference_id=schedule.id,
-                        ),
-                    )
-                route = min(routes, key=lambda item: (item.travel_ticks, str(item.route_id)))
-                carried_rumor = None
-                carried_rumor_source_id = None
-                if (response.living_npc_carried_rumor is not None
-                    and response.living_npc_carried_rumor_source_id is not None
-                    and origin is not None):
+                    rejection_receipt = rejected_receipt("travel_route_unavailable", "travel")
+                else:
+                    route = min(routes, key=lambda item: (item.travel_ticks, str(item.route_id)))
+                    carried_rumor = None
+                    carried_rumor_source_id = None
+                    if (response.living_npc_carried_rumor is not None
+                        and response.living_npc_carried_rumor_source_id is not None
+                        and origin is not None):
+                        try:
+                            macro_state = MacroStateComponent.model_validate(origin.components.get("macro_state", {}))
+                        except (TypeError, ValueError):
+                            macro_state = None
+                        source = next((item for item in (macro_state.local_rumors if macro_state else ())
+                                       if item.rumor_id == response.living_npc_carried_rumor_source_id
+                                       and item.rumor_id in macro_state.public_rumor_ids
+                                       and item.updated_tick <= state.current_tick), None)
+                        if source is not None and source.text == response.living_npc_carried_rumor:
+                            carried_rumor = source.text
+                            carried_rumor_source_id = source.rumor_id
                     try:
-                        macro_state = MacroStateComponent.model_validate(origin.components.get("macro_state", {}))
-                    except (TypeError, ValueError):
-                        macro_state = None
-                    source = next((item for item in (macro_state.local_rumors if macro_state else ())
-                                   if item.rumor_id == response.living_npc_carried_rumor_source_id
-                                   and item.rumor_id in macro_state.public_rumor_ids
-                                   and item.updated_tick <= state.current_tick), None)
-                    if source is not None and source.text == response.living_npc_carried_rumor:
-                        carried_rumor = source.text
-                        carried_rumor_source_id = source.rumor_id
-                try:
-                    rule_ctx = RuleContext(
-                        world_id=context.world_id,
-                        branch_id=context.branch_id,
-                        command_id=context.command_id,
-                        actor_id=actor_id,
-                        ruleset_version=context.ruleset_version,
-                    )
-                    journey_id = uuid5(
-                        schedule.id,
-                        f"living-npc-travel.v1:{schedule.completed_runs}:{actor_id}",
-                    )
-                    res = self.rule_engine.evaluate_travel_departure(
-                        state,
-                        route.route_id,
-                        rule_ctx,
-                        itinerary_journey_id=journey_id,
-                        carried_rumor=carried_rumor,
-                        carried_rumor_source_id=carried_rumor_source_id,
-                    )
-                except Exception as exc:
-                    raise StaleDecisionResponse("The living NPC travel outing could not be evaluated.") from exc
-                if res.outcome.status == "rejected":
-                    return self._empty(
-                        state,
-                        context,
-                        outcome="rule_required",
-                        reason=res.outcome.code,
-                        interruption=Interruption(
-                            kind="rule_required",
-                            tick=state.current_tick,
-                            reason_code=res.outcome.code,
-                            subject_id=actor_id,
-                            reference_id=schedule.id,
-                        ),
-                    )
-                events.extend(e for e in res.events if not isinstance(e, TimeAdvancedEvent))
+                        rule_ctx = RuleContext(
+                            world_id=context.world_id,
+                            branch_id=context.branch_id,
+                            command_id=context.command_id,
+                            actor_id=actor_id,
+                            ruleset_version=context.ruleset_version,
+                        )
+                        journey_id = uuid5(
+                            schedule.id,
+                            f"living-npc-travel.v1:{schedule.completed_runs}:{actor_id}",
+                        )
+                        res = self.rule_engine.evaluate_travel_departure(
+                            state,
+                            route.route_id,
+                            rule_ctx,
+                            itinerary_journey_id=journey_id,
+                            carried_rumor=carried_rumor,
+                            carried_rumor_source_id=carried_rumor_source_id,
+                        )
+                    except Exception as exc:
+                        raise StaleDecisionResponse("The living NPC travel outing could not be evaluated.") from exc
+                    if res.outcome.status == "rejected":
+                        rejection_receipt = rejected_receipt(res.outcome.code, "travel")
+                    else:
+                        events.extend(e for e in res.events if not isinstance(e, TimeAdvancedEvent))
+        if rejection_receipt is not None:
+            events.append(rejection_receipt)
         events.append(
             ScheduledEventCompletedEvent(
                 event_id=self._event_id(context, state.current_tick, f"scheduled.completed:{schedule.id}"),
@@ -3972,7 +3972,10 @@ class SimulationEngine:
                 expected_revision=schedule.revision,
             )
         )
-        if state.metadata.get(LIVING_WORLD_TIER_PROMOTION_METADATA_KEY) == LIVING_WORLD_TIER_PROMOTION_POLICY:
+        if (
+            rejection_receipt is None
+            and state.metadata.get(LIVING_WORLD_TIER_PROMOTION_METADATA_KEY) == LIVING_WORLD_TIER_PROMOTION_POLICY
+        ):
             projected = state
             try:
                 for event in events:

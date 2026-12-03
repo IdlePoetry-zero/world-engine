@@ -621,6 +621,26 @@ export type SceneOpportunity = {
   possible_impact?: string
   draft?: { mode: 'ask_gm' | 'roleplay' | 'action'; text: string }
 }
+export type OwnPrivateLetter = {
+  letter_id: string
+  sender_id: string
+  sender_name: string
+  recipient_id: string
+  recipient_name: string
+  text: string
+  sent_tick: string | number
+  delivery_status: 'delivered' | 'pending_delivery'
+  pickup_place_name?: string | null
+  delivered_tick?: string | null
+  reply_to_letter_id?: string | null
+  can_read: boolean
+  can_reply: boolean
+  read_tick?: string | null
+  has_replied?: boolean
+  reply_received?: boolean
+  reply_text?: string
+  reply_delivered_tick?: string
+}
 export type WorldState = {
   entities: Record<string, CharacterEntity>
   player_id?: string
@@ -646,6 +666,7 @@ export type WorldState = {
   itinerary_route_options?: ItineraryRouteOption[] | null
   own_active_travel?: OwnActiveTravel | null
   own_promises?: OwnPromise[] | null
+  own_private_letters?: OwnPrivateLetter[] | null
   own_relationship_invitations?: OwnRelationshipInvitation[] | null
   own_meeting_reflections?: OwnMeetingReflection[] | null
   own_relationship_partnerships?: OwnRelationshipPartnership[] | null
@@ -777,6 +798,8 @@ export type SceneRecordAction =
   | { kind: 'take_job'; posting_id: string }
   | { kind: 'work_shift' | 'resign_job'; assignment_id: string }
   | { kind: 'resolve_combat_truce'; offer_id: string; operation: 'accept' | 'decline' }
+  | { kind: 'async_letter'; letter_id: string; operation: 'read' }
+  | { kind: 'async_letter'; letter_id: string; operation: 'reply'; reply_text: string }
 
 export type SceneCreditAction = {
   kind: 'resolve_institutional_credit'

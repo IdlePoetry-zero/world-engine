@@ -632,3 +632,36 @@ async def test_live_tuning_rut_hint_fast_group_timeout_and_echo_reputation_guida
     assert group_req.timeout_policy.deadline_seconds <= 70.0
     assert "routine_rut_hint" in group_req.messages[0].content
     assert "public_reputation" in group_req.messages[0].content
+
+def test_same_activity_category_with_distinct_steps_is_not_a_rut():
+    from world_engine.application.open_action_adjudicator import _detect_recent_rut
+
+    assert _detect_recent_rut(["study:阅读理论", "study:测量样本", "study:与同事对照实验结论"]) is None
+
+
+@pytest.mark.asyncio
+async def test_public_stance_without_rumor_is_scoped_to_registered_local_org():
+    from world_engine.domain.models import WorldEntity
+    from world_engine.domain.reducers import apply_event
+    from world_engine.domain.macro_evolution import project_public_macro_state
+
+    state, region, schedule = _macro_beat_state()
+    organization = WorldEntity(id=uuid4(), kind="organization", name="居民协会", location_id=region)
+    state = state.model_copy(update={"entities": {**state.entities, organization.id: organization}})
+    operations = _OfflineModelOperations({"decision":"record","reason":"成员讨论新时段",
+        "org_stance_organization_id":str(organization.id), "org_stance_name":"误称",
+        "org_stance_summary":"公开征求居民对开放时段的意见。"})
+    scope, repo, lease, job, req = _macro_host_invocation(state, schedule)
+    response = await invoke_macro_evolution_beat(operations,repo,scope,lease,job,req)
+    event = response.macro_evolution_event
+    assert event.add_org_stance.organization_id == organization.id
+    assert event.add_org_stance.org_name == organization.name
+    resulting = apply_event(state,event)
+    published = project_public_macro_state(resulting.entities[region].components["macro_state"],current_tick=state.current_tick)
+    assert published["org_stances"][0]["organization_id"] == str(organization.id)
+    from world_engine.application.open_action_adjudicator import build_open_action_context
+    actor = next((e for e in state.entities.values() if e.kind=="character" and e.location_id==region), None)
+    if actor is None:
+        actor = WorldEntity(id=uuid4(),kind="character",name="观察者",location_id=region)
+        resulting = resulting.model_copy(update={"entities":{**resulting.entities,actor.id:actor}})
+    assert build_open_action_context(resulting,actor.id)["location"]["macro_atmosphere"]["org_stances"]

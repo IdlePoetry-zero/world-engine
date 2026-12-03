@@ -297,6 +297,19 @@ async def test_non_deepseek_provider_is_rejected_and_recorded_without_network(tm
     assert ledger.summary()["committed_micro_yuan"] == 0
 
 
+def test_v4_budget_is_independent_across_versions_and_shared_across_retests(tmp_path):
+    v3 = BudgetLedger(tmp_path / "v3.db", cap_micro_yuan=20_000_000, v3_comparison=True)
+    v3.reserve(512, model="deepseek-flash")
+    path = tmp_path / "v4.db"
+    v4 = BudgetLedger(path, cap_micro_yuan=20_000_000, scope_name="living_world_v4")
+    assert v4.summary()["remaining_micro_yuan"] == 20_000_000
+    v4.reserve(512, model="deepseek-flash")
+    reopened = BudgetLedger(path, cap_micro_yuan=20_000_000, scope_name="living_world_v4")
+    assert reopened.summary() == v4.summary()
+    with pytest.raises(RuntimeError):
+        BudgetLedger(path, cap_micro_yuan=20_000_000, v3_comparison=True)
+
+
 @pytest.mark.asyncio
 async def test_v3_flash_and_pro_share_one_persistent_twenty_yuan_cap(tmp_path):
     path = tmp_path / "v3.sqlite3"

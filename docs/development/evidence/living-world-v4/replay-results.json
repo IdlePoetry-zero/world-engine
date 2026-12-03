@@ -1,0 +1,127 @@
+{
+  "baseline.json.gz": {
+    "events": 14,
+    "matches": true,
+    "head": "96b67583da824efd537a5189499d81eaeb4daf00220c4e23f867a85dca0c2b8e"
+  },
+  "city-flash.json.gz": {
+    "events": 136,
+    "matches": true,
+    "head": "b1112e4b60a8424e288292feb1d624f3d21444dec13ccdeb7cfae459549fb8f4"
+  },
+  "city-matched-mixed.json.gz": {
+    "events": 35,
+    "matches": true,
+    "head": "5b3b7e2126499b9c427a01d2c4bdfb60abf8370670a1878da96f0feac1fefa80"
+  },
+  "city-tuned.json.gz": {
+    "events": 124,
+    "matches": true,
+    "head": "549ea8ea470cfbfd0c4da386136e6b4f6ef763124c9cb7bed403276172efde34"
+  },
+  "cultivation-mixed.json.gz": {
+    "events": 43,
+    "matches": true,
+    "head": "b31479024ce7afc063ae7e7b6fb1f1366f1026ced54459343a06244169feac1f"
+  },
+  "cultivation-tuned.json.gz": {
+    "events": 64,
+    "matches": true,
+    "head": "12269c16aff581af1b26d0fd71bb838c15eee0ea3698a5fa8a56649c2bc55639"
+  },
+  "station-mixed.json.gz": {
+    "events": 49,
+    "matches": true,
+    "head": "9f55540273e5aa044531ed4615d9a784455e725ec7b093bc1545e39391e5a994"
+  },
+  "station-tuned.json.gz": {
+    "events": 67,
+    "matches": true,
+    "head": "a96c81b4f81400d25ff98257ae80eb8f35ee5cbe6071f4d8b52d3a44270a28f2"
+  },
+  "city-30d-chapters.json.gz": {
+    "events": 154,
+    "matches": true,
+    "head": "febd7943544ecaad798feefc557e37460a72f0f447756510d8dc0a830d01af1b"
+  },
+  "city-30d.json.gz": {
+    "events": 151,
+    "matches": true,
+    "head": "85baeca15120ec65cb678f27f8b5d7b822cb250fe5949f3920a7b0751d2ab05f"
+  },
+  "city-65d.json.gz": {
+    "events": 281,
+    "matches": true,
+    "head": "b407371d991f073dc5796f9f7c0a07317b0f5bd1f9836073afba7719aa244a60"
+  },
+  "v4-artifact-registered-replay-1.json.gz": {
+    "events": 21,
+    "matches": true,
+    "head": "e3356110b641bf90c1ab3b32f923a251799e86526ece4fa1a34e5dec6f975ade"
+  },
+  "v4-commitment-boundaries-replay-1.json.gz": {
+    "events": 19,
+    "matches": true,
+    "head": "cf7cbb167438eb22b094385962ba0ca04aa09912958b29ef259c683633be95e2"
+  },
+  "v4-commitment-boundaries-replay-2.json.gz": {
+    "events": 30,
+    "matches": true,
+    "head": "a060e96c9a540994a0048b92b21082c95f337a1c5db184efbcadd60ea086ed50"
+  },
+  "v4-commitment-final-replay-1.json.gz": {
+    "events": 30,
+    "matches": true,
+    "head": "338eac9486c1e668a796cb78521327903bb041ca88e0c9800ae80018afcbad8c"
+  },
+  "v4-commitment-final-replay-2.json.gz": {
+    "events": 15,
+    "matches": true,
+    "head": "9a8a782cd3f21109bf30dbef203919f11c06f77449d7cb4a6a3a949d022deef1"
+  },
+  "v4-commitments-replay-1.json.gz": {
+    "events": 31,
+    "matches": true,
+    "head": "b36aeed8615591fd6e056e9fff2057b9b2c1841569e584f95289d970140c3c1e"
+  },
+  "v4-commitments-replay-2.json.gz": {
+    "events": 15,
+    "matches": true,
+    "head": "1eafa37bd4de30d5f790694debb2148e2cef3a00720b7ba3c5a01c29b7c069a8"
+  },
+  "v4-commitments-retest-replay-1.json.gz": {
+    "events": 26,
+    "matches": true,
+    "head": "ff76e48ade848c0aa9c475d55ec2f726ac40d9e1b45499e7271787f6331000aa"
+  },
+  "v4-commitments-retest-replay-2.json.gz": {
+    "events": 19,
+    "matches": true,
+    "head": "4f456851bfab2a7a86d2af11fbc4d50b727434c34fdef86055221e90e03c63f6"
+  },
+  "v4-dialogue-first-replay-1.json.gz": {
+    "events": 33,
+    "matches": true,
+    "head": "d954f9298e3a9584a6b5d0796446c758728f6f210ec245649d5afc9bc16198d9"
+  },
+  "v4-dialogue-retest-replay-1.json.gz": {
+    "events": 37,
+    "matches": true,
+    "head": "9e9aeb05a6d5e4da046ad32ae800e0023fe90e398d0555b2710b248166ac5421"
+  },
+  "v4-letter-delivery-replay-1.json.gz": {
+    "events": 8,
+    "matches": true,
+    "head": "e33e0061c2f5639bf67ee7f79083b8fd5c19a4684829bf7974f5aa0fb410116a"
+  },
+  "v4-letter-live-replay-1.json.gz": {
+    "events": 7,
+    "matches": true,
+    "head": "6adc10ce1ba58d015f9e3c219b01c7b9554a488b8de4850826fc9e78e73819ec"
+  },
+  "v4-letter-normal-beats-followup-replay-1.json.gz": {
+    "events": 133,
+    "matches": true,
+    "head": "934ab4b1caf6e585ebbb11dcb7b27307e7ce522c7532e52b33a3516023926ce6"
+  }
+}
