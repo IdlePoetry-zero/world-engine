@@ -1,5 +1,7 @@
 from uuid import uuid4
 
+import pytest
+
 from world_engine.application.simulation_jobs import SimulationJobs
 from world_engine.content.living_world_presets import attach_living_world_v2
 from world_engine.domain.components import PlaceComponent, PlaceRoute
@@ -57,7 +59,8 @@ def _travel_world():
     return state.model_copy(update={"entities": entities}), origin_id, destination_id, npc_id, rumor_id, rumor_text
 
 
-def test_living_npc_travel_commits_departure_and_arrival_under_world_advance_lease():
+@pytest.mark.parametrize("target", [DAY, DAY + 3600])
+def test_living_npc_travel_commits_departure_and_arrival_under_world_advance_lease(target):
     database = Database("sqlite:///:memory:")
     database.create_schema()
     try:
@@ -66,7 +69,7 @@ def test_living_npc_travel_commits_departure_and_arrival_under_world_advance_lea
         scope = AccessScope(tenant_id=uuid4(), user_id=uuid4())
         state, origin_id, destination_id, npc_id, rumor_id, rumor_text = _travel_world()
         created = repository.create_world(scope, NewWorld(title="Living NPC travel", state=state))
-        target = DAY + 3600
+
         job = jobs.enqueue_world_advance(
             scope, created.world.world_id, created.branch.branch_id,
             WorldAdvancePlan(started_tick=0, target_tick=target),
@@ -109,6 +112,14 @@ def test_living_npc_travel_commits_departure_and_arrival_under_world_advance_lea
         assert journey_event.journey.to_place_id == destination_id
         assert journey_event.journey.carried_rumor_source_id == rumor_id
         assert repository.read_world(scope, created.world.world_id, created.branch.branch_id).state.current_tick == DAY
+
+        if target == DAY:
+            # Departures due exactly at the endpoint can settle without spending future travel time.
+            checkpoint = repository.read_world(scope, created.world.world_id, created.branch.branch_id)
+            assert checkpoint.state.entities[npc_id].location_id is None
+            assert checkpoint.state.travel_journeys[-1].to_place_id == destination_id
+            assert repository.replay(scope, created.world.world_id, created.branch.branch_id).state_hash == checkpoint.state_hash
+            return
 
         arrival_event = None
         for _ in range(8):
@@ -157,7 +168,7 @@ def test_living_npc_rule_rejection_receipt_is_recomputed_before_storage_commit()
         created = repository.create_world(scope, NewWorld(title="Living NPC rejection", state=state))
         job = jobs.enqueue_world_advance(
             scope, created.world.world_id, created.branch.branch_id,
-            WorldAdvancePlan(started_tick=0, target_tick=DAY + 1),
+            WorldAdvancePlan(started_tick=0, target_tick=DAY),
             idempotency_key="living-npc-rejected-action", speed="balanced", depth="standard",
         )
         lease = repository.claim_job("living-npc-rejection-worker", job_type="simulation.world_advance")
@@ -232,7 +243,7 @@ def test_living_npc_travel_rule_rejection_receipt_is_recomputed_before_storage_c
         created = repository.create_world(scope, NewWorld(title="Living NPC travel rejection", state=state))
         job = jobs.enqueue_world_advance(
             scope, created.world.world_id, created.branch.branch_id,
-            WorldAdvancePlan(started_tick=0, target_tick=DAY + 1),
+            WorldAdvancePlan(started_tick=0, target_tick=DAY),
             idempotency_key="living-npc-rejected-travel", speed="balanced", depth="standard",
         )
         lease = repository.claim_job("living-npc-travel-rejection-worker", job_type="simulation.world_advance")

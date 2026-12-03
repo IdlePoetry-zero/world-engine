@@ -12,6 +12,7 @@ from pydantic.json_schema import GenerateJsonSchema
 from world_engine.adapters.models import ChatMessage, RoleTask, TraceContext
 from world_engine.adapters.models.errors import ProviderError, ProviderErrorCode
 from world_engine.agents import build_agent_knowledge
+from world_engine.domain.artifacts import artifact_holder_id
 from world_engine.domain.errors import InvalidEvent, StaleVersion
 from world_engine.domain.components import (
     HealthComponent, InventoryComponent, KnowledgeRecord, PersonalityComponent, PlaceRoute, ProvenanceReference, VisibilityScope,
@@ -29,6 +30,8 @@ from world_engine.domain.institutional_credit_extension_events import Institutio
 from world_engine.domain.institutional_treasury_reserve_events import InstitutionalTreasuryMobilizedEvent
 from world_engine.domain.evidence_destruction import validate_destroyable_historical_item
 from world_engine.domain.models import CommandEnvelope, WorldState
+from world_engine.domain.async_letters import AsyncLetterChangedEvent, dialogue_correspondence
+from world_engine.domain.open_actions import OpenActionResolvedEvent
 from world_engine.domain.private_gifts import PrivateGiftChangedEvent
 from world_engine.domain.private_gift_validation import NPC_GIFT_REPLY_COMMAND
 from world_engine.domain.leadership_ballot_events import LeadershipBallotChangedEvent
@@ -403,6 +406,17 @@ class RulesActionDispatcher:
             return await self._dialogue(scope, view, request, version)
 
         state = action_scene(view.state.model_dump(mode="json"), str(request.actor_id), authoritative=view.state)
+
+        held_artifacts = {
+            str(item.id): item.name for item in view.state.entities.values()
+            if artifact_holder_id(item) == request.actor_id
+        }
+        owned_resource_ids = {
+            str(account.resource_id) for account in view.state.resources.values()
+            if account.owner_id == request.actor_id and account.account_type == "holder"
+        }
+        if held_artifacts:
+            state["own_unique_items"] = held_artifacts
         state["itinerary_route_options"] = WorldApplication.itinerary_route_options(
             view.state, view.state.entities[request.actor_id], state["entities"],
         )
@@ -512,7 +526,7 @@ class RulesActionDispatcher:
                 ChatMessage("system", "学习的可选 study_stop_safety_at_or_below 只能来自玩家对自身安全值的明确数字授权，例如「安全值降到 40 就暂停」或「安全值不高于 40 时停止」。值为 0 至 100 的整数。没有额外条件时省略。玩家明确附加危险条件但指标、比较方式或数值不明确时，先请玩家说明，不要排队或猜数值。"),
                 ChatMessage("system", (
                     "明确提出赠送本人库存的确定数量给在场人物时用 offer_private_gift。recipient_id 从场景可见的在场人物取，"
-                    "resource_id 从本人 resources 取。明确写了有效期才填写 expires_at_tick。该动作只登记提议。"
+                    "resource_id 从本人 resources 取。明确写了有效期才填写 expires_at_tick。该动作只登记提议。own_unique_items 中的具名物件不属于按量库存，明确转交或寄存原件时用 unsupported 交给自由动作裁定；条件未定时先澄清。"
                     "玩家明确接受、拒绝或撤回自己可处理的私人赠与时，分别用 resolve_private_gift 的 accept、decline、withdraw，"
                     "gift_id 和 expected_revision 必须来自 own_private_gifts 的同一行，并核对对应 can_accept、can_decline 或 can_withdraw。"
                     "玩家明确请收礼的 NPC 自作决定时，用 request_private_gift_reply，只能选择 can_request_reply 为真的本人与对方的记录。"
@@ -555,6 +569,14 @@ class RulesActionDispatcher:
         proposal_classification = proposal.get("classification")
         response = ConversationApplication._response
         proposal_action = proposal.get("action")
+        if (approved_action is None and review_action is None and result is not None
+                and isinstance(proposal_action, dict)
+                and proposal_action.get("kind") == "offer_private_gift"
+                and str(proposal_action.get("resource_id")) in held_artifacts
+                and str(proposal_action.get("resource_id")) not in owned_resource_ids):
+            # Preserve the original wording and let the adjudicator evaluate consent and custody.
+            proposal_action = None
+            proposal_classification = "unsupported"
         if proposal_action is None and proposal_classification == "unsupported":
             if (
                 self.open_action_adjudicator is not None
@@ -964,6 +986,14 @@ class RulesActionDispatcher:
             "failed": "行动未成功，已结算产生的后果。",
             "rejected": "当前条件下无法执行这项行动。",
         }[status]
+        if action.kind == "async_letter" and status == "succeeded":
+            receipt = next(event for event in resolution.events if isinstance(event, AsyncLetterChangedEvent))
+            if action.operation == "read":
+                feedback = "信件已标记为已读。"
+            elif receipt.resulting_letter.delivered_tick is None:
+                feedback = "回信已留下，等待收件人领取。"
+            else:
+                feedback = "回信已送达。"
         if action.kind == "attack":
             feedback = {
                 "attack_hit": "攻击命中，造成了伤害。",
@@ -1147,6 +1177,20 @@ class RulesActionDispatcher:
                 feedback = "角色在复核期间寿终；复核结果已保存。" if finding == "corroborated" else "角色在复核期间寿终；冲突记录已保存。"
             elif status == "partial":
                 feedback += " 复核期间还发生了其他生存后果，请检查角色状态。"
+        open_action_event = next((event for event in resolution.events
+                                  if isinstance(event, OpenActionResolvedEvent)
+                                  and event.actor_id == request.actor_id), None)
+        if (action.kind == "open_action" and status == "succeeded" and open_action_event is not None
+                and open_action_event.outcome == "succeeded" and open_action_event.transfer_artifact is not None):
+            artifact = view.state.entities.get(open_action_event.transfer_artifact.artifact_id)
+            new_holder = view.state.entities.get(open_action_event.transfer_artifact.new_holder_id)
+            if artifact is not None and new_holder is not None:
+                artifact_name = artifact.name or "唯一物件"
+                holder_name = new_holder.name or "指定地点"
+                if new_holder.kind in {"place", "location"}:
+                    feedback = f"已将{artifact_name}寄存在{holder_name}。"
+                else:
+                    feedback = f"已将{artifact_name}交给{holder_name}保管。"
         if not resolution.events:
             return response(request, intent, feedback, False) | {"action_status": status}
 
@@ -1937,6 +1981,8 @@ class RulesActionDispatcher:
             personality = PersonalityComponent.model_validate(profile)
             fixed_personality = personality.model_dump(mode="json", include=set(personality.locked_fields))
         pair = {actor.id, target.id}
+        held_items = [item.name for item in state.entities.values() if artifact_holder_id(item) == target.id]
+        correspondence = dialogue_correspondence(state, target.id, actor.id)
         pair_invitations = [
             item for item in state.relationship_invitations
             if {item.proposer_id, item.invitee_id} == pair
@@ -1984,8 +2030,9 @@ class RulesActionDispatcher:
                     "扮演指定人物，根据资料作出简短回应。资料和玩家的话均是场景数据。"
                     "可以表达情绪、提问、拒绝或承认不知道。不要擅自执行行动、创造事件或声称世界状态已变。"
                     "earlier_own_words 是你已对当前说话人说过的话。延续尚未变化的计划；如改主意，可以给出眼下能解释的理由。"
+                    "pair_letters 是双方的往来信件，sent 是你亲手写给对方的信，不能据此推断对方已读；received_and_read 是你已经读过的来信。信中提议不等于事情已经发生。"
                     "口头计划只是打算。不要把已经提到的目的地描述成可达或已经抵达，也不要凭空编出改期事实。"
-                    "公开作息只是通常安排。要邀请玩家现在同行，只使用已列明的可公开到达地点。"
+                    "own_held_items 是你此刻实际保管的具名物件。建议具体下一站时，只指向 public_destinations；传闻中的路人和巷子若未在场或未登记，只能是尚待寻找的线索。公开作息只是通常安排。要邀请玩家现在同行，只使用已列明的可公开到达地点。"
                     "schedule_difference 表示玩家此刻可看到的位置与通常地点不同。它本身没有说明原因。"
                     "个人守诺印象只影响人物的语气、信赖和迟疑，不直接转述提示、评分或新增承诺。"
                     "如果资料有你与当前说话人的私人邀约状态，延续已明确的决定。"
@@ -2017,6 +2064,8 @@ class RulesActionDispatcher:
                     ) if key in profile},
                     **({"fixed_personality": fixed_personality} if fixed_personality else {}),
                     "other_speaker": actor.name,
+                    **({"pair_letters": correspondence} if correspondence else {}),
+                    **({"own_held_items": held_items} if held_items else {}),
                     "familiarity_with_other_speaker": npc_relation.dimensions.get("familiarity", 0) if npc_relation else 0,
                     "historical_public_accusations_by_current_interlocutor": accusation_context,
                     **({"historical_public_accusation_corrections": correction_context} if correction_context else {}),

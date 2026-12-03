@@ -13,6 +13,7 @@ from world_engine.application.errors import ApplicationFailure
 from world_engine.application.authored_world_pack_builder import (
     AuthoredWorldPackBuildError, AuthoredWorldPackBuilder, loads_authored_world_pack,
 )
+from world_engine.application.recommended_world_packs import RecommendedWorldPackApplication
 from world_engine.application.template_migration import TemplateMigrationApplication
 from world_engine.application.world_pack_import import WorldPackApplication
 from world_engine.application.world_packs import (
@@ -54,6 +55,11 @@ class PackAuthoringExport(PackAuthoringPreview):
     expected_archive_sha256: Annotated[str, StringConstraints(pattern=r"^[a-f0-9]{64}$")]
 
 
+class RecommendedWorldPackImport(RequestModel):
+    opening_id: Annotated[str, StringConstraints(pattern=STORY_OPENING_ID_PATTERN)]
+    player_setup: OpeningPlayerSetup | None = None
+
+
 async def _pack_authoring_body(request: Request, contract: type[PackAuthoringPreview]):
     if request.headers.get("content-type", "").split(";", 1)[0].lower() != "application/json":
         raise ApplicationFailure("PACK_AUTHORING_JSON_REQUIRED", "请提交 JSON 世界包清单和开局模板。", status_code=415)
@@ -67,6 +73,29 @@ async def _pack_authoring_body(request: Request, contract: type[PackAuthoringPre
 def world_pack_router(service: WorldPackApplication, scope, authoring=None):
     router = APIRouter(prefix="/api/v1")
     pack_authoring = AuthoredWorldPackBuilder()
+    recommended = RecommendedWorldPackApplication(service)
+
+    @router.get("/packs/recommended")
+    async def list_recommended_world_packs(request: Request):
+        scope(request)
+        return wire(await run_in_threadpool(recommended.list))
+
+    @router.post("/packs/recommended/{recommendation_id}/import", status_code=201)
+    async def import_recommended_world_pack(
+        request: Request,
+        recommendation_id: str,
+        body: RecommendedWorldPackImport,
+        idempotency_key: Annotated[str, Header(min_length=1, max_length=200)],
+    ):
+        identity = scope(request)
+        return wire(await run_in_threadpool(
+            recommended.import_world,
+            identity,
+            recommendation_id,
+            idempotency_key,
+            body.opening_id,
+            body.player_setup,
+        ))
 
     async def validate_author_pack(body: PackAuthoringPreview):
         try:

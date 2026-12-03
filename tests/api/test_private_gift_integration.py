@@ -15,7 +15,7 @@ from world_engine.application.operations import OperationsStore
 from world_engine.application.visibility import project_event, project_player_state
 from world_engine.application.worlds import WorldApplication
 from world_engine.content import ContentCatalog
-from world_engine.domain.components import GoalCondition, GoalRecord, InventoryComponent, InventoryLot
+from world_engine.domain.components import GoalCondition, GoalRecord, InventoryComponent, InventoryLot, NarrativeArtifactComponent
 from world_engine.domain.gameplay_events import GoalUpdatedEvent
 from world_engine.domain.errors import InvalidEvent
 from world_engine.domain.models import AccessScope, CommandEnvelope, MembershipRole, NewWorld, ResourceAccount, WorldEntity, WorldState
@@ -32,8 +32,9 @@ from world_engine.storage.repository import WorldRepository
 def test_private_gift_action_forks_and_hosted_reply_remain_consent_bound(tmp_path, archive_version):
     scope = AccessScope(tenant_id=uuid4(), user_id=uuid4())
     giver, receiver, observer, square, source, origin = (uuid4() for _ in range(6))
+    unique_item_id = UUID("a0000000-0000-4000-8000-000000000001")
     lot = InventoryLot(
-        lot_id=uuid4(), account_id=source, resource_id="feudal.grain", quantity=Decimal("8"),
+        lot_id=uuid4(), account_id=source, resource_id=str(unique_item_id), quantity=Decimal("8"),
         quality=67, expiry_tick=80_000, origin_event_id=origin,
     )
     supply_goal = GoalRecord(
@@ -54,6 +55,16 @@ def test_private_gift_action_forks_and_hosted_reply_remain_consent_bound(tmp_pat
         observer: WorldEntity(id=observer, kind="character", name="见证人", location_id=square, components={
             "personality": {"values": ["UNRELATED-NPC-SECRET"]},
         }),
+        unique_item_id: WorldEntity(
+            id=unique_item_id, kind="item", name="唯一手绘地图", location_id=square,
+            components={
+                "public_description": "只此一份的手绘地图。",
+                "narrative_artifact": NarrativeArtifactComponent(
+                    holder_id=giver, origin_event_id=uuid4(), created_tick=0,
+                    tracking_version="held_item_location.v1",
+                ).model_dump(mode="json"),
+            },
+        ),
     }, resources={source: ResourceAccount(
         resource_id=lot.resource_id, account_type="holder", balance=Decimal("8"), owner_id=giver,
     )}, goals=[supply_goal])
@@ -113,6 +124,7 @@ def test_private_gift_action_forks_and_hosted_reply_remain_consent_bound(tmp_pat
             pending = repo.read_world(scope,world,base)
             offer, = pending.state.private_gifts
             assert offer.status=="pending" and offer.gift_id==gift
+            assert pending.state.entities[unique_item_id].components["narrative_artifact"]["holder_id"] == str(giver)
             assert pending.state.resources[source].balance==8
             assert next(goal for goal in pending.state.goals if goal.id==supply_goal.id).status=="active"
             assert owner.post(f"/api/v1/worlds/{world}/messages",json=request).raise_for_status().json()==offered
@@ -144,6 +156,7 @@ def test_private_gift_action_forks_and_hosted_reply_remain_consent_bound(tmp_pat
             received=InventoryComponent.model_validate(kept.state.entities[receiver].components["inventory"])
             received_lot,=received.lots
             assert (received_lot.quantity,received_lot.quality,received_lot.expiry_tick,received_lot.origin_event_id)==(2,67,80_000,origin)
+            assert kept.state.entities[unique_item_id].components["narrative_artifact"]["holder_id"] == str(giver)
             assert kept.state.resources[received_lot.account_id].owner_id==receiver
             assert kept.state.resources[received_lot.account_id].balance==2
             closed_goal=next(goal for goal in kept.state.goals if goal.id==supply_goal.id)

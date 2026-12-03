@@ -6,6 +6,7 @@ from world_engine.domain.async_letters import (
     ASYNC_LETTER_FOLLOWUP_HANDLER,
     AsyncLetterRecord,
     async_letter_followup_schedule_id,
+    dialogue_correspondence,
     metadata_with_async_letters,
     plan_async_letter_followup_opportunity,
 )
@@ -61,6 +62,20 @@ def _world(*, living: bool = True, recipient_is_player: bool = False):
         "metadata": metadata_with_async_letters(metadata, [letter]),
     })
     return world_id, branch_id, state, recipient_id, place_a, route_id, delivery_id, letter_id
+
+
+def test_dialogue_recalls_only_own_outgoing_or_read_letters_with_the_other_speaker():
+    _, _, state, recipient, *_ = _world()
+    letter, = state.async_letters
+    sender = letter.sender_id
+    assert dialogue_correspondence(state, sender, recipient) == [{"direction": "sent", "text": letter.text}]
+    assert not dialogue_correspondence(state, recipient, sender)
+    assert not dialogue_correspondence(state, sender, state.player_id)
+    for read_tick in (None, state.current_tick):
+        delivered = letter.model_copy(update={"delivered_tick": state.current_tick, "read_tick": read_tick})
+        updated = state.model_copy(update={"metadata": metadata_with_async_letters(state.metadata, [delivered])})
+        expected = [] if read_tick is None else [{"direction": "received_and_read", "text": letter.text}]
+        assert dialogue_correspondence(updated, recipient, sender) == expected
 
 
 def test_npc_arrival_schedules_one_private_followup_at_normal_tier_cadence():

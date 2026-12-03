@@ -131,6 +131,7 @@ async def test_private_letter_read_and_reply_scene_actions_preview_confirm_repla
             "kind": "async_letter", "letter_id": str(letter_id), "operation": "read",
         }, 0, "阅读这封信")
         assert read["world_effect"]
+        assert "已读" in read["content"]
         after_read = repo.read_world(access, world.world_id, world.branch_id)
         read_letter = after_read.state.async_letters[0]
         assert read_letter.read_tick == 120
@@ -141,6 +142,7 @@ async def test_private_letter_read_and_reply_scene_actions_preview_confirm_repla
             "reply_text": "我收到信了，马上过去。",
         }, after_read.branch.state_version, "回信")
         assert reply["world_effect"]
+        assert "回信" in reply["content"]
         replay = repo.replay(access, world.world_id, world.branch_id, from_genesis=True)
         parent = next(row for row in replay.state.async_letters if row.letter_id == letter_id)
         reply_letter = next(row for row in replay.state.async_letters if row.reply_to_letter_id == letter_id)

@@ -24,7 +24,7 @@ if str(ROOT / "backend") not in sys.path:
     sys.path.insert(0, str(ROOT / "backend"))
 
 DEFAULT_DATA_ROOT = ROOT / ".runtime" / "v3-cloud-evaluation"
-THEMES = {"city", "cultivation", "station"}
+THEMES = {"city", "cultivation", "station", "gensokyo"}
 ROUTINGS = {"flash", "pro", "mixed"}
 LABEL_RE = re.compile(r"[A-Za-z0-9_.-]{1,100}\Z")
 UUID_RE = re.compile(r"(?i)(?<![0-9a-f])[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}(?![0-9a-f])")
@@ -620,6 +620,9 @@ def _verify(artifact: dict[str, Any]) -> dict[str, Any]:
                        "files": source_jsonl_issues})
     allowed_uuids: set[str] = set()
     _collect_uuid_values(anchor.get("initial_state"), allowed_uuids)
+    if initial is not None:
+        # Resource definitions are keyed by their synthetic UUID without repeating it in the value.
+        allowed_uuids.update(str(resource_id) for resource_id in initial.resources)
     _collect_uuid_values(events, allowed_uuids)
     _collect_uuid_values(calls, allowed_uuids)
     _collect_uuid_values(decisions, allowed_uuids)

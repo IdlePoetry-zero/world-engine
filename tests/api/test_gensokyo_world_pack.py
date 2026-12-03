@@ -16,6 +16,7 @@ from world_engine.content.living_world_presets import attach_living_world_v2
 from world_engine.content.gensokyo_cast_habitats import HABITATS
 from world_engine.content.gensokyo_reference import _id
 from world_engine.content.gensokyo_mist_reports import RUMOR_ID, report_id
+from world_engine.content.gensokyo_living_v4 import build_living_v4_archive
 from world_engine.content.gensokyo_world import (
     CAUSAL_PACK_VERSION,
     CHAPTERS,
@@ -31,6 +32,7 @@ from world_engine.domain.components import PlaceRoute
 from world_engine.domain.challenges import open_challenges, settle_challenge
 from world_engine.domain.errors import InvalidEvent
 from world_engine.domain.models import JobStatus, WorldState
+from world_engine.domain.combat import combat_death_protection_enabled
 from world_engine.domain.living_world_profiles import LivingWorldProfile
 from world_engine.domain.npc_plans import NpcPlanStep
 from world_engine.domain.npc_plans import NPC_SHARED_TRAINING_POLICY
@@ -486,3 +488,175 @@ def test_every_original_actor_is_an_eligible_dialogue_target_at_their_opening_lo
         current = state.model_copy(update={"entities": state.entities | {player.id: visitor}})
         eligible.update(UUID(ident) for ident in visible_dialogue_targets(current, player.id))
     assert actors <= eligible
+
+
+def test_living_v4_welcome_letter_can_be_read_and_replied_to_through_http(tmp_path):
+    archive = build_living_v4_archive()
+    app = build_application(data_directory=tmp_path, run_simulation_worker=False)
+    repository = app.state.worlds.repository
+    scope = local_identity(tmp_path)
+    origin = "http://127.0.0.1:8000"
+    headers = {"Origin": origin, "Content-Type": "application/zip"}
+    with TestClient(app, base_url=origin) as client:
+        client.get("/api/v1/session").raise_for_status()
+        preview = client.post("/api/v1/packs/import/preview", headers=headers, content=archive).raise_for_status().json()
+        created = client.post("/api/v1/packs/import", headers=headers | {
+            "X-World-Pack-Sha256": preview["archive_sha256"],
+            "X-Story-Opening": "lunar-envoys",
+            "Idempotency-Key": "living-v4-letter-reply",
+        }, content=archive).raise_for_status().json()
+        world_id, branch_id = map(UUID, (created["world_id"], created["active_branch_id"]))
+        path = f"/api/v1/worlds/{world_id}"
+        before = repository.read_world(scope, world_id, branch_id)
+        letter, = before.state.async_letters
+        assert letter.sender_id == actor_id("eirin")
+        assert letter.delivery_place_id == before.state.entities[before.state.player_id].location_id
+        assert before.state.entities[letter.delivery_place_id].name == "永远亭"
+        projected, = project_player_state(
+            before.state.model_dump(mode="json"), str(before.state.player_id)
+        )["own_private_letters"]
+        assert projected["can_read"] and projected["can_reply"]
+        assert "红雾" not in letter.text and "永远亭" in letter.text
+
+        session_id = uuid4()
+        player_id = before.state.player_id
+
+        def send_scene_action(action, text):
+            current = repository.read_world(scope, world_id, branch_id)
+            request_id = uuid4()
+            prepared = client.post(f"{path}/messages", headers={
+                "Origin": origin, "Idempotency-Key": str(request_id),
+            }, json={
+                "world_id": str(world_id), "branch_id": str(branch_id), "request_id": str(request_id),
+                "session_id": str(session_id), "actor_id": str(player_id),
+                "expected_state_version": str(current.branch.state_version),
+                "mode": "action", "text": text, "draft": {"operation": "prepare"},
+                "scene_action": action,
+            }).raise_for_status().json()
+            draft = prepared["action_draft"]
+            assert draft["can_confirm"] and not prepared["world_effect"]
+            confirmation_id = uuid4()
+            return client.post(f"{path}/messages", headers={
+                "Origin": origin, "Idempotency-Key": str(confirmation_id),
+            }, json={
+                "world_id": str(world_id), "branch_id": str(branch_id), "request_id": str(confirmation_id),
+                "session_id": str(session_id), "actor_id": str(player_id),
+                "expected_state_version": str(current.branch.state_version),
+                "mode": "action", "text": "确认", "draft": {
+                    "operation": "confirm", "draft_id": draft["draft_id"], "revision": draft["revision"],
+                },
+            }).raise_for_status().json()
+
+        read = send_scene_action({
+            "kind": "async_letter", "letter_id": str(letter.letter_id), "operation": "read",
+        }, "我拆开读永琳送来的信")
+        assert read["world_effect"]
+        after_read = repository.read_world(scope, world_id, branch_id)
+        assert after_read.state.async_letters[0].read_tick == after_read.state.current_tick
+        assert after_read.state.async_letters[0].reply_letter_id is None
+
+        reply_text = "信收到了。我会先看看永远亭周围的状况，再决定要不要加入调查。"
+        reply = send_scene_action({
+            "kind": "async_letter", "letter_id": str(letter.letter_id), "operation": "reply",
+            "reply_text": reply_text,
+        }, "写信回复永琳")
+        assert reply["world_effect"]
+        replay = repository.replay(scope, world_id, branch_id, from_genesis=True)
+        parent = next(row for row in replay.state.async_letters if row.letter_id == letter.letter_id)
+        sent, = [row for row in replay.state.async_letters if row.reply_to_letter_id == letter.letter_id]
+        assert parent.reply_letter_id == sent.letter_id and parent.read_tick is not None
+        assert sent.text == reply_text
+        assert sent.delivery_place_id == before.state.entities[player_id].location_id
+        assert sent.delivered_tick == replay.state.current_tick
+
+
+def test_living_v4_registered_spell_card_contest_keeps_health_unchanged(tmp_path):
+    source = load_world_pack(build_living_v4_archive())
+    template = source.template
+    red_mist = next(row for row in template["story_openings"] if row["opening_id"] == "scarlet-mist")
+    scenario = red_mist["scenario"]
+    player_id = scenario["player_id"]
+    reimu_id = str(actor_id("reimu"))
+    shrine_id = str(_id("place:shrine"))
+    scenario["entities"][player_id]["location_id"] = shrine_id
+    for item in scenario["entities"].values():
+        artifact = item.get("components", {}).get("narrative_artifact")
+        if artifact and artifact.get("tracking_version") == "held_item_location.v1" and artifact.get("holder_id") == player_id:
+            item["location_id"] = shrine_id
+    scenario["entities"][player_id]["components"]["health"] = {"current": 1, "maximum": 1}
+    reimu_spec = scenario["entities"][reimu_id]
+    reimu_spec["location_id"] = shrine_id
+    reimu_spec["components"]["health"] = {"current": 1, "maximum": 1}
+    declaration_skill = scenario["entities"][player_id]["components"]["skills"]["skills"]["gensokyo.declaration"]
+    declaration_skill.update({"level": "12", "experience": 200, "trained_ticks": 60_000,
+                              "last_practiced_tick": 0})
+    prepared_state = WorldState.model_validate(scenario)
+    reimu = prepared_state.entities[actor_id("reimu")]
+    assert combat_death_protection_enabled(prepared_state, reimu) is False
+    archive = write_world_pack(manifest=source.manifest, template=template, assets=source.assets)
+
+    app = build_application(data_directory=tmp_path, run_simulation_worker=False)
+    repository = app.state.worlds.repository
+    scope = local_identity(tmp_path)
+    origin = "http://127.0.0.1:8000"
+    headers = {"Origin": origin, "Content-Type": "application/zip"}
+    with TestClient(app, base_url=origin) as client:
+        client.get("/api/v1/session").raise_for_status()
+        preview = client.post("/api/v1/packs/import/preview", headers=headers, content=archive).raise_for_status().json()
+        created = client.post("/api/v1/packs/import", headers=headers | {
+            "X-World-Pack-Sha256": preview["archive_sha256"],
+            "X-Story-Opening": "scarlet-mist",
+            "Idempotency-Key": "living-v4-contest-nonlethal",
+        }, content=archive).raise_for_status().json()
+        world_id, branch_id = map(UUID, (created["world_id"], created["active_branch_id"]))
+        path = f"/api/v1/worlds/{world_id}"
+        player_id = UUID(player_id)
+
+        def read():
+            return repository.read_world(scope, world_id, branch_id)
+
+        challenge_id = _id("world:challenge:declaration")
+        challenge = read()
+        attempted = client.post(f"{path}/challenges/{challenge_id}/attempt", headers={
+            "Origin": origin, "Idempotency-Key": str(uuid4()),
+        }, json={
+            "branch_id": str(branch_id), "actor_id": str(player_id),
+            "expected_state_version": str(challenge.branch.state_version),
+        })
+        assert attempted.status_code == 200, attempted.text
+        response = attempted.json()
+        assert response["passed"] is True
+
+        before_contest = read().state
+        reimu = before_contest.entities[actor_id("reimu")]
+        health_before = {
+            ident: before_contest.entities[ident].components["health"]
+            for ident in (player_id, reimu.id)
+        }
+        contest_id = _id("world:contest:shrine")
+
+        def contest_action(action):
+            current = read()
+            return client.post(f"{path}/contests", headers={
+                "Origin": origin, "Idempotency-Key": str(uuid4()),
+            }, json={
+                "branch_id": str(branch_id), "actor_id": str(player_id),
+                "expected_state_version": str(current.branch.state_version), "action": action,
+            }).raise_for_status().json()
+
+        invite = contest_action({
+            "operation": "invite", "definition_id": str(contest_id),
+            "recipient_id": str(reimu.id), "routine": "boundary-line",
+        })
+        assert invite["status"] == "invited"
+        assert contest_action({"operation": "ask_npc", "contest_id": invite["contest_id"]})["status"] == "accepted"
+        score = contest_action({"operation": "settle", "contest_id": invite["contest_id"]})
+        assert score["status"] == "settled" and score["rounds"] == 3
+
+        final = read().state
+        assert {
+            ident: final.entities[ident].components["health"] for ident in health_before
+        } == health_before
+        assert combat_death_protection_enabled(final, final.entities[reimu.id]) is False
+        assert final.entities[player_id].components.get("combat_encounter") is None
+        assert final.entities[reimu.id].components.get("combat_encounter") is None

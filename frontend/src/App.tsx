@@ -1,5 +1,5 @@
 import { lazy, Suspense, useCallback, useEffect, useRef, useState } from 'react'
-import { api, ApiError, type Branch, type Pack, type Session, type World, type WorldView } from './api/client'
+import { api, ApiError, type Branch, type Pack, type Session, type World, type WorldPackImportResult, type WorldView } from './api/client'
 import { Icon, type IconName } from './components/Icon'
 import { CreateWorldDialog, type CreateWorldDraft } from './components/CreateWorldDialog'
 import { useModalKeyboard } from './components/useModalKeyboard'
@@ -235,6 +235,17 @@ export default function App() {
     }
   }
 
+  const openRecommendedWorld = (result: WorldPackImportResult) => {
+    activeSelection.current = { worldId: result.world_id, branchId: result.active_branch_id }
+    setWorlds((current) => [result, ...current.filter((world) => world.world_id !== result.world_id)])
+    setSelectedWorldId(result.world_id)
+    setBranchId(result.active_branch_id)
+    setPage('play')
+    setDrawerOpen(false)
+    flash({ kind: 'success', text: `世界「${result.title}」已${result.duplicate ? '打开' : '创建'}。` })
+    void loadWorkspace()
+  }
+
   const setBranch = (id: string) => {
     if (!branches.some((branch) => branch.branch_id === id)) return
     activeSelection.current = { ...activeSelection.current, branchId: id }
@@ -288,7 +299,7 @@ export default function App() {
             fallback={({ retry }) => <PageRenderFailure page={page} draft={playDraft} onDraftChange={updatePlayDraft} onRetry={retry} onLibrary={() => setPage('library')} />}
           >
             <Suspense fallback={<p className="quiet-loading" role="status">正在打开页面…</p>}>
-              {page === 'library' && <LibraryPage worlds={worlds} packs={packs} loading={loading} error={error} onSelect={openWorld} onCreate={id => { setInitialPackId(id); setCreateOpen(true) }} onRetry={refreshWorkspace} />}
+              {page === 'library' && <LibraryPage worlds={worlds} packs={packs} loading={loading} error={error} onSelect={openWorld} onCreate={id => { setInitialPackId(id); setCreateOpen(true) }} onRetry={refreshWorkspace} onRecommendedWorldCreated={openRecommendedWorld} />}
               {page === 'play' && <PlayPage key={`${selectedWorldId ?? 'none'}:${branchId ?? 'none'}`} world={selectedWorld} view={viewMatchesSelection ? view : null} viewError={selectedViewError?.message ?? null} branches={branches} branchId={branchId} loading={Boolean(selectedWorldId && !viewMatchesSelection && !selectedViewError)} draftText={playDraft} onDraftTextChange={updatePlayDraft} onSelectWorld={() => setPage('library')} onOpenHistory={() => setPage('history')} onBranchChange={setBranch} onNotice={flash} onRefresh={refreshWorkspace} />}
               {page === 'world' && <EditorPage key={`${selectedWorldId ?? 'none'}:${branchId ?? 'none'}`} world={selectedWorld} branchId={branchId} onSelectWorld={() => setPage('library')} onNotice={flash} />}
               {page === 'history' && <HistoryPage key={`${selectedWorldId ?? 'none'}:${branchId ?? 'none'}`} world={selectedWorld} branches={branches} branchId={branchId} onBranchChange={setBranch} onBranchCreated={refreshBranchesAndSelect} />}

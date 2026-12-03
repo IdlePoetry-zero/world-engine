@@ -51,6 +51,25 @@ export type WorldPackPlayerProfile = {
   food_requirement: 'opening' | 'not_required'
 }
 export type WorldPackPlayerSetup = { profile_id?: string; name?: string; description?: string }
+export type RecommendedWorldPackOpening = {
+  opening_id: string
+  title: string
+  position: string
+  known_history: string[]
+  opening_state?: { player_name: string | null; place_name: string | null }
+  player_profiles?: WorldPackPlayerProfile[]
+}
+export type RecommendedWorldPack = {
+  recommendation_id: string
+  title: string
+  description: string
+  pack_id: string
+  version: string
+  package_title: string
+  can_import: boolean
+  blockers: string[]
+  story_openings: RecommendedWorldPackOpening[]
+}
 export type WorldPackPreview = {
   manifest: { pack_id: string; version: string; title: string; license: string; engine_range: string }
   compatibility: {
@@ -1207,6 +1226,17 @@ export const api = {
   session: () => get<Session>('/session'),
   listWorlds: () => get<{ items: World[] }>('/worlds'),
   listPacks: () => get<{ items: Pack[] }>('/packs'),
+  listRecommendedWorldPacks: () => get<{ items: RecommendedWorldPack[] }>('/packs/recommended'),
+  importRecommendedWorldPack: (
+    recommendationId: string,
+    openingId: string,
+    playerSetup: WorldPackPlayerSetup | undefined,
+    idempotencyKey: string,
+  ) => post<WorldPackImportResult>(
+    `/packs/recommended/${encodeURIComponent(recommendationId)}/import`,
+    { opening_id: openingId, player_setup: playerSetup },
+    idempotencyKey,
+  ),
   previewWorldPack: (archive: File, signal: AbortSignal) => request<WorldPackPreview>('/packs/import/preview', {
     method: 'POST', body: archive, signal, headers: { 'Content-Type': 'application/zip' },
   }, false),

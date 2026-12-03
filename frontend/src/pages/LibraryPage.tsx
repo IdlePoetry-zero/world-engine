@@ -1,12 +1,40 @@
-import type { Pack, World } from '../api/client'
+import { useCallback, useEffect, useState } from 'react'
+import { api, type Pack, type RecommendedWorldPack, type World, type WorldPackImportResult } from '../api/client'
 import { InlineState } from '../components/States'
 import { Icon } from '../components/Icon'
 import { WorldPackImport } from '../components/WorldPackImport'
+import { RecommendedWorldPackPanel } from '../components/RecommendedWorldPackPanel'
 import { FirstWorldSetup } from '../components/FirstWorldSetup'
 import { errorMessage, worldStatusLabel } from '../utils'
 import { BackupPreview } from './HistoryPage'
 
-export function LibraryPage({ worlds, packs, loading, error, onSelect, onCreate, onRetry }: { worlds: World[]; packs: Pack[]; loading: boolean; error: Error | null; onSelect: (id: string) => void; onCreate: (packId?: string) => void; onRetry: () => void }) {
+export function LibraryPage({ worlds, packs, loading, error, onSelect, onCreate, onRetry, onRecommendedWorldCreated }: {
+  worlds: World[]
+  packs: Pack[]
+  loading: boolean
+  error: Error | null
+  onSelect: (id: string) => void
+  onCreate: (packId?: string) => void
+  onRetry: () => void
+  onRecommendedWorldCreated: (world: WorldPackImportResult) => void
+}) {
+  const [recommendedPack, setRecommendedPack] = useState<RecommendedWorldPack | null>(null)
+  const [recommendedLoading, setRecommendedLoading] = useState(true)
+  const [recommendedError, setRecommendedError] = useState('')
+  const loadRecommended = useCallback(async () => {
+    try {
+      const result = await api.listRecommendedWorldPacks()
+      setRecommendedPack(result.items[0] ?? null)
+      setRecommendedError('')
+      if (result.items.length === 0) setRecommendedError('当前没有可用的推荐世界包。')
+    } catch (reason) {
+      setRecommendedError(reason instanceof Error ? reason.message : '暂时无法读取推荐世界包。')
+    } finally {
+      setRecommendedLoading(false)
+    }
+  }, [])
+  useEffect(() => { void loadRecommended() }, [loadRecommended])
+
   return (
     <section className="library-page page-enter">
       <div className="library-headline">
@@ -21,6 +49,8 @@ export function LibraryPage({ worlds, packs, loading, error, onSelect, onCreate,
       </div>
       {loading ? <div className="world-grid"><div className="world-skeleton" /><div className="world-skeleton" /></div> : error ? <InlineState icon="cloud-off" title="暂时无法载入世界库" description={errorMessage(error)} action={<button className="button button-secondary" onClick={onRetry}>重新连接</button>} /> : worlds.length === 0 ? <div className="empty-library"><div className="empty-orbit"><span className="empty-orbit-core" /><i /><i /><i /></div><div className="empty-library-copy"><div className="empty-kicker">静候第一段历史</div><h3>这里还没有世界。</h3><p>创建流程会从后台可用的设定包开始。创建后，世界状态由本地引擎保存与推进。</p><button className="button button-primary" onClick={() => onCreate()}><Icon name="plus" size={16} />创建第一个世界</button></div><div className="empty-library-foot"><span><Icon name="shield" size={14} />数据保存在本机</span><span>·</span><span>当前可用设定包 {packs.length}</span></div></div> : <div className="world-grid">{worlds.map((world, index) => <WorldCard key={world.world_id} world={world} index={index} onClick={() => onSelect(world.world_id)} />)}</div>}
       {!loading && !error && worlds.length === 0 && <FirstWorldSetup onCreate={() => onCreate()} />}
+      <RecommendedWorldPackPanel recommendation={recommendedPack} loading={recommendedLoading} error={recommendedError}
+        onRetry={() => { setRecommendedLoading(true); setRecommendedError(''); void loadRecommended() }} onCreated={onRecommendedWorldCreated} />
       {!loading && packs.length > 0 && <section aria-label="从背景开局" className="library-pack-openings">
         <h2 className="section-title">从背景开局</h2>
         <div className="world-grid">{packs.slice(0, 3).map(pack =>

@@ -637,7 +637,8 @@ function sceneAtmosphereLead(placeName: string, macro: MacroStateView): string {
   if (stance) fragments.push(stance.summary.startsWith(stance.org_name) ? stance.summary : stance.org_name + ' · ' + stance.summary)
   else if (rumor) fragments.push('当地传闻：' + rumor.text)
   if (!fragments.length) return ''
-  return `${placeName}眼下：${fragments.join('；')}`
+  const sentences = fragments.map(fragment => /[。！？.!?…”」』]$/.test(fragment) ? fragment : fragment + '。')
+  return `${placeName}眼下：${sentences.join(' ')}`
 }
 
 function macroStateView(value: unknown): MacroStateView | undefined {

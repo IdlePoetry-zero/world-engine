@@ -496,6 +496,20 @@ def plan_async_letter_arrival_opportunities(
     return planned
 
 
+def dialogue_correspondence(state: WorldState, speaker_id: UUID, listener_id: UUID) -> list[dict[str, str]]:
+    """Recall this pair's outgoing mail and the incoming letters the speaker actually read."""
+    entries = []
+    for letter in state.async_letters:
+        if (letter.sender_id, letter.recipient_id) == (speaker_id, listener_id):
+            direction = "sent"
+        elif (letter.sender_id, letter.recipient_id) == (listener_id, speaker_id) and letter.read_tick is not None:
+            direction = "received_and_read"
+        else:
+            continue
+        entries.append((letter.sent_tick, str(letter.letter_id), {"direction": direction, "text": letter.text}))
+    return [entry for _, _, entry in sorted(entries)[-8:]]
+
+
 def project_async_letters_for_actor(
     state: WorldState | Mapping[str, object], actor_id: UUID | str,
 ) -> list[dict[str, object]]:

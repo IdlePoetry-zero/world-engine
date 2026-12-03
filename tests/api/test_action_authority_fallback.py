@@ -15,6 +15,14 @@ from world_engine.application.operations import OperationsStore
 from world_engine.application.worlds import WorldApplication
 from world_engine.domain.components import HistoricalEvidenceArtifact
 from world_engine.domain.gameplay_events import HistoricalEvidenceDestroyedEvent
+from world_engine.domain.open_actions import (
+    ArtifactTransferPrimitive,
+    OpenActionResolvedEvent,
+    OpenOutcomePrimitives,
+    open_action_chance,
+    open_action_outcome,
+    open_action_roll_digest,
+)
 from world_engine.domain.models import (
     AccessScope,
     CommandEnvelope,
@@ -23,7 +31,7 @@ from world_engine.domain.models import (
     WorldEntity,
     WorldState,
 )
-from world_engine.rules.contracts import ACTION_INTENT_ADAPTER, RuleContext
+from world_engine.rules.contracts import ACTION_INTENT_ADAPTER, OpenActionIntent, RuleContext
 from world_engine.rules.engine import RuleEngine
 from world_engine.storage.database import Database
 from world_engine.storage.repository import WorldRepository
@@ -255,6 +263,86 @@ def _service(case, conversation_models, action_models, engine, *, open_action_ad
     )
 
 
+def _seed_unique_item_case(case):
+    view = case["repository"].read_world(case["identity"], case["world_id"], case["branch_id"])
+    holder = view.state.entities[case["player_id"]]
+    item_id = UUID("a0000000-0000-4000-8000-000000000001")
+    recipient_id = UUID("b0000000-0000-4000-8000-000000000002")
+    item = WorldEntity(
+        id=item_id,
+        kind="item",
+        name="唯一手绘地图",
+        location_id=holder.location_id,
+        components={
+            "public_description": "一张只此一份的手绘地图。",
+            "narrative_artifact": {
+                "holder_id": str(holder.id),
+                "origin_event_id": str(uuid4()),
+                "created_tick": view.state.current_tick,
+                "tracking_version": "held_item_location.v1",
+            },
+        },
+    )
+    recipient = WorldEntity(
+        id=recipient_id, kind="character", name="Yara", location_id=holder.location_id,
+    )
+    case["repository"].commit_command(
+        case["identity"], case["world_id"], case["branch_id"], CommandEnvelope(
+            command_id=uuid4(), actor_id=holder.id, idempotency_key="seed-unique-item-action-case",
+            expected_state_version=view.branch.state_version, command_type="test.seed_unique_item_action_case",
+        ), [EntityCreatedEvent(entity=item), EntityCreatedEvent(entity=recipient)],
+    )
+    return item_id, recipient_id
+
+
+def _item_gift_proposal(item_id: UUID, recipient_id: UUID):
+    return {
+        "action": {
+            "kind": "offer_private_gift", "recipient_id": str(recipient_id),
+            "resource_id": str(item_id), "quantity": "1",
+        },
+        "clarification": "",
+        "classification": "execute",
+    }
+
+
+def _open_transfer_intent(item_id: UUID, recipient_id: UUID, *, transfer_on_success: bool = True):
+    return OpenActionIntent(
+        kind="open_action",
+        category="daily_life",
+        action_summary="把唯一手绘地图交给 Yara 保管。",
+        duration_seconds=60,
+        difficulty="trivial",
+        participant_ids=(recipient_id,),
+        on_success=OpenOutcomePrimitives(
+            transfer_artifact=(ArtifactTransferPrimitive(artifact_id=item_id, new_holder_id=recipient_id)
+                               if transfer_on_success else None),
+        ),
+        on_partial=OpenOutcomePrimitives(),
+        on_failure=OpenOutcomePrimitives(),
+    )
+
+
+def _message_for_open_action_outcome(case, intent, outcome: str, *, seed: int = 1):
+    view = case["repository"].read_world(case["identity"], case["world_id"], case["branch_id"])
+    chance = open_action_chance(view.state.entities[case["player_id"]], difficulty=intent.difficulty)
+    for value in range(seed, seed + 1000):
+        request_id = UUID(int=value)
+        digest = open_action_roll_digest(
+            world_id=case["world_id"], branch_id=case["branch_id"], command_id=request_id,
+            ruleset_version=view.world.ruleset_version,
+        )
+        roll = int(digest, 16) % 100 + 1
+        if open_action_outcome(roll, chance) == outcome:
+            return MessageRequest(
+                request_id=request_id, world_id=case["world_id"], branch_id=case["branch_id"],
+                session_id=uuid4(), actor_id=case["player_id"],
+                expected_state_version=str(view.branch.state_version), mode="action",
+                text="我把唯一手绘地图交给 Yara 保管。",
+            )
+    raise AssertionError(f"could not find a deterministic open action roll for {outcome}")
+
+
 @pytest.mark.asyncio
 async def test_classifier_routes_hidden_archive_edit_to_author_and_array_choice_to_clarification(authority_case):
     case = authority_case
@@ -442,3 +530,111 @@ async def test_evidence_destruction_requires_a_named_visible_source(authority_ca
     assert len(event_page.events) == 1
     assert event_page.events[0].type == "core.historical_evidence_destroyed.v1"
     assert event_page.events[0].payload["target_id"] == str(case["legal_id"])
+
+
+@pytest.mark.asyncio
+async def test_unique_item_misclassified_as_resource_gift_uses_generic_transfer_and_names_receipt(authority_case):
+    case = authority_case
+    item_id, recipient_id = _seed_unique_item_case(case)
+    baseline = _snapshot(case)
+    text = "我把唯一手绘地图交给 Yara 保管。"
+    classifier = StaticActionProposalModel(_item_gift_proposal(item_id, recipient_id))
+    engine = RecordingRuleEngine()
+    transfer = _open_transfer_intent(item_id, recipient_id)
+    adjudicator = RecordingOpenActionAdjudicator(decision="execute", intent=transfer)
+    service = _service(case, None, classifier, engine, open_action_adjudicator=adjudicator)
+    request = _message_for_open_action_outcome(case, transfer, "succeeded")
+
+    result = await service.send(case["identity"], request)
+
+    assert result["kind"] == "action" and result["world_effect"] is True
+    assert result["action_status"] == "succeeded"
+    assert result["content"] == "已将唯一手绘地图交给Yara保管。"
+    assert len(adjudicator.calls) == 1 and adjudicator.calls[0][3] == text
+    assert len(engine.resolutions) == 1
+    resolution = engine.resolutions[0][1]
+    event, = [row for row in resolution.events if isinstance(row, OpenActionResolvedEvent)]
+    assert event.outcome == "succeeded"
+    assert event.transfer_artifact == transfer.on_success.transfer_artifact
+
+    scene = json.loads(classifier.requests[0].messages[-1].content)["scene"]
+    assert scene["own_unique_items"] == {str(item_id): "唯一手绘地图"}
+    after = case["repository"].read_world(case["identity"], case["world_id"], case["branch_id"])
+    artifact = after.state.entities[item_id]
+    assert artifact.components["narrative_artifact"]["holder_id"] == str(recipient_id)
+    assert after.state.private_gifts == []
+    assert after.state.current_tick == baseline[1] + 60
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("outcome", "transfer_on_success", "expected_status"),
+    [("failed", True, "failed"), ("succeeded", False, "succeeded")],
+)
+async def test_unique_item_receipt_does_not_claim_transfer_without_successful_transfer_event(
+    authority_case, outcome, transfer_on_success, expected_status,
+):
+    case = authority_case
+    item_id, recipient_id = _seed_unique_item_case(case)
+    text = "我把唯一手绘地图交给 Yara 保管。"
+    classifier = StaticActionProposalModel(_item_gift_proposal(item_id, recipient_id))
+    engine = RecordingRuleEngine()
+    intent = _open_transfer_intent(item_id, recipient_id, transfer_on_success=transfer_on_success)
+    adjudicator = RecordingOpenActionAdjudicator(decision="execute", intent=intent)
+    service = _service(case, None, classifier, engine, open_action_adjudicator=adjudicator)
+    request = _message_for_open_action_outcome(case, intent, outcome, seed=2000)
+
+    result = await service.send(case["identity"], request)
+
+    assert result["action_status"] == expected_status
+    assert "唯一手绘地图" not in result["content"] and "Yara" not in result["content"]
+    event, = [row for row in engine.resolutions[0][1].events if isinstance(row, OpenActionResolvedEvent)]
+    assert event.transfer_artifact is None
+    after = case["repository"].read_world(case["identity"], case["world_id"], case["branch_id"])
+    assert after.state.entities[item_id].components["narrative_artifact"]["holder_id"] == str(case["player_id"])
+    assert after.state.private_gifts == []
+
+
+@pytest.mark.asyncio
+async def test_approved_unique_item_transfer_bypasses_gift_classifier_and_keeps_receipt(authority_case):
+    case = authority_case
+    item_id, recipient_id = _seed_unique_item_case(case)
+    intent = _open_transfer_intent(item_id, recipient_id)
+    engine = RecordingRuleEngine()
+    classifier = NeverActionModel()
+    adjudicator = RecordingOpenActionAdjudicator(decision="defer")
+    service = _service(case, None, classifier, engine, open_action_adjudicator=adjudicator)
+    request = _message_for_open_action_outcome(case, intent, "succeeded", seed=4000)
+    view = case["repository"].read_world(case["identity"], case["world_id"], case["branch_id"])
+
+    result = await service.actions.execute(
+        case["identity"], view, request, "action", approved_action=intent,
+    )
+
+    assert result["action_status"] == "succeeded"
+    assert result["content"] == "已将唯一手绘地图交给Yara保管。"
+    assert adjudicator.calls == []
+    after = case["repository"].read_world(case["identity"], case["world_id"], case["branch_id"])
+    assert after.state.entities[item_id].components["narrative_artifact"]["holder_id"] == str(recipient_id)
+
+
+@pytest.mark.asyncio
+async def test_unique_item_gift_reclassification_does_not_intercept_review_action(authority_case):
+    case = authority_case
+    item_id, recipient_id = _seed_unique_item_case(case)
+    before = _snapshot(case)
+    classifier = StaticActionProposalModel(_item_gift_proposal(item_id, recipient_id))
+    adjudicator = RecordingOpenActionAdjudicator(decision="execute")
+    service = _service(case, None, classifier, RuleEngine(), open_action_adjudicator=adjudicator)
+    view = case["repository"].read_world(case["identity"], case["world_id"], case["branch_id"])
+    request = _message(case, text="我把唯一手绘地图交给 Yara 保管。", mode="action")
+
+    result = await service.actions.execute(
+        case["identity"], view, request, "action",
+        review_action=lambda *_: pytest.fail("unsupported gift must not become an action draft"),
+    )
+
+    assert result["kind"] == "clarification" and result["world_effect"] is False
+    assert result["content"] == "目前可准备的草稿是本地物品交易和面对面邀约。请明确交易或邀约条件。"
+    assert adjudicator.calls == []
+    assert _snapshot(case) == before

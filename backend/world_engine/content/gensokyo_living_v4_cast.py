@@ -325,3 +325,41 @@ CANON_CAST_PROFILES: dict[str, GensokyoCastProfile] = {
         home_place="youkai-mountain",
     ),
 }
+
+
+# Recurring spotlight cadence follows authored activity: public-facing, itinerant, or
+# deadline-driven people get a shorter routine interval; private, quiet, or remote
+# residents get a longer one. This changes routine model opportunities only. It does
+# not remove characters or delay direct interaction, story arrivals, meetings, or mail.
+CANON_BEAT_INTERVAL_DAYS: dict[str, int] = {
+    "reimu": 7,
+    "marisa": 7,
+    "sakuya": 12,
+    "remilia": 12,
+    "patchouli": 18,
+    "meiling": 12,
+    "cirno": 7,
+    "flandre": 24,
+    "rumia": 18,
+    "alice": 18,
+    "yukari": 24,
+    "ran": 12,
+    "chen": 12,
+    "youmu": 12,
+    "yuyuko": 18,
+    "keine": 12,
+    "eirin": 12,
+    "kaguya": 24,
+    "reisen": 12,
+    "tewi": 12,
+    "mokou": 18,
+    "aya": 7,
+    "sanae": 7,
+    "kanako": 12,
+    "suwako": 18,
+    "nitori": 7,
+    "kosuzu": 7,
+    "suika": 7,
+    "byakuren": 12,
+    "kasen": 18,
+}

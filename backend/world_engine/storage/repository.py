@@ -2124,7 +2124,7 @@ class WorldRepository:
             raise AccessDenied("An NPC travel beat requires its persisted plan, state, and model decision.") from error
         if (
             plan.started_tick is None
-            or not plan.started_tick <= state.current_tick < plan.target_tick
+            or not plan.started_tick <= state.current_tick <= plan.target_tick
             or leased_job.committed_through_tick != state.current_tick
             or command.expected_state_version != branch.state_version
             or command.command_id != uuid5(leased_job.job_id, f"window:{branch.state_version}")
@@ -2226,7 +2226,7 @@ class WorldRepository:
 
         if (
             plan.started_tick is None
-            or not plan.started_tick <= state.current_tick < plan.target_tick
+            or not plan.started_tick <= state.current_tick <= plan.target_tick
             or leased_job.committed_through_tick != state.current_tick
             or command.expected_state_version != branch.state_version
             or command.command_id != uuid5(leased_job.job_id, f"window:{branch.state_version}")

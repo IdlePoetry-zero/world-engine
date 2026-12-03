@@ -21,6 +21,8 @@ npm --prefix frontend run build
 
 打开 [本地世界引擎](http://127.0.0.1:8000)。模型连接、密钥和各任务使用的模型可在网页的「模型与运行」设置。默认世界库位于 `.data`，运行独立恢复副本时可通过 `--data-directory` 和 `--port` 指定实例。
 
+想从幻想乡开始，可以在世界库的「推荐初始世界包」打开「幻想乡典藏版」，选择章节、玩家身份，再点击「开始游玩」。各章节有各自的历史、在场人物与来信，你可以介入异变，也可以自行旅行或在人里生活。[世界包说明](docs/development/gensokyo-living-v4-pack-guide.md) · [三条试玩路线与实际记录](docs/development/gensokyo-v4-playtest-report.md)
+
 长期存档默认每累计 200 个事件，在完整命令提交时保存分支检查点。启动前可用环境变量 `WORLD_ENGINE_SNAPSHOT_INTERVAL` 调整间隔，设为 0 可关闭自动检查点。备份仍按原流程导出。[快照与恢复实测](docs/development/long-turn-performance-repair.md)
 
 建档、模型设置、GM 模式、人物编辑、长行动、分支和备份恢复的操作步骤见 [本地用户操作指南](docs/development/user-guide.md)。
