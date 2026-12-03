@@ -361,6 +361,8 @@ def _result(repo, scope, job, *, requested_kind: str, worker_windows: int,
         })
     status = job.status.value
     boundary = boundary_override or _authorization_boundary(job)
+    if status == JobStatus.FAILED.value and boundary and boundary.get("kind") == "worker_error":
+        boundary = {**boundary, "message": "作业已失败并保留最后提交的状态。请先核对当前世界时刻和在途行程，再从该处新建后续作业。"}
     if boundary is None and status == JobStatus.PAUSED.value:
         reason = (job.result or {}).get("reason_code") or (job.result or {}).get("error")
         boundary = {"kind": "paused", "reason_code": reason} if reason else {"kind": "paused"}
@@ -373,6 +375,7 @@ def _result(repo, scope, job, *, requested_kind: str, worker_windows: int,
         "status": status,
         "job_id": str(job.job_id),
         "resume_token": str(job.job_id),
+        "can_resume": status in {"paused", "queued", "running"},
         "world": {"world_id": str(job.world_id), "title": view.world.title},
         "branch_id": str(job.branch_id),
         "requested_kind": requested_kind,
