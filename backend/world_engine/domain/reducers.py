@@ -190,6 +190,7 @@ from .components import (
     InjuryRecord,
     MarketComponent,
     PlaceComponent,
+    AsyncNoteRecord,
     PendingEchoRecord,
     NpcInnerStateComponent,
     PopulationComponent,
@@ -231,6 +232,7 @@ from .npc_simulation_tier_events import (
 from .open_actions import (
     OPEN_ACTION_POLICIES,
     OpenActionResolvedEvent,
+    append_inbox_note_to_inner_state,
     append_pending_echo_to_inner_state,
     apply_inner_state_update,
     apply_tag_change_to_component,
@@ -1122,7 +1124,7 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
                 source_event_id=event.event_id,
             )
 
-        # Update actor's lightweight inner state (mood, whim, core memories, pursuit, reputation, echoes).
+        # Update actor's lightweight inner state (mood, whim, chapter/core memories, pursuit, reputation, echoes).
         actor_latest = entities[actor.id]
         actor_components = dict(actor_latest.components)
         actor_components["inner_state"] = apply_inner_state_update(
@@ -1131,6 +1133,7 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
             resulting_mood=event.resulting_mood,
             resulting_whim=event.resulting_whim,
             event_id=event.event_id,
+            inscribe_chapter_memory=event.inscribe_chapter_memory,
             inscribe_core_memory=event.inscribe_core_memory,
             evolved_life_pursuit=event.evolved_life_pursuit,
             reputation_tag=event.reputation_tag,
@@ -1150,6 +1153,73 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
                 event_id=event.event_id,
             )
             entities[target_latest.id] = target_latest.model_copy(update={"components": target_components})
+
+        if event.create_artifact is not None:
+            holder_id = event.create_artifact.holder_id or actor.id
+            if holder_id not in {actor.id, location.id} and holder_id not in event.participant_ids:
+                raise InvalidEvent("Created narrative artifact holder must be co-located.")
+            artifact_id = uuid5(event.event_id, "open_action.artifact")
+            entities[artifact_id] = WorldEntity(
+                id=artifact_id,
+                kind="item",
+                name=event.create_artifact.name,
+                location_id=location.id,
+                components={
+                    "public_description": event.create_artifact.description,
+                    "narrative_artifact": {
+                        "holder_id": str(holder_id),
+                        "origin_event_id": str(event.event_id),
+                        "created_tick": event.resolved_tick,
+                    },
+                },
+            )
+
+        if event.transfer_artifact is not None:
+            artifact = entities.get(event.transfer_artifact.artifact_id)
+            new_holder_id = event.transfer_artifact.new_holder_id
+            if (
+                artifact is None
+                or artifact.status != "active"
+                or artifact.kind != "item"
+                or artifact.location_id != location.id
+            ):
+                raise InvalidEvent("Transferred narrative artifact must be an active co-located item.")
+            if new_holder_id not in {actor.id, location.id} and new_holder_id not in event.participant_ids:
+                raise InvalidEvent("Transferred narrative artifact target holder must be co-located.")
+            artifact_components = dict(artifact.components)
+            meta = dict(artifact_components.get("narrative_artifact") or {})
+            meta["holder_id"] = str(new_holder_id)
+            meta["last_transfer_event_id"] = str(event.event_id)
+            meta["updated_tick"] = event.resolved_tick
+            artifact_components["narrative_artifact"] = meta
+            entities[artifact.id] = artifact.model_copy(update={"components": artifact_components})
+
+        if event.leave_note is not None:
+            recipient = entities.get(event.leave_note.recipient_id)
+            if (
+                recipient is None
+                or recipient.status != "active"
+                or recipient.kind not in {"character", "person"}
+                or recipient.id == actor.id
+                or recipient.components.get("hidden") is True
+            ):
+                raise InvalidEvent("Async note recipient must be an active, non-hidden character.")
+            note_record = AsyncNoteRecord(
+                note_id=uuid5(event.event_id, "open_action.note"),
+                sender_id=actor.id,
+                sender_name=(actor.name or str(actor.id))[:120],
+                recipient_id=recipient.id,
+                left_at_place_id=location.id,
+                text=event.leave_note.text,
+                sent_tick=event.resolved_tick,
+            )
+            recipient_components = dict(recipient.components)
+            recipient_components["inner_state"] = append_inbox_note_to_inner_state(
+                recipient_components.get("inner_state"),
+                note_record,
+                event_id=event.event_id,
+            )
+            entities[recipient.id] = recipient.model_copy(update={"components": recipient_components})
 
         if event.rumor_seed is not None:
             loc_latest = entities[location.id]

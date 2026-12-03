@@ -144,6 +144,9 @@ _KEY_NPC_DECISION_SYSTEM_PROMPT = (
     "   - echo_seed（日常鼓励使用）：当这次互动或探索留下未完的约定、待查的线索、待还的人情、约定好的下次碰面或未解的心结时，顺手埋下一枚延时回响，让后续故事自然接力；若这次行动确实了结一项到期回响，可在对应结果分支配对填写 settled_echo_id 与一句 echo_settlement，这是可选项，不必回应其他回响。\n"
     "   - rumor_seed：当同场举动或议论自然会在当地引出一条流言或主观转述谈资时填写；\n"
     "   - reputation_tag：当角色真正完成拿手活、赢得旁人称赞或留下鲜明公众印象时，可顺手记一句简短口碑标签；\n"
+    "   - inscribe_chapter_memory（阶段回忆录）：当一段跨数周或跨月的经历/调查告一段落时，用一句话压缩存档，防止长期失忆；\n"
+    "   - create_artifact / transfer_artifact（唯一叙事物件）：当角色真实绘出路线图、冲印底片、写下信函或把随身信物交给同场人物/留在原地时使用（遵守唯一守恒）；\n"
+    "   - leave_note（异步留信/捎话）：当想联系的人物不在场或外出旅行时，可留下一张字条或托人捎话（recipient_id 填上下文中已知的非隐藏人物 UUID）；若 actor.inner_state.unread_notes 中有未读留言，请自然回应；\n"
     "   - inscribe_core_memory / evolved_life_pursuit（稀缺克制）：仅在真正留下心理刻痕或人生追求发生真实转向时填写，不必强行戏剧化。\n"
     "若决定行动，返回 decision='execute' 并填写 OpenActionIntent（顺手更新 resulting_mood 与 resulting_whim）；若顺理成章暂缓，返回 decision='defer'。\n"
     "严格遵守：只引用上下文中真实存在的本地实体 UUID、技能 ID 与资源 ID。"
@@ -271,10 +274,25 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
                 "life_pursuit": inner.life_pursuit,
                 "recent_action_tags": list(inner.recent_action_tags),
             }
+            if inner.chapter_memories:
+                inner_state_summary["chapter_memories"] = list(inner.chapter_memories)
             if inner.core_memories:
                 inner_state_summary["core_memories"] = list(inner.core_memories)
             if inner.public_reputation:
                 inner_state_summary["public_reputation"] = list(inner.public_reputation)
+            unread_notes = [
+                {
+                    "note_id": str(note.note_id),
+                    "sender_id": str(note.sender_id),
+                    "sender_name": note.sender_name,
+                    "text": note.text,
+                    "sent_tick": note.sent_tick,
+                }
+                for note in inner.inbox_notes
+                if not note.read
+            ]
+            if unread_notes:
+                inner_state_summary["unread_notes"] = unread_notes
             if inner.simulation_tier != "background":
                 inner_state_summary["simulation_tier"] = inner.simulation_tier
             if inner.home_location_id is not None:
@@ -361,6 +379,11 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
             macro_atmosphere["local_rumors"] = [
                 rumor["text"] for rumor in public_macro["local_rumors"]
             ]
+        if public_macro.get("org_stances"):
+            macro_atmosphere["org_stances"] = [
+                {"org_name": stance["org_name"], "summary": stance["summary"]}
+                for stance in public_macro["org_stances"]
+            ]
             try:
                 macro_state = MacroStateComponent.model_validate(location.components.get("macro_state", {}))
             except (TypeError, ValueError):
@@ -421,6 +444,16 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
                         pass
                 local_people.append(entry)
             else:
+                raw_artifact = entity.components.get("narrative_artifact")
+                if isinstance(raw_artifact, dict) and raw_artifact.get("holder_id"):
+                    holder_id = str(raw_artifact["holder_id"])
+                    entry["holder_id"] = holder_id
+                    try:
+                        holder_entity = state.entities.get(UUID(holder_id))
+                        if holder_entity is not None:
+                            entry["holder_name"] = holder_entity.name or holder_id
+                    except Exception:
+                        pass
                 local_items.append(entry)
 
     def _known_to_actor(rec: Any) -> bool:

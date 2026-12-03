@@ -18,6 +18,7 @@ from uuid import UUID, uuid4, uuid5
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, field_validator, model_validator
 
 from .components import (
+    AsyncNoteRecord,
     AttributesComponent,
     ExactDecimal,
     NpcInnerStateComponent,
@@ -193,6 +194,28 @@ class PendingEchoSeed(_OpenActionModel):
     seed_note: str = Field(min_length=1, max_length=240)
 
 
+class NarrativeArtifactCreationPrimitive(_OpenActionModel):
+    """Create one unique physical narrative artifact (e.g., film negative, letter, hand-drawn map)."""
+
+    name: str = Field(min_length=1, max_length=120)
+    description: str = Field(min_length=1, max_length=320)
+    holder_id: UUID | None = None
+
+
+class ArtifactTransferPrimitive(_OpenActionModel):
+    """Conservatively transfer one unique co-located item entity to a new holder or place."""
+
+    artifact_id: UUID
+    new_holder_id: UUID
+
+
+class AsyncNotePrimitive(_OpenActionModel):
+    """Leave an asynchronous written note or courier message for an active character."""
+
+    recipient_id: UUID
+    text: str = Field(min_length=1, max_length=320)
+
+
 class OpenOutcomePrimitives(_OpenActionModel):
     """Bounded world effects applied when an open action resolves to one outcome branch."""
 
@@ -204,6 +227,9 @@ class OpenOutcomePrimitives(_OpenActionModel):
     witness_memory: str | None = Field(default=None, min_length=1, max_length=320)
     resulting_mood: str | None = Field(default=None, min_length=1, max_length=64)
     resulting_whim: str | None = Field(default=None, max_length=240)
+    inscribe_chapter_memory: str | None = Field(
+        default=None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
+    )
     inscribe_core_memory: str | None = Field(
         default=None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
     )
@@ -224,6 +250,15 @@ class OpenOutcomePrimitives(_OpenActionModel):
     )
     echo_settlement: str | None = Field(
         default=None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
+    )
+    create_artifact: NarrativeArtifactCreationPrimitive | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
+    transfer_artifact: ArtifactTransferPrimitive | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
+    leave_note: AsyncNotePrimitive | None = Field(
+        default=None, exclude_if=lambda value: value is None,
     )
 
     @model_validator(mode="after")
@@ -282,6 +317,9 @@ class OpenActionResolvedEvent(_OpenActionModel):
     applied_skill_xp: tuple[SkillXpPrimitive, ...] = Field(default=(), max_length=3)
     resulting_mood: str | None = Field(default=None, min_length=1, max_length=64)
     resulting_whim: str | None = Field(default=None, max_length=240)
+    inscribe_chapter_memory: str | None = Field(
+        default=None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
+    )
     inscribe_core_memory: str | None = Field(
         default=None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
     )
@@ -302,6 +340,15 @@ class OpenActionResolvedEvent(_OpenActionModel):
     )
     echo_settlement: str | None = Field(
         default=None, min_length=1, max_length=240, exclude_if=lambda value: value is None,
+    )
+    create_artifact: NarrativeArtifactCreationPrimitive | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
+    transfer_artifact: ArtifactTransferPrimitive | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
+    leave_note: AsyncNotePrimitive | None = Field(
+        default=None, exclude_if=lambda value: value is None,
     )
     visibility: JsonObject = Field(default_factory=lambda: {"policy": "author_only"})
 
@@ -436,6 +483,7 @@ def apply_inner_state_update(
     resulting_mood: str | None,
     resulting_whim: str | None,
     event_id: UUID,
+    inscribe_chapter_memory: str | None = None,
     inscribe_core_memory: str | None = None,
     evolved_life_pursuit: str | None = None,
     reputation_tag: str | None = None,
@@ -443,13 +491,15 @@ def apply_inner_state_update(
     remove_echo_id: UUID | None = None,
     current_tick: int | None = None,
 ) -> dict[str, object]:
-    """Update a character's lightweight inner state (mood, active whim, core memories, echoes)."""
+    """Update a character's lightweight inner state (mood, whim, chapter/core memories, echoes)."""
     if raw_component is not None:
         existing = NpcInnerStateComponent.model_validate(raw_component)
         recent = list(existing.recent_action_tags)
+        chapter_memories = list(existing.chapter_memories)
         core_memories = list(existing.core_memories)
         reputation = list(existing.public_reputation)
         echoes = list(existing.pending_echoes)
+        inbox_notes = list(existing.inbox_notes)
         simulation_tier = existing.simulation_tier
         home_location_id = existing.home_location_id
         next_revision = existing.revision + 1
@@ -458,9 +508,11 @@ def apply_inner_state_update(
         pursuit = evolved_life_pursuit if evolved_life_pursuit is not None else existing.life_pursuit
     else:
         recent = []
+        chapter_memories = []
         core_memories = []
         reputation = []
         echoes = []
+        inbox_notes = []
         simulation_tier = "background"
         home_location_id = None
         next_revision = 1
@@ -470,6 +522,12 @@ def apply_inner_state_update(
     recent.append(action_tag[:80])
     if len(recent) > 6:
         recent = recent[-6:]
+    if inscribe_chapter_memory:
+        if inscribe_chapter_memory in chapter_memories:
+            chapter_memories.remove(inscribe_chapter_memory)
+        chapter_memories.append(inscribe_chapter_memory)
+        if len(chapter_memories) > 8:
+            chapter_memories = chapter_memories[-8:]
     if inscribe_core_memory:
         if inscribe_core_memory in core_memories:
             core_memories.remove(inscribe_core_memory)
@@ -496,12 +554,41 @@ def apply_inner_state_update(
         active_whim=whim,
         life_pursuit=pursuit,
         recent_action_tags=recent,
+        chapter_memories=chapter_memories,
         core_memories=core_memories,
         public_reputation=reputation,
         pending_echoes=echoes,
+        inbox_notes=inbox_notes,
         simulation_tier=simulation_tier,
         home_location_id=home_location_id,
         revision=next_revision,
+        last_event_id=event_id,
+    ).model_dump(mode="json")
+
+
+def append_inbox_note_to_inner_state(
+    raw_component: object | None,
+    note: AsyncNoteRecord,
+    *,
+    event_id: UUID,
+) -> dict[str, object]:
+    """Deliver an asynchronous left-behind note into a recipient's bounded inbox."""
+    if raw_component is not None:
+        existing = NpcInnerStateComponent.model_validate(raw_component)
+        notes = [item for item in existing.inbox_notes if item.note_id != note.note_id]
+        notes.append(note)
+        if len(notes) > 8:
+            notes = notes[-8:]
+        return existing.model_copy(
+            update={
+                "inbox_notes": notes,
+                "revision": existing.revision + 1,
+                "last_event_id": event_id,
+            }
+        ).model_dump(mode="json")
+    return NpcInnerStateComponent(
+        inbox_notes=[note],
+        revision=1,
         last_event_id=event_id,
     ).model_dump(mode="json")
 

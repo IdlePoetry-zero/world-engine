@@ -28,6 +28,7 @@ MAX_CLOCKS_PER_REGION = 12
 MAX_WORLD_SCARS_PER_REGION = 32
 MAX_PULSES_PER_REGION = 3
 MAX_RUMORS_PER_REGION = 8
+MAX_ORG_STANCES_PER_REGION = 6
 
 MacroClockCategory = Literal[
     "economy",
@@ -96,6 +97,16 @@ class RumorNote(_MacroModel):
     updated_tick: StrictInt = Field(ge=-(2**63), le=2**63 - 1)
 
 
+class OrgStanceNote(_MacroModel):
+    """Meso-level collective stance or public notice from a local organization or community."""
+
+    stance_id: UUID
+    org_name: str = Field(min_length=1, max_length=120)
+    summary: str = Field(min_length=1, max_length=240)
+    related_clock_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    updated_tick: StrictInt = Field(ge=-(2**63), le=2**63 - 1)
+
+
 class MacroStateComponent(_MacroModel):
     """Reducer-owned structural macro state attached to a place or region."""
 
@@ -110,6 +121,9 @@ class MacroStateComponent(_MacroModel):
     )
     local_rumors: tuple[RumorNote, ...] = Field(
         default=(), max_length=MAX_RUMORS_PER_REGION, exclude_if=lambda value: not value,
+    )
+    org_stances: tuple[OrgStanceNote, ...] = Field(
+        default=(), max_length=MAX_ORG_STANCES_PER_REGION, exclude_if=lambda value: not value,
     )
     # These IDs/field names are reducer-owned publication metadata. Public views
     # always read their values from the authoritative state above.
@@ -127,6 +141,9 @@ class MacroStateComponent(_MacroModel):
     )
     public_rumor_ids: tuple[UUID, ...] = Field(
         default=(), max_length=MAX_RUMORS_PER_REGION, exclude_if=lambda value: not value,
+    )
+    public_org_stance_ids: tuple[UUID, ...] = Field(
+        default=(), max_length=MAX_ORG_STANCES_PER_REGION, exclude_if=lambda value: not value,
     )
     revision: StrictInt = Field(default=1, ge=1)
     last_event_id: UUID | None = None
@@ -149,6 +166,7 @@ class MacroEvolutionRecordedEvent(_MacroModel):
     new_scar: WorldScarRecord | None = None
     add_pulse: WorldPulseNote | None = Field(default=None, exclude_if=lambda value: value is None)
     add_rumor: RumorNote | None = Field(default=None, exclude_if=lambda value: value is None)
+    add_org_stance: OrgStanceNote | None = Field(default=None, exclude_if=lambda value: value is None)
     reason: str = Field(min_length=1, max_length=320)
     visibility: JsonObject = Field(default_factory=lambda: {"policy": "public"})
 
@@ -164,9 +182,10 @@ class MacroEvolutionRecordedEvent(_MacroModel):
             and self.new_scar is None
             and self.add_pulse is None
             and self.add_rumor is None
+            and self.add_org_stance is None
         ):
             raise ValueError(
-                "macro evolution event must carry at least one indicator, clock, scar, pulse, or rumor change"
+                "macro evolution event must carry at least one indicator, clock, scar, pulse, rumor, or org stance change"
             )
         if self.clock_tick_id is not None and self.clock_tick_delta == 0:
             raise ValueError("clock_tick_id requires a non-zero clock_tick_delta")
@@ -188,6 +207,7 @@ def apply_macro_evolution_to_component(
     public_scar_ids = set(current.public_scar_ids)
     public_pulse_ids = set(current.public_pulse_ids)
     public_rumor_ids = set(current.public_rumor_ids)
+    public_org_stance_ids = set(current.public_org_stance_ids)
     if event.visibility.get("policy") == "public":
         # A public upsert explicitly publishes that clock. A tick only remains
         # public when the clock was already public; its truth comes from the
@@ -209,6 +229,8 @@ def apply_macro_evolution_to_component(
             public_pulse_ids.add(event.add_pulse.pulse_id)
         if event.add_rumor is not None:
             public_rumor_ids.add(event.add_rumor.rumor_id)
+        if event.add_org_stance is not None:
+            public_org_stance_ids.add(event.add_org_stance.stance_id)
     else:
         for name, delta in (
             ("prosperity", event.prosperity_delta),
@@ -226,16 +248,20 @@ def apply_macro_evolution_to_component(
             public_pulse_ids.discard(event.add_pulse.pulse_id)
         if event.add_rumor is not None:
             public_rumor_ids.discard(event.add_rumor.rumor_id)
+        if event.add_org_stance is not None:
+            public_org_stance_ids.discard(event.add_org_stance.stance_id)
 
     # Eviction from the bounded authoritative history also evicts publication.
     current_clock_ids = {clock.clock_id for clock in updated_values["clocks"]}
     current_scar_ids = {scar.scar_id for scar in updated_values["world_scars"]}
     current_pulse_ids = {pulse.pulse_id for pulse in updated_values["active_pulses"]}
     current_rumor_ids = {rumor.rumor_id for rumor in updated_values["local_rumors"]}
+    current_org_stance_ids = {stance.stance_id for stance in updated_values["org_stances"]}
     public_clock_ids.intersection_update(current_clock_ids)
     public_scar_ids.intersection_update(current_scar_ids)
     public_pulse_ids.intersection_update(current_pulse_ids)
     public_rumor_ids.intersection_update(current_rumor_ids)
+    public_org_stance_ids.intersection_update(current_org_stance_ids)
 
     updated = MacroStateComponent(
         **updated_values,
@@ -244,6 +270,7 @@ def apply_macro_evolution_to_component(
         public_scar_ids=tuple(sorted(public_scar_ids, key=str)),
         public_pulse_ids=tuple(sorted(public_pulse_ids, key=str)),
         public_rumor_ids=tuple(sorted(public_rumor_ids, key=str)),
+        public_org_stance_ids=tuple(sorted(public_org_stance_ids, key=str)),
         revision=current.revision + 1,
         last_event_id=event.event_id,
     )
@@ -258,6 +285,7 @@ def _apply_macro_change(
     scars = list(current.world_scars)
     pulses = [pulse for pulse in current.active_pulses if pulse.expires_tick > event.recorded_tick]
     rumors = list(current.local_rumors)
+    org_stances = list(current.org_stances)
 
     if event.upsert_clock is not None:
         replaced = False
@@ -314,6 +342,12 @@ def _apply_macro_change(
         if len(rumors) > MAX_RUMORS_PER_REGION:
             rumors = rumors[-MAX_RUMORS_PER_REGION:]
 
+    if event.add_org_stance is not None:
+        org_stances = [s for s in org_stances if s.stance_id != event.add_org_stance.stance_id]
+        org_stances.append(event.add_org_stance)
+        if len(org_stances) > MAX_ORG_STANCES_PER_REGION:
+            org_stances = org_stances[-MAX_ORG_STANCES_PER_REGION:]
+
     return {
         "prosperity": max(0, min(100, current.prosperity + event.prosperity_delta)),
         "order": max(0, min(100, current.order + event.order_delta)),
@@ -323,6 +357,7 @@ def _apply_macro_change(
         "world_scars": tuple(scars),
         "active_pulses": tuple(pulses),
         "local_rumors": tuple(rumors),
+        "org_stances": tuple(org_stances),
     }
 
 
@@ -414,11 +449,23 @@ def project_public_macro_state(
             "rumor_id": str(rumor.rumor_id),
             "text": rumor.text,
             "updated_tick": str(rumor.updated_tick),
+            **({"carried_from_elsewhere": True} if rumor.source_refs else {}),
         }
         for rumor in component.local_rumors
         if rumor.rumor_id in component.public_rumor_ids
     ][-6:]
-    if not public_indicators and not clocks and not scars and not pulses and not rumors:
+    org_stances = [
+        {
+            "stance_id": str(stance.stance_id),
+            "org_name": stance.org_name,
+            "summary": stance.summary,
+            "updated_tick": str(stance.updated_tick),
+            **({"related_clock_id": str(stance.related_clock_id)} if stance.related_clock_id else {}),
+        }
+        for stance in component.org_stances
+        if stance.stance_id in component.public_org_stance_ids
+    ][-6:]
+    if not public_indicators and not clocks and not scars and not pulses and not rumors and not org_stances:
         return None
     projected: dict[str, Any] = {
         **{
@@ -433,6 +480,8 @@ def project_public_macro_state(
         projected["active_pulses"] = pulses
     if rumors:
         projected["local_rumors"] = rumors
+    if org_stances:
+        projected["org_stances"] = org_stances
     return projected
 
 

@@ -29,6 +29,7 @@ from world_engine.domain.macro_evolution import (
     MacroEvolutionRecordedEvent,
     MacroProgressClock,
     MacroStateComponent,
+    OrgStanceNote,
     RumorNote,
     WorldPulseNote,
 )
@@ -57,6 +58,9 @@ class _MacroProposalEnvelope(BaseModel):
     pulse_mood_hint: str = Field(default="", max_length=64)
     pulse_duration_days: StrictInt = Field(default=14, ge=3, le=3_650)
     rumor_text: str | None = Field(default=None, min_length=1, max_length=240)
+    org_stance_name: str | None = Field(default=None, min_length=1, max_length=120)
+    org_stance_summary: str | None = Field(default=None, min_length=1, max_length=240)
+    org_stance_clock_id: UUID | None = None
 
 
 _MACRO_PROPOSAL_SCHEMA = _MacroProposalEnvelope.model_json_schema()
@@ -68,9 +72,10 @@ _MACRO_DIRECTOR_SYSTEM_PROMPT = (
     "1. 进程钟（Progress Clock）是双向动态的：若有人持续维护或条件好转，可用负数 clock_tick_delta（如 -1）回退进度；"
     "若放任不管或矛盾累积，可用正数（如 +1）推进进度；填满格数将触发不可逆的世界伤痕。\n"
     "2. 若当前没有活跃进程钟但地区存在潜在矛盾或新机遇，可提议 1 个新的进程钟（填写 new_clock_title/category/consequence）。\n"
-    "3. 世界的呼吸感（pulse_text，可选）：可顺手写 1 条贴合本世界观的当下氛围或节律脉动——不必局限于天气或节日，"
-    "可以是市井物价波动、街坊热议话题、某种异常气息、换季体感、商队/列车动向或社区筹备中的小事（同时可给 pulse_mood_hint 与 pulse_duration_days）；"
-    "若民间自然发酵出值得流传的新传闻，也可顺手填写 1 条 rumor_text。\n"
+    "3. 世界的呼吸感（pulse_text，可选）与组织集体动向（org_stance_name / org_stance_summary，可选）："
+    "可顺手写 1 条贴合本世界观的当下氛围脉动（pulse_text）或民间传闻（rumor_text）；"
+    "若某个活跃进程钟推进到关键节点，或本地组织/社区/行业/宗门自然做出公开集体反应（如贴出告示、调班、限流、募捐、征集线索），"
+    "可顺手填写 org_stance_name 与 org_stance_summary（可关联已有 org_stance_clock_id）。\n"
     "4. 分层新陈代谢与世界铁律：若上下文提供 world_constraints，它们是最高优先级红线，严禁违反。"
     "一档关键人物默认不因偶然杂事退场，但仍尊重本世界观的自然寿限与大势（除非铁律显式禁止）；三档背景居民与街坊生态则可更自然地来去更替。\n"
     "5. 若这段时间一切平稳且无需更新氛围脉动，返回 decision='defer'。\n"
@@ -263,7 +268,14 @@ async def invoke_macro_evolution_beat(operations, repository, scope, lease, job,
             "description": region.components.get("public_description"),
             "macro_state": macro.model_dump(
                 mode="json",
-                exclude={"public_indicators", "public_clock_ids", "public_scar_ids", "public_pulse_ids", "public_rumor_ids"},
+                exclude={
+                    "public_indicators",
+                    "public_clock_ids",
+                    "public_scar_ids",
+                    "public_pulse_ids",
+                    "public_rumor_ids",
+                    "public_org_stance_ids",
+                },
             ),
             "sample_residents": local_residents,
             "local_organizations": [{"name": e.name, "public_role": e.components.get("public_role")} for e in organizations[:12]],
@@ -370,6 +382,23 @@ async def invoke_macro_evolution_beat(operations, repository, scope, lease, job,
             text=proposal.rumor_text,
             updated_tick=view.state.current_tick,
         )
+    add_org_stance = None
+    if proposal.org_stance_name and proposal.org_stance_summary:
+        related_clock_id = (
+            proposal.org_stance_clock_id
+            if proposal.org_stance_clock_id in valid_clock_ids
+            else None
+        )
+        add_org_stance = OrgStanceNote(
+            stance_id=uuid5(
+                schedule.id,
+                f"org_stance:{schedule.completed_runs}:{proposal.org_stance_name}:{proposal.org_stance_summary}",
+            ),
+            org_name=proposal.org_stance_name,
+            summary=proposal.org_stance_summary,
+            related_clock_id=related_clock_id,
+            updated_tick=view.state.current_tick,
+        )
 
     try:
         event = MacroEvolutionRecordedEvent(
@@ -385,6 +414,7 @@ async def invoke_macro_evolution_beat(operations, repository, scope, lease, job,
             clock_tick_delta=tick_delta,
             add_pulse=add_pulse,
             add_rumor=add_rumor,
+            add_org_stance=add_org_stance,
             reason=proposal.reason,
         )
     except Exception as error:

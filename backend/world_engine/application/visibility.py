@@ -380,10 +380,24 @@ def project_player_state(state: dict[str, Any], actor_id: str) -> dict[str, Any]
                 except (TypeError, ValueError):
                     pass
                 else:
-                    # Only observable mood and explicitly public reputation cross the projection boundary.
+                    # Only observable mood and explicitly public reputation cross the projection boundary;
+                    # the player's own unread async inbox notes are projected solely to themselves.
                     projected_inner: dict[str, Any] = {"mood": inner.mood}
                     if inner.public_reputation:
                         projected_inner["public_reputation"] = list(inner.public_reputation)
+                    if own and inner.inbox_notes:
+                        unread = [
+                            {
+                                "note_id": str(note.note_id),
+                                "sender_name": note.sender_name,
+                                "text": note.text,
+                                "sent_tick": str(note.sent_tick),
+                            }
+                            for note in inner.inbox_notes
+                            if not note.read
+                        ]
+                        if unread:
+                            projected_inner["unread_notes"] = unread
                     entry["components"]["inner_state"] = projected_inner
         if (
             not traveling

@@ -1254,6 +1254,19 @@ class PendingEchoRecord(ComponentModel):
         return self
 
 
+class AsyncNoteRecord(ComponentModel):
+    """Lightweight async letter or left-behind note for an absent or distant character."""
+
+    note_id: UUID
+    sender_id: UUID
+    sender_name: str = Field(min_length=1, max_length=120)
+    recipient_id: UUID
+    left_at_place_id: UUID
+    text: str = Field(min_length=1, max_length=320)
+    sent_tick: Tick
+    read: StrictBool = Field(default=False, exclude_if=lambda value: not value)
+
+
 class NpcInnerStateComponent(ComponentModel):
     """Lightweight reducer-owned inner state driving human-like NPC continuity."""
 
@@ -1261,9 +1274,11 @@ class NpcInnerStateComponent(ComponentModel):
     active_whim: str = Field(default="", max_length=240)
     life_pursuit: str = Field(default="", max_length=240)
     recent_action_tags: list[str] = Field(default_factory=list, max_length=6)
+    chapter_memories: list[str] = Field(default_factory=list, max_length=8, exclude_if=lambda value: not value)
     core_memories: list[str] = Field(default_factory=list, max_length=6, exclude_if=lambda value: not value)
     public_reputation: list[str] = Field(default_factory=list, max_length=3, exclude_if=lambda value: not value)
     pending_echoes: list[PendingEchoRecord] = Field(default_factory=list, max_length=6, exclude_if=lambda value: not value)
+    inbox_notes: list[AsyncNoteRecord] = Field(default_factory=list, max_length=8, exclude_if=lambda value: not value)
     simulation_tier: Literal["core", "supporting", "background"] = Field(
         default="background", exclude_if=lambda value: value == "background",
     )

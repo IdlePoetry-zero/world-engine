@@ -197,3 +197,23 @@ test('scene displays local active pulses, local rumors, and public reputation wi
   assert.ok(!html.includes('不应显示的远方流言'))
   assert.ok(!html.includes('远方恶名'))
 })
+
+test('scene displays org stances, carried rumor provenance, atmosphere lead, and player unread notes', () => {
+  const copy = structuredClone(projection)
+  copy.entities.market.components.macro_state.active_pulses = [
+    { text: '早市刚散，空气里飘着豆浆和煤烟味。' },
+  ]
+  copy.entities.market.components.macro_state.local_rumors = [
+    { text: '北码头停了挂蓝灯的船。', updated_tick: '72300', carried_from_elsewhere: true },
+  ]
+  copy.entities.market.components.macro_state.org_stances = [
+    { org_name: '老街互助会', summary: '贴出告示征集旧站牌目击者。', updated_tick: '72300' },
+  ]
+  copy.entities.player.components.inner_state.unread_notes = [
+    { note_id: 'n1', sender_name: '邵文', text: '我先去修理棚核对门牌，晚上回来找你。', sent_tick: '72300' },
+  ]
+  const html = render(copy)
+  for (const text of ['此刻印象', '本地组织动向', '老街互助会', '贴出告示征集旧站牌目击者', '外地传来', '留给你的字条与捎信', '邵文', '我先去修理棚核对门牌']) {
+    assert.ok(html.includes(text), `expected ${text}`)
+  }
+})

@@ -2659,6 +2659,54 @@ class RuleEngine:
                         "open_action_echo_not_due",
                         "The referenced echo must be due and still within its resolution window.",
                     )
+            if branch.create_artifact is not None and branch.create_artifact.holder_id is not None:
+                holder_id = branch.create_artifact.holder_id
+                if holder_id not in {actor.id, location.id} and holder_id not in intent.participant_ids:
+                    return self._rejected(
+                        context,
+                        "open_action_artifact_holder_unavailable",
+                        "A newly created narrative artifact must be held by the actor, a co-located participant, or placed here.",
+                    )
+            if branch.transfer_artifact is not None:
+                artifact = state.entities.get(branch.transfer_artifact.artifact_id)
+                if (
+                    artifact is None
+                    or artifact.status != "active"
+                    or artifact.kind != "item"
+                    or artifact.location_id != location.id
+                ):
+                    return self._rejected(
+                        context,
+                        "open_action_artifact_unavailable",
+                        "Only an active co-located item entity can be transferred.",
+                    )
+                if artifact.components.get("hidden") is True and artifact.id not in observed:
+                    return self._rejected(
+                        context,
+                        "open_action_artifact_unseen",
+                        "Hidden artifacts cannot be transferred before observation.",
+                    )
+                new_holder = branch.transfer_artifact.new_holder_id
+                if new_holder not in {actor.id, location.id} and new_holder not in intent.participant_ids:
+                    return self._rejected(
+                        context,
+                        "open_action_artifact_holder_unavailable",
+                        "An artifact can only be transferred to the actor, a co-located participant, or left at this place.",
+                    )
+            if branch.leave_note is not None:
+                recipient = state.entities.get(branch.leave_note.recipient_id)
+                if (
+                    recipient is None
+                    or recipient.status != "active"
+                    or recipient.kind not in {"character", "person"}
+                    or recipient.id == actor.id
+                    or recipient.components.get("hidden") is True
+                ):
+                    return self._rejected(
+                        context,
+                        "open_action_note_recipient_unavailable",
+                        "An asynchronous note requires an active, non-hidden character recipient.",
+                    )
             return None
 
         for branch in (intent.on_success, intent.on_partial, intent.on_failure):
@@ -2751,6 +2799,7 @@ class RuleEngine:
             applied_skill_xp=chosen.skill_xp,
             resulting_mood=chosen.resulting_mood,
             resulting_whim=chosen.resulting_whim,
+            inscribe_chapter_memory=chosen.inscribe_chapter_memory,
             inscribe_core_memory=chosen.inscribe_core_memory,
             evolved_life_pursuit=chosen.evolved_life_pursuit,
             reputation_tag=chosen.reputation_tag,
@@ -2764,6 +2813,9 @@ class RuleEngine:
             echo_seed=chosen.echo_seed,
             settled_echo_id=chosen.settled_echo_id,
             echo_settlement=chosen.echo_settlement,
+            create_artifact=chosen.create_artifact,
+            transfer_artifact=chosen.transfer_artifact,
+            leave_note=chosen.leave_note,
             visibility={"policy": "subject_ids", "subject_ids": visible_subjects},
         )
 

@@ -63,13 +63,16 @@ const macroClockCategoryLabels: Record<string, string> = {
 type MacroClockView = { title: string; category?: string; progress: number; segments: number }
 type WorldScarView = { title: string; summary: string; applied_tick?: string | number }
 type WorldPulseView = { text: string; mood_hint?: string }
-type LocalRumorView = { text: string; updated_tick?: string | number }
+type LocalRumorView = { text: string; updated_tick?: string | number; carried_from_elsewhere?: boolean }
+type OrgStanceView = { org_name: string; summary: string; updated_tick?: string | number }
+type UnreadNoteView = { note_id: string; sender_name: string; text: string; sent_tick?: string | number }
 type MacroStateView = {
   metrics: { label: string; value: number }[]
   clocks: MacroClockView[]
   worldScars: WorldScarView[]
   activePulses: WorldPulseView[]
   localRumors: LocalRumorView[]
+  orgStances: OrgStanceView[]
 }
 
 export type SceneDraftSource = { kind: 'opportunity' | 'investigation' | 'person'; id: string }
@@ -129,8 +132,10 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
   const description = publicText(place?.components?.public_description)
   const playerMood = innerMood(player)
   const playerReputation = innerReputation(player)
+  const playerUnreadNotes = innerUnreadNotes(player)
   const playerStatus = playerStatusView(player, state)
   const macro = place ? macroStateView(place.components?.macro_state) : undefined
+  const openingLead = place && macro ? sceneAtmosphereLead(placeName, macro) : ''
   const currentStage = place && stage?.placeId === place.id ? stage : undefined
   const byId = new Map([...(player && place ? [player] : []), ...cast].map((person) => [person.id, person]))
   const outgoingRelations = new Map((state?.relations ?? []).filter((relation) => relation.from_id === player?.id).map((relation) => [relation.to_id, relation]))
@@ -222,6 +227,18 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
       </button>}
       <div id={detailsId} className={'play-scene-detail' + (expanded ? ' is-expanded' : '')}>
         {available && description && <p className="play-scene-description">{description}</p>}
+        {available && openingLead && <p className="play-scene-description" aria-label="此刻印象"><strong>此刻印象</strong> · {openingLead}</p>}
+        {available && playerUnreadNotes.length > 0 && <section className="play-scene-section" aria-label="留给你的字条与捎信">
+          <h3><Icon name="message" size={16} />留给你的字条与捎信</h3>
+          <SceneList label="留言" items={playerUnreadNotes} render={(note) => {
+            const sentDate = formatDate(note.sent_tick)
+            return <article key={note.note_id} className="play-scene-macro-entry">
+              <strong>{note.sender_name}</strong>
+              <span>{note.text}</span>
+              {sentDate && <small>{sentDate}</small>}
+            </article>
+          }} />
+        </section>}
         {available && localTags.length > 0 && <details><summary>已知的现场变化</summary>
           {localTags.map(item => <p key={item.id}><strong>{item.name}</strong> · {item.tags.join('、')}</p>)}
         </details>}
@@ -250,6 +267,18 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
               const updatedDate = formatDate(rumor.updated_tick)
               return <article key={`${rumor.text}:${index}`} className="play-scene-macro-entry">
                 <span>{rumor.text}</span>
+                {rumor.carried_from_elsewhere && <small>外地传来</small>}
+                {updatedDate && <small>{updatedDate}</small>}
+              </article>
+            }} />
+          </div>}
+          {macro.orgStances.length > 0 && <div className="play-scene-macro-list">
+            <strong>本地组织动向</strong>
+            <SceneList label="动向" items={macro.orgStances} render={(stance, index) => {
+              const updatedDate = formatDate(stance.updated_tick)
+              return <article key={`${stance.org_name}:${index}`} className="play-scene-macro-entry">
+                <strong>{stance.org_name}</strong>
+                <span>{stance.summary}</span>
                 {updatedDate && <small>{updatedDate}</small>}
               </article>
             }} />
@@ -537,6 +566,30 @@ function innerReputation(person?: CharacterEntity): string[] {
   return raw.filter((item): item is string => typeof item === 'string' && item.trim().length > 0).map(item => item.trim()).slice(0, 3)
 }
 
+function innerUnreadNotes(person?: CharacterEntity): UnreadNoteView[] {
+  const innerState = person?.components?.inner_state
+  if (!innerState || typeof innerState !== 'object' || Array.isArray(innerState)) return []
+  const raw = (innerState as Record<string, unknown>).unread_notes
+  if (!Array.isArray(raw)) return []
+  return raw.flatMap((item): UnreadNoteView[] => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+    const note = item as Record<string, unknown>
+    if (typeof note.note_id !== 'string' || typeof note.sender_name !== 'string' || typeof note.text !== 'string') return []
+    if (!note.text.trim()) return []
+    const sentTick = typeof note.sent_tick === 'string' || typeof note.sent_tick === 'number' ? note.sent_tick : undefined
+    return [{ note_id: note.note_id, sender_name: note.sender_name.trim() || '有人', text: note.text.trim(), sent_tick: sentTick }]
+  }).slice(0, 5)
+}
+
+function sceneAtmosphereLead(placeName: string, macro: MacroStateView): string {
+  const fragments: string[] = []
+  if (macro.activePulses[0]) fragments.push(macro.activePulses[0].text)
+  if (macro.orgStances[0]) fragments.push(`${macro.orgStances[0].org_name}近来${macro.orgStances[0].summary}`)
+  else if (macro.localRumors[0]) fragments.push(`街坊正传：${macro.localRumors[0].text}`)
+  if (!fragments.length) return ''
+  return `${placeName}眼下：${fragments.join('；')}`
+}
+
 function macroStateView(value: unknown): MacroStateView | undefined {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return undefined
   const macro = value as Record<string, unknown>
@@ -576,10 +629,17 @@ function macroStateView(value: unknown): MacroStateView | undefined {
     const rumor = item as Record<string, unknown>
     if (typeof rumor.text !== 'string' || !rumor.text.trim()) return []
     const updatedTick = typeof rumor.updated_tick === 'string' || typeof rumor.updated_tick === 'number' ? rumor.updated_tick : undefined
-    return [{ text: rumor.text.trim(), updated_tick: updatedTick }]
+    return [{ text: rumor.text.trim(), updated_tick: updatedTick, carried_from_elsewhere: rumor.carried_from_elsewhere === true }]
   }) : []
-  return metrics.length || clocks.length || worldScars.length || activePulses.length || localRumors.length
-    ? { metrics, clocks, worldScars, activePulses, localRumors }
+  const orgStances = Array.isArray(macro.org_stances) ? macro.org_stances.flatMap((item): OrgStanceView[] => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+    const stance = item as Record<string, unknown>
+    if (typeof stance.org_name !== 'string' || !stance.org_name.trim() || typeof stance.summary !== 'string' || !stance.summary.trim()) return []
+    const updatedTick = typeof stance.updated_tick === 'string' || typeof stance.updated_tick === 'number' ? stance.updated_tick : undefined
+    return [{ org_name: stance.org_name.trim(), summary: stance.summary.trim(), updated_tick: updatedTick }]
+  }) : []
+  return metrics.length || clocks.length || worldScars.length || activePulses.length || localRumors.length || orgStances.length
+    ? { metrics, clocks, worldScars, activePulses, localRumors, orgStances }
     : undefined
 }
 
