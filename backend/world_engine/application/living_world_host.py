@@ -17,7 +17,7 @@ from uuid import UUID, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
-from world_engine.adapters.models import ChatMessage, ModelRequest, RoleTask, TraceContext
+from world_engine.adapters.models import ChatMessage, ModelRequest, RoleTask, TimeoutPolicy, TraceContext
 from world_engine.application.open_action_adjudicator import (
     OpenActionAdjudicator,
     build_open_action_context,
@@ -288,6 +288,13 @@ async def invoke_macro_evolution_beat(operations, repository, scope, lease, job,
                 ChatMessage("user", json.dumps(prompt_payload, ensure_ascii=False)),
             ],
             output_schema=_MACRO_PROPOSAL_SCHEMA,
+            timeout_policy=TimeoutPolicy(
+                connect_seconds=10.0,
+                read_seconds=60.0,
+                write_seconds=20.0,
+                pool_seconds=10.0,
+                deadline_seconds=75.0,
+            ),
             trace_context=TraceContext(
                 request_id=str(decision.request_id),
                 world_id=str(lease.world_id),

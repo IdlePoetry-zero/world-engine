@@ -26,8 +26,11 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from world_engine.adapters.models import (
     ChatMessage,
+    GenerationProfile,
     ModelRequest,
     RoleTask,
+    SpeedProfile,
+    TimeoutPolicy,
     TraceContext,
 )
 from world_engine.domain.components import (
@@ -76,6 +79,21 @@ class OpenActionAdjudicationEnvelope(BaseModel):
 
 OPEN_ACTION_ADJUDICATION_SCHEMA = OpenActionAdjudicationEnvelope.model_json_schema()
 
+_OPEN_ACTION_NPC_TIMEOUT = TimeoutPolicy(
+    connect_seconds=10.0,
+    read_seconds=45.0,
+    write_seconds=20.0,
+    pool_seconds=10.0,
+    deadline_seconds=60.0,
+)
+_OPEN_ACTION_GROUP_TIMEOUT = TimeoutPolicy(
+    connect_seconds=10.0,
+    read_seconds=55.0,
+    write_seconds=20.0,
+    pool_seconds=10.0,
+    deadline_seconds=70.0,
+)
+
 _EFFECT_GUIDANCE = (
     "仅输出当前分支必需的 schema 字段。不要输出可选空字段、占位字段或带 placeholder 后缀的键。"
     "对每个结果分支，仅列实际产生的效果，独处或旁观不应凭空改变关系。"
@@ -119,14 +137,14 @@ _KEY_NPC_DECISION_SYSTEM_PROMPT = (
     "6. 先读 recent_memories：这里只包含当前角色本人持有或记录的可见记忆；summary 是当时行动与对象，claim 是当时结论/见证结果，"
     "action_outcome 是成功、部分或失败（旧记忆可能缺失），tick 是发生时刻。对照同一对象和问题；若已得到明确相同答案，"
     "除非有新证据、新来源、关键情况变化或有实际后果的核实目的，否则不要重问，也不要只换询问对象。确需复核时，action_summary 要说清新理由和待核差异；"
-    "否则转做其他有意义的事、求助或暂缓。也要结合 recent_action_tags、成长里程碑与当事人的实际需求，判断习惯是否仍有意义。\n"
-    "7. 关系是立体多样的：愉快共处可让熟人升格为好友/挚友/暧昧对象，冒犯或利益冲突也可演变为看不顺眼/竞争对手/仇敌（可通过 relation_labels 表达）。家人标签只表达当事人的看法；伴侣身份需要双方已同意，禁止替玩家决定其对别人的看法。\n"
-    "8. 可选长期沉淀字段（仅在真正契合时才填写，宁缺毋滥）：\n"
-    "   - inscribe_core_memory：仅当此事足以刻进人生记忆时留下一句简短刻痕；\n"
-    "   - evolved_life_pursuit：仅当角色的长期人生追求发生真实转向时更新；\n"
-    "   - reputation_tag：当某举动足以在当地留下口口相传的印象标签时填写；\n"
-    "   - rumor_seed：当同场举动自然会在当地引出一条流言或谈资时填写；\n"
-    "   - echo_seed：当约定、心结、恩怨或悬念值得在几天后再次浮现时埋下一枚延时回响；若这次行动确实了结一项到期回响，可在对应结果分支配对填写 settled_echo_id 与一句 echo_settlement，这是可选项，不必回应其他回响。\n"
+    "否则转做其他有意义的事、求助或暂缓。若出现 routine_rut_hint，或最近 2–3 次行动已集中围绕同一人/同一物件展开，请主动切换生活重心——转向其他爱好、换位搭档闲聊、回应当前 active_pulses/local_rumors 带来的新话题或外出换换环境。也要结合 recent_action_tags、成长里程碑与当事人的实际需求，判断习惯是否仍有意义。\n"
+    "7. 关系、流言与口碑联动：愉快共处可让熟人升格为好友/挚友/暧昧对象，冒犯或利益冲突也可演变为看不顺眼/竞争对手/仇敌（可通过 relation_labels 表达）。家人标签只表达当事人的看法；伴侣身份需要双方已同意，禁止替玩家决定其对别人的看法。"
+    "当本地出现新的 local_rumors（含外地旅人带来的传闻）或同场人物带有 public_reputation 时，陌生人或街坊可自然据此议论、带着自己的性格与猜测通过 rumor_seed 留下一条主观转述的新谈资，或据此在 relation_shifts / relation_labels 中重估对当事人的态度。\n"
+    "8. 叙事接力与长期沉淀字段：\n"
+    "   - echo_seed（日常鼓励使用）：当这次互动或探索留下未完的约定、待查的线索、待还的人情、约定好的下次碰面或未解的心结时，顺手埋下一枚延时回响，让后续故事自然接力；若这次行动确实了结一项到期回响，可在对应结果分支配对填写 settled_echo_id 与一句 echo_settlement，这是可选项，不必回应其他回响。\n"
+    "   - rumor_seed：当同场举动或议论自然会在当地引出一条流言或主观转述谈资时填写；\n"
+    "   - reputation_tag：当角色真正完成拿手活、赢得旁人称赞或留下鲜明公众印象时，可顺手记一句简短口碑标签；\n"
+    "   - inscribe_core_memory / evolved_life_pursuit（稀缺克制）：仅在真正留下心理刻痕或人生追求发生真实转向时填写，不必强行戏剧化。\n"
     "若决定行动，返回 decision='execute' 并填写 OpenActionIntent（顺手更新 resulting_mood 与 resulting_whim）；若顺理成章暂缓，返回 decision='defer'。\n"
     "严格遵守：只引用上下文中真实存在的本地实体 UUID、技能 ID 与资源 ID。"
     + _EFFECT_GUIDANCE
@@ -142,17 +160,37 @@ _GROUP_SCENE_DIRECTOR_SYSTEM_PROMPT = (
     "发起人的 recent_memories 只包含发起人本人持有或记录的可见记忆：summary 是当时行动与对象，claim 是结论/见证结果，"
     "action_outcome 是成功、部分或失败（旧记忆可能缺失），tick 是发生时刻；co_located_people 不提供他人的私人记忆，不要替他们虚构已知信息。"
     "若同一对象和问题已有明确相同答案，除非有新证据、新来源、关键情况变化或有实际后果的核实目的，不要重问，也不要只换另一个人套问。"
-    "确需复核时，action_summary 要说清新理由和待核差异；否则改做有意义的场景或暂缓。\n"
+    "确需复核时，action_summary 要说清新理由和待核差异；若出现 routine_rut_hint 或近几次互动已围绕同一话题/搭档打转，请主动切换新话题、换位搭档、议论当地 active_pulses/local_rumors 或暂缓。\n"
     "同地仅代表有机会：若自己的追求或处境更适合独自行动，可返回没有参加者的个人行动，或 decision='defer'。"
     "若要亲自前往别处，选择 decision='travel' 并原样复制 connected_places 中的目的地 ID。"
     "说要出门只是一项邀约，execute 的描述不能把任何人直接移到异地；同行者各自决定。"
     "若上次已经约好去现场且条件仍然具备，可考虑这次实际动身，不必反复提出同一邀约。"
     "确实想发起互动时，返回 decision='execute' 的 OpenActionIntent，"
     "把真实参与互动的同地人物填入 participant_ids，需要、关系、称呼或心境确有变化时才提出相应后果；只向实际目击者留下记忆。"
-    "若互动足以引出当地谈资、刻骨记忆、声望标签或几天后的回响，可酌情填写 rumor_seed / inscribe_core_memory / reputation_tag / echo_seed。\n"
+    "当场有人谈及本地 local_rumors 或留意到他人的 public_reputation 时，可自然据此重估关系（relation_shifts/relation_labels）或通过 rumor_seed 留下带着个人口吻的转述新传闻。"
+    "若互动留下未完的约定、悬念、人情或待办，顺手填写 echo_seed 让故事在日后接力；确有鲜明印象或刻骨转折时可填写 reputation_tag / inscribe_core_memory。\n"
     "严格遵守：仅引用上下文中真实存在的同地实体 UUID 与库存资源，绝不虚构远方人物或不存在的物资。"
     + _EFFECT_GUIDANCE
 )
+
+
+def _detect_recent_rut(recent_action_tags: list[str]) -> str | None:
+    """Detect when an NPC's last 2-3 actions cluster tightly on the same category/topic."""
+    if len(recent_action_tags) < 2:
+        return None
+    tail = recent_action_tags[-3:]
+    categories = [tag.split(":", 1)[0] for tag in tail]
+    if len(tail) == 3 and len(set(categories)) == 1:
+        return "最近三次行动都落在同一类别，若无紧迫新线索，可主动切换生活重心、换位搭档闲聊、回应当前脉动/流言或外出换换环境。"
+    prev_text = tail[-2].split(":", 1)[-1]
+    curr_text = tail[-1].split(":", 1)[-1]
+    prev_bigrams = {prev_text[i : i + 2] for i in range(max(0, len(prev_text) - 1))}
+    curr_bigrams = {curr_text[i : i + 2] for i in range(max(0, len(curr_text) - 1))}
+    if prev_bigrams and curr_bigrams:
+        overlap = len(prev_bigrams & curr_bigrams) / min(len(prev_bigrams), len(curr_bigrams))
+        if overlap >= 0.45:
+            return "最近两次行动的话题或对象高度重合，若原事项已有眉目，请自然转向其他爱好、新话题或另一位在场人物。"
+    return None
 
 
 def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, Any]:
@@ -259,6 +297,9 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
             ]
             if due_echoes:
                 inner_state_summary["due_echoes"] = due_echoes
+            rut_hint = _detect_recent_rut(list(inner.recent_action_tags))
+            if rut_hint is not None:
+                inner_state_summary["routine_rut_hint"] = rut_hint
         except Exception:
             pass
 
@@ -612,6 +653,7 @@ class OpenActionAdjudicator:
                 ),
             ],
             output_schema=OPEN_ACTION_ADJUDICATION_SCHEMA,
+            timeout_policy=_OPEN_ACTION_NPC_TIMEOUT,
             trace_context=trace or TraceContext(),
         )
         response = await self.models.generate(scope, request)
@@ -645,6 +687,8 @@ class OpenActionAdjudicator:
                 ),
             ],
             output_schema=OPEN_ACTION_ADJUDICATION_SCHEMA,
+            profile=GenerationProfile(speed=SpeedProfile.FAST),
+            timeout_policy=_OPEN_ACTION_GROUP_TIMEOUT,
             trace_context=trace or TraceContext(),
         )
         response = await self.models.generate(scope, request)

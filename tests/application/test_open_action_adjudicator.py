@@ -588,3 +588,47 @@ async def test_macro_host_defers_safely_when_structured_model_output_is_invalid(
     assert response.macro_evolution_state_hash == "b" * 64
     assert len(operations.requests) == 1
     assert operations.requests[0].role_task is RoleTask.SOCIAL_ADJUDICATION
+
+
+@pytest.mark.asyncio
+async def test_live_tuning_rut_hint_fast_group_timeout_and_echo_reputation_guidance():
+    from world_engine.application.open_action_adjudicator import build_open_action_context
+    from world_engine.domain.components import NpcInnerStateComponent
+
+    state, actor_id, npc_id = _sample_state()
+    npc = state.entities[npc_id]
+    npc_components = dict(npc.components)
+    npc_components["inner_state"] = NpcInnerStateComponent(
+        recent_action_tags=[
+            "exploration:向安宁询问旧站牌门牌编号",
+            "exploration:再次向安宁核对旧站牌门牌编号",
+        ],
+    ).model_dump(mode="json")
+    entities = dict(state.entities)
+    entities[npc_id] = npc.model_copy(update={"components": npc_components})
+    rut_state = state.model_copy(update={"entities": entities})
+
+    rut_ctx = build_open_action_context(rut_state, npc_id)
+    assert "routine_rut_hint" in rut_ctx["actor"]["inner_state"]
+
+    fresh_ctx = build_open_action_context(state, actor_id)
+    assert "routine_rut_hint" not in fresh_ctx["actor"]["inner_state"]
+
+    scope = AccessScope(tenant_id=uuid4(), user_id=uuid4(), correlation_id=uuid4())
+    models = _StubModels({"decision": "defer", "reason": "暂缓观察。"})
+    adjudicator = OpenActionAdjudicator(models)
+
+    await adjudicator.propose_key_npc_action(scope, rut_state, npc_id)
+    npc_req = models.requests[-1]
+    assert npc_req.timeout_policy.deadline_seconds <= 60.0
+    assert "echo_seed" in npc_req.messages[0].content
+    assert "routine_rut_hint" in npc_req.messages[0].content
+    assert "public_reputation" in npc_req.messages[0].content
+
+    await adjudicator.propose_group_scene_action(scope, rut_state, npc_id)
+    group_req = models.requests[-1]
+    assert group_req.role_task is RoleTask.SOCIAL_ADJUDICATION
+    assert group_req.profile.speed is SpeedProfile.FAST
+    assert group_req.timeout_policy.deadline_seconds <= 70.0
+    assert "routine_rut_hint" in group_req.messages[0].content
+    assert "public_reputation" in group_req.messages[0].content
