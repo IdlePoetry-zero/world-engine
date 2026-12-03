@@ -2098,26 +2098,40 @@ class WorldRepository:
         return validate_npc_plan_simulation_batch(state, events, plan, context,
                                                 journey_resolution_receipts=receipts)
 
+    @staticmethod
+    def _living_beat_lease_plan(scope, leased_job, command):
+        from world_engine.simulation.contracts import LongActionPlan, WorldAdvancePlan
+
+        raw = leased_job.payload_json["plan"]
+        if leased_job.job_type == "simulation.world_advance":
+            plan = WorldAdvancePlan.model_validate(raw)
+            expected_actor = scope.user_id
+        else:
+            plan = LongActionPlan.model_validate(raw)
+            expected_actor = plan.actor_id
+        if command.actor_id != expected_actor:
+            raise AccessDenied("The scheduled beat must retain its authorized lease actor.")
+        return plan
+
     def _validate_living_npc_travel_departure_in_session(
         self, session, scope, role, world, branch, leased_job, lease, command, events, travel,
     ) -> None:
         """Authorize only the exact generated beat batch for a pending NPC travel choice."""
         from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER, LIVING_NPC_BEAT_VERSION
         from world_engine.domain.reducers import state_hash
-        from world_engine.simulation.contracts import DecisionResponse, SimulationContext, WorldAdvancePlan
+        from world_engine.simulation.contracts import DecisionResponse, SimulationContext
         from world_engine.simulation.engine import SimulationEngine
 
         if (
             lease is None
-            or leased_job.job_type != "simulation.world_advance"
+            or leased_job.job_type not in {"simulation.world_advance", "simulation.long_action"}
             or role != MembershipRole.OWNER
             or world.owner_id != scope.user_id
-            or command.actor_id != scope.user_id
             or command.command_type != "simulation.window"
         ):
-            raise AccessDenied("An NPC travel beat requires the canonical owner's world advancement lease.")
+            raise AccessDenied("An NPC travel beat requires the canonical owner's simulation lease.")
         try:
-            plan = WorldAdvancePlan.model_validate(leased_job.payload_json["plan"])
+            plan = self._living_beat_lease_plan(scope, leased_job, command)
             state = self._checked_branch_state(branch)
             pending = DecisionResponse.model_validate(leased_job.payload_json["pending_decision"])
         except (KeyError, TypeError, ValueError, ValidationError) as error:
@@ -2204,21 +2218,20 @@ class WorldRepository:
         )
         from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER, LIVING_NPC_BEAT_VERSION
         from world_engine.domain.reducers import state_hash
-        from world_engine.simulation.contracts import DecisionResponse, SimulationContext, WorldAdvancePlan
+        from world_engine.simulation.contracts import DecisionResponse, SimulationContext
         from world_engine.simulation.engine import SimulationEngine
 
         if (
             not isinstance(receipt, LivingNpcActionRejectedEvent)
             or lease is None
-            or leased_job.job_type != "simulation.world_advance"
+            or leased_job.job_type not in {"simulation.world_advance", "simulation.long_action"}
             or role != MembershipRole.OWNER
             or world.owner_id != scope.user_id
-            or command.actor_id != scope.user_id
             or command.command_type != "simulation.window"
         ):
-            raise AccessDenied("A living NPC rejection receipt requires the canonical owner's world advancement lease.")
+            raise AccessDenied("A living NPC rejection receipt requires the canonical owner's simulation lease.")
         try:
-            plan = WorldAdvancePlan.model_validate(leased_job.payload_json["plan"])
+            plan = self._living_beat_lease_plan(scope, leased_job, command)
             state = self._checked_branch_state(branch)
             pending = DecisionResponse.model_validate(leased_job.payload_json["pending_decision"])
         except (KeyError, TypeError, ValueError, ValidationError) as error:
@@ -3072,7 +3085,7 @@ class WorldRepository:
                             pending_decision = leased_job.payload_json.get("pending_decision")
                             if (
                                 lease is not None
-                                and leased_job.job_type == "simulation.world_advance"
+                                and leased_job.job_type in {"simulation.world_advance", "simulation.long_action"}
                                 and isinstance(pending_decision, dict)
                                 and pending_decision.get("living_npc_decision") == "travel"
                             ):

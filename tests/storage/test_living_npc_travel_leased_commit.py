@@ -11,7 +11,7 @@ from world_engine.domain.reducers import state_hash
 from world_engine.domain.travel_journey_events import TravelJourneyChangedEvent
 from world_engine.domain.gameplay_events import LivingNpcActionRejectedEvent
 from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER
-from world_engine.simulation.contracts import DecisionResponse, SimulationResolution, WorldAdvancePlan
+from world_engine.simulation.contracts import DecisionResponse, SimulationResolution, LongActionPlan, WorldAdvancePlan
 from world_engine.storage.database import Database
 from world_engine.storage.repository import WorldRepository
 
@@ -59,8 +59,8 @@ def _travel_world():
     return state.model_copy(update={"entities": entities}), origin_id, destination_id, npc_id, rumor_id, rumor_text
 
 
-@pytest.mark.parametrize("target", [DAY, DAY + 3600])
-def test_living_npc_travel_commits_departure_and_arrival_under_world_advance_lease(target):
+@pytest.mark.parametrize("target, long_action", [(DAY, False), (DAY + 3600, False), (DAY, True)])
+def test_living_npc_travel_commits_departure_and_arrival_under_world_advance_lease(target, long_action):
     database = Database("sqlite:///:memory:")
     database.create_schema()
     try:
@@ -70,12 +70,13 @@ def test_living_npc_travel_commits_departure_and_arrival_under_world_advance_lea
         state, origin_id, destination_id, npc_id, rumor_id, rumor_text = _travel_world()
         created = repository.create_world(scope, NewWorld(title="Living NPC travel", state=state))
 
-        job = jobs.enqueue_world_advance(
-            scope, created.world.world_id, created.branch.branch_id,
-            WorldAdvancePlan(started_tick=0, target_tick=target),
+        plan = (LongActionPlan(actor_id=state.player_id, activity="wait", started_tick=0, target_tick=target)
+                if long_action else WorldAdvancePlan(started_tick=0, target_tick=target))
+        job = jobs.enqueue(
+            scope, created.world.world_id, created.branch.branch_id, plan,
             idempotency_key="living-npc-travel", speed="balanced", depth="standard",
         )
-        lease = repository.claim_job("living-npc-travel-worker", job_type="simulation.world_advance")
+        lease = repository.claim_job("living-npc-travel-worker", job_type=job.job_type)
         assert lease is not None
 
         decision_request = None
