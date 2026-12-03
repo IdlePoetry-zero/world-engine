@@ -615,7 +615,18 @@ def test_living_v4_registered_spell_card_contest_keeps_health_unchanged(tmp_path
         def read():
             return repository.read_world(scope, world_id, branch_id)
 
+        def player_view():
+            return client.get(f"{path}/view", params={"branch_id": str(branch_id)}).raise_for_status().json()["state"]
+
         challenge_id = _id("world:challenge:declaration")
+        contest, = player_view()["local_contests"]
+        assert contest["can_invite"] is False
+        assert contest["qualification"]["title"] == "博丽神社的符卡声明"
+        assert contest["qualification"]["skill_label"] == "符卡声明"
+        assert contest["qualification"]["pass_level"] == "12"
+        assert contest["qualification"]["completion_required"] is True
+        assert contest["qualification"]["public_details_available"] is True
+        assert not {"current_level", "passed", "report"} & contest["qualification"].keys()
         challenge = read()
         attempted = client.post(f"{path}/challenges/{challenge_id}/attempt", headers={
             "Origin": origin, "Idempotency-Key": str(uuid4()),
@@ -626,6 +637,7 @@ def test_living_v4_registered_spell_card_contest_keeps_health_unchanged(tmp_path
         assert attempted.status_code == 200, attempted.text
         response = attempted.json()
         assert response["passed"] is True
+        assert player_view()["local_contests"][0]["can_invite"] is True
 
         before_contest = read().state
         reimu = before_contest.entities[actor_id("reimu")]

@@ -212,12 +212,46 @@ def contest_view(state: WorldState, actor_id: UUID) -> list[dict]:
                     and row.recipient_id in definition.npc_routine} for row in state.contests
                   if row.definition_id == definition.definition_id and actor_id in {row.proposer_id, row.recipient_id}
                   and (row.status not in {"invited", "accepted"} or _contest_current(state, row, definition))]
-        if not opponents and not recent:
-            continue
+        qualification = _qualification_view(state, definition)
         options.append({"definition_id": str(definition.definition_id), "title": definition.title, "terms": definition.terms,
-                        "can_invite": _qualified(state, actor_id, definition), "opponents": opponents,
+                        "can_invite": _qualified(state, actor_id, definition), "qualification": qualification,
+                        "opponents": opponents,
                         "routines": [{"key": item.key, "title": item.title} for item in definition.routines], "recent": recent[-8:]})
     return options
+
+
+def _qualification_view(state: WorldState, definition: ContestDefinition) -> dict | None:
+    if definition.proposer_challenge_id is None:
+        return None
+    from .challenges import public_challenge_rule
+
+    challenge = public_challenge_rule(state, definition.proposer_challenge_id)
+    if challenge is None:
+        return {"completion_required": True, "public_details_available": False}
+    return challenge | {"completion_required": True, "public_details_available": True}
+
+
+def public_contest_rules_at_location(state: WorldState, location_id: UUID | None) -> list[dict]:
+    """Return venue rules for dialogue without actor readiness or private contest receipts."""
+    if location_id is None:
+        return []
+    venue = state.entities.get(location_id)
+    if venue is None or venue.status != "active" or venue.components.get("hidden") is True:
+        return []
+    rules = []
+    for definition in state.contest_definitions:
+        if definition.venue_id != location_id:
+            continue
+        qualification = _qualification_view(state, definition)
+        if qualification is not None:
+            qualification = {key: value for key, value in qualification.items() if key != "challenge_id"}
+        rules.append({
+            "title": definition.title,
+            "terms": definition.terms,
+            "routine_titles": [routine.title for routine in definition.routines],
+            **({"qualification": qualification} if qualification is not None else {}),
+        })
+    return rules
 
 
 def validate_contest_state(state: WorldState) -> None:

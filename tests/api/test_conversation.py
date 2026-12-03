@@ -5,7 +5,7 @@ import sqlite3
 from threading import Event
 from decimal import Decimal
 from types import SimpleNamespace
-from uuid import UUID, uuid4
+from uuid import UUID, uuid4, uuid5
 
 import httpx
 import pytest
@@ -33,6 +33,8 @@ from world_engine.application.worlds import WorldApplication
 from world_engine.content import ContentCatalog
 from world_engine.domain.errors import AccessDenied, BranchBusy, Conflict, InvalidEvent, StaleVersion
 from world_engine.domain.components import HistoricalEvidenceArtifact, KnowledgeRecord, RelationRecord
+from world_engine.domain.challenges import ChallengeDefinition
+from world_engine.domain.contests import CONTEST_COMMAND, ContestDefinition, ContestRoutine, InviteContest, plan_contest
 from world_engine.domain.gameplay_events import KnowledgeAcquiredEvent
 from world_engine.domain.investigation_cases import InvestigationCaseFile
 from world_engine.domain.models import AccessScope, CommandEnvelope, ComponentReplacedEvent, EntityCreatedEvent, MembershipRole, NewWorld, TimeAdvancedEvent, WorldEntity, WorldState
@@ -816,6 +818,110 @@ async def test_dialogue_records_speaker_memories_without_advancing_time(setup_co
     assert all(relation.dimensions["familiarity"] == expected_familiarity and len(relation.evidence_refs) == 2
                for relation in later.state.relations)
     assert repository.replay(identity, request.world_id, request.branch_id).state_hash == later.state_hash
+
+
+@pytest.mark.asyncio
+async def test_dialogue_receives_public_contest_rules_without_private_progress_or_past_as_present(setup_conversation):
+    identity, repository, service, request, _ = setup_conversation
+    before = repository.read_world(identity, request.world_id, request.branch_id)
+    actor_id = request.actor_id
+    npc = next(entity for entity in before.state.entities.values() if entity.name == "Neighbor")
+    place = before.state.entities[npc.location_id]
+    rival_id, remote_place_id = uuid4(), uuid4()
+    entities = dict(before.state.entities)
+    entities[remote_place_id] = WorldEntity(id=remote_place_id, kind="place", name="远处练习场")
+    private_npc_id = uuid4()
+    entities[private_npc_id] = WorldEntity(id=private_npc_id, kind="character", name="PRIVATE_ACTOR_NAME",
+        location_id=remote_place_id, components={"skills": {"skills": {"test.private_skill": {"level": "10"}}}})
+    entities[rival_id] = WorldEntity(id=rival_id, kind="character", name="PRIVATE_RIVAL_NAME", location_id=remote_place_id)
+    entities[npc.id] = npc.model_copy(update={"components": npc.components | {
+        "personality": {"traits": ["红雾出现后，凭直觉向湖的方向调查"], "locked_fields": ["traits"]},
+    }})
+
+    challenge_id, definition_id, private_definition_id = uuid4(), uuid4(), uuid4()
+    challenge = ChallengeDefinition(
+        challenge_id=challenge_id, venue_id=place.id, title="符卡登记演练",
+        description="先练习声明符卡名称与约定。", skill_id="test.spell_declaration",
+        skill_label="符卡宣言", pass_level="12", requires_pass_level=True,
+    )
+    definition = ContestDefinition(
+        definition_id=definition_id, venue_id=place.id, title="本地符卡对局",
+        terms="双方先约定招式与轮数；切磋不造成伤害。", proposer_challenge_id=challenge_id,
+        routines=(ContestRoutine(key="boundary-line", title="展界线", skills=("test.spell_declaration",)),),
+        npc_routine={npc.id: None},
+    )
+    private_definition = ContestDefinition(
+        definition_id=private_definition_id, venue_id=remote_place_id, title="PRIVATE_CONTEST_RULE",
+        terms="PRIVATE_CONTEST_TERMS", routines=(ContestRoutine(
+            key="private-routine", title="PRIVATE_ROUTINE", skills=("test.private_skill",),
+        ),),
+    )
+    state = before.state.model_copy(update={
+        "entities": entities,
+        "challenges": [challenge],
+        "contest_definitions": [definition, private_definition],
+    })
+    created = repository.create_world(identity, NewWorld(title="Contest dialogue fixture", state=state))
+    private_action = InviteContest(operation="invite", definition_id=private_definition_id,
+        recipient_id=rival_id, routine="private-routine")
+    private_view = repository.read_world(identity, created.world.world_id, created.branch.branch_id)
+    private_command_id = uuid4()
+    private_event = plan_contest(private_view.state, private_npc_id, private_action,
+        uuid5(private_command_id, "contest.change"))
+    private_contest_id = private_event.contest.contest_id
+    repository.commit_command(identity, created.world.world_id, created.branch.branch_id, CommandEnvelope(
+        command_id=private_command_id, actor_id=private_npc_id,
+        expected_state_version=private_view.branch.state_version, idempotency_key="private-contest-receipt",
+        command_type=CONTEST_COMMAND, payload=private_action.model_dump(mode="json"),
+    ), [private_event])
+    current = repository.read_world(identity, created.world.world_id, created.branch.branch_id)
+    request = request.model_copy(update={
+        "world_id": created.world.world_id, "branch_id": created.branch.branch_id,
+        "expected_state_version": str(current.branch.state_version), "mode": "roleplay",
+        "text": "這里有符卡对局吗？你愿意和我切磋吗？",
+    })
+    calls = []
+
+    class ModelFixture:
+        async def generate(self, _scope, model_request):
+            calls.append(model_request)
+            if model_request.role_task is RoleTask.INTENT:
+                return SimpleNamespace(normalized_output={
+                    "target_id": str(npc.id), "purpose": "dialogue", "clarification": "",
+                })
+            assert model_request.role_task is RoleTask.SOCIAL_ADJUDICATION
+            return SimpleNamespace(normalized_output={"utterance": "本地确有登记的规则，但我今天不参加。"})
+
+    service.actions = RulesActionDispatcher(repository, ModelFixture(), RuleEngine(), ACTION_INTENT_ADAPTER, RuleContext)
+    result = await service.send(identity, request)
+
+    assert result["kind"] == "dialogue" and result["world_effect"] is True
+    assert "我今天不参加" in result["content"]
+    reply_call = next(call for call in calls if call.role_task is RoleTask.SOCIAL_ADJUDICATION)
+    system_prompt = reply_call.messages[0].content
+    context = json.loads(reply_call.messages[-1].content)
+    assert "规则存在不表示现在正在对局" in system_prompt
+    assert "可以按人物意愿同意、犹豫或婉拒" in system_prompt
+    assert "履历中曾调查某次旧事件，不表示此事今天仍在发生" in system_prompt
+    assert context["fixed_personality"]["traits"] == ["红雾出现后，凭直觉向湖的方向调查"]
+    assert context["local_contest_rules"] == [{
+        "title": "本地符卡对局",
+        "terms": "双方先约定招式与轮数；切磋不造成伤害。",
+        "routine_titles": ["展界线"],
+        "qualification": {
+            "title": "符卡登记演练", "description": "先练习声明符卡名称与约定。",
+            "skill_label": "符卡宣言", "pass_level": "12", "requires_pass_level": True,
+            "fee": None, "completion_required": True, "public_details_available": True,
+        },
+    }]
+    packed_context = json.dumps(context, ensure_ascii=False)
+    for private_value in (
+        "PRIVATE_RIVAL_NAME", "PRIVATE_ACTOR_NAME", "PRIVATE_CONTEST_RULE", "PRIVATE_CONTEST_TERMS",
+        "PRIVATE_ROUTINE", str(private_contest_id), "passed", "current_level", "recent",
+    ):
+        assert private_value not in packed_context
+    after = repository.read_world(identity, request.world_id, request.branch_id)
+    assert after.state.current_tick == before.state.current_tick
 
 
 @pytest.mark.asyncio

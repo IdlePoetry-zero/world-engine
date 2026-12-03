@@ -61,6 +61,24 @@ function ContestCard({ option, actorId, pending, send }: {
   return <section aria-labelledby={`contest-${option.definition_id}`}>
     <h3 id={`contest-${option.definition_id}`}>{option.title}</h3>
     <p>{option.terms}</p>
+    {option.qualification && <div className="contest-qualification">
+      <strong>参赛前提</strong>
+      {option.qualification.public_details_available && option.qualification.title ? <>
+        <p>先完成并通过「{option.qualification.title}」后才能发出邀约。</p>
+        {option.qualification.description && <p>{option.qualification.description}</p>}
+        {option.qualification.skill_label && option.qualification.pass_level && <p>
+          挑战及格门槛：{option.qualification.skill_label} ≥ {option.qualification.pass_level}
+        </p>}
+        {option.qualification.requires_pass_level && option.qualification.skill_label && option.qualification.pass_level && <p>
+          达到该技能门槛后才能报名这项挑战。
+        </p>}
+        {option.qualification.fee && <p>
+          挑战费用：{option.qualification.fee.quantity} {option.qualification.fee.label}
+        </p>}
+      </> : <p>需先通过登记的前置挑战；目前没有可公开的挑战详情。</p>}
+    </div>}
+    <p>本地规则说明赛制，不代表任何在场人物已经同意；受邀者可以确认或婉拒。</p>
+    {option.qualification && !option.can_invite && <p>完成上述参赛前提后即可发出邀约。</p>}
     {needsRoutine && <label className="author-simple-field">
       <span>声明技艺</span>
       <select disabled={pending} value={routine?.key ?? ''} onChange={(event) => setSelection(event.currentTarget.value)}>

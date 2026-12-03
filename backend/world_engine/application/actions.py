@@ -54,6 +54,7 @@ from world_engine.domain.work_shift_events import WorkShiftPaidEvent
 from world_engine.domain.promise_trust import promise_trust_relation_id
 from world_engine.domain.promise_trust_state import PromiseTrustBond
 from world_engine.domain.treatment import is_medicine_resource
+from world_engine.domain.contests import public_contest_rules_at_location
 from world_engine.rules.contracts import (
     AskNpcClaimIntent, MobilizeTreasuryReserveIntent, OfferInstitutionalCreditIntent, ProposeCreditExtensionIntent,
     ResolveCreditExtensionIntent, ResolveInstitutionalCreditIntent, TradeIntent,
@@ -1981,6 +1982,7 @@ class RulesActionDispatcher:
             personality = PersonalityComponent.model_validate(profile)
             fixed_personality = personality.model_dump(mode="json", include=set(personality.locked_fields))
         pair = {actor.id, target.id}
+        local_contest_rules = public_contest_rules_at_location(state, actor.location_id)
         held_items = [item.name for item in state.entities.values() if artifact_holder_id(item) == target.id]
         correspondence = dialogue_correspondence(state, target.id, actor.id)
         pair_invitations = [
@@ -2036,6 +2038,8 @@ class RulesActionDispatcher:
                     "schedule_difference 表示玩家此刻可看到的位置与通常地点不同。它本身没有说明原因。"
                     "个人守诺印象只影响人物的语气、信赖和迟疑，不直接转述提示、评分或新增承诺。"
                     "如果资料有你与当前说话人的私人邀约状态，延续已明确的决定。"
+                    "local_contest_rules 是当前地点公开登记的赛制和前置条件。规则存在不表示现在正在对局，也不表示任何人已经答应参赛。可以说明公开规则；玩家是否满足个人条件、其他人的成绩和过往对局均不得猜测或泄漏。面对邀请可以按人物意愿同意、犹豫或婉拒；只有明确登记后的对局状态才代表已接受。"
+                    "temperament 和 fixed_personality 描述性格与履历，不是当前时序证据；其中的过往经历只说明过去。履历中曾调查某次旧事件，不表示此事今天仍在发生。当前事件只依据本次资料中有明确时序的共享见闻和公开状态，不补写或泄漏未到达的后续剧情。"
                     "伴侣关系以 latest_pair_partnership_status 为准。只有 active 表示双方已经明确建立关系。"
                     "latest_pair_partnership_proposed_terms 是这两人原提议的私密条款。可以继续谈条件，但对白不能接受、撤回、更改条款或成立关系。"
                     "如果资料含你在会面后的交谈倾向，只体现在答复方式中。不要提及内部记录，也不要据此新增承诺或改变关系状态。"
@@ -2083,6 +2087,7 @@ class RulesActionDispatcher:
                     **({"public_routine": public_routine} if public_routine else {}),
                     **({"schedule_difference": schedule_difference} if schedule_difference else {}),
                     **({"public_destinations": public_destinations} if public_destinations else {}),
+                    **({"local_contest_rules": local_contest_rules} if local_contest_rules else {}),
                     "speech": request.text,
                 }, default=str, ensure_ascii=False)),
             ), _DIALOGUE_REPLY_SCHEMA)

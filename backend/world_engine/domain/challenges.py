@@ -98,13 +98,17 @@ class ChallengeResolvedEvent(_ChallengeModel):
 def _available_at_venue(state: WorldState, actor_id: UUID, definition: ChallengeDefinition) -> bool:
     actor = state.entities.get(actor_id)
     venue = state.entities.get(definition.venue_id)
-    story_bounds = {item for item in (definition.opens_after_story_id, definition.closes_after_story_id) if item is not None}
-    settled = {row.schedule_id for row in state.story_milestones if row.schedule_id in story_bounds} if story_bounds else set()
-    return ((definition.opens_after_story_id is None or definition.opens_after_story_id in settled)
-            and definition.closes_after_story_id not in settled
+    return (_challenge_story_window_is_open(state, definition)
             and actor is not None and actor.kind in {"person", "character"} and actor.status == "active"
             and actor.location_id == definition.venue_id and venue is not None and venue.status == "active"
             and venue.components.get("hidden") is not True)
+
+
+def _challenge_story_window_is_open(state: WorldState, definition: ChallengeDefinition) -> bool:
+    story_bounds = {item for item in (definition.opens_after_story_id, definition.closes_after_story_id) if item is not None}
+    settled = {row.schedule_id for row in state.story_milestones if row.schedule_id in story_bounds} if story_bounds else set()
+    return (definition.opens_after_story_id is None or definition.opens_after_story_id in settled) \
+        and definition.closes_after_story_id not in settled
 
 
 def _has_prerequisites(state: WorldState, actor_id: UUID, definition: ChallengeDefinition) -> bool:
@@ -154,7 +158,6 @@ def _report_receipt(state: WorldState, actor_id: UUID, definition: ChallengeDefi
 
 def open_challenges(state: WorldState, actor_id: UUID) -> list[dict]:
     own_attempts = {row.challenge_id: row for row in state.challenge_attempts if row.actor_id == actor_id}
-    catalog = state.metadata.get("resource_catalog", {})
     actor = state.entities.get(actor_id)
     skills = SkillsComponent.model_validate(actor.components.get("skills", {})).skills if actor else {}
     options = []
@@ -163,22 +166,40 @@ def open_challenges(state: WorldState, actor_id: UUID) -> list[dict]:
             continue
         receipt = own_attempts.get(row.challenge_id)
         skill = skills.get(row.skill_id)
-        label = catalog.get(row.fee.resource_id, row.fee.resource_id) if row.fee and isinstance(catalog, dict) else None
-        options.append({
-            "challenge_id": str(row.challenge_id), "title": row.title, "description": row.description,
-            "skill_label": row.skill_label or row.skill_id, "pass_level": str(row.pass_level),
+        public_rule = public_challenge_rule(state, row.challenge_id)
+        if public_rule is None:
+            continue
+        options.append(public_rule | {
             "current_level": str(skill.level) if skill is not None else None,
-            "requires_pass_level": row.requires_pass_level,
             "can_attempt_skill": row.report is not None or skill is not None and (not row.requires_pass_level or skill.level >= row.pass_level),
-            "fee": ({"resource_id": row.fee.resource_id, "quantity": str(row.fee.quantity),
-                     "label": label if isinstance(label, str) else row.fee.resource_id} if row.fee else None),
             "passed": receipt.passed if receipt else None,
-            **({"action_label": row.action_label} if row.action_label else {}),
             **({"report": {"recipient": state.entities[row.report.recipient_id].name,
                            "source": _REPORT_LABELS[row.report.source_kind], "statement": row.report.statement}}
                if row.report is not None else {}),
         })
     return options
+
+
+def public_challenge_rule(state: WorldState, challenge_id: UUID) -> dict | None:
+    """Return authored challenge terms without exposing any actor's progress or records."""
+    definition = next((item for item in state.challenges if item.challenge_id == challenge_id), None)
+    if definition is None or not _challenge_story_window_is_open(state, definition):
+        return None
+    catalog = state.metadata.get("resource_catalog", {})
+    fee_label = catalog.get(definition.fee.resource_id, definition.fee.resource_id) \
+        if definition.fee is not None and isinstance(catalog, dict) else None
+    return {
+        "challenge_id": str(definition.challenge_id),
+        "title": definition.title,
+        "description": definition.description,
+        "skill_label": definition.skill_label or definition.skill_id,
+        "pass_level": str(definition.pass_level),
+        "requires_pass_level": definition.requires_pass_level,
+        "fee": ({"resource_id": definition.fee.resource_id, "quantity": str(definition.fee.quantity),
+                 "label": fee_label if isinstance(fee_label, str) else definition.fee.resource_id}
+                if definition.fee else None),
+        **({"action_label": definition.action_label} if definition.action_label else {}),
+    }
 
 
 def own_report_receipts(state: WorldState, actor_id: UUID) -> list[dict]:

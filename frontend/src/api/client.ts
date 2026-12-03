@@ -119,11 +119,24 @@ export type ContestResult = {
   recipient_wins: number
   rounds: number
 }
+export type ContestQualification = {
+  challenge_id?: string
+  title?: string
+  description?: string
+  skill_label?: string
+  pass_level?: string
+  requires_pass_level?: boolean
+  completion_required: true
+  public_details_available: boolean
+  fee?: { resource_id: string; quantity: string; label: string } | null
+  action_label?: string
+}
 export type ContestOption = {
   definition_id: string
   title: string
   terms: string
   can_invite: boolean
+  qualification?: ContestQualification | null
   opponents: { id: string; name: string }[]
   routines: { key: string; title: string }[]
   recent: (ContestResult & { can_ask_npc: boolean })[]
