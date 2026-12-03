@@ -3,13 +3,14 @@
 Builds on the canonical lore, map, cast, economy, and chapter chronology of
 `gensokyo_world.py` without altering any legacy pack version or archive hash,
 and layers the complete V3/V4 living-world experience on top:
-- Tiered NPC cadence (`core` 3-day / `supporting` 10-day / `background` auto-promotable)
-- Character-specific life pursuits, moods, whims, and life anchors (`home_location_id`)
+- ALL active named canon Touhou characters are Tier-1 (`core`) with rich
+  appearance, usual haunts, personality traits/values, life pursuits, moods,
+  life anchors (`home_location_id`), and staggered `world.living_npc_beat` schedules
 - Spell-card & Hakurei Barrier world constraints (soft rules + deterministic `no_death` guard)
-- Iconic regional atmospheres: `WorldPulseNote`, `RumorNote`, `MacroProgressClock`,
+- 12 iconic regional macro ecosystems: `WorldPulseNote`, `RumorNote`, `MacroProgressClock`,
   and meso-level `OrgStanceNote` with staggered monthly `world.macro_evolution_beat` schedules
-- Tracked unique physical narrative artifacts (`held_item_location.v1`)
-- Natural opening delayed echoes (`PendingEchoRecord`)
+- 8 tracked unique physical narrative artifacts (`held_item_location.v1`)
+- 6 interwoven opening delayed echoes (`PendingEchoRecord`) + 1 opening async welcome note
 """
 
 from __future__ import annotations
@@ -20,7 +21,12 @@ from uuid import UUID, uuid5
 
 from world_engine.application.world_packs import WorldPackManifest, write_world_pack
 from world_engine.domain.artifacts import ARTIFACT_TRACKING_VERSION
-from world_engine.domain.components import NpcInnerStateComponent, PendingEchoRecord
+from world_engine.domain.components import (
+    AsyncNoteRecord,
+    NpcInnerStateComponent,
+    PendingEchoRecord,
+    PersonalityComponent,
+)
 from world_engine.domain.macro_evolution import (
     MACRO_INDICATORS,
     MacroClockCategory,
@@ -36,197 +42,20 @@ from world_engine.domain.open_actions import build_living_npc_beat_schedule
 from world_engine.domain.world_constraints import (
     LIVING_WORLD_TIER_PROMOTION_METADATA_KEY,
     LIVING_WORLD_TIER_PROMOTION_POLICY,
-    TIER_BEAT_INTERVAL_DAYS,
     WORLD_CONSTRAINTS_METADATA_KEY,
     WorldConstraint,
 )
 
 from .gensokyo_cast_habitats import HABITATS
 from .gensokyo_chronology import CHAPTERS, Chapter
+from .gensokyo_living_v4_cast import CANON_CAST_PROFILES
 from .gensokyo_reference import _id
 from .gensokyo_world import actor_id, build_opening as build_base_opening
 from .living_world_profiles import GENSOKYO_LIVING_WORLD_PROFILE
 
 LIVING_V4_PACK_ID = "author.gensokyo-living-v4"
-LIVING_V4_PACK_VERSION = "2.0.0"
+LIVING_V4_PACK_VERSION = "2.1.0"
 LIVING_V4_PACK_TITLE = "东方幻想乡·活世界典藏版"
-
-
-@dataclass(frozen=True)
-class _CastSoul:
-    tier: str
-    pursuit: str
-    mood: str
-    whim: str
-    home_place: str | None = None
-
-
-_CORE_CAST_SOULS: dict[str, _CastSoul] = {
-    "reimu": _CastSoul(
-        tier="core",
-        pursuit="在不把神社弄得太麻烦的前提下守住博丽大结界与日常清静，顺便看看能不能多来几位出手大方的参拜客",
-        mood="慵懒警觉",
-        whim="扫完参道落叶后泡一壶粗茶，顺便留意山下有没有新异变风声",
-        home_place="shrine",
-    ),
-    "marisa": _CastSoul(
-        tier="core",
-        pursuit="在魔法之森里打磨更有威力的星光魔法，顺便到处串门、淘换稀奇古怪的魔导具和异变八卦",
-        mood="兴致勃勃",
-        whim="把刚翻出来的旧抄本带去香霖堂或红魔馆周边转转",
-        home_place="forest",
-    ),
-    "sakuya": _CastSoul(
-        tier="core",
-        pursuit="把红魔馆的起居、宾客与茶点打理得滴水不漏，同时替大小姐留心雾之湖周边与人里的新动向",
-        mood="从容干练",
-        whim="核对今日采购单与馆门访客记录，顺便留意大图书馆少掉的那册抄本",
-        home_place="mansion",
-    ),
-    "remilia": _CastSoul(
-        tier="core",
-        pursuit="在红魔馆筹划足够优雅又不至于无聊的夜宴与趣事，顺便从高处观察幻想乡各处的风吹草动",
-        mood="饶有兴致",
-        whim="挑一款适合今晚湖畔雾色的红茶，看看近期有哪些有意思的客人上门",
-        home_place="mansion",
-    ),
-    "alice": _CastSoul(
-        tier="core",
-        pursuit="精进自律人偶的工艺与操纵术，在安静独处与和魔理沙等熟人切磋之间守住自己的节奏",
-        mood="专注克制",
-        whim="替新做好的人偶校准指节丝线，顺便记着催魔理沙还那本旧图谱",
-        home_place="forest",
-    ),
-    "aya": _CastSoul(
-        tier="core",
-        pursuit="抢在所有人之前嗅到幻想乡的新鲜异变与市井奇闻，写出既轰动又站得住脚的《文文。新闻》",
-        mood="跃跃欲试",
-        whim="去人里茶屋和山麓转一圈，凑齐两位独立目击者再动笔写号外",
-        home_place="youkai-mountain",
-    ),
-    "sanae": _CastSoul(
-        tier="core",
-        pursuit="带着现世的常识与诚意在人间之里和妖怪之山之间为守矢神社攒下踏实的信仰",
-        mood="干劲十足",
-        whim="想想怎么用大家听得懂的办法向人里街坊介绍守矢神社的新祈愿",
-        home_place="moriya-shrine",
-    ),
-    "yukari": _CastSoul(
-        tier="core",
-        pursuit="在若即若离的倦意背后维持博丽大结界与幻想乡人妖平衡，偶尔在关键节点轻轻推一把",
-        mood="莫测悠然",
-        whim="看看这阵子边界与神社附近有没有值得留心的微小偏移",
-        home_place="shrine",
-    ),
-}
-
-_SUPPORTING_CAST_SOULS: dict[str, _CastSoul] = {
-    "keine": _CastSoul(
-        tier="supporting",
-        pursuit="守护人间之里的安宁与寺子屋的学童，将口耳相传的乡土旧闻核实记入史册",
-        mood="温和认真",
-        whim="备好明天寺子屋的课业，顺便提醒街坊天黑前关好门窗",
-        home_place="human-village",
-    ),
-    "patchouli": _CastSoul(
-        tier="supporting",
-        pursuit="在红魔馆大图书馆里静心整理七曜魔导书，推演新的复合术式而不被外人打扰",
-        mood="沉静微倦",
-        whim="清点书架上失踪的旧抄本编号，顺手泡一杯润喉草药茶",
-        home_place="mansion-library",
-    ),
-    "meiling": _CastSoul(
-        tier="supporting",
-        pursuit="在红魔馆正门稳稳守好岗哨、勤练气功，同时尽量别被咲夜抓到打盹",
-        mood="爽朗松弛",
-        whim="趁雾气还没散完在门前打一套舒筋活血的拳架",
-        home_place="mansion-lakeshore",
-    ),
-    "cirno": _CastSoul(
-        tier="supporting",
-        pursuit="在雾之湖周边向所有看起来很厉害的家伙发起堂堂正正的冰之挑战，证明自己是最强的",
-        mood="得意洋洋",
-        whim="找块结得最厚的冰面准备下一场弹幕较量",
-        home_place="mansion-lakeshore",
-    ),
-    "youmu": _CastSoul(
-        tier="supporting",
-        pursuit="兼顾白玉楼的庭院修剪、剑术修行与照料幽幽子大人的起居",
-        mood="认真专注",
-        whim="磨好楼观剑并检查今日下山采买的点心清单",
-        home_place="saigyouji-residence",
-    ),
-    "yuyuko": _CastSoul(
-        tier="supporting",
-        pursuit="在赏花、品茶与闲逛之间体味冥界与现世流转的四季风物",
-        mood="轻快悠闲",
-        whim="琢磨今天下午茶配哪一家的团子最合心意",
-        home_place="saigyouji-residence",
-    ),
-    "eirin": _CastSoul(
-        tier="supporting",
-        pursuit="在永远亭研制更温和可靠的药方，同时妥善照看辉夜与竹林来客",
-        mood="冷静沉稳",
-        whim="分拣今晨刚采回的竹林草药并核对药柜余量",
-        home_place="eientei",
-    ),
-    "reisen": _CastSoul(
-        tier="supporting",
-        pursuit="巡查迷途竹林的来路、帮师父送药去人里，并尽量在同僚与访客之间保持体面",
-        mood="略显忙碌",
-        whim="清点准备带去人里兜售的常备药包",
-        home_place="eientei",
-    ),
-    "mokou": _CastSoul(
-        tier="supporting",
-        pursuit="在迷途竹林里照看迷路的凡人与普通人里居民，过着不被旧怨完全吞没的日子",
-        mood="淡然戒备",
-        whim="沿着竹林外缘巡一圈，看看有没有误入深处的旅人",
-        home_place="bamboo",
-    ),
-    "nitori": _CastSoul(
-        tier="supporting",
-        pursuit="在妖怪之山捣鼓既实用又能换来好货的河童新发明，同时和人里保持划算的生意往来",
-        mood="兴致盎然",
-        whim="调试水车齿轮的新防水涂蜡，看看能不能去人里换点外界零件",
-        home_place="youkai-mountain",
-    ),
-    "kanako": _CastSoul(
-        tier="supporting",
-        pursuit="以务实手腕经营守矢神社的信仰与山中协作，让神明与幻想乡的产业共同繁荣",
-        mood="沉着自信",
-        whim="盘算下一回山麓祭典与河童合作项目的日程",
-        home_place="moriya-shrine",
-    ),
-    "suwako": _CastSoul(
-        tier="supporting",
-        pursuit="在幕后照看守矢神社的土脉与旧日信仰，偶尔悠闲下山逛逛人间之里",
-        mood="悠闲俏皮",
-        whim="去山溪边看看水脉走势，顺道留意有没有有趣的新面孔",
-        home_place="moriya-shrine",
-    ),
-    "kosuzu": _CastSoul(
-        tier="supporting",
-        pursuit="守着铃奈庵的借书铺，小心辨读那些来历不明的古书与妖魔书，满足旺盛的好奇心",
-        mood="好奇雀跃",
-        whim="整理昨晚刚还回来的几册旧志，看看夹页里有没有奇怪墨迹",
-        home_place="human-village",
-    ),
-    "suika": _CastSoul(
-        tier="supporting",
-        pursuit="在博丽神社与人里之间寻觅够味的好酒、够热闹的宴会和敢痛快对饮的酒友",
-        mood="豪爽微醺",
-        whim="提着伊吹瓢去神社廊下坐坐，看今天能不能凑齐一桌酒局",
-        home_place="shrine",
-    ),
-    "byakuren": _CastSoul(
-        tier="supporting",
-        pursuit="在命莲寺践行温柔平等的修行，促成人里居民与妖怪之间更少猜忌的日常往来",
-        mood="慈和沉静",
-        whim="准备今日寺内讲经与招待山下施主的清茶",
-        home_place="human-village",
-    ),
-}
 
 
 @dataclass(frozen=True)
@@ -305,6 +134,42 @@ _PLACE_MACRO_SEEDS: tuple[_PlaceMacroSeed, ...] = (
         org_summary="林中几位住户口头约好，试爆新术式前先摇铃示警，免得把晾晒的药草和人偶丝线熏坏。",
     ),
     _PlaceMacroSeed(
+        place_key="kourindou",
+        prosperity=56,
+        order=62,
+        tension=18,
+        cultural_shift=28,
+        clock_title="香霖堂外界器物流通与旧货行情",
+        clock_category="economy",
+        clock_progress=2,
+        clock_segments=6,
+        clock_consequence="外界流落器物的鉴定与交换热度，将影响魔法师、河童与人里商贩对新奇道具的争夺。",
+        pulse_text="店门风铃轻响，木架上摆满叫不出名字的外界旧表、玻璃瓶与铜齿轮，阳光把灰尘照得细碎。",
+        pulse_mood_hint="怀旧静雅",
+        rumor_text="听说香霖堂新收进一只刻着外文刻度的旧罗盘，连魔法之森与妖怪之山的熟客都在打听。",
+        org_key=None,
+        org_name="香霖堂古道具店",
+        org_summary="店主在柜台边立了小牌：外界器物只换有来历的旧物或实价铜钱，概不赊账，也不包教用法。",
+    ),
+    _PlaceMacroSeed(
+        place_key="mansion-lakeshore",
+        prosperity=52,
+        order=58,
+        tension=36,
+        cultural_shift=14,
+        clock_title="雾之湖畔巡哨与妖精闹剧",
+        clock_category="order_and_security",
+        clock_progress=2,
+        clock_segments=6,
+        clock_consequence="湖畔雾色与妖精挑衅的升级，将决定红魔馆门禁松紧及过往旅人能否顺利借道湖岸。",
+        pulse_text="湖面浮着一层微凉白雾，岸边苇草沙沙作响，偶尔传出冰晶炸裂声与门卫打拳的喝声。",
+        pulse_mood_hint="微凉清冽",
+        rumor_text="路过湖岸的采药人说，冰妖精前天把半片浅滩冻成了溜冰场，差点把送茶车滑进湖里。",
+        org_key="scarlet-household",
+        org_name="红魔馆正门岗哨",
+        org_summary="红美铃提醒来往湖畔的访客：绕行湖岸无妨，若要叩门拜访红魔馆请先在门外通报姓名与来意。",
+    ),
+    _PlaceMacroSeed(
         place_key="mansion",
         prosperity=76,
         order=74,
@@ -321,6 +186,24 @@ _PLACE_MACRO_SEEDS: tuple[_PlaceMacroSeed, ...] = (
         org_key="scarlet-household",
         org_name="红魔馆女仆队",
         org_summary="正门岗哨已收到交代：近期未经邀请的访客一律先在门外登记来意，不可放任闲人靠近图书馆。",
+    ),
+    _PlaceMacroSeed(
+        place_key="mansion-library",
+        prosperity=72,
+        order=78,
+        tension=24,
+        cultural_shift=30,
+        clock_title="大图书馆失书清查与术式编目",
+        clock_category="culture_and_ideology",
+        clock_progress=2,
+        clock_segments=6,
+        clock_consequence="失窃魔导书的追回与借阅规矩的收紧，将直接影响外来魔法师能否获准翻阅孤本。",
+        pulse_text="高耸至穹顶的木书架间静得能听见翻页声，空气里飘着羊皮纸、干薰衣草与淡淡魔力臭氧味。",
+        pulse_mood_hint="静谧深邃",
+        rumor_text="馆内小恶魔私下嘀咕，帕秋莉大人正在比对书架空位，怀疑少掉的那册抄本已经流到了森林里。",
+        org_key="scarlet-household",
+        org_name="红魔馆大图书馆",
+        org_summary="书库门口贴出新笺：无帕秋莉或女仆长手谕者不得携书离馆，已借未还者请尽快归还登记。",
     ),
     _PlaceMacroSeed(
         place_key="youkai-mountain",
@@ -340,12 +223,84 @@ _PLACE_MACRO_SEEDS: tuple[_PlaceMacroSeed, ...] = (
         org_name="妖怪之山天狗巡哨与报社",
         org_summary="山麓关卡重申进山访客须走明路，同时报社公开向山下来客征集近期雾气的可靠目击线索。",
     ),
+    _PlaceMacroSeed(
+        place_key="moriya-shrine",
+        prosperity=66,
+        order=72,
+        tension=22,
+        cultural_shift=32,
+        clock_title="守矢神社信仰拓展与山顶祭典",
+        clock_category="culture_and_ideology",
+        clock_progress=2,
+        clock_segments=6,
+        clock_consequence="守矢神社在人里与山中积累的信仰与合作口碑，将改变幻想乡两座神社的参拜格局。",
+        pulse_text="山顶风湖波光粼粼，注连绳在清风里微微摆动，廊下传来整齐的清扫声与铜铃余韵。",
+        pulse_mood_hint="清朗昂扬",
+        rumor_text="山脚商贩议论着守矢神社准备在月底办一场试祈愿会，听说河童还会来搭台助兴。",
+        org_key="moriya-faith",
+        org_name="守矢神社",
+        org_summary="早苗在山道公告栏贴出告示：欢迎人里与山中来客上山参拜，若对新祈愿仪式有疑问可当面询问。",
+    ),
+    _PlaceMacroSeed(
+        place_key="bamboo",
+        prosperity=38,
+        order=48,
+        tension=34,
+        cultural_shift=16,
+        clock_title="迷途竹林暗径变动与采药路线",
+        clock_category="ecology_and_anomaly",
+        clock_progress=2,
+        clock_segments=6,
+        clock_consequence="竹林路标与雾气的变化，将决定凡人旅者能否平安往返永远亭与人间之里。",
+        pulse_text="密密匝匝的青竹在风里互相轻敲，林间光线忽明忽暗，偶尔有白兔从竹影后一闪而过。",
+        pulse_mood_hint="幽深迷离",
+        rumor_text="人里采药人提醒，最近竹林北侧的旧石灯笼像挪了位，没熟人带路千万别在傍晚往深处走。",
+        org_key=None,
+        org_name="竹林引路人与永远亭药兔",
+        org_summary="妹红与药兔分别在竹林外缘留了新炭记：迷路者请原地生火或循炭痕退回人里方向。",
+    ),
+    _PlaceMacroSeed(
+        place_key="eientei",
+        prosperity=64,
+        order=76,
+        tension=20,
+        cultural_shift=24,
+        clock_title="永远亭新药方试行与人里问诊",
+        clock_category="infrastructure",
+        clock_progress=2,
+        clock_segments=6,
+        clock_consequence="永远亭温和新药在人里的口碑，将决定更多村民是否愿意信任竹林深处的医馆。",
+        pulse_text="庭院里晾晒着成排草药，木廊下飘着清苦药香与煎茶气味，几只玉兔正抱着捣药杵忙碌。",
+        pulse_mood_hint="清苦安宁",
+        rumor_text="听说永远亭最近配出一种专治湿雾头昏的安神香囊，铃仙过几天就要带去人里分送试卖。",
+        org_key=None,
+        org_name="永远亭医馆",
+        org_summary="永琳在门廊挂牌：寻医问药者须经竹林引路入内，急症可优先诊治，切勿擅动后院药圃。",
+    ),
+    _PlaceMacroSeed(
+        place_key="saigyouji-residence",
+        prosperity=60,
+        order=74,
+        tension=14,
+        cultural_shift=22,
+        clock_title="白玉楼赏花茶会与冥界春息",
+        clock_category="culture_and_ideology",
+        clock_progress=2,
+        clock_segments=6,
+        clock_consequence="白玉楼花期与茶会邀约的传播，将吸引现世宾客跨越边界共赴冥界雅集。",
+        pulse_text="石阶尽头樱瓣缓缓飘落，幽雅庭院静谧无尘，远处偶有木剑破风声与茶水沸腾的轻响。",
+        pulse_mood_hint="空灵雅致",
+        rumor_text="听说幽幽子大人正挑拣今年头茬樱饼，打算给博丽神社与几位相熟的朋友寄出茶会请柬。",
+        org_key=None,
+        org_name="白玉楼庭院",
+        org_summary="妖梦在庭门前留了便笺：来访贵客请沿青石主阶行进，若见幽幽子大人在廊下品茶可直接通报。",
+    ),
 )
 
 _GENSOKYO_CONSTRAINTS: tuple[WorldConstraint, ...] = (
     WorldConstraint(
         constraint_id=_id("v4:constraint:spell-card-nonlethal"),
-        text="幻想乡遵循符卡规则：一档核心人物在日常弹幕胜负与异变冲突中只会力竭退让或认输，不会轻易殒命。",
+        text="幻想乡遵循符卡规则：所有一档原作具名人物在日常弹幕胜负与异变冲突中只会力竭退让或认输，不会轻易殒命。",
         scope="tier",
         target_tier="core",
         hard_guards=("no_death",),
@@ -357,8 +312,53 @@ _GENSOKYO_CONSTRAINTS: tuple[WorldConstraint, ...] = (
     ),
     WorldConstraint(
         constraint_id=_id("v4:constraint:character-autonomy"),
-        text="每位角色都有独立的脾气、忙碌时段与立场边界，不必刻意迎合或讨好外来者；可以拒绝、敷衍、吐槽或各自忙碌。",
+        text="每位原作具名角色都有鲜明的外貌辨识度、常见活动地、独立脾气与立场边界，不必刻意迎合或讨好外来者；可以拒绝、敷衍、吐槽或各自忙碌。",
         scope="global",
+    ),
+)
+
+_OPENING_ECHO_SEEDS: tuple[tuple[str, str, int, int, str], ...] = (
+    (
+        "marisa",
+        "v4:echo:marisa-alice-grimoire",
+        4,
+        24,
+        "前几天答应爱丽丝把借走的旧人偶图谱还回去，顺便看看她新做好的自律人偶。",
+    ),
+    (
+        "reimu",
+        "v4:echo:reimu-village-tea",
+        5,
+        25,
+        "人间之里的茶屋掌柜托人带话，说这几天想请博丽巫女下山喝杯新茶，顺便问问湖边怪雾的事。",
+    ),
+    (
+        "sakuya",
+        "v4:echo:sakuya-library-ledger",
+        6,
+        26,
+        "帕秋莉提过大图书馆少了一册夹红丝带的旧抄本，得找空档顺着访客名录和森林方向查一查。",
+    ),
+    (
+        "keine",
+        "v4:echo:keine-village-chronicle",
+        7,
+        28,
+        "准备把近来街坊口述的雾色见闻与寺子屋旧志比对一遍，看和往年异变有没有相似之处。",
+    ),
+    (
+        "aya",
+        "v4:echo:aya-bunbunmaru-deadline",
+        5,
+        25,
+        "下一期《文文。新闻》截稿在即，必须凑齐至少两位独立目击者的说法再发雾之湖号外。",
+    ),
+    (
+        "sanae",
+        "v4:echo:sanae-moriya-outreach",
+        8,
+        30,
+        "盘算着挑个晴天下山去人间之里和博丽神社串门，听听大家对守矢神社新祈愿会的真实看法。",
     ),
 )
 
@@ -366,10 +366,14 @@ _GENSOKYO_CONSTRAINTS: tuple[WorldConstraint, ...] = (
 def attach_gensokyo_living_v4(
     state: WorldState,
     *,
-    core_limit: int = 8,
-    supporting_limit: int = 10,
+    core_beat_days: int = 5,
 ) -> WorldState:
-    """Upgrade a Gensokyo opening state into the flagship Living World V4 experience."""
+    """Upgrade a Gensokyo opening state into the grand Living World V4 flagship pack.
+
+    Every active canon named character in `HABITATS` / `CANON_CAST_PROFILES` is configured
+    as Tier-1 (`core`) with rich appearance, usual haunts, personality traits/values,
+    life anchor (`home_location_id`), and staggered `world.living_npc_beat` schedules.
+    """
     entities = dict(state.entities)
     scheduled = list(state.scheduled_events)
     existing_schedule_ids = {row.id for row in scheduled}
@@ -386,64 +390,105 @@ def attach_gensokyo_living_v4(
         constraint.model_dump(mode="json") for constraint in _GENSOKYO_CONSTRAINTS
     ]
 
-    def _resolve_home(key: str, soul: _CastSoul, entity: WorldEntity) -> UUID | None:
-        place_key = soul.home_place or (HABITATS[key][0] if key in HABITATS else None)
+    def _place_name(place_key: str | None) -> str:
+        if place_key is None:
+            return ""
+        ent = entities.get(_id(f"place:{place_key}"))
+        return (ent.name or place_key) if ent is not None else place_key
+
+    def _resolve_home(key: str, home_key: str | None, entity: WorldEntity) -> UUID | None:
+        place_key = home_key or (HABITATS[key][0] if key in HABITATS else None)
         if place_key is not None:
             candidate = _id(f"place:{place_key}")
             if candidate in entities and entities[candidate].status == "active":
                 return candidate
         return entity.location_id
 
-    # 1. Configure Tier-1 core cast & Tier-2 supporting cast with bespoke souls, anchors, and beats.
+    echo_map: dict[str, list[PendingEchoRecord]] = {}
+    for key, echo_key, delay_days, window_days, note in _OPENING_ECHO_SEEDS:
+        aid = actor_id(key)
+        if aid in entities and entities[aid].status == "active":
+            echo_map.setdefault(key, []).append(
+                PendingEchoRecord(
+                    echo_id=_id(echo_key),
+                    initiator_id=aid,
+                    target_id=aid,
+                    trigger_after_tick=now + delay_days * day_seconds,
+                    expires_tick=now + (delay_days + window_days) * day_seconds,
+                    seed_note=note,
+                )
+            )
+
+    # 1. Promote ALL active canon named characters to Tier-1 (`core`) with full persona & haunts.
+    canon_keys = list(dict.fromkeys([*CANON_CAST_PROFILES.keys(), *HABITATS.keys()]))
     core_scheduled = 0
-    for key, soul in _CORE_CAST_SOULS.items():
-        if core_scheduled >= core_limit:
-            break
+    for key in canon_keys:
         aid = actor_id(key)
         npc = entities.get(aid)
         if npc is None or npc.status != "active" or aid == state.player_id:
             continue
-        home_id = _resolve_home(key, soul, npc)
-        pending_echoes: list[PendingEchoRecord] = []
-        if key == "marisa":
-            pending_echoes.append(
-                PendingEchoRecord(
-                    echo_id=_id("v4:echo:marisa-alice-grimoire"),
-                    initiator_id=aid,
-                    target_id=aid,
-                    trigger_after_tick=now + 4 * day_seconds,
-                    expires_tick=now + 24 * day_seconds,
-                    seed_note="前几天答应爱丽丝把借走的旧人偶图谱还回去，顺便看看她新做好的自律人偶。",
-                )
-            )
-        elif key == "reimu":
-            pending_echoes.append(
-                PendingEchoRecord(
-                    echo_id=_id("v4:echo:reimu-village-tea"),
-                    initiator_id=aid,
-                    target_id=aid,
-                    trigger_after_tick=now + 5 * day_seconds,
-                    expires_tick=now + 25 * day_seconds,
-                    seed_note="人间之里的茶屋掌柜托人带话，说这几天想请博丽巫女下山喝杯新茶，顺便问问湖边怪雾的事。",
-                )
-            )
+
+        profile = CANON_CAST_PROFILES.get(key)
+        habitat = HABITATS.get(key)
         components = dict(npc.components)
+
+        if profile is not None:
+            home_id = _resolve_home(key, profile.home_place, npc)
+            description = f"{profile.appearance} 常活动于：{profile.usual_haunts}"
+            pursuit = profile.pursuit
+            mood = profile.mood
+            whim = profile.whim
+            extra_traits = list(profile.traits)
+            extra_values = list(profile.values)
+        else:
+            home_key = habitat[0] if habitat else None
+            alt_key = habitat[1] if habitat else None
+            home_id = _resolve_home(key, home_key, npc)
+            haunts = _place_name(home_key) + (f"与{_place_name(alt_key)}" if alt_key else "")
+            existing_desc = str(components.get("public_description") or "").strip()
+            description = (
+                f"{existing_desc} 常活动于：{haunts}。" if existing_desc and haunts
+                else existing_desc or (f"幻想乡具名住民，常活动于{haunts}。" if haunts else "幻想乡具名住民。")
+            )
+            pursuit = habitat[2] if habitat else "按自己的节奏在幻想乡生活、精进能力并与熟人保持往来"
+            mood = "平静"
+            whim = ""
+            extra_traits = []
+            extra_values = ["按自己认同的步调在幻想乡生活"]
+
+        components["public_description"] = description
+
+        raw_personality = components.get("personality")
+        try:
+            existing_p = PersonalityComponent.model_validate(raw_personality) if raw_personality is not None else PersonalityComponent()
+        except Exception:
+            existing_p = PersonalityComponent()
+        merged_traits = list(dict.fromkeys([*existing_p.traits, *extra_traits]))[:12]
+        merged_values = list(dict.fromkeys([*existing_p.values, *extra_values]))[:8]
+        components["personality"] = existing_p.model_copy(
+            update={"traits": merged_traits, "values": merged_values},
+        ).model_dump(mode="json")
+
         components["inner_state"] = NpcInnerStateComponent(
-            mood=soul.mood,
-            active_whim=soul.whim,
-            life_pursuit=soul.pursuit,
+            mood=mood,
+            active_whim=whim,
+            life_pursuit=pursuit,
             recent_action_tags=[],
-            pending_echoes=pending_echoes,
+            pending_echoes=echo_map.get(key, []),
             simulation_tier="core",
             home_location_id=home_id,
             revision=1,
         ).model_dump(mode="json")
         entities[aid] = npc.model_copy(update={"components": components})
+
+        # Smoothly stagger beats across days so a grand all-core cast never spikes on a single tick.
+        stagger_day = 1 + (core_scheduled % max(1, core_beat_days))
+        stagger_hour = (core_scheduled // max(1, core_beat_days)) % 12
         beat = build_living_npc_beat_schedule(
             state,
             aid,
-            first_tick=now + day_seconds + (core_scheduled * 3600),
-            check_every_days=TIER_BEAT_INTERVAL_DAYS["core"],
+            first_tick=now + stagger_day * day_seconds + stagger_hour * 1800,
+            check_every_days=max(3, core_beat_days),
             allow_group_scene=True,
         )
         if beat.id not in existing_schedule_ids:
@@ -451,39 +496,7 @@ def attach_gensokyo_living_v4(
             existing_schedule_ids.add(beat.id)
         core_scheduled += 1
 
-    supporting_scheduled = 0
-    for key, soul in _SUPPORTING_CAST_SOULS.items():
-        if supporting_scheduled >= supporting_limit:
-            break
-        aid = actor_id(key)
-        npc = entities.get(aid)
-        if npc is None or npc.status != "active" or aid == state.player_id:
-            continue
-        home_id = _resolve_home(key, soul, npc)
-        components = dict(npc.components)
-        components["inner_state"] = NpcInnerStateComponent(
-            mood=soul.mood,
-            active_whim=soul.whim,
-            life_pursuit=soul.pursuit,
-            recent_action_tags=[],
-            simulation_tier="supporting",
-            home_location_id=home_id,
-            revision=1,
-        ).model_dump(mode="json")
-        entities[aid] = npc.model_copy(update={"components": components})
-        beat = build_living_npc_beat_schedule(
-            state,
-            aid,
-            first_tick=now + 3 * day_seconds + (supporting_scheduled * 3600),
-            check_every_days=TIER_BEAT_INTERVAL_DAYS["supporting"],
-            allow_group_scene=True,
-        )
-        if beat.id not in existing_schedule_ids:
-            scheduled.append(beat)
-            existing_schedule_ids.add(beat.id)
-        supporting_scheduled += 1
-
-    # 2. Seed rich regional atmospheres (pulses, rumors, clocks, org stances) & staggered monthly beats.
+    # 2. Seed rich regional atmospheres across all active major Gensokyo hubs (up to 12 regions).
     macro_idx = 0
     for seed in _PLACE_MACRO_SEEDS:
         place_id = _id(f"place:{seed.place_key}")
@@ -545,7 +558,7 @@ def attach_gensokyo_living_v4(
         macro_beat = build_macro_evolution_schedule(
             state,
             place_id,
-            first_tick=now + (18 + macro_idx * 4) * day_seconds,
+            first_tick=now + (14 + macro_idx * 2) * day_seconds + (macro_idx * 1800),
             check_every_days=30,
         )
         if macro_beat.id not in existing_schedule_ids:
@@ -553,74 +566,128 @@ def attach_gensokyo_living_v4(
             existing_schedule_ids.add(macro_beat.id)
         macro_idx += 1
 
-    # 3. Seed 3 unique tracked physical narrative artifacts (`held_item_location.v1`).
-    player = entities.get(state.player_id)
-    if player is not None and player.location_id is not None:
-        map_id = _id("v4:artifact:village-lakeshore-sketch")
-        entities[map_id] = WorldEntity(
-            id=map_id,
+    # 3. Seed up to 8 unique tracked physical narrative artifacts (`held_item_location.v1`).
+    def _seed_artifact(
+        artifact_key: str,
+        name: str,
+        description: str,
+        *,
+        preferred_holders: tuple[UUID, ...],
+        fallback_place_key: str,
+    ) -> None:
+        holder_id: UUID | None = None
+        loc_id: UUID | None = None
+        for candidate in preferred_holders:
+            ent = entities.get(candidate)
+            if ent is not None and ent.status == "active" and ent.location_id is not None:
+                holder_id = candidate
+                loc_id = ent.location_id
+                break
+        if holder_id is None:
+            place_id = _id(f"place:{fallback_place_key}")
+            place_ent = entities.get(place_id)
+            if place_ent is None or place_ent.status != "active":
+                return
+            holder_id = place_id
+            loc_id = place_id
+        art_id = _id(artifact_key)
+        entities[art_id] = WorldEntity(
+            id=art_id,
             kind="item",
-            name="手绘人里—雾之湖近道草图",
-            location_id=player.location_id,
+            name=name,
+            location_id=loc_id,
             components={
-                "public_description": "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社与雾之湖的几处避雾小径与旧石碑。",
+                "public_description": description,
                 "narrative_artifact": {
-                    "holder_id": str(player.id),
+                    "holder_id": str(holder_id),
                     "tracking_version": ARTIFACT_TRACKING_VERSION,
                     "created_tick": now,
                 },
             },
         )
 
-    forest_id = _id("place:forest")
-    marisa_id = actor_id("marisa")
-    if forest_id in entities and entities[forest_id].status == "active":
-        holder = marisa_id if marisa_id in entities and entities[marisa_id].status == "active" else forest_id
-        grimoire_loc = entities[holder].location_id if holder == marisa_id else forest_id
-        if grimoire_loc is not None:
-            grimoire_id = _id("v4:artifact:scarlet-ribbon-grimoire")
-            entities[grimoire_id] = WorldEntity(
-                id=grimoire_id,
-                kind="item",
-                name="夹着红丝带的残页魔导抄本",
-                location_id=grimoire_loc,
-                components={
-                    "public_description": "边角带着轻微焦痕的薄册魔导抄本，书页间夹着一条暗红丝带，扉页隐约能辨出大图书馆的旧藏书印。",
-                    "narrative_artifact": {
-                        "holder_id": str(holder),
-                        "tracking_version": ARTIFACT_TRACKING_VERSION,
-                        "created_tick": now,
-                    },
-                },
+    player = entities.get(state.player_id)
+    if player is not None and player.location_id is not None:
+        _seed_artifact(
+            "v4:artifact:village-lakeshore-sketch",
+            "手绘人里—雾之湖近道草图",
+            "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的避雾小径与旧石碑。",
+            preferred_holders=(player.id,),
+            fallback_place_key="human-village",
+        )
+        # Seed 1 opening async welcome note in the player's inbox so V4 letter flow is immediately tangible.
+        reimu_id = actor_id("reimu")
+        sender = entities.get(reimu_id)
+        if sender is not None and sender.status == "active":
+            p_components = dict(player.components)
+            p_inner = (
+                NpcInnerStateComponent.model_validate(p_components["inner_state"])
+                if "inner_state" in p_components
+                else NpcInnerStateComponent()
             )
+            welcome_note = AsyncNoteRecord(
+                note_id=_id("v4:note:reimu-welcome-visitor"),
+                sender_id=reimu_id,
+                sender_name=sender.name or "博丽灵梦",
+                recipient_id=player.id,
+                left_at_place_id=player.location_id,
+                text="听说你刚在人里落脚。最近雾之湖那边不太平，若只是逛逛茶屋和市集便罢了；要是打算往山边或湖畔走，顺路先到博丽神社打声招呼，别忘了带点香火钱。",
+                sent_tick=now,
+            )
+            p_components["inner_state"] = p_inner.model_copy(
+                update={"inbox_notes": [welcome_note]},
+            ).model_dump(mode="json")
+            entities[player.id] = player.model_copy(update={"components": p_components})
 
-    shrine_id = _id("place:shrine")
-    aya_id = actor_id("aya")
-    reimu_id = actor_id("reimu")
-    notes_holder = (
-        aya_id if aya_id in entities and entities[aya_id].status == "active"
-        else reimu_id if reimu_id in entities and entities[reimu_id].status == "active"
-        else shrine_id if shrine_id in entities and entities[shrine_id].status == "active"
-        else None
+    _seed_artifact(
+        "v4:artifact:scarlet-ribbon-grimoire",
+        "夹着红丝带的残页魔导抄本",
+        "边角带着轻微焦痕的薄册魔导抄本，书页间夹着一条暗红丝带，扉页隐约能辨出红魔馆大图书馆的旧藏书印。",
+        preferred_holders=(actor_id("marisa"),),
+        fallback_place_key="forest",
     )
-    if notes_holder is not None:
-        notes_loc = entities[notes_holder].location_id if notes_holder in {aya_id, reimu_id} else shrine_id
-        if notes_loc is not None:
-            notes_id = _id("v4:artifact:bunbunmaru-field-notes")
-            entities[notes_id] = WorldEntity(
-                id=notes_id,
-                kind="item",
-                name="墨迹未干的号外采访笔记",
-                location_id=notes_loc,
-                components={
-                    "public_description": "一册折角翻毛的采访小本，记着两段关于雾之湖异常微光与夜间人影的目击口供，末尾留着待核实的问号。",
-                    "narrative_artifact": {
-                        "holder_id": str(notes_holder),
-                        "tracking_version": ARTIFACT_TRACKING_VERSION,
-                        "created_tick": now,
-                    },
-                },
-            )
+    _seed_artifact(
+        "v4:artifact:bunbunmaru-field-notes",
+        "墨迹未干的号外采访笔记",
+        "一册折角翻毛的采访小本，记着两段关于雾之湖异常微光与夜间人影的目击口供，末尾留着待核实的问号。",
+        preferred_holders=(actor_id("aya"), actor_id("reimu")),
+        fallback_place_key="shrine",
+    )
+    _seed_artifact(
+        "v4:artifact:kourindou-compass-slip",
+        "带旧封蜡的香霖堂外界器物鉴定单",
+        "一张写满工整小字的旧纸单，记录着一只刻有外文刻度的旧罗盘在幻想乡内的奇异偏转，落款盖着香霖堂木印。",
+        preferred_holders=(actor_id("alice"), actor_id("marisa")),
+        fallback_place_key="kourindou",
+    )
+    _seed_artifact(
+        "v4:artifact:eientei-calming-sachet",
+        "贴着药签的竹林安神香囊",
+        "素布缝制的草药香囊，散着清苦微凉的薄荷与竹叶香，木签上用细笔写着“雾气头昏可用·永远亭”。",
+        preferred_holders=(actor_id("reisen"), actor_id("eirin")),
+        fallback_place_key="eientei",
+    )
+    _seed_artifact(
+        "v4:artifact:hakugyokurou-tea-invite",
+        "沾着樱瓣的白玉楼茶会请柬",
+        "淡樱色和纸折成的请柬，散发微弱花香，邀请相熟宾客于晴日携新茶与点心共赏白玉楼花景。",
+        preferred_holders=(actor_id("youmu"), actor_id("yuyuko")),
+        fallback_place_key="saigyouji-residence",
+    )
+    _seed_artifact(
+        "v4:artifact:moriya-wooden-talisman",
+        "守矢神社山麓参拜木牌",
+        "刻着风纹与蛙蛇徽记的杉木牌，背面写着山顶祈愿会的日期，凭此牌在山麓茶摊可换一碗热麦茶。",
+        preferred_holders=(actor_id("sanae"), actor_id("kanako")),
+        fallback_place_key="moriya-shrine",
+    )
+    _seed_artifact(
+        "v4:artifact:village-old-chronicle",
+        "寺子屋旧志抄录本",
+        "线装蓝皮手抄本，摘录了近几十年人间之里关于异常雾气、妖怪集会与结界微动的乡土旧闻。",
+        preferred_holders=(actor_id("keine"), actor_id("kosuzu")),
+        fallback_place_key="human-village",
+    )
 
     return state.model_copy(
         update={"entities": entities, "scheduled_events": scheduled, "metadata": metadata},
