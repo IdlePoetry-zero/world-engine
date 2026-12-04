@@ -219,6 +219,7 @@ class _ModelsFixture:
                 output = {
                     "target_id": str(target_id),
                     "purpose": "dialogue",
+                    "navigation_intent": "none",
                     "subject_id": None,
                     "predicate": None,
                     "effective_tick": None,
@@ -227,7 +228,10 @@ class _ModelsFixture:
         elif role == RoleTask.SOCIAL_ADJUDICATION.value:
             payload = json.loads(request.messages[-1].content)
             self.dialogue_payloads.append(payload)
-            output = {"utterance": "I heard what you said."}
+            output = {"utterance": "I heard what you said.", "navigation": {
+                "kind": "none", "route_id": None, "to_place_id": None,
+                "person_id": None, "rumor_record_id": None,
+            }}
         else:
             raise AssertionError(f"Unexpected model role {role!r}.")
         Draft202012Validator(dict(request.output_schema)).validate(output)

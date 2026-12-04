@@ -29,6 +29,7 @@ from world_engine.application.actions import RulesActionDispatcher
 from world_engine.application.operations import ModelOperations, OperationsStore
 from world_engine.application.simulation_jobs import SimulationJobs
 from world_engine.application.visibility import meeting_local_time, project_player_state
+from world_engine.application.temporal_context import build_temporal_context
 from world_engine.application.worlds import WorldApplication
 from world_engine.content import ContentCatalog
 from world_engine.domain.errors import AccessDenied, BranchBusy, Conflict, InvalidEvent, StaleVersion
@@ -44,6 +45,13 @@ from world_engine.storage.repository import WorldRepository
 from world_engine.rules.contracts import ACTION_INTENT_ADAPTER, RuleContext
 from world_engine.rules.engine import RuleEngine
 from world_engine.simulation.contracts import WorldAdvancePlan
+
+
+def _no_navigation():
+    return {
+        "kind": "none", "route_id": None, "to_place_id": None,
+        "person_id": None, "rumor_record_id": None,
+    }
 
 
 @pytest.fixture
@@ -776,8 +784,8 @@ async def test_dialogue_records_speaker_memories_without_advancing_time(setup_co
         async def generate(self, scope, model_request):
             calls.append(model_request)
             outputs = {
-                "intent": {"target_id": str(npc.id), "clarification": ""},
-                "social_adjudication": {"utterance": "我是这里的工匠。"},
+                "intent": {"target_id": str(npc.id), "navigation_intent": "none", "clarification": ""},
+                "social_adjudication": {"utterance": "我是这里的工匠。", "navigation": _no_navigation()},
             }
             output = outputs[model_request.role_task.value]
             Draft202012Validator(dict(model_request.output_schema)).validate(output)
@@ -887,10 +895,13 @@ async def test_dialogue_receives_public_contest_rules_without_private_progress_o
             calls.append(model_request)
             if model_request.role_task is RoleTask.INTENT:
                 return SimpleNamespace(normalized_output={
-                    "target_id": str(npc.id), "purpose": "dialogue", "clarification": "",
+                    "target_id": str(npc.id), "purpose": "dialogue", "navigation_intent": "none",
+                    "clarification": "",
                 })
             assert model_request.role_task is RoleTask.SOCIAL_ADJUDICATION
-            return SimpleNamespace(normalized_output={"utterance": "本地确有登记的规则，但我今天不参加。"})
+            return SimpleNamespace(normalized_output={
+                "utterance": "本地确有登记的规则，但我今天不参加。", "navigation": _no_navigation(),
+            })
 
     service.actions = RulesActionDispatcher(repository, ModelFixture(), RuleEngine(), ACTION_INTENT_ADAPTER, RuleContext)
     result = await service.send(identity, request)
@@ -902,7 +913,8 @@ async def test_dialogue_receives_public_contest_rules_without_private_progress_o
     context = json.loads(reply_call.messages[-1].content)
     assert "规则存在不表示现在正在对局" in system_prompt
     assert "可以按人物意愿同意、犹豫或婉拒" in system_prompt
-    assert "履历中曾调查某次旧事件，不表示此事今天仍在发生" in system_prompt
+    assert "world_start_description 是起始背景，不能证明事件现在延续" in system_prompt
+    assert "source_type=prior_dialogue_or_memory、pack_background 或 fallible_report 也不是当前证明" in system_prompt
     assert context["fixed_personality"]["traits"] == ["红雾出现后，凭直觉向湖的方向调查"]
     assert context["local_contest_rules"] == [{
         "title": "本地符卡对局",
@@ -935,7 +947,8 @@ async def test_empty_testimony_responds_in_character_without_revealing_what_exis
         async def generate(self, _scope, model_request):
             calls.append(model_request.role_task)
             return SimpleNamespace(normalized_output={
-                "target_id": str(target.id), "purpose": "ask_npc_claim", "clarification": "",
+                "target_id": str(target.id), "purpose": "ask_npc_claim", "navigation_intent": "none",
+                "clarification": "",
                 "subject_id": str(request.actor_id),
             })
 
@@ -1013,15 +1026,20 @@ async def test_dialogue_accusation_context_is_private_direct_historical_and_boun
         "investigation_cases": cases,
     })
     view = SimpleNamespace(state=state, world=initial.world, branch=initial.branch)
+    temporal_context = build_temporal_context(
+        current_tick=state.current_tick,
+        day_seconds=state.calendar.day_seconds,
+        public_projection=project_player_state(state.model_dump(mode="json"), str(actor_id)),
+    )
     calls = []
 
     class ModelFixture:
         async def generate(self, _scope, model_request):
             calls.append(model_request)
             output = (
-                {"target_id": str(npc.id), "clarification": ""}
+                {"target_id": str(npc.id), "navigation_intent": "none", "clarification": ""}
                 if model_request.role_task.value == "intent"
-                else {"utterance": "你是来问话的吗？"}
+                else {"utterance": "你是来问话的吗？", "navigation": _no_navigation()}
             )
             Draft202012Validator(dict(model_request.output_schema)).validate(output)
             return SimpleNamespace(normalized_output=output)
@@ -1056,10 +1074,27 @@ async def test_dialogue_accusation_context_is_private_direct_historical_and_boun
         "familiarity_with_other_speaker": "2",
         "historical_public_accusations_by_current_interlocutor": expected_accusations,
         "shared_knowledge": [],
+        "temporal_context": temporal_context,
+        "pair_letter_history": [],
         "earlier_words_from_this_speaker": [],
+        "public_destinations": [],
+        "public_destinations_truncated": False,
+        "askable_people": [
+            {"person_id": str(npc.id), "name": "Neighbor", "public_role": "artisan"},
+            {"person_id": str(third_party.id), "name": "Bystander"},
+        ],
+        "askable_people_truncated": False,
+        "known_rumors": [],
+        "known_rumors_truncated": False,
+        "navigation_intent": "none",
         "speech": exchange.text,
     }
     assert "trust" not in reply_input
+    for secret in (
+        "PRIVATE_CASE_TITLE", "SECRET_CASE_2", "SECRET_CASE_4", "SECRET_CASE_6", "SECRET_CASE_8",
+        "FUTURE_CASE_TITLE", "THIRD_PARTY_CASE_TITLE", "OTHER_SUSPECT_CASE_TITLE", "PRIVATE_BRIEF_",
+    ):
+        assert secret not in json.dumps(reply_input, ensure_ascii=False)
 
 
 @pytest.mark.asyncio
@@ -1109,17 +1144,18 @@ async def test_roleplay_claim_request_discloses_only_after_rule_and_scopes_later
                     output = {
                         "target_id": str(neighbor.id),
                         "purpose": "ask_npc_claim",
+                        "navigation_intent": "none",
                         "subject_id": str(subject.id),
                         "predicate": "entity_status",
                         "effective_tick": 0,
                         "clarification": "",
                     }
                 elif "农夫" in user["speech"]:
-                    output = {"target_id": str(farmer_id), "purpose": "dialogue", "clarification": ""}
+                    output = {"target_id": str(farmer_id), "purpose": "dialogue", "navigation_intent": "none", "clarification": ""}
                 else:
-                    output = {"target_id": str(neighbor.id), "purpose": "dialogue", "clarification": ""}
+                    output = {"target_id": str(neighbor.id), "purpose": "dialogue", "navigation_intent": "none", "clarification": ""}
             else:
-                output = {"utterance": "我听到了。"}
+                output = {"utterance": "我听到了。", "navigation": _no_navigation()}
             Draft202012Validator(dict(model_request.output_schema)).validate(output)
             return SimpleNamespace(normalized_output=output)
 

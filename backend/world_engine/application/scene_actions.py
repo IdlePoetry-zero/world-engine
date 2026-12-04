@@ -254,13 +254,13 @@ class AsyncLetterSelection(BaseModel):
 
     kind: Literal["async_letter"]
     letter_id: str
-    operation: Literal["read", "reply"]
+    operation: Literal["pickup", "read", "reply"]
     reply_text: str | None = Field(default=None, min_length=1, max_length=320)
 
     @model_validator(mode="after")
     def reply_text_matches_operation(self):
         if (self.operation == "reply") != (self.reply_text is not None):
-            raise ValueError("a scene letter reply needs text, while a read must omit it")
+            raise ValueError("a scene letter reply needs text, while pickup/read must omit it")
         return self
 
     def rule_intent(self) -> AsyncLetterIntent:
@@ -455,6 +455,8 @@ def scene_action_source_text(action, summary: str) -> str:
     if action.kind == "async_letter":
         if action.operation == "read":
             return f"{summary} 我已阅读并确认这封信。"
+        if action.operation == "pickup":
+            return f"{summary} 我领取了这封封好的信。"
         return f"{summary} 我的回信原文是：「{action.reply_text}」"
     if action.kind == "resolve_safe_conduct":
         return f"{summary} {action.treaty_id}"
@@ -523,6 +525,10 @@ def scene_action_review(action, view, actor_id):
             if letter.get("can_read") is not True or action.reply_text is not None:
                 return None
             return f"阅读{sender_name}的信并标记已读：「{letter.get('text', '')}」"
+        if action.operation == "pickup":
+            if letter.get("can_pickup") is not True or action.reply_text is not None:
+                return None
+            return f"领取{sender_name}留在这里的信封"
         if action.operation == "reply" and letter.get("can_reply") is True and action.reply_text:
             return f"给{sender_name}回信：「{action.reply_text}」"
         return None

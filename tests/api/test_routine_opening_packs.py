@@ -86,9 +86,14 @@ def test_opt_in_background_commits_routine_trip_and_return(tmp_path, monkeypatch
 
             async def generate(_self, _scope, request):
                 if request.role_task is RoleTask.INTENT:
-                    return SimpleNamespace(normalized_output={"target_id": str(actor.id), "clarification": ""})
+                    return SimpleNamespace(normalized_output={
+                        "target_id": str(actor.id), "navigation_intent": "none", "clarification": "",
+                    })
                 assert request.role_task is RoleTask.SOCIAL_ADJUDICATION
-                return SimpleNamespace(normalized_output={"utterance": reply})
+                return SimpleNamespace(normalized_output={"utterance": reply, "navigation": {
+                    "kind": "none", "route_id": None, "to_place_id": None,
+                    "person_id": None, "rumor_record_id": None,
+                }})
 
             monkeypatch.setattr(ModelOperations, "generate", generate)
             chosen = client.post(f"{path}/messages", json={

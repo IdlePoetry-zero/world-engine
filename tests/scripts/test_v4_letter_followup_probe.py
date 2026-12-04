@@ -145,7 +145,12 @@ def test_followup_probe_runs_against_isolated_sqlite_copy_with_offline_model(tmp
     assert report["status"] == "passed"
     assert report["source"]["reply_letter_id"] == str(letter_id)
     assert report["job"]["encountered_recipient_beat"] is True
-    assert report["npc_model_context"]["incoming_reply_text_present_in_actual_model_request"] is True
+    assert report["npc_model_context"]["incoming_reply_text_present_in_actual_model_request"] is False
+    assert report["npc_model_context"]["sealed_envelope_present_in_actual_model_request"] is True
+    assert report["npc_model_context"]["unread_body_absent_from_actual_model_request"] is True
+    assert report["verification"]["reply_body_absent_from_actual_model"] is True
+    assert report["visible_material_before_beat"]["letter"]["sealed"] is True
+    assert "text" not in report["visible_material_before_beat"]["letter"]
     assert report["reaction"]["read"] is False
     assert report["reaction"]["reply"] is False
     assert report["reaction"]["left_unread"] is True

@@ -217,16 +217,16 @@ class AsyncNotePrimitive(_OpenActionModel):
 
 
 class AsyncLetterActionPrimitive(_OpenActionModel):
-    """Read a delivered letter or reply to one through the world's delivery rules."""
+    """Pick up, read or reply to a letter through the world's delivery rules."""
 
-    operation: Literal["read", "reply"]
+    operation: Literal["pickup", "read", "reply"]
     letter_id: UUID
     reply_text: str | None = Field(default=None, min_length=1, max_length=320)
 
     @model_validator(mode="after")
     def reply_text_matches_operation(self) -> AsyncLetterActionPrimitive:
         if (self.operation == "reply") != (self.reply_text is not None):
-            raise ValueError("a letter reply requires a private reply text, while a read does not")
+            raise ValueError("a letter reply requires private text; pickup and read do not")
         return self
 
 

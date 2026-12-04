@@ -142,6 +142,7 @@ class DisclosureModels:
                 return SimpleNamespace(normalized_output={
                     "target_id": str(self.people["recipient"]),
                     "purpose": "dialogue",
+                    "navigation_intent": "none",
                     "subject_id": None,
                     "predicate": None,
                     "effective_tick": None,
@@ -178,7 +179,13 @@ class DisclosureModels:
 
         if request.role_task is RoleTask.SOCIAL_ADJUDICATION:
             self.dialogue_contexts.append(json.loads(request.messages[-1].content))
-            return SimpleNamespace(normalized_output={"utterance": "我记得你当时这么告诉过我。"})
+            return SimpleNamespace(normalized_output={
+                "utterance": "我记得你当时这么告诉过我。",
+                "navigation": {
+                    "kind": "none", "route_id": None, "to_place_id": None,
+                    "person_id": None, "rumor_record_id": None,
+                },
+            })
         if request.role_task is RoleTask.GM_ANSWER:
             context = json.loads(request.messages[-1].content)["context"]
             self.gm_contexts.append(context)

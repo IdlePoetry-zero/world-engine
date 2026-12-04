@@ -50,13 +50,20 @@ class AdversarialActionClassifier:
             return SimpleNamespace(normalized_output={
                 "target_id": self.forced_target_id or (candidate["id"] if candidate is not None else None),
                 "purpose": "dialogue",
+                "navigation_intent": "none",
                 "subject_id": None,
                 "predicate": None,
                 "effective_tick": None,
                 "clarification": "请说明要和哪位在场人物交谈。" if candidate is None else "",
             })
         if task == RoleTask.SOCIAL_ADJUDICATION.value:
-            return SimpleNamespace(normalized_output={"utterance": "我听见了，请继续说。"})
+            return SimpleNamespace(normalized_output={
+                "utterance": "我听见了，请继续说。",
+                "navigation": {
+                    "kind": "none", "route_id": None, "to_place_id": None,
+                    "person_id": None, "rumor_record_id": None,
+                },
+            })
         raise AssertionError(f"Unexpected model role: {request.role_task}")
 
 

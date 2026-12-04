@@ -45,6 +45,9 @@ def test_async_letter_scene_actions_require_the_players_delivered_projection():
         "kind": "async_letter", "letter_id": letter_id, "operation": "reply",
         "reply_text": "我收到信了。",
     }))
+    pickup = scene_action_intent(_SELECTIONS.validate_python({
+        "kind": "async_letter", "letter_id": letter_id, "operation": "pickup",
+    }))
     view = {"own_private_letters": [{
         "letter_id": letter_id,
         "sender_id": "sender",
@@ -64,6 +67,16 @@ def test_async_letter_scene_actions_require_the_players_delivered_projection():
     pending = {"own_private_letters": [view["own_private_letters"][0] | {"can_read": False, "can_reply": False}]}
     assert scene_action_review(read, pending, "player") is None
     assert scene_action_review(reply, pending, "player") is None
+    pickup_view = {"own_private_letters": [
+        view["own_private_letters"][0] | {
+            "delivery_status": "available_for_pickup", "can_pickup": True,
+            "can_read": False, "can_reply": False,
+        }
+    ]}
+    assert pickup.operation == "pickup" and pickup.reply_text is None
+    assert scene_action_review(pickup, pickup_view, "player") == "领取寄信人留在这里的信封"
+    assert scene_action_source_text(pickup, "领取一封信") == "领取一封信 我领取了这封封好的信。"
+    assert scene_action_review(pickup, pending, "player") is None
     assert scene_action_review(read, view, "someone-else") is None
     with pytest.raises(ValidationError):
         _SELECTIONS.validate_python({"kind": "async_letter", "letter_id": letter_id, "operation": "reply"})

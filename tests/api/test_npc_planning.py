@@ -25,6 +25,7 @@ from world_engine.domain.components import (
     GoalCondition, GoalRecord, InventoryComponent, KnowledgeRecord, PlaceComponent, PlaceRoute,
     RelationObligation, RelationRecord, VisibilityScope, SkillsComponent,
 )
+from world_engine.domain.async_letters import AsyncLetterRecord, metadata_with_async_letters
 from world_engine.domain.models import AccessScope, ResourceAccount, WorldEntity, WorldState
 from world_engine.domain.npc_plan_review import NPC_PLAN_REVIEW_HANDLER_ID
 from world_engine.domain.npc_plans import NPC_SHARED_EXPLORATION_POLICY, NpcPlan, NpcPlanStep
@@ -412,6 +413,13 @@ async def test_ready_plan_uses_only_the_npc_knowledge_and_returns_snapshot_bound
     assert "FUTURE_FACT_SENTINEL" not in user_context
     assert "AUTHOR_ONLY_FACT_SENTINEL" not in user_context
     assert "GM_QUERY_MUST_NOT_ENTER_NPC_PROMPT" not in user_context
+    temporal = context["known_view"]["temporal_context"]
+    assert temporal["world_clock"]["tick"] == state.current_tick
+    assert "world_start_description" in temporal["temporal_context"]
+    own_memory = next(row for row in context["known_records"]
+                      if row["claim"] == "OWN_KNOWN_FACT_SENTINEL")
+    assert own_memory["source_type"] == "prior_dialogue_or_memory"
+    assert "world_start_description 是起始背景" in model_request.messages[0].content
     allowed_goal_ids = model_request.output_schema["oneOf"][0]["properties"]["goal_ids"]["items"]["enum"]
     assert str(goal_id) in allowed_goal_ids
     assert str(other_goal_id) not in allowed_goal_ids
@@ -1110,6 +1118,86 @@ def test_private_gift_context_is_scoped_to_pending_participant_choices(full_stat
     assert {
         "world.action.offer_private_gift.v1", "world.action.resolve_private_gift.v1",
     }.issubset(capability_ids)
+
+
+@pytest.mark.asyncio
+async def test_ordinary_npc_plan_review_gets_sealed_mail_and_optional_known_pickup_route(full_state: WorldState):
+    actor, _skill_id = _active_actor_with_skill(full_state)
+    assert actor.location_id is not None
+    other = next(
+        entity for entity in full_state.entities.values()
+        if entity.kind in {"character", "person"} and entity.id not in {actor.id, full_state.player_id}
+    )
+    state, _goal_id = _with_goal(full_state, actor.id)
+    incoming = AsyncLetterRecord(
+        letter_id=uuid4(), sender_id=other.id, sender_name=other.name,
+        recipient_id=actor.id, origin_place_id=actor.location_id,
+        delivery_method="registered_contact", delivery_channel="private-mail",
+        text="UNREAD_PLAN_REVIEW_BODY_SENTINEL", sent_tick=state.current_tick,
+        delivered_tick=state.current_tick, last_event_id=uuid4(),
+    )
+    outgoing = AsyncLetterRecord(
+        letter_id=uuid4(), sender_id=actor.id, sender_name=actor.name,
+        recipient_id=other.id, origin_place_id=actor.location_id,
+        delivery_method="local_pickup", delivery_place_id=actor.location_id,
+        text="OWN_SENT_LETTER_BODY_SENTINEL", sent_tick=state.current_tick,
+        last_event_id=uuid4(),
+    )
+    replied_parent_id, delivered_reply_id = uuid4(), uuid4()
+    replied_parent = AsyncLetterRecord(
+        letter_id=replied_parent_id, sender_id=actor.id, sender_name=actor.name,
+        recipient_id=other.id, origin_place_id=actor.location_id,
+        delivery_method="local_pickup", delivery_place_id=actor.location_id,
+        text="OWN_REPLIED_LETTER_BODY_SENTINEL", sent_tick=state.current_tick,
+        delivered_tick=state.current_tick, read_tick=state.current_tick,
+        reply_letter_id=delivered_reply_id, revision=4, last_event_id=uuid4(),
+    )
+    delivered_reply = AsyncLetterRecord(
+        letter_id=delivered_reply_id, sender_id=other.id, sender_name=other.name,
+        recipient_id=actor.id, origin_place_id=actor.location_id,
+        delivery_method="registered_contact", delivery_channel="private-mail",
+        text="DELIVERED_UNREAD_REPLY_BODY_SENTINEL", sent_tick=state.current_tick,
+        delivered_tick=state.current_tick, reply_to_letter_id=replied_parent_id,
+        last_event_id=uuid4(),
+    )
+    state = state.model_copy(update={
+        "metadata": metadata_with_async_letters(
+            state.metadata, [incoming, outgoing, replied_parent, delivered_reply],
+        ),
+    })
+    models = FakeModels({"kind": "defer", "reason": "I will finish what I am doing first."})
+
+    proposal = await NpcPlanningApplication(models).propose(
+        _scope(), _request(actor.id), state, actor.id, state_version=7,
+    )
+
+    assert proposal.status == "defer"
+    context = json.loads(models.calls[0][1].messages[1].content)
+    system_prompt = models.calls[0][1].messages[0].content
+    known_view = context["known_view"]
+    letter_rows = {row["letter_id"]: row for row in known_view["private_letters"]}
+    unread_row = letter_rows[str(incoming.letter_id)]
+    own_row = letter_rows[str(outgoing.letter_id)]
+    assert unread_row["sealed"] is True and unread_row["can_read"] is True
+    assert "text" not in unread_row
+    assert own_row["text"] == outgoing.text
+    reply_row = letter_rows[str(delivered_reply.letter_id)]
+    replied_parent_row = letter_rows[str(replied_parent.letter_id)]
+    assert replied_parent_row["reply_received"] is True
+    assert "reply_text" not in replied_parent_row
+    assert reply_row["sealed"] is True and reply_row["can_read"] is True
+    assert "text" not in reply_row
+    opportunities = known_view["mail_check_opportunities"]
+    opportunity, = [row for row in opportunities if row["letter_id"] == str(outgoing.letter_id)]
+    assert opportunity["known_pickup_place_id"] == str(actor.location_id)
+    assert opportunity["reply_status"] == "unknown_until_checked"
+    assert opportunity["next_step"] == {"already_here": True}
+    request_text = json.dumps([message.content for message in models.calls[0][1].messages], ensure_ascii=False)
+    assert incoming.text not in request_text
+    assert delivered_reply.text not in request_text
+    assert "unknown_until_checked" in system_prompt
+    assert "next_step 的 to_place_id 和 route_id" in system_prompt
+    assert "可继续手头事情、暂不去或不追问" in system_prompt
 
 
 @pytest.mark.parametrize("pack_id", ["low_magic_feudal", "modern_city", "long_life_cultivation"])

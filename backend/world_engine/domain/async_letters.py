@@ -25,7 +25,7 @@ ASYNC_LETTER_FOLLOWUP_POLICY = "async_letter_followup.v1"
 ASYNC_LETTER_FOLLOWUP_HANDLER = "world.living_npc_beat"
 ASYNC_LETTER_FOLLOWUP_HANDLER_VERSION = "1.0.0"
 LIVING_WORLD_TIER_PROMOTION_POLICY = "living_world_tiers.v1"
-AsyncLetterOperation = Literal["send", "read"]
+AsyncLetterOperation = Literal["send", "read", "pickup"]
 
 
 class AsyncLetterRecord(BaseModel):
@@ -170,7 +170,7 @@ def async_letter_event_id(
         raise ValueError("async letter event IDs require UUID command and letter IDs")
     if not isinstance(ruleset_version, str) or not ruleset_version.strip():
         raise ValueError("async letter event IDs require a ruleset version")
-    if operation not in {"send", "read"}:
+    if operation not in {"send", "read", "pickup"}:
         raise ValueError("async letter operation is unsupported")
     if expected_revision < 0:
         raise ValueError("async letter expected revision must be nonnegative")
@@ -178,7 +178,7 @@ def async_letter_event_id(
 
 
 class AsyncLetterChangedEvent(BaseModel):
-    """One pair-private send or read transition, optionally linked to a reply."""
+    """One pair-private send, pickup or read transition, optionally linked to a reply."""
 
     model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
 
@@ -211,13 +211,20 @@ class AsyncLetterChangedEvent(BaseModel):
         }
         if self.visibility != expected_visibility:
             raise ValueError("async letter details must be visible only to the two participants")
-        if self.operation == "read":
+        if self.operation in {"read", "pickup"}:
             if (
                 self.expected_revision < 1 or self.actor_id != letter.recipient_id
-                or letter.read_tick is None or letter.revision != self.expected_revision + 1
+                or letter.revision != self.expected_revision + 1
                 or self.related_letter is not None
             ):
+                raise ValueError("a letter receipt must advance its recipient's letter")
+            if self.operation == "read" and (letter.read_tick is None or letter.delivered_tick is None):
                 raise ValueError("a letter read must advance its recipient's delivered letter")
+            if self.operation == "pickup" and (
+                letter.delivery_method != "local_pickup" or letter.delivered_tick is None
+                or letter.read_tick is not None
+            ):
+                raise ValueError("a letter pickup must deliver its recipient's unread physical letter")
         else:
             if self.actor_id != letter.sender_id or letter.revision != 1:
                 raise ValueError("a sent letter must be a new revision-one record authored by its sender")
@@ -529,9 +536,22 @@ def project_async_letters_for_actor(
                 raw_rows = raw_rows.get("records", [])
         letters = [AsyncLetterRecord.model_validate(row) for row in raw_rows if isinstance(row, Mapping)] if isinstance(raw_rows, list) else []
         entities = state.get("entities", {})
+        actor = entities.get(str(actor_uuid)) if isinstance(entities, Mapping) else None
+        raw_location_id = actor.get("location_id") if isinstance(actor, Mapping) else None
+        try:
+            actor_location_id = UUID(str(raw_location_id)) if raw_location_id is not None else None
+        except (TypeError, ValueError):
+            actor_location_id = None
+        try:
+            current_tick = int(state.get("current_tick", 0))
+        except (TypeError, ValueError):
+            current_tick = 0
     else:
         letters = async_letters_from_metadata(state.metadata)
         entities = state.entities
+        actor = entities.get(actor_uuid)
+        actor_location_id = actor.location_id if actor is not None else None
+        current_tick = state.current_tick
     replies_by_parent: dict[UUID, AsyncLetterRecord] = {}
     for candidate in letters:
         if candidate.reply_to_letter_id is not None:
@@ -540,7 +560,14 @@ def project_async_letters_for_actor(
     for letter in sorted(letters, key=lambda item: (item.sent_tick, str(item.letter_id))):
         is_sender = letter.sender_id == actor_uuid
         is_delivered_recipient = letter.recipient_id == actor_uuid and letter.delivered_tick is not None
-        if not is_sender and not is_delivered_recipient:
+        is_available_for_pickup = bool(
+            letter.recipient_id == actor_uuid
+            and letter.delivery_method == "local_pickup"
+            and letter.delivered_tick is None
+            and letter.delivery_place_id == actor_location_id
+            and letter.sent_tick <= current_tick
+        )
+        if not is_sender and not is_delivered_recipient and not is_available_for_pickup:
             continue
         sender = entities.get(str(letter.sender_id)) if isinstance(state, Mapping) else entities.get(letter.sender_id)
         recipient = entities.get(str(letter.recipient_id)) if isinstance(state, Mapping) else entities.get(letter.recipient_id)
@@ -562,14 +589,24 @@ def project_async_letters_for_actor(
                 else recipient.name if recipient is not None and getattr(recipient, "name", None)
                 else str(letter.recipient_id)
             ),
-            "text": letter.text,
             "sent_tick": str(letter.sent_tick),
-            "delivery_status": "delivered" if letter.delivered_tick is not None else "pending_delivery",
+            "delivery_method": letter.delivery_method,
+            "delivery_status": (
+                "delivered" if letter.delivered_tick is not None
+                else "available_for_pickup" if is_available_for_pickup
+                else "pending_delivery"
+            ),
             "delivered_tick": str(letter.delivered_tick) if letter.delivered_tick is not None else None,
             "reply_to_letter_id": str(letter.reply_to_letter_id) if letter.reply_to_letter_id is not None else None,
             "can_read": bool(is_delivered_recipient and letter.read_tick is None),
             "can_reply": bool(is_delivered_recipient and letter.reply_letter_id is None),
+            "can_pickup": is_available_for_pickup,
         }
+        # The sending participant always knows their own text. The addressed
+        # participant can only see the text after physical/registered delivery;
+        # NPC prompt construction redacts it until an explicit read receipt.
+        if is_sender or is_delivered_recipient:
+            view["text"] = letter.text
         if is_delivered_recipient:
             view["read_tick"] = str(letter.read_tick) if letter.read_tick is not None else None
             view["has_replied"] = letter.reply_letter_id is not None
@@ -578,12 +615,18 @@ def project_async_letters_for_actor(
             # that separate letter reaches them under the configured channel.
             view["reply_received"] = reply_received
             if letter.delivery_method == "local_pickup" and pickup_place is not None:
+                view["pickup_place_id"] = str(letter.delivery_place_id)
                 view["pickup_place_name"] = (
-                    pickup_place.get("name") if isinstance(pickup_place, Mapping)
-                    else getattr(pickup_place, "name", None)
+                    pickup_place.get("name") if isinstance(pickup_place, Mapping) and pickup_place.get("name")
+                    else getattr(pickup_place, "name", None) or str(letter.delivery_place_id)
                 )
             if reply_received and reply is not None:
                 view["reply_text"] = reply.text
                 view["reply_delivered_tick"] = str(reply.delivered_tick)
+        elif is_available_for_pickup and pickup_place is not None:
+            view["pickup_place_name"] = (
+                pickup_place.get("name") if isinstance(pickup_place, Mapping)
+                else getattr(pickup_place, "name", None)
+            )
         result.append(view)
     return result

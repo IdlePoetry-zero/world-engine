@@ -49,8 +49,8 @@ from world_engine.domain.investigation import entity_visible_to_actor
 from world_engine.domain.async_letters import (
     known_letter_recipient_ids,
     letter_delivery_settings,
-    project_async_letters_for_actor,
 )
+from world_engine.application.mail_context import mail_check_opportunities, npc_private_letter_context
 from world_engine.domain.remote_contact import remote_contacts
 from world_engine.domain.macro_evolution import MacroStateComponent, project_public_macro_state
 from world_engine.domain.models import AccessScope, WorldEntity, WorldState
@@ -112,6 +112,10 @@ _EFFECT_GUIDANCE = (
     "回响属于 execute 的 intent.on_success、on_partial 或 on_failure。travel 只代表出发，抵达办妥后才可在新的行动中结案。"
     "echo_seed 的正文键是 seed_note，所有语言使用同一键。"
     "没有实际材料、见证或交接记录时，不凭叙述创造物品或事后结果。"
+    "private_letters 只含自己的往来信件；投给你的未读来信在私人上下文中只显示信封信息，只有明确阅读后才会在后续回合出现正文。"
+    "can_pickup=true 只表示当前地点有一封封好的信可领取；领取、阅读、回信是不同选择，均可搁置。"
+    "mail_check_opportunities 只来自自己以前写出的本地信；它表示可选的地址核对机会，reply_status=unknown_until_checked，不能推断或声称已有回信。"
+    "选择是否查看时结合本人动机、当下任务、已有日常行程和当前可走路线；可以等候、忙别的事或不去，不能为了信件强行离开眼前事务。"
     "制成可辨认实物时，在实际制成的结果分支用 create_artifact；当面交接既有实物用 transfer_artifact。"
     "inventory 是账面持有量；若另列 consumable_inventory，resource_costs 只能使用其中实际可消耗的数量。"
     "先看 recent_memories 中哪些结论已经办结，也看其他人在你面前完成了什么。"
@@ -164,7 +168,9 @@ _KEY_NPC_DECISION_SYSTEM_PROMPT = (
     "   - reputation_tag：当角色真正完成拿手活、赢得旁人称赞或留下鲜明公众印象时，可顺手记一句简短口碑标签；\n"
     "   - inscribe_chapter_memory（阶段回忆录）：当一段跨数周或跨月的经历/调查告一段落时，用一句话压缩存档，防止长期失忆；\n"
     "   - create_artifact / transfer_artifact（唯一叙事物件）：当角色真实绘出路线图、冲印底片或把随身信物交给同场人物时使用。私信走 leave_note / letter_action，物件描述、旁观记忆、公开流言均不可透露正文或其转述；\n"
-    "   - leave_note（异步写信）：只能填 known_letter_recipients 中的人物 UUID。信件依照 letter_delivery_rules 送达；本地取信信件先留在指定地点，收件人实际到场后才进入收件箱，不得把字条直接塞进不在场人物的 inbox；已送达的信可用 letter_action.operation=read 提交已读，或用 reply 写一封按同一投递规则递送的回信。\n"
+    "   - leave_note（异步写信）：只能填 known_letter_recipients 中的人物 UUID。信件依照 letter_delivery_rules 送达；本地取信信件先留在指定地点，收件人实际到场后才进入收件箱，不得把字条直接塞进不在场人物的 inbox；同地出现的未递达信可用 letter_action.operation=pickup 领取，已递达信可用 operation=read 阅读，或用 reply 写一封按同一投递规则递送的回信。\n"
+    "   - private_letters 中发给你的未读来信只显示信封与寄信人，不显示正文；can_read=true 表示你可以选择 operation=read，读取后在后续自主回合才会得到正文。can_pickup=true 表示你目前就在待领取信件所在地点，可以选择 operation=pickup；也可以先搁置。不要根据未读信封猜正文或替自己作出回信承诺。\n"
+    "   - 你自己写出的本地信会显示原文和原信的已知取信地点。reply_received=false 只表示回信尚未递达到你手中，不代表没有人回信；mail_check_opportunities 给出原信取信地点作为一个可选探询点，以及仅沿本人已知/日常会去地点计算的路线下一段。仅当符合自己的安排或动机时才查看，可忙于其他事情、暂不查看或不追问；不得暗示那里确有回信。\n"
     "   - inscribe_core_memory / evolved_life_pursuit（稀缺克制）：仅在真正留下心理刻痕或人生追求发生真实转向时填写，不必强行戏剧化。\n"
     "若决定行动，返回 decision='execute' 并填写 OpenActionIntent（顺手更新 resulting_mood 与 resulting_whim）；若顺理成章暂缓，返回 decision='defer'。\n"
     "严格遵守：只引用上下文中真实存在的本地实体 UUID、技能 ID 与资源 ID。"
@@ -655,14 +661,19 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
         for person_id in sorted(known_letter_ids, key=str)
         if (person := state.entities.get(person_id)) is not None
     ]
-    context["private_letters"] = project_async_letters_for_actor(state, actor.id)
+    context["private_letters"] = npc_private_letter_context(state, actor.id)
+    context["mail_check_opportunities"] = mail_check_opportunities(
+        state, actor, context["private_letters"],
+    )
     delivery_mode, pickup_place_id = letter_delivery_settings(state.metadata)
     pickup_place = state.entities.get(pickup_place_id) if pickup_place_id is not None else None
     context["letter_delivery_rules"] = {
         "mode": delivery_mode,
         "pickup_place_id": str(pickup_place.id) if pickup_place is not None else None,
+        "pickup_place_name": pickup_place.name if pickup_place is not None else None,
         "remote_contact_channel": state.metadata.get("remote_contact_channel"),
         "local_delivery_condition": "recipient_arrives_at_pickup_place",
+        "reply_delivery_rule": "a local reply stays at the writer's current place unless this world configures a shared pickup place or registered contact",
     }
     if social_tensions:
         context["social_tensions"] = social_tensions

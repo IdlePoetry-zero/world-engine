@@ -9,10 +9,21 @@ from world_engine.domain.async_letters import (
     dialogue_correspondence,
     metadata_with_async_letters,
     plan_async_letter_followup_opportunity,
+    project_async_letters_for_actor,
 )
-from world_engine.domain.components import PlaceComponent, PlaceRoute, ScheduledEventRecord
+from world_engine.application.mail_context import npc_private_letter_context
+from world_engine.application.open_action_adjudicator import build_open_action_context
+from world_engine.domain.components import (
+    DailyRoutineComponent,
+    DailyRoutineWindow,
+    PlaceComponent,
+    PlaceRoute,
+    RoutineMobilityCadence,
+    RoutineMobilityComponent,
+    ScheduledEventRecord,
+)
 from world_engine.domain.gameplay_events import MovementCompletedEvent
-from world_engine.domain.models import TimeAdvancedEvent, WorldState
+from world_engine.domain.models import TimeAdvancedEvent, WorldEntity, WorldState
 from world_engine.domain.reducers import apply_event, state_hash
 from world_engine.rules.contracts import AsyncLetterIntent, MoveIntent, RuleContext
 from world_engine.rules.engine import RuleEngine
@@ -143,6 +154,185 @@ def test_player_reply_schedules_the_letter_author_for_a_later_normal_beat():
     schedule = next(row for row in replayed.scheduled_events if row.id == followup.schedule.id)
     assert schedule.due_tick == state.current_tick + state.calendar.day_seconds * 30
     assert schedule.due_tick > state.current_tick
+    reply, = [row for row in replayed.async_letters if row.reply_to_letter_id == parent.letter_id]
+    assert reply.origin_place_id == place_a
+    assert reply.delivery_place_id == place_a
+    assert reply.delivered_tick == state.current_tick
+
+
+def test_pending_letter_is_a_sealed_pickup_notice_only_at_its_real_place():
+    _, _, state, recipient_id, place_a, *_ = _world()
+    assert project_async_letters_for_actor(state, recipient_id) == []
+
+    entities = dict(state.entities)
+    entities[recipient_id] = entities[recipient_id].model_copy(update={"location_id": place_a})
+    present = state.model_copy(update={"entities": entities})
+    envelope, = project_async_letters_for_actor(present, recipient_id)
+    assert envelope["delivery_status"] == "available_for_pickup"
+    assert envelope["can_pickup"] is True
+    assert envelope["can_read"] is False
+    assert "text" not in envelope
+
+    context, = build_open_action_context(present, recipient_id)["private_letters"]
+    assert context["letter_id"] == envelope["letter_id"]
+    assert context["sealed"] is True
+    assert "text" not in context
+
+
+def test_pickup_on_an_existing_place_delivers_without_reading_or_moving_and_replays():
+    world_id, branch_id, state, recipient_id, place_a, _, _, letter_id = _world()
+    entities = dict(state.entities)
+    entities[recipient_id] = entities[recipient_id].model_copy(update={"location_id": place_a})
+    present = state.model_copy(update={"entities": entities})
+
+    result = RuleEngine().evaluate(
+        present,
+        AsyncLetterIntent(operation="pickup", letter_id=letter_id),
+        RuleContext(
+            world_id=world_id, branch_id=branch_id, actor_id=recipient_id,
+            command_id=uuid4(), ruleset_version="1.0.0",
+        ),
+    )
+    assert result.outcome.status == "succeeded"
+    assert result.events[0].operation == "pickup"
+    replayed = _replay(present, result.events)
+    letter, = replayed.async_letters
+    assert letter.delivered_tick == replayed.current_tick
+    assert letter.read_tick is None and letter.reply_letter_id is None
+    assert replayed.entities[recipient_id].location_id == place_a
+
+    npc_letter, = build_open_action_context(replayed, recipient_id)["private_letters"]
+    assert npc_letter["can_read"] is True
+    assert npc_letter["sealed"] is True
+    assert "text" not in npc_letter
+
+    read = RuleEngine().evaluate(
+        replayed,
+        AsyncLetterIntent(operation="read", letter_id=letter_id),
+        RuleContext(
+            world_id=world_id, branch_id=branch_id, actor_id=recipient_id,
+            command_id=uuid4(), ruleset_version="1.0.0",
+        ),
+    )
+    after_read = _replay(replayed, read.events)
+    read_context, = build_open_action_context(after_read, recipient_id)["private_letters"]
+    assert read_context["text"] == letter.text
+    assert read_context["read_tick"] == str(after_read.current_tick)
+
+
+def test_sent_letter_offers_an_optional_return_address_check_without_revealing_reply():
+    world_id, branch_id, state, recipient_id, place_a, _, _, letter_id = _world()
+    letter = state.async_letters[0].model_copy(update={
+        "origin_place_id": place_a,
+        "delivery_place_id": state.entities[recipient_id].location_id,
+        "delivered_tick": state.current_tick,
+        "read_tick": state.current_tick,
+        "revision": 2,
+    })
+    pickup_place_id = letter.delivery_place_id
+    sender_id = letter.sender_id
+    intermediate_id = uuid4()
+    first_route_id, second_route_id = uuid4(), uuid4()
+    routine_window = DailyRoutineWindow(
+        window_id=uuid4(), start_second=3600, duration_seconds=1800,
+        activity="socialize", place_id=pickup_place_id,
+    )
+    entities = dict(state.entities)
+    entities[place_a] = entities[place_a].model_copy(update={
+        "components": {
+            **entities[place_a].components,
+            "place": PlaceComponent(routes=[PlaceRoute(
+                route_id=first_route_id, from_place_id=place_a,
+                to_place_id=intermediate_id, travel_ticks=300,
+            )]).model_dump(mode="json"),
+        },
+    })
+    entities[intermediate_id] = WorldEntity(
+        id=intermediate_id, kind="place", name="中继站",
+        components={"place": PlaceComponent(routes=[PlaceRoute(
+            route_id=second_route_id, from_place_id=intermediate_id,
+            to_place_id=pickup_place_id, travel_ticks=300,
+        )]).model_dump(mode="json")},
+    )
+    sender = entities[sender_id]
+    entities[sender_id] = sender.model_copy(update={
+        "components": {
+            **sender.components,
+            "capabilities": {"grants": ["world.travel"], "restrictions": []},
+            "daily_routine": DailyRoutineComponent(windows=[routine_window]).model_dump(mode="json"),
+            "routine_mobility": RoutineMobilityComponent(
+                cadences={routine_window.window_id: RoutineMobilityCadence(every_days=4)},
+            ).model_dump(mode="json"),
+        },
+    })
+    reply_id = uuid4()
+    pending_reply = AsyncLetterRecord(
+        letter_id=reply_id, sender_id=recipient_id, sender_name="安宁",
+        recipient_id=sender_id, origin_place_id=pickup_place_id, delivery_method="local_pickup",
+        delivery_place_id=pickup_place_id, text="私密回信正文不能被寄信人提前看到。",
+        sent_tick=state.current_tick, reply_to_letter_id=letter_id, last_event_id=uuid4(),
+    )
+    parent = letter.model_copy(update={
+        "reply_letter_id": reply_id,
+        "revision": letter.revision + 1,
+    })
+    state = state.model_copy(update={
+        "entities": entities,
+        "metadata": metadata_with_async_letters(state.metadata, [parent, pending_reply]),
+    })
+
+    context = build_open_action_context(state, sender_id)
+    opportunity, = context["mail_check_opportunities"]
+    assert opportunity["known_pickup_place_id"] == str(pickup_place_id)
+    assert opportunity["reply_status"] == "unknown_until_checked"
+    assert opportunity["next_step"]["to_place_id"] == str(intermediate_id)
+    assert [segment["to_place_id"] for segment in opportunity["route_plan"]] == [
+        str(intermediate_id), str(pickup_place_id),
+    ]
+    assert opportunity["routine_visits"] == [{
+        "activity": "socialize", "every_days": 4, "phase_day": 0,
+    }]
+    assert "私密回信正文不能被寄信人提前看到" not in str(context)
+    own_letter, = context["private_letters"]
+    assert own_letter["reply_received"] is False
+    assert "reply_text" not in own_letter
+
+
+def test_npc_mail_context_does_not_leak_delivered_unread_reply_through_parent_letter():
+    _, _, state, recipient_id, place_a, _, _, letter_id = _world()
+    parent = state.async_letters[0].model_copy(update={
+        "delivered_tick": state.current_tick,
+        "read_tick": state.current_tick,
+        "reply_letter_id": uuid4(),
+        "revision": 4,
+    })
+    reply = AsyncLetterRecord(
+        letter_id=parent.reply_letter_id,
+        sender_id=recipient_id,
+        sender_name="安宁",
+        recipient_id=parent.sender_id,
+        origin_place_id=place_a,
+        delivery_method="registered_contact",
+        delivery_channel="local-post",
+        text="DELIVERED_UNREAD_REPLY_BODY_SENTINEL",
+        sent_tick=state.current_tick,
+        delivered_tick=state.current_tick,
+        reply_to_letter_id=letter_id,
+        last_event_id=uuid4(),
+    )
+    state = state.model_copy(update={
+        "metadata": metadata_with_async_letters(state.metadata, [parent, reply]),
+    })
+
+    context = npc_private_letter_context(state, parent.sender_id)
+
+    parent_row = next(row for row in context if row["letter_id"] == str(parent.letter_id))
+    reply_row = next(row for row in context if row["letter_id"] == str(reply.letter_id))
+    assert parent_row["reply_received"] is True
+    assert "reply_text" not in parent_row
+    assert reply_row["sealed"] is True and reply_row["can_read"] is True
+    assert "text" not in reply_row
+    assert reply.text not in str(context)
 
 
 def test_followup_is_not_scheduled_for_nonliving_world_player_or_existing_beat():

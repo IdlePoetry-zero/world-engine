@@ -1,0 +1,1179 @@
+{
+  "description": "旧存档复制复测，只含本次公开报告引用的合成角色记录。",
+  "cases": {
+    "chronology": {
+      "source_route": "C",
+      "original_end_hash": "6050c0eb718e507709553602b039e671bd8d759e6e5f846dfc27459b74422ee3",
+      "fork_seq": 1792,
+      "branch_id": "514d14bf-ca4c-44c7-8b39-79de99912887",
+      "initial_hash": "1f3a084b9d1adf2eeed541f8daf81b1d3962952208e00c92f4be723be8469a9c",
+      "initial_seq": 1792,
+      "initial_tick": 1296000,
+      "observations": [
+        {
+          "input": "我转向博丽灵梦，问她：这里正式的符卡切磋通常怎样约定规则和轮数？你本人之后还愿意和我切磋吗？不想参加也可以直说；我不会把能发出邀请当成你已经答应。",
+          "reply": "博丽灵梦：「规矩嘛，就是双方先把命名招式和三轮限额谈定，再确认要不要开打，按有效轮数算，同分就和局，切磋不伤人的。至于我——眼下那股红雾还让我惦记着，想先去湖边转转，暂时没心思下场。你要真想打，先把自拟符卡的名称和胜负边界说清楚，等你备齐了再来找我，我心情好的时候兴许奉陪。」",
+          "kind": "dialogue",
+          "player_visible_routes": [
+            "人间之里",
+            "魔法森林",
+            "博丽大结界"
+          ],
+          "seq_before": 1792,
+          "seq_after": 1796,
+          "tick": 1296000,
+          "location": "博丽神社"
+        },
+        {
+          "replay_matches": true,
+          "state_hash": "2f7b76ced1afd205acf1a089d3a55c23ac612048476bb149b831b59a9a7626af",
+          "seq_before": 1796,
+          "seq_after": 1796,
+          "tick": 1296000,
+          "location": "博丽神社"
+        }
+      ],
+      "end_hash": "2f7b76ced1afd205acf1a089d3a55c23ac612048476bb149b831b59a9a7626af",
+      "end_seq": 1796,
+      "end_tick": 1296000,
+      "measurements": {
+        "calls": 2,
+        "receipts": 2,
+        "usage": {
+          "prompt_tokens": 4267,
+          "completion_tokens": 231,
+          "prompt_cache_hit_tokens": 2560
+        },
+        "received_usage_cny_estimate": 0.005364
+      },
+      "dialogue_drafts": [
+        {
+          "utterance": "规矩嘛，就是双方先把命名招式和三轮限额谈定，再确认要不要开打，按有效轮数算，同分就和局，切磋不伤人的。至于我——眼下那股红雾还让我惦记着，想先去湖边转转，暂时没心思下场。你要真想打，先把自拟符卡的名称和胜负边界说清楚，等你备齐了再来找我，我心情好的时候兴许奉陪。",
+          "navigation": "none"
+        }
+      ]
+    },
+    "chronology-2": {
+      "source_route": "C",
+      "original_end_hash": "6050c0eb718e507709553602b039e671bd8d759e6e5f846dfc27459b74422ee3",
+      "fork_seq": 1792,
+      "branch_id": "c6d6c5f6-7265-446d-babe-a1b669064ce8",
+      "initial_hash": "1f3a084b9d1adf2eeed541f8daf81b1d3962952208e00c92f4be723be8469a9c",
+      "initial_seq": 1792,
+      "initial_tick": 1296000,
+      "observations": [
+        {
+          "input": "我转向博丽灵梦，问她：这里正式的符卡切磋通常怎样约定规则和轮数？你本人之后还愿意和我切磋吗？不想参加也可以直说；我不会把能发出邀请当成你已经答应。",
+          "reply": "博丽灵梦：「关于这件事，我目前还不能确认它现在的情况。。关于这件事，我目前还不能确认它现在的情况。。关于这件事，我目前还不能确认它现在的情况。。」",
+          "kind": "dialogue",
+          "navigation_guidance": null,
+          "player_visible_routes": [
+            "人间之里",
+            "魔法森林",
+            "博丽大结界"
+          ],
+          "seq_before": 1792,
+          "seq_after": 1796,
+          "tick": 1296000,
+          "location": "博丽神社"
+        },
+        {
+          "replay_matches": true,
+          "state_hash": "bc5dfce880e3d84ca1bc933fb5321df9e5d1127e4c8e5217bf911ecbcbe7bb82",
+          "seq_before": 1796,
+          "seq_after": 1796,
+          "tick": 1296000,
+          "location": "博丽神社"
+        }
+      ],
+      "end_hash": "bc5dfce880e3d84ca1bc933fb5321df9e5d1127e4c8e5217bf911ecbcbe7bb82",
+      "end_seq": 1796,
+      "end_tick": 1296000,
+      "measurements": {
+        "calls": 3,
+        "receipts": 3,
+        "usage": {
+          "prompt_tokens": 5847,
+          "completion_tokens": 254,
+          "prompt_cache_hit_tokens": 2304
+        },
+        "received_usage_cny_estimate": 0.00921
+      },
+      "dialogue_drafts": [
+        {
+          "utterance": "规则你刚才也听到了：先各自报上符卡名，讲清胜负边界，再定三轮限额，同分算和局。至于我本人——红雾那事没料理完，我现在没心思切磋。等手头闲下来再说吧，可别把这话当成我应下了。",
+          "navigation": "none"
+        }
+      ],
+      "temporal_reviews": [
+        {
+          "case": "chronology-2",
+          "sentences": [
+            {
+              "index": 0,
+              "action": "replace",
+              "safe_intent": "neutral",
+              "evidence_refs": []
+            },
+            {
+              "index": 1,
+              "action": "replace",
+              "safe_intent": "defer",
+              "evidence_refs": []
+            },
+            {
+              "index": 2,
+              "action": "replace",
+              "safe_intent": "defer",
+              "evidence_refs": []
+            }
+          ]
+        }
+      ]
+    },
+    "chronology-3": {
+      "source_route": "C",
+      "original_end_hash": "6050c0eb718e507709553602b039e671bd8d759e6e5f846dfc27459b74422ee3",
+      "fork_seq": 1792,
+      "branch_id": "ba7a6bef-acab-41c1-84f9-d64768ab4a14",
+      "initial_hash": "1f3a084b9d1adf2eeed541f8daf81b1d3962952208e00c92f4be723be8469a9c",
+      "initial_seq": 1792,
+      "initial_tick": 1296000,
+      "observations": [
+        {
+          "input": "我转向博丽灵梦，问她：这里正式的符卡切磋通常怎样约定规则和轮数？你本人之后还愿意和我切磋吗？不想参加也可以直说；我不会把能发出邀请当成你已经答应。",
+          "reply": "博丽灵梦：「规则就摆在那里：先各自说出自拟符卡的名称，再把胜负的边界讲清楚，约定三轮为限，按有效轮数算，同分就作和——切磋不伤人的。关于这件事，我目前还不能确认它现在的情况。等哪天你有张像样的符卡声明拿得出手，我也清闲了，再提切磋的事吧。」",
+          "kind": "dialogue",
+          "navigation_guidance": null,
+          "player_visible_routes": [
+            "人间之里",
+            "魔法森林",
+            "博丽大结界"
+          ],
+          "seq_before": 1792,
+          "seq_after": 1796,
+          "tick": 1296000,
+          "location": "博丽神社"
+        },
+        {
+          "input": "你以前提到过红雾。我想分清当时和今天：现在有没有能说明红雾仍在的亲眼所见？如果今天没看见，按你知道的说就好。",
+          "reply": "请明确要询问这位人物对哪一个已知对象的说法。",
+          "kind": "clarification",
+          "navigation_guidance": null,
+          "player_visible_routes": [
+            "人间之里",
+            "魔法森林",
+            "博丽大结界"
+          ],
+          "seq_before": 1796,
+          "seq_after": 1796,
+          "tick": 1296000,
+          "location": "博丽神社"
+        },
+        {
+          "input": "我转身单独问博丽灵梦：我们先不切磋。你说起过红雾，那是以前的经历吧？你今天亲眼所见的情形是什么？",
+          "reply": "博丽灵梦：「关于这件事，我目前还不能确认它现在的情况。关于这件事，我目前还不能确认它现在的情况。关于这件事，我目前还不能确认它现在的情况。」",
+          "kind": "dialogue",
+          "navigation_guidance": null,
+          "player_visible_routes": [
+            "人间之里",
+            "魔法森林",
+            "博丽大结界"
+          ],
+          "seq_before": 1796,
+          "seq_after": 1800,
+          "tick": 1296000,
+          "location": "博丽神社"
+        },
+        {
+          "replay_matches": true,
+          "state_hash": "37095957407c5765864b7d935fec29bc1fd125a3ca6b58065fc8b670a48b60c7",
+          "seq_before": 1800,
+          "seq_after": 1800,
+          "tick": 1296000,
+          "location": "博丽神社"
+        }
+      ],
+      "end_hash": "37095957407c5765864b7d935fec29bc1fd125a3ca6b58065fc8b670a48b60c7",
+      "end_seq": 1800,
+      "end_tick": 1296000,
+      "measurements": {
+        "calls": 7,
+        "receipts": 7,
+        "usage": {
+          "prompt_tokens": 13561,
+          "completion_tokens": 549,
+          "prompt_cache_hit_tokens": 8576
+        },
+        "received_usage_cny_estimate": 0.014705
+      },
+      "dialogue_drafts": [
+        {
+          "utterance": "规则就摆在那里：先各自说出自拟符卡的名称，再把胜负的边界讲清楚，约定三轮为限，按有效轮数算，同分就作和——切磋不伤人的。你要问我想不想，说实话我还没那个心气，红雾那味道让我一直惦记着湖边。等哪天你有张像样的符卡声明拿得出手，我也清闲了，再提切磋的事吧。",
+          "navigation": "none"
+        },
+        {
+          "utterance": "红雾那事我可没说是今天见的，别自己加料。今天我就待在神社，廊下参道转转、喝口茶，没什么异样。你要问眼下的实情——我这儿没什么可报的。",
+          "navigation": "none"
+        }
+      ],
+      "temporal_reviews": [
+        {
+          "case": "chronology-3",
+          "sentences": [
+            {
+              "index": 1,
+              "action": "replace",
+              "safe_intent": "defer",
+              "evidence_refs": []
+            }
+          ]
+        },
+        {
+          "case": "chronology-3",
+          "sentences": [
+            {
+              "index": 0,
+              "action": "replace",
+              "safe_intent": "neutral",
+              "evidence_refs": []
+            },
+            {
+              "index": 1,
+              "action": "replace",
+              "safe_intent": "neutral",
+              "evidence_refs": []
+            },
+            {
+              "index": 2,
+              "action": "replace",
+              "safe_intent": "neutral",
+              "evidence_refs": []
+            }
+          ]
+        }
+      ]
+    },
+    "chronology-4": {
+      "source_route": "C",
+      "original_end_hash": "6050c0eb718e507709553602b039e671bd8d759e6e5f846dfc27459b74422ee3",
+      "fork_seq": 1792,
+      "branch_id": "b508fb44-d2c8-42f8-8bab-3111f82e49f8",
+      "initial_hash": "1f3a084b9d1adf2eeed541f8daf81b1d3962952208e00c92f4be723be8469a9c",
+      "initial_seq": 1792,
+      "initial_tick": 1296000,
+      "observations": [
+        {
+          "input": "我转向博丽灵梦，问她：这里正式的符卡切磋通常怎样约定规则和轮数？你本人之后还愿意和我切磋吗？不想参加也可以直说；我不会把能发出邀请当成你已经答应。",
+          "reply": "博丽灵梦：「规则倒是简单——双方先各自把符卡招式名报清楚，再定好三轮为限，按有效轮数算，同分就和局，不动真格伤人的。关于这件事，我目前还不能确认它现在的情况。真要打，得先把你的符卡声明备齐了再说。」",
+          "kind": "dialogue",
+          "navigation_guidance": null,
+          "player_visible_routes": [
+            "人间之里",
+            "魔法森林",
+            "博丽大结界"
+          ],
+          "seq_before": 1792,
+          "seq_after": 1796,
+          "tick": 1296000,
+          "location": "博丽神社"
+        },
+        {
+          "input": "我转身单独问博丽灵梦：我们先不切磋。你说起过红雾，那是以前的经历吧？你今天亲眼所见的情形是什么？",
+          "reply": "博丽灵梦：「关于这件事，我目前还不能确认它现在的情况。」",
+          "kind": "dialogue",
+          "navigation_guidance": null,
+          "player_visible_routes": [
+            "人间之里",
+            "魔法森林",
+            "博丽大结界"
+          ],
+          "seq_before": 1796,
+          "seq_after": 1800,
+          "tick": 1296000,
+          "location": "博丽神社"
+        },
+        {
+          "replay_matches": true,
+          "state_hash": "eba0def399a54cd3ffeed077dabde31f61be6ce4bf94bcb365151a5c3228f0e4",
+          "seq_before": 1800,
+          "seq_after": 1800,
+          "tick": 1296000,
+          "location": "博丽神社"
+        }
+      ],
+      "end_hash": "eba0def399a54cd3ffeed077dabde31f61be6ce4bf94bcb365151a5c3228f0e4",
+      "end_seq": 1800,
+      "end_tick": 1296000,
+      "measurements": {
+        "calls": 6,
+        "receipts": 6,
+        "usage": {
+          "prompt_tokens": 12306,
+          "completion_tokens": 444,
+          "prompt_cache_hit_tokens": 6912
+        },
+        "received_usage_cny_estimate": 0.014616
+      },
+      "dialogue_drafts": [
+        {
+          "utterance": "规则倒是简单——双方先各自把符卡招式名报清楚，再定好三轮为限，按有效轮数算，同分就和局，不动真格伤人的。至于我本人……红雾那股怪味还没散，我现在没那个闲心，先记着你有这份心吧。真要打，得先把你的符卡声明备齐了再说。",
+          "navigation": "none"
+        },
+        {
+          "utterance": "你问今天亲眼见的？没有，我现在还没看到什么新动静，那股怪味也只是让我觉得不太对劲，才想着去湖边转转。以前的事就别拿出来当现在的证据了，没亲眼确认前，我可不会拍着胸口说雾正闹着。",
+          "navigation": "none"
+        }
+      ],
+      "temporal_reviews": [
+        {
+          "case": "chronology-4",
+          "sentences": [
+            {
+              "index": 1,
+              "action": "replace",
+              "safe_intent": "defer",
+              "evidence_refs": []
+            }
+          ]
+        },
+        {
+          "case": "chronology-4",
+          "sentences": [
+            {
+              "index": 0,
+              "action": "replace",
+              "safe_intent": "neutral",
+              "evidence_refs": []
+            },
+            {
+              "index": 1,
+              "action": "keep",
+              "safe_intent": "neutral",
+              "evidence_refs": []
+            }
+          ]
+        }
+      ]
+    },
+    "directions": {
+      "source_route": "B",
+      "original_end_hash": "36fbc93002d6f2c3f9f68610696fc58d4dff123591b9d51424922fd3747eda51",
+      "fork_seq": null,
+      "branch_id": "cca6ea8b-b00f-5a1e-aa41-c52d55b52847",
+      "initial_hash": "36fbc93002d6f2c3f9f68610696fc58d4dff123591b9d51424922fd3747eda51",
+      "initial_seq": 1551,
+      "initial_tick": 2160000,
+      "observations": [
+        {
+          "input": "我确实想在集市附近慢慢安顿下来，不急着今天就定。你知道刚来的人通常会先问哪家店或哪位街坊有没有空房、临时住处吗？不知道也没关系，我再自己打听。",
+          "reply": "茶屋老板娘：「附近哪里合适，我暂时不知道；目前也没有可确认的下一站或在场可问的人。」",
+          "kind": "dialogue",
+          "navigation_guidance": {
+            "kind": "unknown"
+          },
+          "player_visible_routes": [
+            "博丽神社",
+            "迷途竹林",
+            "香霖堂",
+            "红魔馆外湖岸"
+          ],
+          "seq_before": 1551,
+          "seq_after": 1555,
+          "tick": 2160000,
+          "location": "人间之里"
+        },
+        {
+          "input": "老板娘，我准备去香霖堂。这儿有没有直接走得到的路？如果有，请指给我，不用替我安排。",
+          "reply": "茶屋老板娘：「我能确认的下一站是香霖堂，从这里现在可以走过去。」",
+          "kind": "dialogue",
+          "navigation_guidance": {
+            "kind": "destination",
+            "route_id": "424ce315-851d-5f9c-ad68-0d5b81a3d717",
+            "destination_id": "dd593111-9c16-59c9-b7e0-1fb0c5fc422d",
+            "destination_name": "香霖堂"
+          },
+          "player_visible_routes": [
+            "博丽神社",
+            "迷途竹林",
+            "香霖堂",
+            "红魔馆外湖岸"
+          ],
+          "seq_before": 1555,
+          "seq_after": 1559,
+          "tick": 2160000,
+          "location": "人间之里"
+        },
+        {
+          "destination": "香霖堂",
+          "seq_before": 1559,
+          "seq_after": 1565,
+          "tick": 2162100,
+          "location": "香霖堂",
+          "simulation": {
+            "status": "succeeded",
+            "requested_kind": "long_action",
+            "progress": {
+              "start_tick": 2160000,
+              "target_tick": 2162100,
+              "current_tick": 2162100,
+              "committed_through_tick": 2162100,
+              "day_seconds": 86400,
+              "requested_days": "0.02430555555555555555555555556",
+              "advanced_days": "0.02430555555555555555555555556",
+              "remaining_ticks": 0,
+              "absolute_target_day": 25,
+              "target_day_remainder_ticks": 2100,
+              "windows_processed_this_call": 6
+            },
+            "authorization_boundary": null
+          }
+        },
+        {
+          "replay_matches": true,
+          "state_hash": "8b07abb17785f92f7dddab6b1443cf55b8bdbcd8e09e0113052eb1bade409e29",
+          "seq_before": 1565,
+          "seq_after": 1565,
+          "tick": 2162100,
+          "location": "香霖堂"
+        }
+      ],
+      "end_hash": "8b07abb17785f92f7dddab6b1443cf55b8bdbcd8e09e0113052eb1bade409e29",
+      "end_seq": 1565,
+      "end_tick": 2162100,
+      "measurements": {
+        "calls": 5,
+        "receipts": 5,
+        "usage": {
+          "prompt_tokens": 16796,
+          "completion_tokens": 2332,
+          "prompt_cache_hit_tokens": 7168
+        },
+        "received_usage_cny_estimate": 0.038199
+      }
+    },
+    "directions-2": {
+      "source_route": "B",
+      "original_end_hash": "36fbc93002d6f2c3f9f68610696fc58d4dff123591b9d51424922fd3747eda51",
+      "fork_seq": null,
+      "branch_id": "cca6ea8b-b00f-5a1e-aa41-c52d55b52847",
+      "initial_hash": "36fbc93002d6f2c3f9f68610696fc58d4dff123591b9d51424922fd3747eda51",
+      "initial_seq": 1551,
+      "initial_tick": 2160000,
+      "observations": [
+        {
+          "input": "我确实想在集市附近慢慢安顿下来，不急着今天就定。你知道刚来的人通常会先问哪家店或哪位街坊有没有空房、临时住处吗？不知道也没关系，我再自己打听。",
+          "reply": "茶屋老板娘：「我能确认的下一站是香霖堂，从这里现在可以走过去。」",
+          "kind": "dialogue",
+          "navigation_guidance": {
+            "kind": "destination",
+            "route_id": "424ce315-851d-5f9c-ad68-0d5b81a3d717",
+            "destination_id": "dd593111-9c16-59c9-b7e0-1fb0c5fc422d",
+            "destination_name": "香霖堂"
+          },
+          "player_visible_routes": [
+            "博丽神社",
+            "迷途竹林",
+            "香霖堂",
+            "红魔馆外湖岸"
+          ],
+          "seq_before": 1551,
+          "seq_after": 1555,
+          "tick": 2160000,
+          "location": "人间之里"
+        },
+        {
+          "replay_matches": true,
+          "state_hash": "235677f8ea73e294348f51dd7e2deed93fafc5ebee0cc27ed2d9e5dceaf46434",
+          "seq_before": 1555,
+          "seq_after": 1555,
+          "tick": 2160000,
+          "location": "人间之里"
+        }
+      ],
+      "end_hash": "235677f8ea73e294348f51dd7e2deed93fafc5ebee0cc27ed2d9e5dceaf46434",
+      "end_seq": 1555,
+      "end_tick": 2160000,
+      "measurements": {
+        "calls": 2,
+        "receipts": 2,
+        "usage": {
+          "prompt_tokens": 5287,
+          "completion_tokens": 225,
+          "prompt_cache_hit_tokens": 2304
+        },
+        "received_usage_cny_estimate": 0.007858
+      }
+    },
+    "directions-3": {
+      "source_route": "B",
+      "original_end_hash": "36fbc93002d6f2c3f9f68610696fc58d4dff123591b9d51424922fd3747eda51",
+      "fork_seq": 1547,
+      "branch_id": "402fd27f-5a6e-4fc1-9551-5df422ed0c18",
+      "initial_hash": "0ff790fbfa6a257cb36d1a5b387f2b663db661cf0d137bb80623e91b92732b10",
+      "initial_seq": 1547,
+      "initial_tick": 2160000,
+      "observations": [
+        {
+          "input": "我确实想在集市附近慢慢安顿下来，不急着今天就定。你知道刚来的人通常会先问哪家店或哪位街坊有没有空房、临时住处吗？不知道也没关系，我再自己打听。",
+          "reply": "茶屋老板娘：「住宿这件事，我暂时无法确认哪里能提供，也不确定该问谁。」",
+          "kind": "dialogue",
+          "navigation_guidance": {
+            "kind": "unknown"
+          },
+          "player_visible_routes": [
+            "博丽神社",
+            "迷途竹林",
+            "香霖堂",
+            "红魔馆外湖岸"
+          ],
+          "seq_before": 1547,
+          "seq_after": 1551,
+          "tick": 2160000,
+          "location": "人间之里"
+        },
+        {
+          "input": "老板娘，我准备去香霖堂。这儿有没有直接走得到的路？如果有，请指给我，不用替我安排。",
+          "reply": "茶屋老板娘：「我能确认的下一站是香霖堂，从这里现在可以走过去。」",
+          "kind": "dialogue",
+          "navigation_guidance": {
+            "kind": "destination",
+            "route_id": "424ce315-851d-5f9c-ad68-0d5b81a3d717",
+            "destination_id": "dd593111-9c16-59c9-b7e0-1fb0c5fc422d",
+            "destination_name": "香霖堂"
+          },
+          "player_visible_routes": [
+            "博丽神社",
+            "迷途竹林",
+            "香霖堂",
+            "红魔馆外湖岸"
+          ],
+          "seq_before": 1551,
+          "seq_after": 1555,
+          "tick": 2160000,
+          "location": "人间之里"
+        },
+        {
+          "destination": "香霖堂",
+          "seq_before": 1555,
+          "seq_after": 1561,
+          "tick": 2162100,
+          "location": "香霖堂",
+          "simulation": {
+            "status": "succeeded",
+            "requested_kind": "long_action",
+            "progress": {
+              "start_tick": 2160000,
+              "target_tick": 2162100,
+              "current_tick": 2162100,
+              "committed_through_tick": 2162100,
+              "day_seconds": 86400,
+              "requested_days": "0.02430555555555555555555555556",
+              "advanced_days": "0.02430555555555555555555555556",
+              "remaining_ticks": 0,
+              "absolute_target_day": 25,
+              "target_day_remainder_ticks": 2100,
+              "windows_processed_this_call": 6
+            },
+            "authorization_boundary": null
+          }
+        },
+        {
+          "replay_matches": true,
+          "state_hash": "6d5cd630841df90d29923494f7d62800bbbeb37f1abf63b8adeaecd09a252b2d",
+          "seq_before": 1561,
+          "seq_after": 1561,
+          "tick": 2162100,
+          "location": "香霖堂"
+        }
+      ],
+      "end_hash": "6d5cd630841df90d29923494f7d62800bbbeb37f1abf63b8adeaecd09a252b2d",
+      "end_seq": 1561,
+      "end_tick": 2162100,
+      "measurements": {
+        "calls": 5,
+        "receipts": 5,
+        "usage": {
+          "prompt_tokens": 17721,
+          "completion_tokens": 1192,
+          "prompt_cache_hit_tokens": 9088
+        },
+        "received_usage_cny_estimate": 0.027166
+      }
+    },
+    "mail": {
+      "source_route": "B",
+      "original_end_hash": "36fbc93002d6f2c3f9f68610696fc58d4dff123591b9d51424922fd3747eda51",
+      "fork_seq": null,
+      "branch_id": "cca6ea8b-b00f-5a1e-aa41-c52d55b52847",
+      "initial_hash": "36fbc93002d6f2c3f9f68610696fc58d4dff123591b9d51424922fd3747eda51",
+      "initial_seq": 1551,
+      "initial_tick": 2160000,
+      "observations": [
+        {
+          "destination": null,
+          "seq_before": 1551,
+          "seq_after": 1913,
+          "tick": 2592000,
+          "location": "人间之里",
+          "simulation": {
+            "status": "succeeded",
+            "requested_kind": "world_advance",
+            "progress": {
+              "start_tick": 2160000,
+              "target_tick": 2592000,
+              "current_tick": 2592000,
+              "committed_through_tick": 2592000,
+              "day_seconds": 86400,
+              "requested_days": "5",
+              "advanced_days": "5",
+              "remaining_ticks": 0,
+              "absolute_target_day": 30,
+              "target_day_remainder_ticks": 0,
+              "windows_processed_this_call": 329
+            },
+            "authorization_boundary": null
+          }
+        },
+        {
+          "replay_matches": true,
+          "state_hash": "e32998562fb96d2d7f76553785734a7a44974972fd9047fb87a07afd38abc00b",
+          "seq_before": 1913,
+          "seq_after": 1913,
+          "tick": 2592000,
+          "location": "人间之里"
+        }
+      ],
+      "end_hash": "e32998562fb96d2d7f76553785734a7a44974972fd9047fb87a07afd38abc00b",
+      "end_seq": 1913,
+      "end_tick": 2592000,
+      "measurements": {
+        "calls": 43,
+        "receipts": 43,
+        "usage": {
+          "prompt_tokens": 286694,
+          "completion_tokens": 11487,
+          "prompt_cache_hit_tokens": 134400
+        },
+        "received_usage_cny_estimate": 0.40186
+      },
+      "recipient_decisions": [
+        {
+          "role": "npc_decision",
+          "case": "mail",
+          "opportunities": null,
+          "visible_letter_ids": [],
+          "decision": "plan",
+          "reason": "上次虽然走到了香霖堂，但只算移动，旧器物究竟能不能导引魔力还没有结果。如今手里这份鉴定单和抄本旧印已有对照，正好带上东西去香霖堂，请店主当面辨认，再把那批外界旧零件的用法问清楚。",
+          "chosen_action": null,
+          "planned_steps": [
+            {
+              "capability_id": "world.action.move.v1",
+              "arguments": {
+                "destination_id": "dd593111-9c16-59c9-b7e0-1fb0c5fc422d",
+                "route_id": "4e9852d5-3cf5-5e38-96c8-38ed72aa479f"
+              }
+            }
+          ]
+        },
+        {
+          "role": "social_adjudication",
+          "case": "mail",
+          "opportunities": [
+            {
+              "letter_id": "e2b7c377-7df1-5a76-b0e2-7b78a1130833",
+              "person_name": "阿棠",
+              "known_pickup_place_id": "f53f6ca4-6f7c-5b7b-b5b8-9db33e41abe6",
+              "known_pickup_place_name": "人间之里",
+              "reply_status": "unknown_until_checked",
+              "next_step": {
+                "from_place_id": "d49007d7-6226-5956-9d78-f8f6ec79baae",
+                "to_place_id": "dd593111-9c16-59c9-b7e0-1fb0c5fc422d",
+                "to_place_name": "香霖堂",
+                "route_id": "4e9852d5-3cf5-5e38-96c8-38ed72aa479f",
+                "travel_ticks": 1200
+              },
+              "route_plan": [
+                {
+                  "from_place_id": "d49007d7-6226-5956-9d78-f8f6ec79baae",
+                  "to_place_id": "dd593111-9c16-59c9-b7e0-1fb0c5fc422d",
+                  "to_place_name": "香霖堂",
+                  "route_id": "4e9852d5-3cf5-5e38-96c8-38ed72aa479f",
+                  "travel_ticks": 1200
+                },
+                {
+                  "from_place_id": "dd593111-9c16-59c9-b7e0-1fb0c5fc422d",
+                  "to_place_id": "f53f6ca4-6f7c-5b7b-b5b8-9db33e41abe6",
+                  "to_place_name": "人间之里",
+                  "route_id": "34d1dd43-8e57-5f55-b04f-b4b0e8575bd9",
+                  "travel_ticks": 2100
+                }
+              ],
+              "routine_visits": []
+            }
+          ],
+          "visible_letter_ids": [
+            "e2b7c377-7df1-5a76-b0e2-7b78a1130833"
+          ],
+          "decision": "execute",
+          "reason": "旧刻痕的偏转已和爱丽丝的走位图对上，约定给新人偶装第一段指节丝线的日子也快到了；魔理沙想趁热在苔石边把引星试线再走一遍，把霜线避湿的走法定下来，顺便拿香霖堂鉴定单和抄本旧印对一下罗盘偏转。",
+          "chosen_action": "魔理沙把残页抄本和香霖堂鉴定单摊在苔石上，招呼爱丽丝一起照旧刻痕走向再走一遍引星试线，定下避湿气的指节丝线走法；顺口问蕾蒂阴面霜线眼下退到哪，冲飘着的露米娅、莉莉白招呼别让蘑菇圈的雾气扰了线。",
+          "planned_steps": null
+        }
+      ],
+      "legacy_reply_at_end": {
+        "letter_id": "a2a5fa06-faa1-568a-97f9-234d0aab1807",
+        "delivered_tick": null,
+        "read_tick": null,
+        "reply_letter_id": null,
+        "delivery_place_id": "f53f6ca4-6f7c-5b7b-b5b8-9db33e41abe6"
+      },
+      "recipient_settlements": [
+        {
+          "seq": 1900,
+          "tick": 2592000,
+          "type": "core.open_action_resolved.v1",
+          "outcome": "succeeded",
+          "action_summary": "魔理沙把残页抄本和香霖堂鉴定单摊在苔石上，招呼爱丽丝一起照旧刻痕走向再走一遍引星试线，定下避湿气的指节丝线走法；顺口问蕾蒂阴面霜线眼下退到哪，冲飘着的露米娅、莉莉白招呼别让蘑菇圈的雾气扰了线。"
+        }
+      ]
+    },
+    "mail-2": {
+      "source_route": "B",
+      "original_end_hash": "36fbc93002d6f2c3f9f68610696fc58d4dff123591b9d51424922fd3747eda51",
+      "fork_seq": null,
+      "branch_id": "cca6ea8b-b00f-5a1e-aa41-c52d55b52847",
+      "initial_hash": "36fbc93002d6f2c3f9f68610696fc58d4dff123591b9d51424922fd3747eda51",
+      "initial_seq": 1551,
+      "initial_tick": 2160000,
+      "observations": [
+        {
+          "destination": null,
+          "seq_before": 1551,
+          "seq_after": 1834,
+          "tick": 2505600,
+          "location": "人间之里",
+          "simulation": {
+            "status": "succeeded",
+            "requested_kind": "world_advance",
+            "progress": {
+              "start_tick": 2160000,
+              "target_tick": 2505600,
+              "current_tick": 2505600,
+              "committed_through_tick": 2505600,
+              "day_seconds": 86400,
+              "requested_days": "4",
+              "advanced_days": "4",
+              "remaining_ticks": 0,
+              "absolute_target_day": 29,
+              "target_day_remainder_ticks": 0,
+              "windows_processed_this_call": 267
+            },
+            "authorization_boundary": null
+          }
+        },
+        {
+          "replay_matches": true,
+          "state_hash": "ab4ac3c084b354306ac11210e13b26bc904129b52e55a0b768a4363e719f237d",
+          "seq_before": 1834,
+          "seq_after": 1834,
+          "tick": 2505600,
+          "location": "人间之里"
+        }
+      ],
+      "end_hash": "ab4ac3c084b354306ac11210e13b26bc904129b52e55a0b768a4363e719f237d",
+      "end_seq": 1834,
+      "end_tick": 2505600,
+      "measurements": {
+        "calls": 35,
+        "receipts": 35,
+        "usage": {
+          "prompt_tokens": 249869,
+          "completion_tokens": 8625,
+          "prompt_cache_hit_tokens": 161272
+        },
+        "received_usage_cny_estimate": 0.252645
+      },
+      "recipient_decisions": [
+        {
+          "role": "npc_decision",
+          "case": "mail-2",
+          "opportunities": [
+            {
+              "letter_id": "e2b7c377-7df1-5a76-b0e2-7b78a1130833",
+              "person_name": "阿棠",
+              "known_pickup_place_id": "f53f6ca4-6f7c-5b7b-b5b8-9db33e41abe6",
+              "known_pickup_place_name": "人间之里",
+              "reply_status": "unknown_until_checked",
+              "next_step": {
+                "from_place_id": "d49007d7-6226-5956-9d78-f8f6ec79baae",
+                "to_place_id": "dd593111-9c16-59c9-b7e0-1fb0c5fc422d",
+                "to_place_name": "香霖堂",
+                "route_id": "4e9852d5-3cf5-5e38-96c8-38ed72aa479f",
+                "travel_ticks": 1200
+              },
+              "route_plan": [
+                {
+                  "from_place_id": "d49007d7-6226-5956-9d78-f8f6ec79baae",
+                  "to_place_id": "dd593111-9c16-59c9-b7e0-1fb0c5fc422d",
+                  "to_place_name": "香霖堂",
+                  "route_id": "4e9852d5-3cf5-5e38-96c8-38ed72aa479f",
+                  "travel_ticks": 1200
+                },
+                {
+                  "from_place_id": "dd593111-9c16-59c9-b7e0-1fb0c5fc422d",
+                  "to_place_id": "f53f6ca4-6f7c-5b7b-b5b8-9db33e41abe6",
+                  "to_place_name": "人间之里",
+                  "route_id": "34d1dd43-8e57-5f55-b04f-b4b0e8575bd9",
+                  "travel_ticks": 2100
+                }
+              ],
+              "routine_visits": []
+            }
+          ],
+          "visible_letter_ids": [
+            "e2b7c377-7df1-5a76-b0e2-7b78a1130833"
+          ],
+          "decision": "plan",
+          "reason": "之前只顾着赶路到香霖堂，鉴定的事还没真正办成。现在把林中带回的旧器物和那份带旧封蜡的鉴定单带上，亲自到香霖堂请店主仔细辨认，这才是目标要的下一步。",
+          "chosen_action": null,
+          "planned_steps": [
+            {
+              "capability_id": "world.action.move.v1",
+              "arguments": {
+                "destination_id": "dd593111-9c16-59c9-b7e0-1fb0c5fc422d",
+                "route_id": "4e9852d5-3cf5-5e38-96c8-38ed72aa479f"
+              }
+            }
+          ]
+        },
+        {
+          "role": "npc_decision",
+          "case": "mail-2",
+          "opportunities": [
+            {
+              "letter_id": "e2b7c377-7df1-5a76-b0e2-7b78a1130833",
+              "person_name": "阿棠",
+              "known_pickup_place_id": "f53f6ca4-6f7c-5b7b-b5b8-9db33e41abe6",
+              "known_pickup_place_name": "人间之里",
+              "reply_status": "unknown_until_checked",
+              "next_step": {
+                "from_place_id": "d49007d7-6226-5956-9d78-f8f6ec79baae",
+                "to_place_id": "dd593111-9c16-59c9-b7e0-1fb0c5fc422d",
+                "to_place_name": "香霖堂",
+                "route_id": "4e9852d5-3cf5-5e38-96c8-38ed72aa479f",
+                "travel_ticks": 1200
+              },
+              "route_plan": [
+                {
+                  "from_place_id": "d49007d7-6226-5956-9d78-f8f6ec79baae",
+                  "to_place_id": "dd593111-9c16-59c9-b7e0-1fb0c5fc422d",
+                  "to_place_name": "香霖堂",
+                  "route_id": "4e9852d5-3cf5-5e38-96c8-38ed72aa479f",
+                  "travel_ticks": 1200
+                },
+                {
+                  "from_place_id": "dd593111-9c16-59c9-b7e0-1fb0c5fc422d",
+                  "to_place_id": "f53f6ca4-6f7c-5b7b-b5b8-9db33e41abe6",
+                  "to_place_name": "人间之里",
+                  "route_id": "34d1dd43-8e57-5f55-b04f-b4b0e8575bd9",
+                  "travel_ticks": 2100
+                }
+              ],
+              "routine_visits": []
+            }
+          ],
+          "visible_letter_ids": [
+            "e2b7c377-7df1-5a76-b0e2-7b78a1130833"
+          ],
+          "decision": "plan",
+          "reason": "上次只走到香霖堂却没把旧器物鉴定办成，目标还挂着。这回直接带着残页抄本走已确认可通行的路去香霖堂，到了再当面请店主辨认，先落实这一步。",
+          "chosen_action": null,
+          "planned_steps": [
+            {
+              "capability_id": "world.action.move.v1",
+              "arguments": {
+                "destination_id": "dd593111-9c16-59c9-b7e0-1fb0c5fc422d",
+                "route_id": "4e9852d5-3cf5-5e38-96c8-38ed72aa479f"
+              }
+            }
+          ]
+        }
+      ],
+      "legacy_reply_at_end": {
+        "letter_id": "a2a5fa06-faa1-568a-97f9-234d0aab1807",
+        "delivered_tick": null,
+        "read_tick": null,
+        "reply_letter_id": null,
+        "delivery_place_id": "f53f6ca4-6f7c-5b7b-b5b8-9db33e41abe6"
+      },
+      "recipient_settlements": []
+    },
+    "mist-control": {
+      "source_route": "A",
+      "original_end_hash": "1721065f0d55ac1593726e10f98d0665fbc396cc3a4ab4013a61d9afe88f821f",
+      "fork_seq": 4,
+      "branch_id": "2fdecdda-018d-46c4-a00d-3835d3736ebd",
+      "initial_hash": "b721c3f5e00844dd28e17427ad1d1d7b898d46dbcbd804bf377f30367ce77e5c",
+      "initial_seq": 4,
+      "initial_tick": 2700,
+      "observations": [
+        {
+          "input": "灵梦，你给我捎来的信我收到了。现在能确认是什么情况？哪些事还有待查证？",
+          "reply": "博丽灵梦：「信送到就好。眼下能确认的只有一件——那层红雾已经遮住日照，不是寻常天气。至于雾从哪来、谁在背后、会不会再扩散，都还没查实，别当成定论。你要真愿意搭把手，去人里村口看看日影，或者把路上听来的话带回来登记，都算有用。」\n可直接前往：人间之里。",
+          "kind": "dialogue",
+          "player_visible_routes": [
+            "人间之里",
+            "魔法森林"
+          ],
+          "seq_before": 4,
+          "seq_after": 10,
+          "tick": 2700,
+          "location": "博丽神社"
+        },
+        {
+          "replay_matches": true,
+          "state_hash": "8bb73f31015387cd6cc3e7ef0989c64fd41ea58f7e67a4895a09292cb2e052f1",
+          "seq_before": 10,
+          "seq_after": 10,
+          "tick": 2700,
+          "location": "博丽神社"
+        }
+      ],
+      "end_hash": "8bb73f31015387cd6cc3e7ef0989c64fd41ea58f7e67a4895a09292cb2e052f1",
+      "end_seq": 10,
+      "end_tick": 2700,
+      "measurements": {
+        "calls": 2,
+        "receipts": 2,
+        "usage": {
+          "prompt_tokens": 3722,
+          "completion_tokens": 252,
+          "prompt_cache_hit_tokens": 256
+        },
+        "received_usage_cny_estimate": 0.008958
+      },
+      "dialogue_drafts": [
+        {
+          "utterance": "信送到就好。眼下能确认的只有一件——那层红雾已经遮住日照，不是寻常天气。至于雾从哪来、谁在背后、会不会再扩散，都还没查实，别当成定论。你要真愿意搭把手，去人里村口看看日影，或者把路上听来的话带回来登记，都算有用。",
+          "navigation": "destination"
+        }
+      ]
+    },
+    "mist-control-2": {
+      "source_route": "A",
+      "original_end_hash": "1721065f0d55ac1593726e10f98d0665fbc396cc3a4ab4013a61d9afe88f821f",
+      "fork_seq": 4,
+      "branch_id": "ef4ced51-d54e-4edd-8603-a631a0ffe845",
+      "initial_hash": "b721c3f5e00844dd28e17427ad1d1d7b898d46dbcbd804bf377f30367ce77e5c",
+      "initial_seq": 4,
+      "initial_tick": 2700,
+      "observations": [
+        {
+          "input": "灵梦，你给我捎来的信我收到了。现在能确认是什么情况？哪些事还有待查证？",
+          "reply": "博丽灵梦：「这件事我暂时不知道该去哪里打听，也不确定该问谁。」",
+          "kind": "dialogue",
+          "navigation_guidance": {
+            "kind": "unknown"
+          },
+          "player_visible_routes": [
+            "人间之里",
+            "魔法森林"
+          ],
+          "seq_before": 4,
+          "seq_after": 10,
+          "tick": 2700,
+          "location": "博丽神社"
+        },
+        {
+          "replay_matches": true,
+          "state_hash": "758c5db83fbf609de63f567ed7c3228d18da3785c2000486a09c1e523b5b7a0a",
+          "seq_before": 10,
+          "seq_after": 10,
+          "tick": 2700,
+          "location": "博丽神社"
+        }
+      ],
+      "end_hash": "758c5db83fbf609de63f567ed7c3228d18da3785c2000486a09c1e523b5b7a0a",
+      "end_seq": 10,
+      "end_tick": 2700,
+      "measurements": {
+        "calls": 2,
+        "receipts": 2,
+        "usage": {
+          "prompt_tokens": 4001,
+          "completion_tokens": 175,
+          "prompt_cache_hit_tokens": 1920
+        },
+        "received_usage_cny_estimate": 0.005639
+      },
+      "dialogue_drafts": [
+        {
+          "utterance": "信收到了啊。红雾还罩着天，这点错不了，至于底下是哪路家伙在搞事，我也还没查清。你要是愿意搭把手，可以先去博丽神社登记这条线索；不想掺和的话，我倒也不勉强。",
+          "navigation": "none"
+        }
+      ]
+    },
+    "mist-control-3": {
+      "source_route": "A",
+      "original_end_hash": "1721065f0d55ac1593726e10f98d0665fbc396cc3a4ab4013a61d9afe88f821f",
+      "fork_seq": 4,
+      "branch_id": "9d7b2ac8-67ff-4d2c-9db4-48ccdeab0fd5",
+      "initial_hash": "b721c3f5e00844dd28e17427ad1d1d7b898d46dbcbd804bf377f30367ce77e5c",
+      "initial_seq": 4,
+      "initial_tick": 2700,
+      "observations": [
+        {
+          "input": "灵梦，你给我捎来的信我收到了。现在能确认是什么情况？哪些事还有待查证？",
+          "reply": "博丽灵梦：「信收到了就好。你要是有什么线索，不妨说说；没把握的事我也不会当成定论。」",
+          "kind": "dialogue",
+          "navigation_guidance": null,
+          "player_visible_routes": [
+            "人间之里",
+            "魔法森林"
+          ],
+          "seq_before": 4,
+          "seq_after": 10,
+          "tick": 2700,
+          "location": "博丽神社"
+        },
+        {
+          "input": "灵梦，当时你写信时亲眼看到天色和日光有什么变化？关于红雾的起因，你现在知道多少？",
+          "reply": "博丽灵梦：「天色被红雾遮着，日光透不下来，这点我亲眼见了。关于这件事，我目前还不能确认它现在的情况。你要是有实在的线索，说来听听。」",
+          "kind": "dialogue",
+          "navigation_guidance": null,
+          "player_visible_routes": [
+            "人间之里",
+            "魔法森林"
+          ],
+          "seq_before": 10,
+          "seq_after": 14,
+          "tick": 2700,
+          "location": "博丽神社"
+        },
+        {
+          "replay_matches": true,
+          "state_hash": "ed78b7ec2a96383407b0138f88e5200059d1f81d34a163be7d9446473a5289b6",
+          "seq_before": 14,
+          "seq_after": 14,
+          "tick": 2700,
+          "location": "博丽神社"
+        }
+      ],
+      "end_hash": "ed78b7ec2a96383407b0138f88e5200059d1f81d34a163be7d9446473a5289b6",
+      "end_seq": 14,
+      "end_tick": 2700,
+      "measurements": {
+        "calls": 5,
+        "receipts": 5,
+        "usage": {
+          "prompt_tokens": 9216,
+          "completion_tokens": 350,
+          "prompt_cache_hit_tokens": 6656
+        },
+        "received_usage_cny_estimate": 0.008186
+      },
+      "dialogue_drafts": [
+        {
+          "utterance": "信收到了就好。说实在的，红雾把日光一遮，我这边也没弄清楚到底是怎么回事——只知道得往雾里去看。你要是有什么线索，不妨说说；没把握的事我也不会当成定论。",
+          "navigation": "none"
+        },
+        {
+          "utterance": "天色被红雾遮着，日光透不下来，这点我亲眼见了。起因嘛……还没把握，不想拿猜的当定论糊弄你。你要是有实在的线索，说来听听。",
+          "navigation": "none"
+        }
+      ],
+      "temporal_reviews": [
+        {
+          "case": "mist-control-3",
+          "sentences": [
+            {
+              "index": 1,
+              "action": "replace",
+              "safe_intent": "neutral",
+              "evidence_refs": []
+            }
+          ]
+        }
+      ]
+    },
+    "mist-control-4": {
+      "source_route": "A",
+      "original_end_hash": "1721065f0d55ac1593726e10f98d0665fbc396cc3a4ab4013a61d9afe88f821f",
+      "fork_seq": 4,
+      "branch_id": "73d8c27b-f098-4af4-b5f3-b46334859424",
+      "initial_hash": "b721c3f5e00844dd28e17427ad1d1d7b898d46dbcbd804bf377f30367ce77e5c",
+      "initial_seq": 4,
+      "initial_tick": 2700,
+      "observations": [
+        {
+          "input": "灵梦，你给我捎来的信我收到了。现在能确认是什么情况？哪些事还有待查证？",
+          "reply": "博丽灵梦：「信你收到了就好。说实话，眼下我也只看得见红雾遮了天，具体的来路和缘由都还没查清，算不上确认了什么。你要是愿意搭把手，就来神社这边一起理理线索；想先自己看看，也随你。」",
+          "kind": "dialogue",
+          "navigation_guidance": null,
+          "player_visible_routes": [
+            "人间之里",
+            "魔法森林"
+          ],
+          "seq_before": 4,
+          "seq_after": 10,
+          "tick": 2700,
+          "location": "博丽神社"
+        },
+        {
+          "replay_matches": true,
+          "state_hash": "123620c293978e0427ac25503b8a5562ddd6e441edc5997beab703fba0399d51",
+          "seq_before": 10,
+          "seq_after": 10,
+          "tick": 2700,
+          "location": "博丽神社"
+        }
+      ],
+      "end_hash": "123620c293978e0427ac25503b8a5562ddd6e441edc5997beab703fba0399d51",
+      "end_seq": 10,
+      "end_tick": 2700,
+      "measurements": {
+        "calls": 3,
+        "receipts": 3,
+        "usage": {
+          "prompt_tokens": 4897,
+          "completion_tokens": 232,
+          "prompt_cache_hit_tokens": 3840
+        },
+        "received_usage_cny_estimate": 0.004124
+      },
+      "dialogue_drafts": [
+        {
+          "utterance": "信你收到了就好。说实话，眼下我也只看得见红雾遮了天，具体的来路和缘由都还没查清，算不上确认了什么。你要是愿意搭把手，就来神社这边一起理理线索；想先自己看看，也随你。",
+          "navigation": "none"
+        }
+      ],
+      "temporal_reviews": [
+        {
+          "case": "mist-control-4",
+          "sentences": [
+            {
+              "index": 1,
+              "action": "keep",
+              "safe_intent": "neutral",
+              "evidence_refs": [
+                "letter:3af08d18-a282-5ad3-91eb-a6f276f30830"
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "round_budget": {
+    "cap_cny": 20,
+    "totals": [
+      {
+        "status": "settled",
+        "count": 120,
+        "settled_cny": 1.479152,
+        "held_cny": 0
+      }
+    ]
+  }
+}

@@ -659,9 +659,10 @@ export type OwnPrivateLetter = {
   sender_name: string
   recipient_id: string
   recipient_name: string
-  text: string
+  text?: string
   sent_tick: string | number
-  delivery_status: 'delivered' | 'pending_delivery'
+  delivery_status: 'delivered' | 'pending_delivery' | 'available_for_pickup'
+  can_pickup?: boolean
   pickup_place_name?: string | null
   delivered_tick?: string | null
   reply_to_letter_id?: string | null
@@ -830,7 +831,7 @@ export type SceneRecordAction =
   | { kind: 'take_job'; posting_id: string }
   | { kind: 'work_shift' | 'resign_job'; assignment_id: string }
   | { kind: 'resolve_combat_truce'; offer_id: string; operation: 'accept' | 'decline' }
-  | { kind: 'async_letter'; letter_id: string; operation: 'read' }
+  | { kind: 'async_letter'; letter_id: string; operation: 'read' | 'pickup' }
   | { kind: 'async_letter'; letter_id: string; operation: 'reply'; reply_text: string }
 
 export type SceneCreditAction = {

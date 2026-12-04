@@ -768,6 +768,22 @@ def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -
                 if expected != letter or event.related_letter is not None:
                     raise InvalidEvent("A read receipt must make only its exact one-revision change.")
                 letters = [expected if row.letter_id == expected.letter_id else row for row in letters]
+            elif event.operation == "pickup":
+                if (
+                    existing is None or existing.revision != event.expected_revision
+                    or existing.recipient_id != actor.id or existing.delivery_method != "local_pickup"
+                    or existing.delivered_tick is not None or existing.delivery_place_id != actor.location_id
+                    or existing.sent_tick > state.current_tick
+                ):
+                    raise InvalidEvent("A pickup receipt requires the recipient at their pending physical letter.")
+                expected = existing.model_copy(update={
+                    "delivered_tick": state.current_tick,
+                    "revision": existing.revision + 1,
+                    "last_event_id": event.event_id,
+                })
+                if expected != letter or event.related_letter is not None:
+                    raise InvalidEvent("A pickup receipt must make only its exact one-revision delivery change.")
+                letters = [expected if row.letter_id == expected.letter_id else row for row in letters]
             else:
                 if existing is not None or letter.sender_id != actor.id:
                     raise InvalidEvent("A new async letter must have a unique ID and match its active sender.")

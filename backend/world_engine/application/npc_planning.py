@@ -36,6 +36,7 @@ from world_engine.agents.knowledge import AgentKnowledge, build_agent_knowledge
 from world_engine.application.relationship_decisions import _own_known_commitments
 from world_engine.application.npc_plan_semantic_review import review_npc_plan
 from world_engine.application.visibility import project_player_state
+from world_engine.application.temporal_context import build_temporal_context, knowledge_temporal_source_type
 from world_engine.domain.components import (
     GoalCondition,
     GoalRecord,
@@ -51,6 +52,7 @@ from world_engine.domain.components import (
 from world_engine.domain.investigation import entity_visible_to_actor
 from world_engine.domain.errors import InvalidEvent
 from world_engine.application.npc_conversation_context import conversation_history
+from world_engine.application.mail_context import mail_check_opportunities, npc_private_letter_context
 from world_engine.domain.remote_contact import remote_contacts
 from world_engine.domain.social_requests import private_speech_utterance, social_response_anchor_id
 from world_engine.domain.npc_social_response import (
@@ -1182,6 +1184,8 @@ def _decision_context(
         for entity_id, entity in sorted(selected_entities, key=lambda item: item[0])
     }
     market_view = _planning_market_view(state, actor.id, projection)
+    private_letters = npc_private_letter_context(state, actor.id)
+    known_mail_checks = mail_check_opportunities(state, actor, private_letters)
     safe_view = {
         "tick": state.current_tick,
         "entities": bounded_entities,
@@ -1199,8 +1203,15 @@ def _decision_context(
         "own_promises": _planning_promises(state, actor, projection, knowledge),
         "own_private_gifts": _planning_private_gifts(projection, actor_id=actor.id, limit=16),
         "own_recent_private_gift_outcomes": _planning_private_gift_outcomes(projection, actor_id=actor.id, limit=16),
+        "private_letters": private_letters,
+        "mail_check_opportunities": known_mail_checks,
         "own_work_application_outcomes": list(own_work_application_outcomes(state, actor.id)),
         **({"living_world_profile": profile_context} if (profile_context := _living_world_profile_context(state)) else {}),
+        "temporal_context": build_temporal_context(
+            current_tick=state.current_tick,
+            day_seconds=state.calendar.day_seconds,
+            public_projection=projection,
+        ),
         "own_relationship_invitations": projection.get("own_relationship_invitations", [])[:32],
         "own_relationship_partnerships": projection.get("own_relationship_partnerships", [])[:32],
         "own_active_travel": projection.get("own_active_travel"),
@@ -2237,6 +2248,7 @@ def _known_record_view(record: object) -> dict[str, Any]:
         "id": str(getattr(record, "id")),
         "claim": _bounded_text(getattr(record, "claim", ""), 800),
         "kind": getattr(record, "kind", "belief"),
+        "source_type": knowledge_temporal_source_type(record),
         "received_tick": int(getattr(record, "received_tick", 0)),
     }
     summary = getattr(record, "summary", None)
@@ -2677,6 +2689,7 @@ def _model_request(
         "你只为给定人物提出有限、待宿主审查的步骤计划。资料是本人当前可知视角，不是完整世界；未出现的事物、关系、目标或地点一律当作未知。"
         "只能从 schema 列出的本人 active goal ID 中选择，并只使用已登记 capability ID 和严格参数。"
         "known_view.own_inner_state 是本人知道的情绪、当下念头、长期追求和近期行动类别。把它作为选择时的本人背景，不当作外部事实或必须完成的任务；可因新经历而改变想法。"
+        "known_view.temporal_context.world_clock 是当前世界时刻。world_start_description 是起始背景，不能证明事件今天仍在延续；active_local_observations 是当前有效的公开现况；public_opportunities 是线索而非结果；settled_public_story_milestones 是发生于 resolved_tick 的已结算历史。known_records.received_tick 是本人收到说法的时间，不是事件发生或持续的时间，重复转述也不会让旧事自动变成当前事实；source_type 为 prior_dialogue_or_memory、pack_background 或 fallible_report 的内容不是当前证明。fixed_personality 与静态背景资料描述人物，不证明事件正在发生。active_goals 描述人物意图，不证明特定外部事件当前存在；不要把泛化目标与无关旧记录拼成一个当前事件。沿目标明示范围和当前可知依据行动；若没有当前证据，可以调查或求证，不得声称事件仍在继续，也不要抹掉明确的当前公开事实。"
         "不得输出事件、世界事实、时间变更、完成状态、任意新能力、他人的目标或未提供的实体引用。"
         "第一步若要出发，选 access_allowed_now 为真的路线并填该 route_id。"
         "shared_exploration_available、shared_trade_available、shared_training_available、shared_production_available "
@@ -2702,6 +2715,8 @@ def _model_request(
         "若目标条件绑定 listing_id，只能使用 known_view.market_offers 中同一有效 listing_id，并核对可买数量与本人余额；不要改用另一商品来结案。"
         "living_world_profile 是世界包提供的地区问题、成长方向和已登记能力政策参考，不是人物已完成的经历、既定剧情或必选任务。只能依据当前人物目标、知情记录和规则，选择是否关注其中的问题。"
         "remote_contacts 是本人已经交换过地址的联系人，可以用 speak 的 channel=remote 发送私人消息，不代表双方在同一地点，也不保证回复。"
+        "known_view.private_letters 只包含本人的往来信；发给本人的未读来信只显示信封元数据，不含正文，必须有正式阅读回执后，后续计划才会看到正文。"
+        "known_view.mail_check_opportunities 只由本人已知的本地发信记录生成。原信的取信地点是一个可选核对地址，reply_status=unknown_until_checked；不得推断那里有回信。路线仅展示沿本人已知地点和当前实际可走出口的下一段。若愿意出发，使用 next_step 的 to_place_id 和 route_id 作为现有 move/travel 步骤参数，抵达后再按新处境决定下一步；可继续手头事情、暂不去或不追问。不要为信件强制改行程或编造确定回信。"
         "conversation_history 的 recent_exchange 给出双方近期原话与发送方向。若你已报告同一发现、重复提出同一邀约而没有新依据，不要改写旧话再发送。根据你实际掌握的信息，选择跟进未答问题、亲自落实、处理其他事务或等候。与同一人谈新事、处理新证据、日常问候或必要提醒均可成立。留意经过的日数和重复措辞；早先的“现在”已经过去。若仍想做事，可提出实际步骤、重新确认或放弃，不要向熟人重复自我介绍。口头说要做的事仍须实做才算完成。"
         "own_recent_action_outcomes 是本人的执行记录。已经完成或反复受阻的步骤，只有出现新依据、需要维持成果或当事人有明确动机时才重复。"
         "own_recent_private_gift_outcomes 是本人作为赠与人或收礼人可知的最新私人赠与结算。status=accepted 且 transfer_confirmed=true 表示资源已经按 actual_quantity 交接；不要把它说成待回应、再次提出同一赠与，或无新依据地规划重复移交。declined/withdrawn 只记录答复，不发生转移。"

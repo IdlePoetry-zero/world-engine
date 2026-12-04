@@ -44,10 +44,13 @@ def test_scarlet_mist_dialogue_changes_the_chapter_with_autonomous_npc_travel(tm
                     "listing_id": str(_id("world:listing:human-village:gensokyo.rice")),
                 }, "clarification": ""}
             else:
-                output = {"target_id": contact, "clarification": ""}
+                output = {"target_id": contact, "navigation_intent": "none", "clarification": ""}
         elif role == RoleTask.SOCIAL_ADJUDICATION:
             assert any(words in request.messages[-1].content for words in (player_words, denial))
-            output = {"utterance": npc_words}
+            output = {"utterance": npc_words, "navigation": {
+                "kind": "none", "route_id": None, "to_place_id": None,
+                "person_id": None, "rumor_record_id": None,
+            }}
         elif role == RoleTask.NPC_DECISION:
             context = json.loads(request.messages[-1].content)
             if context["actor"]["id"] == contact:
@@ -288,10 +291,16 @@ def test_moriya_survey_report_and_inactivity_have_distinct_world_consequences(tm
     async def generate(_scope, request):
         if request.role_task == RoleTask.INTENT:
             assert player_words in request.messages[-1].content
-            output = {"target_id": sanae, "clarification": ""}
+            output = {"target_id": sanae, "navigation_intent": "none", "clarification": ""}
         elif request.role_task == RoleTask.SOCIAL_ADJUDICATION:
             assert player_words in request.messages[-1].content
-            output = {"utterance": "我愿意听听来客对这段山路的顾虑。"}
+            output = {
+                "utterance": "我愿意听听来客对这段山路的顾虑。",
+                "navigation": {
+                    "kind": "none", "route_id": None, "to_place_id": None,
+                    "person_id": None, "rumor_record_id": None,
+                },
+            }
         elif request.role_task == RoleTask.NPC_DECISION:
             output = {"kind": "defer", "reason": "暂时留在原地，稍后再回顾目标。"}
         elif request.role_task == RoleTask.MEMORY_SUMMARY:

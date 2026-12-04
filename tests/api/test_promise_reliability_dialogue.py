@@ -156,10 +156,14 @@ async def test_dialogue_uses_only_target_to_speaker_reliability_and_keeps_it_pri
                 output = {
                     "target_id": selected_target_id["value"],
                     "purpose": "dialogue",
+                    "navigation_intent": "none",
                     "clarification": "",
                 }
             elif task == "social_adjudication":
-                output = {"utterance": "I hear you."}
+                output = {"utterance": "I hear you.", "navigation": {
+                    "kind": "none", "route_id": None, "to_place_id": None,
+                    "person_id": None, "rumor_record_id": None,
+                }}
             elif task == "gm_answer":
                 output = {"answer": "I can answer from public facts only.", "references": []}
             else:

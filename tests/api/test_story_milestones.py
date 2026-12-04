@@ -634,8 +634,14 @@ def test_staged_npc_is_targetable_only_after_arrival_and_dialogue_branches_the_s
             context = request.messages[-1].content
             self.calls.append((role, context))
             responses = {
-                "intent": {"target_id": str(liaison), "clarification": ""},
-                "social_adjudication": {"utterance": "我负责核对备件领用，请先告诉我需要哪种件。"},
+                "intent": {"target_id": str(liaison), "navigation_intent": "none", "clarification": ""},
+                "social_adjudication": {
+                    "utterance": "我负责核对备件领用，请先告诉我需要哪种件。",
+                    "navigation": {
+                        "kind": "none", "route_id": None, "to_place_id": None,
+                        "person_id": None, "rumor_record_id": None,
+                    },
+                },
                 "gm_answer": {"answer": "当前见闻以在场人员为准。", "references": []},
             }
             return SimpleNamespace(normalized_output=responses[role])

@@ -137,6 +137,7 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
   const playerUnreadNotes = innerUnreadNotes(player)
   const privateLetters = (state?.own_private_letters ?? []).filter(letter =>
     letter.recipient_id !== player?.id || letter.delivery_status === 'delivered'
+    || (letter.delivery_status === 'available_for_pickup' && letter.can_pickup)
   )
   const playerStatus = playerStatusView(player, state)
   const macro = place ? macroStateView(place.components?.macro_state) : undefined
@@ -253,9 +254,14 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
               const replyText = letterReplyDrafts[letter.letter_id] ?? ''
               return <article key={letter.letter_id} className="play-scene-macro-entry play-scene-letter">
                 <strong>{incoming ? letter.sender_name : `寄给${letter.recipient_name}`}</strong>
-                <span>{letter.text}</span>
+                {letter.text && (!incoming || letter.delivery_status === 'delivered') && <span>{letter.text}</span>}
                 {letterDate && <small>{letterDate}</small>}
-                {incoming && <small>{letter.read_tick != null ? '已阅读' : '待阅读'}</small>}
+                {incoming && letter.delivery_status === 'available_for_pickup' && letter.can_pickup && <button
+                  type="button" className="play-scene-observe" disabled={!canPrepareAction}
+                  onClick={() => onPrepareAction(`领取${letter.sender_name}留给我的信。`, {
+                    kind: 'async_letter', letter_id: letter.letter_id, operation: 'pickup',
+                  })}>领取来信</button>}
+                {incoming && letter.delivery_status === 'delivered' && <small>{letter.read_tick != null ? '已阅读' : '待阅读'}</small>}
                 {!incoming && letter.delivery_status === 'pending_delivery' && <small>
                   {letter.pickup_place_name ? `等待对方到${letter.pickup_place_name}取信` : '等待对方到指定地点取信'}
                 </small>}

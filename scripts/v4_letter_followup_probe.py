@@ -166,6 +166,40 @@ def _received_letter_context(state, actor_id: UUID, letter_id: UUID) -> dict[str
     return {"letter": row, "visible_private_letters_count": len(context["private_letters"])}
 
 
+def _find_letter_projection(value: Any, letter_id: UUID) -> dict[str, Any] | None:
+    if isinstance(value, dict):
+        if value.get("letter_id") == str(letter_id):
+            return value
+        for child in value.values():
+            found = _find_letter_projection(child, letter_id)
+            if found is not None:
+                return found
+    elif isinstance(value, list):
+        for child in value:
+            found = _find_letter_projection(child, letter_id)
+            if found is not None:
+                return found
+    return None
+
+
+def _sealed_letter_in_actual_model_call(call: dict[str, Any], letter_id: UUID) -> bool:
+    """Require the actual recipient prompt to contain the sealed envelope, never its body."""
+    messages = call.get("messages")
+    if not isinstance(messages, list):
+        return False
+    for message in messages:
+        if not isinstance(message, dict) or not isinstance(message.get("content"), str):
+            continue
+        try:
+            payload = json.loads(message["content"])
+        except (TypeError, ValueError):
+            continue
+        row = _find_letter_projection(payload, letter_id)
+        if row is not None:
+            return row.get("sealed") is True and row.get("can_read") is True and "text" not in row
+    return False
+
+
 def _event_reactions(events: list[dict[str, Any]], incoming_letter_id: UUID) -> dict[str, Any]:
     read_events = [
         row for row in events
@@ -363,6 +397,12 @@ async def run(app) -> Path:
         visible_context = _received_letter_context(state, npc.id, incoming.letter_id)
         if visible_context is None or visible_context["letter"] is None:
             raise RuntimeError("The normal NPC action context cannot see the saved player reply.")
+        if (
+            visible_context["letter"].get("sealed") is not True
+            or visible_context["letter"].get("can_read") is not True
+            or "text" in visible_context["letter"]
+        ):
+            raise RuntimeError("An unread saved reply must remain a sealed envelope before the recipient acts.")
 
         source_seq = source_view.last_seq
         source_hash = source_view.state_hash
@@ -534,7 +574,11 @@ async def run(app) -> Path:
         controlled_ids = {str(final_view.state.player_id)}
         controlled_ids.update(str(actor_id) for actor_id in repository.world_actor_control_ids(scope, source_world_id))
         target_model_evidence = _target_model_evidence(target_calls, target_response, controlled_ids)
-        model_context_seen = any(
+        sealed_envelope_seen = any(
+            _sealed_letter_in_actual_model_call(call, incoming.letter_id)
+            for call in target_calls
+        )
+        body_in_model_context = any(
             incoming.text in json.dumps(call.get("messages", []), ensure_ascii=False)
             for call in target_calls
         )
@@ -545,7 +589,8 @@ async def run(app) -> Path:
             "status": "passed" if (
                 encountered_target and final_view.branch.current_tick >= schedule.due_tick
                 and final_view.state_hash == final_replay.state_hash
-                and target_model_evidence["model_response_received"] and model_context_seen
+                and target_model_evidence["model_response_received"] and sealed_envelope_seen
+                and not body_in_model_context
             ) else "incomplete",
             "job": {
                 "job_id": str(job.job_id),
@@ -561,7 +606,9 @@ async def run(app) -> Path:
             "target_resolution_events": target_resolution_events,
             "target_model_evidence": target_model_evidence,
             "npc_model_context": {
-                "incoming_reply_text_present_in_actual_model_request": model_context_seen,
+                "incoming_reply_text_present_in_actual_model_request": body_in_model_context,
+                "sealed_envelope_present_in_actual_model_request": sealed_envelope_seen,
+                "unread_body_absent_from_actual_model_request": not body_in_model_context,
                 "actual_target_call_indices": target_prompt_calls,
                 "normal_private_letter_projection": visible_context,
                 "system_prompts_and_user_messages": [
@@ -597,7 +644,8 @@ async def run(app) -> Path:
                 "source_database_isolated": True,
                 "source_letter_report_preserved": source_report_preserved,
                 "source_database_preserved": source_database_preserved,
-                "reply_visible_to_actual_model": model_context_seen,
+                "reply_envelope_visible_to_actual_model": sealed_envelope_seen,
+                "reply_body_absent_from_actual_model": not body_in_model_context,
             },
         })
         if not source_report_preserved or not source_database_preserved:
@@ -609,9 +657,12 @@ async def run(app) -> Path:
             report["stopped_for"] = target_model_evidence["classification"]
             report["status"] = "incomplete"
             report["error"] = report["stopped_for"]
-        if not model_context_seen:
+        if not sealed_envelope_seen:
             report["status"] = "incomplete"
-            report["error"] = "saved_reply_not_observed_in_actual_recipient_model_request"
+            report["error"] = "saved_reply_envelope_not_observed_in_actual_recipient_model_request"
+        if body_in_model_context:
+            report["status"] = "incomplete"
+            report["error"] = "unread_reply_body_leaked_to_actual_recipient_model_request"
         if not encountered_target:
             report.setdefault("error", report.get("stopped_for", "target_living_npc_beat_not_reached"))
         if report["status"] != "passed":

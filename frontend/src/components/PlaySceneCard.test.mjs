@@ -175,6 +175,11 @@ test('delivered private letters show read and reply controls from the player pro
     ...letter, delivery_status: 'pending_delivery', can_read: false, can_reply: false,
   }] })
   assert.doesNotMatch(pendingHtml, /底片已经洗好了。/)
+  const envelope = render({ ...projection, own_private_letters: [{
+    ...letter, delivery_status: 'available_for_pickup', can_pickup: true, can_read: false, can_reply: false,
+  }] })
+  assert.match(envelope, /领取来信/)
+  assert.doesNotMatch(envelope, /底片已经洗好了。|阅读并标记已读|预览回信/)
 })
 
 test('a present character shows public hours, the player’s own promises and dated known changes', () => {

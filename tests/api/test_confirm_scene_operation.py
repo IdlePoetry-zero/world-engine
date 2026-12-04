@@ -1,5 +1,7 @@
 from uuid import uuid4
 
+import pytest
+
 from world_engine.api.contracts import MessageRequest
 from world_engine.application.actions import RulesActionDispatcher
 from world_engine.application.conversation import ConversationApplication, ConversationStore
@@ -53,7 +55,8 @@ async def test_job_button_preview_confirm_replay_without_model(tmp_path):
         database.dispose()
 
 
-async def test_private_letter_read_and_reply_scene_actions_preview_confirm_replay_without_model(tmp_path):
+@pytest.mark.parametrize("already_delivered", [False, True])
+async def test_private_letter_read_and_reply_scene_actions_preview_confirm_replay_without_model(tmp_path, already_delivered):
     sender, recipient, observer, place, sender_place = (uuid4() for _ in range(5))
     letter_id = uuid4()
     original = AsyncLetterRecord(
@@ -66,7 +69,7 @@ async def test_private_letter_read_and_reply_scene_actions_preview_confirm_repla
         delivery_place_id=place,
         text="底片已经显影完成，请你到修理棚取走。",
         sent_tick=100,
-        delivered_tick=100,
+        delivered_tick=100 if already_delivered else None,
         last_event_id=uuid4(),
     )
     state = WorldState(
@@ -127,9 +130,21 @@ async def test_private_letter_read_and_reply_scene_actions_preview_confirm_repla
             )
             return await service.send(access, confirmation)
 
+        version = 0
+        if not already_delivered:
+            pickup = await confirm_scene_action({
+                "kind": "async_letter", "letter_id": str(letter_id), "operation": "pickup",
+            }, version, "领取来信")
+            assert pickup["world_effect"] and "尚未阅读" in pickup["content"]
+            collected = repo.read_world(access, world.world_id, world.branch_id)
+            envelope = collected.state.async_letters[0]
+            assert envelope.delivered_tick == 120 and envelope.read_tick is None
+            assert envelope.reply_letter_id is None
+            version = collected.branch.state_version
+
         read = await confirm_scene_action({
             "kind": "async_letter", "letter_id": str(letter_id), "operation": "read",
-        }, 0, "阅读这封信")
+        }, version, "阅读这封信")
         assert read["world_effect"]
         assert "已读" in read["content"]
         after_read = repo.read_world(access, world.world_id, world.branch_id)

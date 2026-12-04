@@ -2786,7 +2786,12 @@ class RuleEngine:
                     (item for item in state.async_letters if item.letter_id == branch.letter_action.letter_id), None,
                 )
                 if (
-                    letter is None or letter.recipient_id != actor.id or letter.delivered_tick is None
+                    letter is None or letter.recipient_id != actor.id
+                    or branch.letter_action.operation == "pickup" and (
+                        letter.delivery_method != "local_pickup" or letter.delivered_tick is not None
+                        or letter.delivery_place_id != actor.location_id
+                    )
+                    or branch.letter_action.operation != "pickup" and letter.delivered_tick is None
                     or branch.letter_action.operation == "read" and letter.read_tick is not None
                     or branch.letter_action.operation == "reply" and letter.reply_letter_id is not None
                 ):
@@ -2864,6 +2869,8 @@ class RuleEngine:
         if private_letter_action:
             if selected_letter_send:
                 safe_action_summary = "把一封封好的信留在当前地点"
+            elif selected_letter_action is not None and selected_letter_action.operation == "pickup":
+                safe_action_summary = "在当前位置领取一封私人信件"
             elif selected_letter_action is not None and selected_letter_action.operation == "read":
                 safe_action_summary = "在当前位置阅读一封已递达的信"
             elif selected_letter_action is not None and selected_letter_action.operation == "reply":
@@ -3009,7 +3016,10 @@ class RuleEngine:
                     "Only a delivered letter addressed to this character can be read or answered.",
                 )
             events.append(letter_event)
-            if chosen.letter_action.operation == "reply" and letter_event.resulting_letter.delivered_tick is not None:
+            if (
+                chosen.letter_action.operation in {"pickup", "reply"}
+                and letter_event.resulting_letter.delivered_tick is not None
+            ):
                 opportunity = plan_async_letter_followup_opportunity(
                     state,
                     letter_event.resulting_letter,
@@ -3412,11 +3422,38 @@ class RuleEngine:
         sent_tick: int,
     ) -> AsyncLetterChangedEvent:
         letter = next((item for item in state.async_letters if item.letter_id == letter_id), None)
-        if (
-            letter is None or letter.recipient_id != actor.id or letter.delivered_tick is None
-            or letter.read_tick is not None and operation == "read"
-        ):
+        if letter is None or letter.recipient_id != actor.id:
             raise ValueError("the letter is not available to this recipient")
+        if operation == "pickup":
+            if (
+                letter.delivery_method != "local_pickup" or letter.delivered_tick is not None
+                or letter.delivery_place_id != actor.location_id or sent_tick < letter.sent_tick
+            ):
+                raise ValueError("the recipient must be present at their pending physical letter")
+            event_id = async_letter_event_id(
+                context.command_id, context.ruleset_version, "pickup", letter.letter_id, letter.revision,
+            )
+            resulting = letter.model_copy(update={
+                "delivered_tick": sent_tick,
+                "revision": letter.revision + 1,
+                "last_event_id": event_id,
+            })
+            return AsyncLetterChangedEvent(
+                event_id=event_id,
+                world_id=context.world_id,
+                branch_id=context.branch_id,
+                command_id=context.command_id,
+                ruleset_version=context.ruleset_version,
+                actor_id=actor.id,
+                operation="pickup",
+                expected_revision=letter.revision,
+                resulting_letter=resulting,
+                visibility=async_letter_visibility(letter.sender_id, letter.recipient_id),
+            )
+        if letter.delivered_tick is None:
+            raise ValueError("the letter is not available to this recipient")
+        if operation == "read" and letter.read_tick is not None:
+            raise ValueError("the letter is already read")
         if operation == "read":
             event_id = async_letter_event_id(
                 context.command_id, context.ruleset_version, "read", letter.letter_id, letter.revision,
@@ -3507,7 +3544,7 @@ class RuleEngine:
                 "Only a letter delivered to this character can be read or answered.",
             )
         events: list[DomainEvent] = [event]
-        if intent.operation == "reply" and event.resulting_letter.delivered_tick is not None:
+        if intent.operation in {"pickup", "reply"} and event.resulting_letter.delivered_tick is not None:
             opportunity = plan_async_letter_followup_opportunity(
                 state,
                 event.resulting_letter,
@@ -3524,8 +3561,11 @@ class RuleEngine:
             context,
             status="succeeded",
             code=f"async_letter_{intent.operation}",
-            message=("A delivered private letter was marked read." if intent.operation == "read"
-                     else "A private reply was recorded under this world's delivery rules."),
+            message=(
+                "A delivered private letter was marked read." if intent.operation == "read"
+                else "A private letter was picked up." if intent.operation == "pickup"
+                else "A private reply was recorded under this world's delivery rules."
+            ),
             details={"letter_id": str(intent.letter_id)},
             events=events,
         )
