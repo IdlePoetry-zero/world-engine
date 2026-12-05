@@ -242,16 +242,16 @@ def validated_temporal_review(
 def _safe_temporal_replacement(safe_intent: str, reference_text: str) -> str:
     if any("\u3400" <= char <= "\u9fff" for char in reference_text):
         return {
-            "neutral": "关于这件事，我目前还不能确认它现在的情况",
-            "interested": "关于这件事，我目前还不能确认它现在的情况，不过愿意听听你掌握的线索",
-            "investigate": "关于这件事，我目前还不能确认它现在的情况；我想先弄清楚再说",
-            "defer": "这件事我现在还不能确认；至于接下来的安排，我暂时不作承诺",
+            "neutral": "这件事我现在说不准",
+            "interested": "这件事我现在说不准，不过愿意听听你掌握的线索",
+            "investigate": "这件事我现在说不准，我想先查清楚再说",
+            "defer": "这件事我现在说不准，接下来怎么做我还没决定",
         }[safe_intent]
     return {
-        "neutral": "I can't confirm the current situation",
-        "interested": "I can't confirm the current situation, but I'd like to hear what you know",
-        "investigate": "I can't confirm the current situation; I'd like to verify it first",
-        "defer": "I can't confirm this now, and I haven't decided whether to agree",
+        "neutral": "I'm not sure about that",
+        "interested": "I'm not sure about that, but I'd like to hear what you know",
+        "investigate": "I'm not sure about that; I'd like to check first",
+        "defer": "I'm not sure about that, and I haven't decided what to do",
     }[safe_intent]
 
 
@@ -266,7 +266,7 @@ def _replacement_ending(original_ending: str, reference_text: str) -> str:
 
 def conservative_temporal_reply() -> str:
     """Fallback used when the independent temporal review is invalid or unavailable."""
-    return "关于这件事，我目前还不能确认它现在的情况。"
+    return "这件事我现在说不准。"
 
 
 def conservative_temporal_rewrite(candidate: str, historical_sources: list[str]) -> str:

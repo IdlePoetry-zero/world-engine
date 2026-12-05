@@ -1,5 +1,6 @@
+import { sceneFollowupDraft, type SceneDraft } from '../sceneDraft'
 import { useEffect, useId, useRef, useState } from 'react'
-import type { CharacterEntity, OwnPrivateLetter, RelationView, SceneOpportunity, SceneRecordAction, WorldState } from '../api/client'
+import type { CharacterEntity, OwnPrivateLetter, RelationView, SceneFollowup, SceneOpportunity, SceneRecordAction, WorldState } from '../api/client'
 import { initials } from '../utils'
 import { formatWorldDuration, formatWorldRelativeTick } from '../worldTime'
 import { Icon } from './Icon'
@@ -66,6 +67,7 @@ type WorldPulseView = { text: string; mood_hint?: string }
 type LocalRumorView = { text: string; updated_tick?: string | number; carried_from_elsewhere?: boolean }
 type OrgStanceView = { clockTitle?: string; org_name: string; summary: string; updated_tick?: string | number }
 type UnreadNoteView = { note_id: string; sender_name: string; text: string; sent_tick?: string | number }
+type SceneRevisitView = { departed_tick: string; returned_tick: string; observations: { id: string; title: string }[] }
 type MacroStateView = {
   metrics: { label: string; value: number }[]
   clocks: MacroClockView[]
@@ -74,9 +76,6 @@ type MacroStateView = {
   localRumors: LocalRumorView[]
   orgStances: OrgStanceView[]
 }
-
-export type SceneDraftSource = { kind: 'opportunity' | 'investigation' | 'person'; id: string }
-type SceneDraft = { mode: 'ask_gm' | 'roleplay' | 'action'; text: string; source?: SceneDraftSource }
 
 type PlaySceneCardProps = {
   state?: WorldState
@@ -117,6 +116,8 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
     (entity.kind === 'character' || entity.kind === 'person') && entity.id !== player?.id
     && entity.location_id === place.id && entity.status !== 'dead' && entity.status !== 'retired'
   )) : []
+  const presentPeople = new Map(cast.map((person) => [person.id, person]))
+  const followups = place ? validSceneFollowups(state?.scene_followups).filter((followup) => presentPeople.get(followup.person_id)?.status === 'active') : []
   const opportunities = state?.scene_opportunities ?? []
   const localObservations = place ? state?.local_ambient_observations ?? [] : []
   const anchors = place ? state?.available_case_anchors ?? [] : []
@@ -173,6 +174,7 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
   const destination = traveling && state?.own_active_travel
     ? state.entities[state.own_active_travel.to_place_id]?.name
     : undefined
+  const revisit = available ? sceneRevisitView(state?.scene_revisit) : null
 
   return <aside id="play-current-scene" tabIndex={-1} className="play-scene-card" aria-labelledby={headingId}>
     <div className="play-scene-hero">
@@ -193,6 +195,34 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
         {playerReputation.length > 0 && <small className="play-scene-mood">口碑 · {playerReputation.join(' / ')}</small>}
         <small>{actorStatusLabels[player.status ?? ''] ?? '状态未知'}</small>
       </div>}
+      {available && player && <section className="play-scene-section play-scene-return" aria-label="当前现场速览">
+        <div className="play-scene-return-groups">
+          <section className="play-scene-return-group" aria-label="在场人物" tabIndex={-1} ref={castSection}>
+            <h3><Icon name="users" size={16} />在场人物 <small>{cast.length}</small></h3>
+            {cast.length ? <SceneList label="人物" items={cast} render={(person) => <ScenePerson key={person.id} person={person}
+              relation={outgoingRelations.get(person.id)} state={state} formatDate={formatDate}
+              canTalk={canPrepareAction} onPrepareDraft={onPrepareDraft} />} />
+              : <p className="play-scene-empty">{traveling ? '旅途中暂时没有同场人物。' : '这里暂时没有其他可见人物。'}</p>}
+          </section>
+          <section className="play-scene-return-group" aria-label="可追问事项">
+            <h3><Icon name="message" size={16} />可追问事项 <small>{followups.length}</small></h3>
+            {followups.length ? <SceneList label="事项" items={followups} render={(followup) => <SceneFollowupCard key={followup.id}
+              followup={followup} formatDate={formatDate} canPrepare={canPrepareAction} onPrepareDraft={onPrepareDraft} />} />
+              : <p className="play-scene-empty">目前没有可追问事项。</p>}
+          </section>
+        </div>
+        {revisit && <div className="play-scene-revisit" aria-label="此次回访">
+          <div className="play-scene-revisit-period"><strong>此次回访</strong><span>离开 {formatDate(revisit.departed_tick)} · 返回 {formatDate(revisit.returned_tick)}</span></div>
+          {revisit.observations.length > 0 && <div className="play-scene-revisit-observations">
+            <strong>仍可见的现场现象</strong>
+            <ul>{revisit.observations.map((observation) => <li key={observation.id}>{observation.title}</li>)}</ul>
+          </div>}
+        </div>}
+        <div className="play-scene-return-compose">
+          <button type="button" className="play-scene-observe" onClick={onOpenComposer}><Icon name="edit" size={16} />自由输入</button>
+          <small>可自行输入问题或角色台词，编辑后再决定是否发送。</small>
+        </div>
+      </section>}
       {available && playerStatus && <details className="play-scene-player-status">
         <summary><Icon name="activity" size={15} /><strong>当前状态</strong><small>{playerStatus.summary}</small></summary>
         <div className="play-scene-player-status-content">
@@ -389,12 +419,6 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
           </div>
         </section>}
         {available && place && <div className="play-scene-local">
-          <section className="play-scene-section" tabIndex={-1} ref={castSection}>
-            <h3><Icon name="users" size={16} />在场人物 <small>{cast.length}</small></h3>
-            {cast.length ? <SceneList label="人物" items={cast} render={(person) => <ScenePerson key={person.id} person={person}
-              relation={outgoingRelations.get(person.id)} state={state} formatDate={formatDate}
-              canTalk={canPrepareAction} onPrepareDraft={onPrepareDraft} />} /> : <p className="play-scene-empty">这里暂时没有其他可见人物。</p>}
-          </section>
           <SceneWorldGraph state={state} loading={loading} viewError={viewError} canPlanRoute={canPlanRoute}
             departureHint={departureHint} onPlanRoute={onPlanRoute} />
         </div>}
@@ -424,6 +448,67 @@ function SceneList<T>({ label, items, render }: { label: string; items: readonly
       <div className="play-scene-list">{items.slice(previewCount).map(render)}</div>
     </details>}
   </div>
+}
+
+function validSceneFollowups(value: unknown): SceneFollowup[] {
+  if (!Array.isArray(value)) return []
+  return value.flatMap((item): SceneFollowup[] => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+    const row = item as Record<string, unknown>
+    if (typeof row.id !== 'string' || !row.id.trim()
+      || typeof row.person_id !== 'string' || !row.person_id.trim()
+      || typeof row.person_name !== 'string'
+      || typeof row.summary !== 'string' || !row.summary.trim()
+      || typeof row.source_label !== 'string'
+      || typeof row.tick !== 'string'
+      || typeof row.question !== 'string' || !row.question.trim()) return []
+    return [{
+      id: row.id,
+      person_id: row.person_id,
+      person_name: row.person_name.trim(),
+      summary: row.summary.trim(),
+      source_label: row.source_label.trim(),
+      tick: row.tick,
+      question: row.question.trim(),
+    }]
+  })
+}
+
+function sceneRevisitView(value: unknown): SceneRevisitView | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const revisit = value as Record<string, unknown>
+  if (typeof revisit.departed_tick !== 'string' || exactTick(revisit.departed_tick) === null
+    || typeof revisit.returned_tick !== 'string' || exactTick(revisit.returned_tick) === null) return null
+  const observations = Array.isArray(revisit.observations) ? revisit.observations.flatMap((item): SceneRevisitView['observations'] => {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) return []
+    const observation = item as Record<string, unknown>
+    if (typeof observation.id !== 'string' || !observation.id.trim()
+      || typeof observation.title !== 'string' || !observation.title.trim()) return []
+    return [{ id: observation.id, title: observation.title.trim() }]
+  }) : []
+  return { departed_tick: revisit.departed_tick, returned_tick: revisit.returned_tick, observations }
+}
+
+function SceneFollowupCard({ followup, formatDate, canPrepare, onPrepareDraft }: {
+  followup: SceneFollowup
+  formatDate: (value: unknown) => string | undefined
+  canPrepare: boolean
+  onPrepareDraft: (draft: SceneDraft) => void
+}) {
+  const date = formatDate(followup.tick)
+  return <article className="play-scene-followup">
+    <div className="play-scene-followup-meta">
+      <strong>{followup.person_name || '在场人物'}</strong>
+      {followup.source_label && <span>来源 · {followup.source_label}</span>}
+      {date && <small>{date}</small>}
+    </div>
+    <p>{followup.summary}</p>
+    <blockquote>{followup.question}</blockquote>
+    <button type="button" className="play-scene-observe" disabled={!canPrepare}
+      onClick={() => onPrepareDraft(sceneFollowupDraft(followup))}>
+      <Icon name="edit" size={15} />编辑角色扮演提问
+    </button>
+  </article>
 }
 
 function OpportunityCard({ opportunity, formatDate, canPrepareAction, canPrepareQuery, onPrepareDraft }: {

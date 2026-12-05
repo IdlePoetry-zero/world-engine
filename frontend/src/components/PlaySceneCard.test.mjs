@@ -13,6 +13,7 @@ const server = await createServer({
   server: { middlewareMode: true, ws: false },
 })
 after(() => server.close())
+const { sceneFollowupDraft } = await server.ssrLoadModule('/src/sceneDraft.ts')
 const { PlaySceneCard } = await server.ssrLoadModule('/src/components/PlaySceneCard.tsx')
 
 const projection = {
@@ -87,6 +88,75 @@ test('scene displays only known local mood, relationship labels and macro histor
   assert.ok(!html.includes('未来可能发生的事'))
   assert.ok(!html.includes('归还借书'))
   assert.ok(!html.includes('当前状态'))
+})
+
+test('scene return shows local people and follow-ups with source, date and a roleplay draft affordance', () => {
+  const followup = {
+    id: 'followup-1',
+    person_id: 'clerk',
+    person_name: '店员',
+    summary: '她刚才提到有位戴蓝帽子的客人来过。',
+    source_label: '刚才的交谈',
+    tick: '72300',
+    question: '那位戴蓝帽子的客人还说了什么？',
+  }
+  const html = render({ ...projection, scene_followups: [followup] })
+  const peopleIndex = html.indexOf('在场人物')
+  const followupsIndex = html.indexOf('可追问事项')
+  const freeInputIndex = html.indexOf('自由输入')
+  assert.ok(peopleIndex > -1 && followupsIndex > peopleIndex && freeInputIndex > followupsIndex)
+  for (const text of ['她刚才提到有位戴蓝帽子的客人来过。', '来源 · 刚才的交谈',
+    '世界历第 1 年第 2 日 00:05:00', '那位戴蓝帽子的客人还说了什么？', '编辑角色扮演提问']) assert.ok(html.includes(text), text)
+
+  assert.deepEqual(sceneFollowupDraft(followup), {
+    mode: 'roleplay',
+    text: '那位戴蓝帽子的客人还说了什么？',
+    source: { kind: 'followup', id: 'followup-1' },
+  })
+})
+
+test('follow-ups are limited to people at the current place and old projections remain usable', () => {
+  const followup = {
+    id: 'followup-remote', person_id: 'distant', person_name: '远方的人', summary: '远方话题',
+    source_label: '交谈', tick: '72300', question: '远方的问题？',
+  }
+  const html = render({ ...projection, scene_followups: [followup] })
+  assert.match(html, /目前没有可追问事项/)
+  assert.doesNotMatch(html, /远方话题|远方的问题|来源 · 交谈/)
+
+  const oldHtml = render({ ...projection, scene_followups: undefined })
+  assert.match(oldHtml, /在场人物.*可追问事项.*自由输入/s)
+  assert.match(oldHtml, /目前没有可追问事项/)
+})
+
+test('a return revisit shows the departure period and currently visible observations only', () => {
+  const revisit = {
+    departed_tick: '72000',
+    returned_tick: '72300',
+    observations: [{ id: 'notice', title: '柜台边多了一张新告示。' }],
+  }
+  const html = render({ ...projection, scene_revisit: revisit })
+  assert.match(html, /此次回访.*离开 世界历第 1 年第 2 日 00:00:00 · 返回 世界历第 1 年第 2 日 00:05:00/s)
+  assert.match(html, /仍可见的现场现象.*柜台边多了一张新告示。/s)
+
+  const noObservationHtml = render({ ...projection, scene_revisit: { ...revisit, observations: [] } })
+  assert.match(noObservationHtml, /此次回访.*离开 世界历第 1 年第 2 日 00:00:00 · 返回 世界历第 1 年第 2 日 00:05:00/s)
+  assert.doesNotMatch(noObservationHtml, /仍可见的现场现象|没有新的现场现象/)
+})
+
+test('a follow-up card uses the returned thread summary and timestamp without inventing NPC actions', () => {
+  const html = render({
+    ...projection,
+    scene_followups: [{
+      id: 'followup-2', person_id: 'clerk', person_name: '店员',
+      summary: '她仍在柜台旁整理旧账本。', source_label: '本地目击', tick: '72300',
+      question: '账本里这笔红色记号是怎么回事？',
+    }],
+  })
+  assert.match(html, /她仍在柜台旁整理旧账本。/)
+  assert.match(html, /来源 · 本地目击/)
+  assert.match(html, /账本里这笔红色记号是怎么回事？/)
+  assert.doesNotMatch(html, /她替我.*|她决定.*|她主动.*|她会.*行动/)
 })
 
 test('scene status only shows the player’s relevant health, low needs and owned resources', () => {

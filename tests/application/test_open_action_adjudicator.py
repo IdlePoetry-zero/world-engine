@@ -26,7 +26,7 @@ from world_engine.application.living_world_host import (
     invoke_macro_evolution_beat,
 )
 from world_engine.application.open_action_adjudicator import OpenActionAdjudicator
-from world_engine.domain.components import KnowledgeRecord, PlaceComponent, VisibilityScope
+from world_engine.domain.components import GoalRecord, KnowledgeRecord, PlaceComponent, VisibilityScope
 from world_engine.domain.models import AccessScope, WorldEntity, WorldState
 from world_engine.domain.macro_evolution import MACRO_EVOLUTION_BEAT_HANDLER, MacroStateComponent
 from world_engine.domain.macro_evolution import RumorNote
@@ -119,6 +119,68 @@ async def test_open_action_adjudicator_builds_valid_model_request_and_trace_cont
     assert res_group.decision == "execute"
     assert models.requests[-1].role_task is RoleTask.SOCIAL_ADJUDICATION
     assert "co_located_people 不提供他人的私人记忆" in models.requests[-1].messages[0].content
+
+
+@pytest.mark.asyncio
+async def test_key_npc_action_adds_actor_continuity_to_prepared_scene_context():
+    from world_engine.application.open_action_adjudicator import build_open_action_context
+
+    state, _player_id, npc_id = _sample_state()
+    goal = GoalRecord(
+        id=uuid4(), owner_id=npc_id, title="A private personal intention",
+        description="Consider a modest workshop repair.", status="active", priority=70,
+        created_tick=state.current_tick, updated_tick=state.current_tick,
+    )
+    state = state.model_copy(update={"goals": [goal]})
+    prepared = build_open_action_context(state, npc_id)
+    models = _StubModels({"decision": "defer", "reason": "先等一等。"})
+
+    result = await OpenActionAdjudicator(models).propose_key_npc_action(
+        AccessScope(tenant_id=uuid4(), user_id=uuid4()),
+        state,
+        npc_id,
+        prepared_context=prepared,
+    )
+
+    assert result.decision == "defer"
+    request = models.requests[0]
+    data = json.loads(request.messages[1].content)
+    context = data["scene_context"]["continuation_context"]
+    assert [row["title"] for row in context["goals"]] == ["A private personal intention"]
+    assert "continuation_context" in request.messages[0].content
+    assert "不是必须推动的剧情或行动" in request.messages[0].content
+
+
+@pytest.mark.asyncio
+async def test_group_scene_context_includes_only_the_hosts_continuity():
+    from world_engine.application.open_action_adjudicator import build_open_action_context
+
+    state, player_id, host_id = _sample_state()
+    host_goal = GoalRecord(
+        id=uuid4(), owner_id=host_id, title="Host's own unfinished task",
+        status="active", created_tick=state.current_tick, updated_tick=state.current_tick,
+    )
+    participant_goal = GoalRecord(
+        id=uuid4(), owner_id=player_id, title="OTHER_PRIVATE_MEMBER_GOAL_SENTINEL",
+        status="active", created_tick=state.current_tick, updated_tick=state.current_tick,
+    )
+    state = state.model_copy(update={"goals": [host_goal, participant_goal]})
+    prepared = build_open_action_context(state, host_id)
+    models = _StubModels({"decision": "defer", "reason": "发起人暂时不想聚会。"})
+
+    result = await OpenActionAdjudicator(models).propose_group_scene_action(
+        AccessScope(tenant_id=uuid4(), user_id=uuid4()),
+        state,
+        host_id,
+        prepared_context=prepared,
+    )
+
+    assert result.decision == "defer"
+    request = models.requests[0]
+    context = json.loads(request.messages[1].content)["scene_context"]["continuation_context"]
+    assert [row["title"] for row in context["goals"]] == ["Host's own unfinished task"]
+    assert "OTHER_PRIVATE_MEMBER_GOAL_SENTINEL" not in request.messages[1].content
+    assert "只属于发起人本人" in request.messages[0].content
 
 
 class _OfflineModelOperations:

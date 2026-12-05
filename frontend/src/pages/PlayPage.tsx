@@ -1,3 +1,4 @@
+import type { SceneDraftSource } from '../sceneDraft'
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, RefObject } from 'react'
 import type { DraftControl, JobStatusRecord, SceneCreditAction, SceneRecordAction } from '../api/client'
@@ -12,7 +13,7 @@ import { InstitutionalCreditPanel } from '../components/InstitutionalCreditPanel
 import { LeadershipBallotsPanel } from '../components/LeadershipBallotsPanel'
 import { LongActionPanel, type TravelDraftControls } from '../components/LongActionPanel'
 import { OccupationsPanel } from '../components/OccupationsPanel'
-import { PlaySceneCard, type PlaySceneStage, type SceneDraftSource } from '../components/PlaySceneCard'
+import { PlaySceneCard, type PlaySceneStage } from '../components/PlaySceneCard'
 import { PlayComposer, type ComposerMode } from '../components/PlayComposer'
 import { PlayContextTools } from '../components/PlayContextTools'
 import { RenderErrorBoundary } from '../components/RenderErrorBoundary'
@@ -171,6 +172,9 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
   const canPrepareSceneDraft = modeForActor !== 'author'
   const sceneKey = JSON.stringify([worldId, branchId, playerId, playerPlaceId, state?.own_active_travel?.journey_id])
   const canPlanRoute = Boolean(playerId && characterCanAct && !loading && !viewError && canPrepareSceneDraft && !departureHeld)
+  const followupDraftId = sceneDraft?.source.kind === 'followup' ? sceneDraft.source.id : null
+  const sceneDraftFollowup = followupDraftId ? state?.scene_followups?.find((entry) => entry.id === followupDraftId) : undefined
+  const sceneDraftFollowupPerson = sceneDraftFollowup ? state?.entities[sceneDraftFollowup.person_id] : undefined
   const sceneDraftStale = sceneDraft !== null && (sceneDraft.sceneKey !== sceneKey
     || (sceneDraft.source.kind === 'person'
       ? traveling || state?.entities[sceneDraft.source.id]?.location_id !== playerPlaceId
@@ -178,6 +182,9 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
       : sceneDraft.source.kind === 'opportunity'
       ? !state?.scene_opportunities?.some((entry) => entry.opportunity_id === sceneDraft.source.id
         && entry.draft?.mode === sceneDraft.mode)
+      : sceneDraft.source.kind === 'followup'
+      ? traveling || !sceneDraftFollowup || sceneDraftFollowupPerson?.location_id !== playerPlaceId
+        || sceneDraftFollowupPerson?.status !== 'active'
       : !state?.available_case_anchors?.some((entry) => entry.anchor_id === sceneDraft.source.id
         && !state.case_files?.some((file) => file.case_id === entry.case_id))))
 

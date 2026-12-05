@@ -34,6 +34,7 @@ from world_engine.adapters.models import (
 )
 from world_engine.agents.knowledge import AgentKnowledge, build_agent_knowledge
 from world_engine.application.relationship_decisions import _own_known_commitments
+from world_engine.application.npc_continuation_context import build_npc_continuation_context
 from world_engine.application.npc_plan_semantic_review import review_npc_plan
 from world_engine.application.visibility import project_player_state
 from world_engine.application.temporal_context import build_temporal_context, knowledge_temporal_source_type
@@ -539,6 +540,17 @@ class NpcPlanningApplication:
             externally_controlled_actor_ids=externally_controlled_actor_ids,
         )
         if first_step_preflight.status == "rejected":
+            # A private-reply anchor is part of the authorization boundary,
+            # not a recoverable world blocker. Do not ready a plan that can
+            # only fail when the private-speech rule runs again. In
+            # particular, observations and report receipts are not utterances.
+            if first_step_preflight.resolution.outcome.code == "speech_reply_unavailable":
+                return invalid(
+                    "npc_plan_first_step_unavailable",
+                    "The reply anchor is not an available private message from the named recipient. "
+                    "Use a private message that is still available to answer, or omit reply_to_memory_id "
+                    "to send a new utterance.",
+                )
             # A first attempt can teach the actor about a blocker. A repeat
             # teaches nothing when today's rules still reject it for the same reason.
             repeated_blocker = state.metadata.get(NPC_NO_SAME_PLAN_RETRY_POLICY) is True and any(
@@ -604,6 +616,9 @@ class NpcPlanningApplication:
                     selected_goals=selected_goals,
                     steps=_semantic_review_steps(steps, context, selected_goal_ids=chosen_goals),
                     rationale=decision.reason,
+                    prior_progress=build_npc_continuation_context(
+                        planning_state, actor_id, goal_ids=chosen_goals,
+                    )["goals"],
                     rounds=review_rounds,
                     timeout_seconds=review_timeout,
                 )
@@ -1382,6 +1397,9 @@ def _decision_context(
         "own_recent_action_outcomes": _own_action_outcomes(state, actor.id),
         "own_recent_goal_attempts": _own_recent_goal_attempts(state, actor.id, goals),
         "own_unproductive_repetitions": _unproductive_repetition_history(state, actor.id, goals),
+        "continuation_context": build_npc_continuation_context(
+            state, actor.id, goal_ids={goal.id for goal in goals},
+        ),
         "conversation_history": conversation_history(knowledge.known_records, actor.id, state.current_tick, state.calendar.day_seconds),
         "shared_exploration_available": state.metadata.get(NPC_SHARED_EXPLORATION_POLICY) is True,
         "shared_trade_available": state.metadata.get(NPC_SHARED_TRADE_POLICY) is True,
@@ -2721,6 +2739,10 @@ def _model_request(
         "own_recent_action_outcomes 是本人的执行记录。已经完成或反复受阻的步骤，只有出现新依据、需要维持成果或当事人有明确动机时才重复。"
         "own_recent_private_gift_outcomes 是本人作为赠与人或收礼人可知的最新私人赠与结算。status=accepted 且 transfer_confirmed=true 表示资源已经按 actual_quantity 交接；不要把它说成待回应、再次提出同一赠与，或无新依据地规划重复移交。declined/withdrawn 只记录答复，不发生转移。"
         "own_recent_goal_attempts 列出本人关联目标的已执行步骤；只有 consumed steps 才算做过，blocked_step 是受阻尝试，条件状态以当前 active_goals 为准。"
+        "continuation_context 汇总本人目标当前条件核验、近期计划已执行的 steps_already_taken、尚未执行的 next_step_not_yet_taken 与受阻步骤。"
+        "计划完成或仅移动不自动证明目标实质进展；依据 current_conditions.satisfied_now 区分现有进度与仍待证实的条件。"
+        "conditions_truncated=true 时 current_conditions 仅是部分核对，不得把未列条件当成已满足或不重要。"
+        "continuation_context.own_relationships 与 own_organizations 只提供本人可知的关系、义务、成员身份、职务和本地公开组织动向；它们是可权衡的处境，不是强制行动或剧情指令。"
         "goal_progress_unverified=true 表示计划只证明了所列步骤；若只有移动，抵达本身不证明鉴定、试用、交谈或报告发生。goal_has_typed_conditions=false 时，标题和描述只是叙事目标，不能据此虚构操作、对象或预期结果。"
         "可以从当前已知地点、人物和已登记 capability 中选择有依据的下一步；若必要对象、授权或目标条件没有给出，先暂缓或等待新信息。"
         "own_unproductive_repetitions 是本人已完成的同一单步出行或搜索、但目标仍未完成且没有新相关所知证据的记录。若 one_step_repeat_blocked=true，完全相同的单步方案会被拒绝；改写 reason 或换 route_id 不算新办法。"

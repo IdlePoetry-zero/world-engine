@@ -101,6 +101,29 @@
 .play-scene-description, .play-scene-empty { margin: 0; color: var(--scene-muted); font-size: 13px; line-height: 1.65; overflow-wrap: anywhere; }
 .play-scene-description { white-space: pre-line; }
 
+.play-scene-section.play-scene-return { display: grid; gap: 10px; padding: 11px; background: #f0e9d9; border: 1px solid var(--scene-paper-line); border-radius: 7px; }
+.play-scene-return-groups { display: grid; gap: 10px; min-width: 0; }
+.play-scene-return-group { min-width: 0; }
+.play-scene-return-group:focus { outline: 2px solid #43675a; outline-offset: 3px; border-radius: 4px; }
+.play-scene-return-group h3 { margin-bottom: 4px; }
+.play-scene-return-group .play-scene-list { gap: 3px; }
+.play-scene-return-group .play-scene-person { padding: 4px 0; }
+.play-scene-return-compose { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 8px; border-top: 1px solid var(--scene-paper-line); }
+.play-scene-return-compose small { color: var(--scene-muted); font-size: 12px; line-height: 1.5; }
+.play-scene-followup { display: grid; gap: 6px; padding: 9px; background: #fcf7ea; border: 1px solid var(--scene-paper-line); border-left: 3px solid #8c7650; border-radius: 5px; overflow-wrap: anywhere; }
+.play-scene-followup-meta { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 7px; font-size: 12px; }
+.play-scene-followup-meta strong { color: var(--scene-green); }
+.play-scene-followup-meta span, .play-scene-followup-meta small { color: var(--scene-muted); font-size: 12px; }
+.play-scene-followup > p { margin: 0; font-size: 13px; line-height: 1.5; }
+.play-scene-followup blockquote { margin: 0; padding-left: 8px; color: var(--scene-muted); border-left: 2px solid #d6c7ad; font-size: 12px; line-height: 1.55; white-space: pre-line; }
+.play-scene-followup .play-scene-observe { justify-self: start; min-height: 35px; }
+.play-scene-revisit { display: grid; gap: 6px; padding: 8px 9px; background: #e8e5d6; border-radius: 5px; font-size: 12px; line-height: 1.5; }
+.play-scene-revisit-period { display: flex; align-items: baseline; flex-wrap: wrap; gap: 4px 8px; }
+.play-scene-revisit-period strong, .play-scene-revisit-observations > strong { color: var(--scene-green); }
+.play-scene-revisit-period span { color: var(--scene-muted); }
+.play-scene-revisit-observations ul { margin: 3px 0 0; padding-left: 17px; color: var(--scene-ink); }
+.play-scene-revisit-observations li + li { margin-top: 2px; }
+
 .play-scene-section { min-width: 0; border-top: 1px solid var(--scene-paper-line); padding-top: 12px; }
 .play-scene-section h3 { display: flex; align-items: center; gap: 7px; margin: 0 0 8px; font-size: 13px; }
 .play-scene-section h3 svg { color: var(--scene-green); }
@@ -113,8 +136,8 @@
 .play-scene-opportunities { display: grid; gap: 7px; }
 .play-scene-opportunities h3 { margin-bottom: 1px; }
 .play-scene-local { display: grid; gap: 10px; }
-@container (min-width: 340px) {
-  .play-scene-local { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@container (min-width: 540px) {
+  .play-scene-return-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
 .play-scene-opportunity {
   display: grid;
@@ -289,6 +312,8 @@
   .scene-play .scene-story { min-height: 555px; }
   .play-scene-hero { min-height: 108px; padding-block: 10px 14px; }
   .play-scene-context { gap: 10px; padding: 11px 13px 13px; }
+  .play-scene-return-compose { align-items: flex-start; }
+  .play-scene-return-compose small { flex: 1 1 160px; align-self: center; }
   .play-scene-section { padding-top: 8px; }
   .play-scene-entry .mobile-cast-jump { display: inline-flex; }
   .scene-mobile-toggle { display: flex; align-items: center; justify-content: space-between; gap: 8px; padding: 9px 0; border: 0; border-top: 1px solid var(--scene-paper-line); color: var(--scene-green); background: transparent; text-align: left; cursor: pointer; }

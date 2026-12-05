@@ -84,6 +84,15 @@ class StubModels:
 async def test_single_round_uses_only_safe_payload_and_bounded_request_context():
     models = StubModels([{"verdict": "approve"}])
     goals, steps, rationale = _plan_data()
+    prior_progress = [{
+        "goal_id": "goal-market",
+        "current_conditions": [{"condition": {"kind": "npc_action_completed"}, "satisfied_now": False}],
+        "verified_substantive_conditions_satisfied": 0,
+        "prior_plan_attempts": [{
+            "steps_already_taken": [{"capability_id": "world.action.move.v1"}],
+            "next_step_not_yet_taken": {"capability_id": "world.action.speak.v1"},
+        }],
+    }]
 
     result = await review_npc_plan(
         models,
@@ -92,6 +101,7 @@ async def test_single_round_uses_only_safe_payload_and_bounded_request_context()
         selected_goals=goals,
         steps=steps,
         rationale=rationale,
+        prior_progress=prior_progress,
         rounds=1,
         timeout_seconds=2,
     )
@@ -124,7 +134,12 @@ async def test_single_round_uses_only_safe_payload_and_bounded_request_context()
 
     assert len(request.messages) == 2
     payload = json.loads(request.messages[1].content)
-    assert payload == {"selected_goals": goals, "steps": steps, "rationale": rationale}
+    assert payload == {
+        "selected_goals": goals, "steps": steps, "rationale": rationale,
+        "prior_progress": prior_progress,
+    }
+    assert "steps_already_taken" in request.messages[0].content
+    assert "does not prove a substantive goal condition" in request.messages[0].content
     full_prompt = "\n".join(message.content for message in request.messages)
     assert "private proposer context" not in full_prompt
     assert "original proposer instructions" not in full_prompt

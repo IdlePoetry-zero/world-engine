@@ -653,6 +653,15 @@ export type SceneOpportunity = {
   possible_impact?: string
   draft?: { mode: 'ask_gm' | 'roleplay' | 'action'; text: string }
 }
+export type SceneFollowup = {
+  id: string
+  person_id: string
+  person_name: string
+  summary: string
+  source_label: string
+  tick: string
+  question: string
+}
 export type OwnPrivateLetter = {
   letter_id: string
   sender_id: string
@@ -681,6 +690,12 @@ export type WorldState = {
   world_book_entries?: WorldBookEntry[] | null
   story_milestones?: { record_id: string; title: string; summary: string; resolved_tick: string }[]
   scene_opportunities?: SceneOpportunity[]
+  scene_followups?: SceneFollowup[]
+  scene_revisit?: {
+    departed_tick: string
+    returned_tick: string
+    observations: { id: string; title: string }[]
+  } | null
   local_ambient_observations?: { id: string; title: string; description: string; start_tick: string }[]
   scene_npc_readback?: Record<string, {
     public_schedule: { activity: string; place_name: string; start_second: number; duration_seconds: number; every_days: number }[]

@@ -594,8 +594,9 @@ async def test_leased_ready_plan_semantic_review_is_bounded_and_records_typed_re
             assert request.role_task is RoleTask.NPC_PLAN_REVIEW
             review_requests.append(request)
             data = json.loads(request.messages[1].content)
-            assert set(data) == {"selected_goals", "steps", "rationale"}
+            assert set(data) == {"selected_goals", "steps", "rationale", "prior_progress"}
             assert [goal["id"] for goal in data["selected_goals"]] == [selected_goal_ids[0]]
+            assert [goal["goal_id"] for goal in data["prior_progress"]] == [selected_goal_ids[0]]
             assert "PRIVATE_UNSELECTED_GOAL_SENTINEL" not in request.messages[1].content
             assert "PRIVATE_UNSELECTED_GOAL_SENTINEL" not in "\n".join(message.content for message in request.messages)
             assert data["steps"][0]["capability_id"] == capability_id_for_action("train")

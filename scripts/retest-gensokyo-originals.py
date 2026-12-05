@@ -12,6 +12,7 @@ import json
 from pathlib import Path
 import runpy
 import sqlite3
+from time import monotonic
 from uuid import UUID, uuid4
 
 from budgeted_cloud_retest import BudgetLedger
@@ -57,7 +58,9 @@ async def run(args):
     if args.trial < 1:
         raise ValueError("Trial number must be positive")
     label = args.label if args.trial == 1 else f"{args.label}-{args.trial}"
-    folder = WORK / label
+    revisit = args.label in {"intervene", "away"}
+    work = ROOT / ".runtime/revisit-comparison" if revisit else WORK
+    folder = work / label
     folder.mkdir(parents=True, exist_ok=True)
     with gzip.open(
         EVIDENCE / f"route-{args.route.lower()}.json.gz", "rt", encoding="utf8"
@@ -67,9 +70,9 @@ async def run(args):
         if not (folder / name).exists():
             backup(ORIGINAL / args.route / name, folder / name)
     ledger = BudgetLedger(
-        WORK / "budget.sqlite3",
+        work / "budget.sqlite3",
         cap_micro_yuan=20_000_000,
-        scope_name="old_save_followups",
+        scope_name="revisit_comparison" if revisit else "old_save_followups",
     )
     evaluator = runpy.run_path(str(ROOT / "scripts/evaluate-living-world-v3.py"))[
         "Evaluator"
@@ -114,6 +117,13 @@ async def run(args):
         before = repo.read_world(app.scope, wid, bid)
         app.tick = before.state.current_tick
         player = before.state.player_id
+        started = monotonic()
+        def player_scene():
+            return worlds.view_world(app.scope, wid, bid)["state"]
+
+        if args.ask_topic:
+            topic = next(row for row in player_scene()["scene_followups"] if row["id"] == args.ask_topic)
+            args.text = topic["question"]
         if args.text:
             conv = ConversationApplication(
                 worlds,
@@ -128,7 +138,7 @@ async def run(args):
                     open_action_adjudicator=OpenActionAdjudicator(app),
                 ),
             )
-            view = worlds.view_world(app.scope, wid, bid)["state"]
+            view = player_scene()
             session = UUID(conv.default_conversation(app.scope, wid, bid)["session_id"])
             reply = await conv.send(
                 app.scope,
@@ -146,6 +156,7 @@ async def run(args):
             )
             observation = {
                 "input": args.text,
+                **({"scene_topic_id": args.ask_topic} if args.ask_topic else {}),
                 "reply": reply.get("content"),
                 "kind": reply.get("kind"),
                 "navigation_guidance": reply.get("navigation_guidance"),
@@ -153,9 +164,9 @@ async def run(args):
                     r["destination_name"] for r in view.get("travel_options", [])
                 ],
             }
-        elif args.day is not None or args.go:
+        elif args.day is not None or args.until_tick is not None or args.go:
             route_id = None
-            target_tick = None
+            target_tick = args.until_tick
             if args.go:
                 options = worlds.view_world(app.scope, wid, bid)["state"][
                     "travel_options"
@@ -175,7 +186,7 @@ async def run(args):
                 speed="fast",
                 activity="travel" if args.go else None,
                 route_id=route_id,
-                idempotency_key=f"{args.label}-{args.day or args.go}",
+                idempotency_key=f"{args.label}-{args.day or args.go or args.until_tick}",
                 resume_job_id=args.resume,
                 resume_paused=bool(args.resume),
             )
@@ -188,6 +199,21 @@ async def run(args):
         else:
             observation = {"initialized": True}
         after = repo.read_world(app.scope, wid, bid)
+        if revisit:
+            view = player_scene()
+            location_id = str(after.state.entities[player].location_id)
+            local_state = view["entities"].get(location_id, {}).get("components", {}).get("macro_state", {})
+            observation["visible_scene"] = {
+                "people": [row["name"] for row in view["entities"].values()
+                           if row.get("kind") in {"character", "person"} and row.get("location_id") == location_id
+                           and str(row.get("id")) != str(player)],
+                "followups": view.get("scene_followups", []),
+                "revisit": view.get("scene_revisit"),
+                "exits": [row["destination_name"] for row in view.get("travel_options", [])],
+                "local_rumors": local_state.get("local_rumors", []),
+                "posted_stances": local_state.get("org_stances", []),
+            }
+            observation["wall_seconds"] = round(monotonic() - started, 2)
         observation.update(
             seq_before=before.last_seq,
             seq_after=after.last_seq,
@@ -213,13 +239,15 @@ if __name__ == "__main__":
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("route", choices=list("ABC"))
     p.add_argument(
-        "label", choices=["mist-control", "chronology", "directions", "mail"]
+        "label", choices=["mist-control", "chronology", "directions", "mail", "intervene", "away"]
     )
     p.add_argument("--seq", type=int)
     p.add_argument("--trial", type=int, default=1, help="Use a fresh copy for an independent repeat")
     mode = p.add_mutually_exclusive_group()
     mode.add_argument("--text")
+    mode.add_argument("--ask-topic", help="Send the editable question from a currently visible scene topic")
     mode.add_argument("--day", type=int)
+    mode.add_argument("--until-tick", type=int, help="Compare branches at exactly the same world time")
     mode.add_argument("--go")
     mode.add_argument("--verify", action="store_true")
     p.add_argument("--resume")

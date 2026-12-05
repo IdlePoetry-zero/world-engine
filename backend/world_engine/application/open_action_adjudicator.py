@@ -51,6 +51,7 @@ from world_engine.domain.async_letters import (
     letter_delivery_settings,
 )
 from world_engine.application.mail_context import mail_check_opportunities, npc_private_letter_context
+from world_engine.application.npc_continuation_context import build_npc_continuation_context
 from world_engine.domain.remote_contact import remote_contacts
 from world_engine.domain.macro_evolution import MacroStateComponent, project_public_macro_state
 from world_engine.domain.models import AccessScope, WorldEntity, WorldState
@@ -173,6 +174,7 @@ _KEY_NPC_DECISION_SYSTEM_PROMPT = (
     "   - 你自己写出的本地信会显示原文和原信的已知取信地点。reply_received=false 只表示回信尚未递达到你手中，不代表没有人回信；mail_check_opportunities 给出原信取信地点作为一个可选探询点，以及仅沿本人已知/日常会去地点计算的路线下一段。仅当符合自己的安排或动机时才查看，可忙于其他事情、暂不查看或不追问；不得暗示那里确有回信。\n"
     "   - inscribe_core_memory / evolved_life_pursuit（稀缺克制）：仅在真正留下心理刻痕或人生追求发生真实转向时填写，不必强行戏剧化。\n"
     "若决定行动，返回 decision='execute' 并填写 OpenActionIntent（顺手更新 resulting_mood 与 resulting_whim）；若顺理成章暂缓，返回 decision='defer'。\n"
+    "若输入包含 continuation_context，它只记录本人目标当前条件、本人计划中已实际走过的步骤、未执行/受阻步骤，以及本人可知的关系与组织处境。按当前已核验结果区分实质进展和准备步骤；conditions_truncated=true 时未列条件的状态未知。可以接着办、换事情、等待或暂缓。关系承诺与组织成员/职务/本地公开动向只是自愿权衡的处境，不是必须推动的剧情或行动。\n"
     "严格遵守：只引用上下文中真实存在的本地实体 UUID、技能 ID 与资源 ID。"
     + _EFFECT_GUIDANCE
 )
@@ -186,6 +188,7 @@ _GROUP_SCENE_DIRECTOR_SYSTEM_PROMPT = (
     "判断发起人现在想做什么，在场者是否有理由回应；若互动，可以合作、吐槽、拒绝或另有打算。\n"
     "发起人的 recent_memories 只包含发起人本人持有或记录的可见记忆：summary 是当时行动与对象，claim 是结论/见证结果，"
     "action_outcome 是成功、部分或失败（旧记忆可能缺失），tick 是发生时刻；co_located_people 不提供他人的私人记忆，不要替他们虚构已知信息。"
+    "若输入包含 continuation_context，它只属于发起人本人；它与其他在场者的私人目标、计划或关系无关。可让发起人结合已核验进度和自身关系/组织处境选择继续、换话题、做别的事或暂缓，不得要求其他参与者按发起人的计划行动。"
     "若同一对象和问题已有明确相同答案，除非有新证据、新来源、关键情况变化或有实际后果的核实目的，不要重问，也不要只换另一个人套问。"
     "确需复核时，action_summary 要说清新理由和待核差异；若出现 routine_rut_hint 或近几次互动已围绕同一话题/搭档打转，先核对已有结论，若这次无新依据或不同目标，可切换新话题、换位搭档、议论当地 active_pulses/local_rumors 或暂缓。\n"
     "同地仅代表有机会：若自己的追求或处境更适合独自行动，可返回没有参加者的个人行动，或 decision='defer'。"
@@ -742,7 +745,10 @@ class OpenActionAdjudicator:
         prepared_context: dict[str, Any] | None = None,
         trace: TraceContext | None = None,
     ) -> OpenActionAdjudicationEnvelope:
-        context = prepared_context if prepared_context is not None else build_open_action_context(state, npc_id)
+        context = dict(prepared_context) if prepared_context is not None else build_open_action_context(state, npc_id)
+        # The normal spotlight path and callers that prepare the scene context
+        # receive the same actor-scoped continuity facts.
+        context["continuation_context"] = build_npc_continuation_context(state, npc_id)
         request = ModelRequest(
             role_task=RoleTask.NPC_DECISION,
             messages=[
@@ -776,7 +782,8 @@ class OpenActionAdjudicator:
         trace: TraceContext | None = None,
     ) -> OpenActionAdjudicationEnvelope:
         """Direct a multi-NPC shared social scene (party, book club, meal, collaboration) in 1 LLM call."""
-        context = prepared_context if prepared_context is not None else build_open_action_context(state, host_npc_id)
+        context = dict(prepared_context) if prepared_context is not None else build_open_action_context(state, host_npc_id)
+        context["continuation_context"] = build_npc_continuation_context(state, host_npc_id)
         request = ModelRequest(
             role_task=RoleTask.SOCIAL_ADJUDICATION,
             messages=[

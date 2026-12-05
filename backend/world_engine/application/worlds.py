@@ -31,6 +31,7 @@ from .cultivation_breakthrough_context import cultivation_breakthrough_options
 from .institutional_credit_context import institutional_credit_context
 from .institutional_finance_context import institutional_finance_context
 from .shipment_relief_context import shipment_relief_options
+from .scene_followups import project_scene_followups
 from .visibility import project_player_state
 
 
@@ -272,6 +273,12 @@ class WorldApplication:
     ) -> dict[str, Any]:
         state = view.state.model_dump(mode="json")
         projected = project_player_state(state, str(actor_id))
+        projected["scene_followups"] = project_scene_followups(
+            state,
+            str(actor_id),
+            projected["entities"],
+            traveling=bool(projected.get("own_active_travel")),
+        )
         enrich_modern_opening_goal(self.repository, scope, view, actor_id, state, projected)
         if view.state.challenges:
             choices = open_challenges(view.state, actor_id)

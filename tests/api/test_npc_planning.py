@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 from decimal import Decimal
 from types import SimpleNamespace
+from time import monotonic
 from typing import Literal
 from uuid import UUID, uuid4, uuid5
 
@@ -22,8 +23,8 @@ from world_engine.content.npc_autonomy_opening import (
     enable_limited_npc_autonomy,
 )
 from world_engine.domain.components import (
-    GoalCondition, GoalRecord, InventoryComponent, KnowledgeRecord, PlaceComponent, PlaceRoute,
-    RelationObligation, RelationRecord, VisibilityScope, SkillsComponent,
+    GoalCondition, GoalRecord, GovernanceComponent, OfficeRecord, InventoryComponent, KnowledgeRecord,
+    PlaceComponent, PlaceRoute, RelationObligation, RelationRecord, VisibilityScope, SkillsComponent,
 )
 from world_engine.domain.async_letters import AsyncLetterRecord, metadata_with_async_letters
 from world_engine.domain.models import AccessScope, ResourceAccount, WorldEntity, WorldState
@@ -32,6 +33,7 @@ from world_engine.domain.npc_plans import NPC_SHARED_EXPLORATION_POLICY, NpcPlan
 from world_engine.domain.private_gifts import PrivateGiftChangedEvent
 from world_engine.domain.reducers import apply_event, state_hash
 from world_engine.application.visibility import project_player_state
+from world_engine.application.npc_continuation_context import build_npc_continuation_context
 import world_engine.application.npc_planning as npc_planning_module
 from world_engine.application.npc_planning import (
     NpcPlanningApplication,
@@ -420,6 +422,11 @@ async def test_ready_plan_uses_only_the_npc_knowledge_and_returns_snapshot_bound
                       if row["claim"] == "OWN_KNOWN_FACT_SENTINEL")
     assert own_memory["source_type"] == "prior_dialogue_or_memory"
     assert "world_start_description 是起始背景" in model_request.messages[0].content
+    continuity = context["continuation_context"]["goals"]
+    continuity_goal_ids = {row["goal_id"] for row in continuity}
+    assert str(goal_id) in continuity_goal_ids
+    assert str(other_goal_id) not in continuity_goal_ids
+    assert "continuation_context.own_relationships" in model_request.messages[0].content
     allowed_goal_ids = model_request.output_schema["oneOf"][0]["properties"]["goal_ids"]["items"]["enum"]
     assert str(goal_id) in allowed_goal_ids
     assert str(other_goal_id) not in allowed_goal_ids
@@ -431,6 +438,42 @@ async def test_ready_plan_uses_only_the_npc_knowledge_and_returns_snapshot_bound
     assert len(allowed_goal_ids) <= 8
     assert state.current_tick == original_tick
     assert state_hash(state) == original_hash
+
+
+@pytest.mark.asyncio
+async def test_semantic_review_receives_actual_prior_steps_and_condition_progress(full_state: WorldState):
+    actor, skill_id = _active_actor_with_skill(full_state)
+    state, goal_id = _with_goal(full_state, actor.id)
+    prior_move = NpcPlanStep(
+        capability_id=capability_id_for_action("move"),
+        arguments={"destination_id": str(actor.location_id)},
+    )
+    prior_plan = NpcPlan(
+        plan_id=uuid4(), actor_id=actor.id, goal_ids=[goal_id], revision=1, status="completed",
+        created_tick=state.current_tick, updated_tick=state.current_tick, next_review_tick=None,
+        steps=[prior_move], current_step=1, evidence_refs=[uuid4()], reason="A prior completed trip.",
+    )
+    state = state.model_copy(update={"npc_plans": [prior_plan]})
+
+    def output_for(request):
+        if request.role_task is RoleTask.NPC_PLAN_REVIEW:
+            return {"verdict": "approve"}
+        return _plan(goal_id, skill_id)
+
+    models = ContextualFakeModels(output_for)
+    proposal = await NpcPlanningApplication(models).propose(
+        _scope(), _request(actor.id), state, actor.id, state_version=7,
+        semantic_review_rounds=1, semantic_review_deadline=monotonic() + 5,
+    )
+
+    assert proposal.status == "ready"
+    review_call = next(request for _, request in models.calls if request.role_task is RoleTask.NPC_PLAN_REVIEW)
+    review_data = json.loads(review_call.messages[1].content)
+    prior_goal, = review_data["prior_progress"]
+    attempt, = prior_goal["prior_plan_attempts"]
+    assert attempt["steps_already_taken"][0]["capability_id"] == capability_id_for_action("move")
+    assert "next_step_not_yet_taken" not in attempt
+    assert prior_goal["typed_conditions_available"] is False
 
 
 @pytest.mark.asyncio
@@ -897,6 +940,114 @@ async def test_conditionless_goal_reports_a_trip_as_unverified_without_inventing
     assert "标题和描述只是叙事目标" in models.calls[0][1].messages[0].content
 
 
+def test_continuation_context_separates_taken_steps_from_verified_goal_progress(full_state: WorldState):
+    actor, _ = _active_actor_with_skill(full_state)
+    current = full_state.current_tick
+    location_id, contact_id, hidden_contact_id, organization_id, hidden_organization_id = (
+        uuid4(), uuid4(), uuid4(), uuid4(), uuid4(),
+    )
+    actor = actor.model_copy(update={"location_id": location_id})
+    location = WorldEntity(
+        id=location_id, kind="place", name="Continuation Test Place",
+        components={"place": PlaceComponent(place_type="site").model_dump(mode="json")},
+    )
+    contact = WorldEntity(id=contact_id, kind="person", name="Known Work Contact", location_id=location_id)
+    hidden_contact = WorldEntity(
+        id=hidden_contact_id, kind="person", name="AUTHOR_ONLY_RELATION_SENTINEL", location_id=location_id,
+    )
+    governance = GovernanceComponent(
+        charter="ORG_PRIVATE_CHARTER_SENTINEL",
+        members=[actor.id],
+        leader_id=actor.id,
+        offices=[OfficeRecord(
+            office_id="office.leader", title="Workshop Keeper", holder_id=actor.id,
+            authority=["organization.lead"],
+        )],
+    )
+    organization = WorldEntity(
+        id=organization_id, kind="organization", name="Visible Workshop Guild", location_id=location_id,
+        components={"governance": governance.model_dump(mode="json")},
+    )
+    hidden_organization = WorldEntity(
+        id=hidden_organization_id, kind="organization", name="HIDDEN_ORG_SENTINEL", location_id=location_id,
+        components={
+            "hidden": True,
+            "governance": GovernanceComponent(members=[actor.id]).model_dump(mode="json"),
+        },
+    )
+    goal = GoalRecord(
+        id=uuid4(), owner_id=actor.id, title="Visit and discuss the workshop",
+        status="active", priority=90, created_tick=current, updated_tick=current,
+        conditions=[
+            GoalCondition(kind="reach_location", subject_id=actor.id, target_id=location_id),
+            GoalCondition(
+                kind="npc_action_completed", subject_id=actor.id, target_id=contact_id,
+                capability_id=capability_id_for_action("speak"),
+            ),
+        ],
+    )
+    move = NpcPlanStep(
+        capability_id=capability_id_for_action("move"),
+        arguments={"destination_id": str(location_id)},
+    )
+    speak = NpcPlanStep(
+        capability_id=capability_id_for_action("speak"),
+        arguments={"target_ids": [str(contact_id)], "dialogue_action": "ordinary_speech"},
+    )
+    plan = NpcPlan(
+        plan_id=uuid4(), actor_id=actor.id, goal_ids=[goal.id], revision=1, status="running",
+        created_tick=current, updated_tick=current, next_review_tick=current + 1,
+        steps=[move, speak], current_step=1, reason="UNTRUSTED_PLAN_REASON_SENTINEL",
+    )
+    relation = RelationRecord(
+        id=uuid4(), from_id=actor.id, to_id=contact_id, label="colleague",
+        dimensions={"trust": 64}, updated_tick=current,
+        visibility=VisibilityScope(policy="subject_ids", subject_ids=[actor.id]),
+        obligations=[RelationObligation(
+            obligation_id=uuid4(), kind="deliver_material", description="A known delivery remains due.",
+            beneficiary_id=contact_id, due_tick=current + 100, status="active",
+        )],
+    )
+    hidden_relation = RelationRecord(
+        id=uuid4(), from_id=actor.id, to_id=hidden_contact_id, label="AUTHOR_ONLY_RELATION_SENTINEL",
+        updated_tick=current, visibility=VisibilityScope(policy="author_only"),
+    )
+    state = full_state.model_copy(update={
+        "entities": {
+            **full_state.entities,
+            actor.id: actor,
+            location.id: location,
+            contact.id: contact,
+            hidden_contact.id: hidden_contact,
+            organization.id: organization,
+            hidden_organization.id: hidden_organization,
+        },
+        "goals": [*full_state.goals, goal],
+        "npc_plans": [plan],
+        "relations": [*full_state.relations, relation, hidden_relation],
+    })
+
+    context = build_npc_continuation_context(state, actor.id, goal_ids={goal.id})
+    goal_context, = context["goals"]
+    attempt, = goal_context["prior_plan_attempts"]
+    conditions = goal_context["current_conditions"]
+    assert conditions[0]["satisfied_now"] is True
+    assert conditions[1]["satisfied_now"] is False
+    assert goal_context["verified_substantive_conditions_satisfied"] == 0
+    assert [row["capability_id"] for row in attempt["steps_already_taken"]] == [capability_id_for_action("move")]
+    assert attempt["next_step_not_yet_taken"]["capability_id"] == capability_id_for_action("speak")
+    known_contact = next(row for row in context["own_relationships"] if row["person_id"] == str(contact_id))
+    assert known_contact["active_obligations"][0]["description"] == "A known delivery remains due."
+    own_guild = next(row for row in context["own_organizations"] if row["organization_id"] == str(organization_id))
+    assert own_guild["is_leader"] is True
+    assert own_guild["own_offices"][0]["title"] == "Workshop Keeper"
+    serialized = json.dumps(context, ensure_ascii=False)
+    assert "UNTRUSTED_PLAN_REASON_SENTINEL" not in serialized
+    assert "AUTHOR_ONLY_RELATION_SENTINEL" not in serialized
+    assert "ORG_PRIVATE_CHARTER_SENTINEL" not in serialized
+    assert "HIDDEN_ORG_SENTINEL" not in serialized
+
+
 @pytest.mark.asyncio
 async def test_controlled_or_player_actor_is_rejected_without_model_call(full_state: WorldState):
     actor, _ = _active_actor_with_skill(full_state)
@@ -1015,6 +1166,91 @@ async def test_rule_rejected_first_step_is_an_invalid_proposal(full_state: World
     reopened = goal_state.model_copy(update={"metadata": goal_state.metadata | policy, "npc_plans": [prior]})
     available = await planner.propose(_scope(), _request(actor.id), reopened, actor.id, state_version=7)
     assert available.status == "ready"
+
+
+@pytest.mark.asyncio
+async def test_invalid_private_reply_anchor_is_rejected_even_when_preflight_failures_are_recorded(full_state: WorldState):
+    from world_engine.agents.knowledge import build_agent_knowledge
+
+    pair = next(
+        (actor, recipient)
+        for actor in full_state.entities.values()
+        if actor.kind in {"character", "person"}
+        and actor.status == "active"
+        and actor.id != full_state.player_id
+        and actor.location_id is not None
+        for visible in build_agent_knowledge(full_state, actor.id).visible_entities
+        for recipient in [full_state.entities[visible.id]]
+        if recipient.kind in {"character", "person"}
+        and recipient.id not in {actor.id, full_state.player_id}
+        and recipient.status == "active"
+        and recipient.location_id == actor.location_id
+    )
+    actor, recipient = pair
+    state, goal_id = _with_goal(full_state, actor.id)
+    observation_id, reply_id = uuid4(), uuid4()
+    observation = KnowledgeRecord(
+        id=observation_id,
+        owner_id=actor.id,
+        subject_id=actor.location_id,
+        claim="The actor completed a personal inspection.",
+        source_refs=[uuid4()],
+        received_tick=state.current_tick,
+        kind="observation",
+        visibility=VisibilityScope(policy="subject_ids", subject_ids=[actor.id]),
+        topic_inspection="nothing_hidden_found",
+    )
+    private_utterance = KnowledgeRecord(
+        id=reply_id,
+        owner_id=recipient.id,
+        holder_id=actor.id,
+        subject_id=recipient.id,
+        claim="The recipient privately asked the actor to report back.",
+        received_tick=state.current_tick,
+        kind="memory",
+        visibility=VisibilityScope(policy="subject_ids", subject_ids=[actor.id, recipient.id]),
+    )
+    state = state.model_copy(update={
+        "knowledge": [*state.knowledge, observation, private_utterance],
+        "metadata": state.metadata | {"npc_record_preflight_failures_v1": True},
+    })
+
+    def plan_for(reply_to: UUID | None) -> dict[str, object]:
+        arguments: dict[str, object] = {
+            "target_ids": [str(recipient.id)],
+            "utterance": "I completed the inspection and can report what I found.",
+        }
+        if reply_to is not None:
+            arguments["reply_to_memory_id"] = str(reply_to)
+        return {
+            "kind": "plan",
+            "goal_ids": [str(goal_id)],
+            "steps": [{"capability_id": capability_id_for_action("speak"), "arguments": arguments}],
+            "reason": "Report the inspection to the person who asked.",
+        }
+
+    bad_proposal = await NpcPlanningApplication(FakeModels(plan_for(observation_id))).propose(
+        _scope(), _request(actor.id), state, actor.id, state_version=7,
+    )
+    assert bad_proposal.status == "invalid"
+    assert bad_proposal.error_code == "npc_plan_first_step_unavailable"
+    assert bad_proposal.plan is None
+    assert "omit reply_to_memory_id" in bad_proposal.message
+    assert "The recipient privately asked" not in bad_proposal.message
+
+    valid_reply_proposal = await NpcPlanningApplication(FakeModels(plan_for(reply_id))).propose(
+        _scope(), _request(actor.id), state, actor.id, state_version=7,
+    )
+    assert valid_reply_proposal.status == "ready"
+    assert valid_reply_proposal.first_step_preflight is not None
+    assert valid_reply_proposal.first_step_preflight.status == "instant"
+
+    new_utterance_proposal = await NpcPlanningApplication(FakeModels(plan_for(None))).propose(
+        _scope(), _request(actor.id), state, actor.id, state_version=7,
+    )
+    assert new_utterance_proposal.status == "ready"
+    assert new_utterance_proposal.first_step_preflight is not None
+    assert new_utterance_proposal.first_step_preflight.status == "instant"
 
 
 

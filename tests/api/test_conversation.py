@@ -815,11 +815,26 @@ async def test_dialogue_records_speaker_memories_without_advancing_time(setup_co
                                           request.request_id, request.actor_id)
     assert recovered["result"]["kind"] == "dialogue" and recovered["result"]["content"] == "我是这里的工匠。"
     assert len(calls) == 2
-    second = exchange.model_copy(update={"request_id": uuid4(), "expected_state_version": str(after.branch.state_version)})
+    second = exchange.model_copy(update={
+        "request_id": uuid4(),
+        "expected_state_version": str(after.branch.state_version),
+        "text": "你之前说自己是这里的工匠；另外，那张手绘近道草图后来怎样了？",
+    })
     await service.send(identity, second)
     second_context = json.loads(calls[-1].messages[-1].content)
     assert second_context["earlier_own_words"] == ["我是这里的工匠。"]
     assert second_context["earlier_words_from_this_speaker"] == [exchange.text]
+    reply_memory = next(
+        record for record in after.state.knowledge
+        if record.holder_id == request.actor_id and record.subject_id == npc.id and record.kind == "memory"
+    )
+    assert second_context["shared_followup_topics"] == [{
+        "id": str(reply_memory.id), "person_id": str(npc.id), "person_name": "Neighbor",
+        "summary": "我是这里的工匠。", "source_label": "当面交谈", "tick": str(before.state.current_tick),
+        "question": "我问Neighbor：你之前提到「我是这里的工匠。」；后来有新情况吗？",
+    }]
+    assert any("逐项回答" in message.content for message in calls[-1].messages if message.role == "system")
+    assert any("自然表达" in message.content for message in calls[-1].messages if message.role == "system")
     later = repository.read_world(identity, request.world_id, request.branch_id)
     assert {relation.id for relation in later.state.relations} == {relation.id for relation in after.state.relations}
     expected_familiarity = Decimal("1.5") if social_world else 2

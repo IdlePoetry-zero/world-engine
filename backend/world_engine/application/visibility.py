@@ -333,10 +333,12 @@ def project_player_state(state: dict[str, Any], actor_id: str) -> dict[str, Any]
     if location:
         known_places.add(location)
     tick = int(state.get("current_tick", 0))
-    active_travel = next((
+    own_journeys = [
         own for value in state.get("travel_journeys", [])
-        if (own := _travel_for_actor(value, actor_id)) is not None and own["status"] == "in_transit"
-    ), None)
+        if (not isinstance(value, dict) or str(value.get("actor_id")) == actor_id)
+        and (own := _travel_for_actor(value, actor_id)) is not None
+    ]
+    active_travel = next((row for row in own_journeys if row["status"] == "in_transit"), None)
     traveling = active_travel is not None
     observed_entities = {
         item.get("subject_id") for item in state.get("knowledge", [])
@@ -740,7 +742,29 @@ def project_player_state(state: dict[str, Any], actor_id: str) -> dict[str, Any]
             and (not entities[posting["employer_id"]].get("components", {}).get("hidden")
                  or posting["employer_id"] in projected_entities)
         ]
+    if not traveling and location and actor_id == state.get("player_id"):
+        revisit = _scene_revisit(own_journeys, location, tick, result.get("local_ambient_observations", []))
+        if revisit is not None:
+            result["scene_revisit"] = revisit
     return result
+
+
+def _scene_revisit(journeys, location, tick, visible_observations):
+    """Describe the player's latest completed return using only their own trips and current view."""
+    arrivals = [trip for trip in journeys if trip["status"] == "arrived" and trip["resolved_tick"] is not None
+                and int(trip["resolved_tick"]) <= tick and trip["from_place_id"] != trip["to_place_id"]]
+    incoming = max(arrivals, key=lambda trip: int(trip["resolved_tick"]), default=None)
+    if incoming is None or incoming["to_place_id"] != location:
+        return None
+    departed = max((int(trip["departed_tick"]) for trip in arrivals
+                    if trip["from_place_id"] == location
+                    and int(trip["resolved_tick"]) <= int(incoming["departed_tick"])), default=None)
+    if departed is None:
+        return None
+    returned = int(incoming["resolved_tick"])
+    return {"departed_tick": str(departed), "returned_tick": str(returned),
+            "observations": [{"id": row["id"], "title": row["title"]} for row in visible_observations
+                             if departed < int(row["start_tick"]) <= returned]}
 
 
 def _registered_shift_terms(state: dict[str, Any]) -> dict[str, WorkShiftTerms]:
