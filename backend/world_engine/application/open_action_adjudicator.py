@@ -51,6 +51,7 @@ from world_engine.domain.async_letters import (
     letter_delivery_settings,
 )
 from world_engine.application.mail_context import mail_check_opportunities, npc_private_letter_context
+from world_engine.agents.knowledge import memory_perspective
 from world_engine.application.npc_continuation_context import build_npc_continuation_context
 from world_engine.domain.remote_contact import remote_contacts
 from world_engine.domain.macro_evolution import MacroStateComponent, project_public_macro_state
@@ -157,7 +158,7 @@ _KEY_NPC_DECISION_SYSTEM_PROMPT = (
     "4. 推演档位与自然寿限：一档关键人物（core）不因偶然杂事轻易退场，但仍尊重本世界观的自然寿限（例如现代社会高龄百岁仍可自然老去，除非 world_constraints 显式禁止）；\n"
     "5. 重要原则：金钱、食物、饮水只是维持生活的媒介和手段。当 survival_pressure_active 为 false 时，"
     "不要让角色围绕柴米油盐或钱打转，请优先围绕他/她的自由、情感、友情、好奇心、技艺追求、爱好、八卦或社交聚会展开行动；\n"
-    "6. 先读 recent_memories：这里只包含当前角色本人持有或记录的可见记忆；summary 是当时行动与对象，claim 是当时结论/见证结果，"
+    "6. 先读 recent_memories：这里只包含当前角色本人持有或记录的可见记忆；只有有据的 own_action 是本人行动，witnessed_action 是目击别人，heard_words 只证明听过，closure_note 是同源办结摘要。按 source_action_id 合并同一件事，按 action_outcome 区分成败，summary 中的打算不能当成结果，"
     "action_outcome 是成功、部分或失败（旧记忆可能缺失），tick 是发生时刻。对照同一对象和问题；若已得到明确相同答案，"
     "除非有新证据、新来源、关键情况变化或有实际后果的核实目的，否则不要重问，也不要只换询问对象。确需复核时，action_summary 要说清新理由和待核差异；"
     "否则转做其他有意义的事、求助或暂缓。若出现 routine_rut_hint，或最近 2–3 次行动已集中围绕同一人/同一物件展开，先查本人回执；若已有结论而缺乏新证据或新的核实目的，可换生活重心——转向其他爱好、换位搭档闲聊、回应当前 active_pulses/local_rumors 带来的新话题或外出换换环境。也要结合 recent_action_tags、成长里程碑与当事人的实际需求，判断习惯是否仍有意义。\n"
@@ -186,7 +187,7 @@ _GROUP_SCENE_DIRECTOR_SYSTEM_PROMPT = (
     "当前有多名角色身处同一地点。请基于世界背景、区域氛围（含当下脉动 active_pulses 与本地流言 local_rumors）、"
     "主发起人与在场参与者的性格、声望、关系标签、社会张力、到期回响、情绪与目标，"
     "判断发起人现在想做什么，在场者是否有理由回应；若互动，可以合作、吐槽、拒绝或另有打算。\n"
-    "发起人的 recent_memories 只包含发起人本人持有或记录的可见记忆：summary 是当时行动与对象，claim 是结论/见证结果，"
+    "发起人的 recent_memories 只包含发起人本人持有或记录的可见记忆：own_action 是本人行动，witnessed_action 是目击别人，heard_words 只证明听过，closure_note 是同源办结摘要。只按有来源的实际结果回顾，勿从打算或转述推出他人已行动，"
     "action_outcome 是成功、部分或失败（旧记忆可能缺失），tick 是发生时刻；co_located_people 不提供他人的私人记忆，不要替他们虚构已知信息。"
     "若输入包含 continuation_context，它只属于发起人本人；它与其他在场者的私人目标、计划或关系无关。可让发起人结合已核验进度和自身关系/组织处境选择继续、换话题、做别的事或暂缓，不得要求其他参与者按发起人的计划行动。"
     "若同一对象和问题已有明确相同答案，除非有新证据、新来源、关键情况变化或有实际后果的核实目的，不要重问，也不要只换另一个人套问。"
@@ -536,6 +537,7 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
             "claim": rec.claim,
             "kind": rec.kind,
             "tick": rec.received_tick,
+            **memory_perspective(rec, actor.id),
         }
         if rec.action_outcome is not None:
             memory["action_outcome"] = rec.action_outcome

@@ -32,7 +32,7 @@ from world_engine.adapters.models import (
     TraceContext,
     execution_profile,
 )
-from world_engine.agents.knowledge import AgentKnowledge, build_agent_knowledge
+from world_engine.agents.knowledge import AgentKnowledge, build_agent_knowledge, memory_perspective
 from world_engine.application.relationship_decisions import _own_known_commitments
 from world_engine.application.npc_continuation_context import build_npc_continuation_context
 from world_engine.application.npc_plan_semantic_review import review_npc_plan
@@ -42,6 +42,7 @@ from world_engine.domain.components import (
     GoalCondition,
     GoalRecord,
     InventoryComponent,
+    KnowledgeRecord,
     MarketComponent,
     NeedPressureComponent,
     NeedsComponent,
@@ -1356,7 +1357,7 @@ def _decision_context(
             record.received_tick, str(record.id),
         ),
     )
-    known_records = [_known_record_view(record) for record in available_records[-64:]]
+    known_records = [_known_record_view(record, actor.id) for record in available_records[-64:]]
     private_replies = []
     answered = {item.speech_reply_to for item in state.knowledge if item.speech_reply_to is not None}
     known_record_ids = {row["id"] for row in known_records}
@@ -2261,12 +2262,13 @@ def _entity_view(entity: dict[str, Any], *, self_entity: bool) -> dict[str, Any]
     return result
 
 
-def _known_record_view(record: object) -> dict[str, Any]:
+def _known_record_view(record: KnowledgeRecord, actor_id: UUID) -> dict[str, Any]:
     data: dict[str, Any] = {
         "id": str(getattr(record, "id")),
         "claim": _bounded_text(getattr(record, "claim", ""), 800),
         "kind": getattr(record, "kind", "belief"),
         "source_type": knowledge_temporal_source_type(record),
+        **memory_perspective(record, actor_id),
         "received_tick": int(getattr(record, "received_tick", 0)),
     }
     summary = getattr(record, "summary", None)
@@ -2743,6 +2745,7 @@ def _model_request(
         "计划完成或仅移动不自动证明目标实质进展；依据 current_conditions.satisfied_now 区分现有进度与仍待证实的条件。"
         "conditions_truncated=true 时 current_conditions 仅是部分核对，不得把未列条件当成已满足或不重要。"
         "continuation_context.own_relationships 与 own_organizations 只提供本人可知的关系、义务、成员身份、职务和本地公开组织动向；它们是可权衡的处境，不是强制行动或剧情指令。"
+        "对话回忆只证明曾经听说。own_action 是本人行动，witnessed_action 是目击他人，closure_note 是办结摘要；同一 source_action_id 只算一次，按 action_outcome 判断是否做成。自己问到别人一句话，只亲历了问答，话里的事仍属转述。自己的计划仍是打算。"
         "goal_progress_unverified=true 表示计划只证明了所列步骤；若只有移动，抵达本身不证明鉴定、试用、交谈或报告发生。goal_has_typed_conditions=false 时，标题和描述只是叙事目标，不能据此虚构操作、对象或预期结果。"
         "可以从当前已知地点、人物和已登记 capability 中选择有依据的下一步；若必要对象、授权或目标条件没有给出，先暂缓或等待新信息。"
         "own_unproductive_repetitions 是本人已完成的同一单步出行或搜索、但目标仍未完成且没有新相关所知证据的记录。若 one_step_repeat_blocked=true，完全相同的单步方案会被拒绝；改写 reason 或换 route_id 不算新办法。"

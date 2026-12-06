@@ -1,0 +1,2929 @@
+{
+  "schema": "npc-experience-retest-evidence/v1",
+  "title": "NPC experience grounding retest",
+  "branch_pair": [
+    "intervene-3",
+    "away-3"
+  ],
+  "questions": {
+    "cirno": {
+      "character": "琪露诺",
+      "initial": "琪露诺，你最近都在忙些什么？自己亲手试过什么，结果如何？接下来有什么打算？",
+      "followup": "琪露诺，你刚才提到的尝试或打算中，哪些是已经亲自做过的？当时在哪里、做了什么？哪些还只是想法？"
+    },
+    "meiling": {
+      "character": "红美铃",
+      "initial": "红美铃，你现在收着的那张原图是什么样子？你亲手改过哪些地方（如果没有改过也请说说）？最近关于路况，你从谁那里听说了什么？",
+      "followup": "红美铃，能描述一下你现在收着的原图吗？你亲手改过哪些地方（如果没有，也可以说明）？关于路况，你亲眼见过什么，又从谁那里听过什么？",
+      "focused_followup": "红美铃，咱们先只说路况。回想我们见过面时，我有没有跟你说过自己实际走过哪一段路？我还没核实的部分，你记得我是怎么说的吗？"
+    }
+  },
+  "ancestry_note": "The branch transfer was recorded on the parent at sequence 569 (memory at 571); the child branches fork at sequence 892. tracking_version is a custody schema marker, not an artifact content revision.",
+  "runs": [
+    {
+      "run_id": "diagnostic-pilot-2026-12-06",
+      "classification": "partial_diagnostic",
+      "branches": {
+        "intervene-3": {
+          "source": {
+            "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+            "branch_label": "intervene",
+            "parent_branch_id": "14f3ff91-8cc7-5c5a-a35d-558bab000b65",
+            "fork_seq": 892,
+            "parent_checkpoint": {
+              "head_seq": 892,
+              "state_version": 700,
+              "tick": 1987200,
+              "state_hash": "1721065f0d55ac1593726e10f98d0665fbc396cc3a4ab4013a61d9afe88f821f"
+            },
+            "saved_artifact": {
+              "head_seq": 1030,
+              "state_version": 804,
+              "tick": 2422800,
+              "state_hash": "f2b3d7f5c9db5f91a8357799c827959c7963097b9918f9add8af9105c6ac5e51"
+            },
+            "pack_version": "2.2.0",
+            "ruleset_version": "1.0.0"
+          },
+          "relevant_history": {
+            "original_map_custody": {
+              "event": "core.open_action_resolved.v1",
+              "seq": 569,
+              "tick": 1296300,
+              "actor": "阿芦",
+              "target": "红美铃",
+              "outcome": "succeeded",
+              "action_summary": "阿芦取出本人持有的手绘近道草图原件，当面向红美铃说明只是暂请保管，不当作正式委托；若对方不接便收回。",
+              "artifact_holder": "红美铃",
+              "tracking_schema_marker": "held_item_location.v1",
+              "tracking_marker_note": "Schema marker; not an artifact content revision.",
+              "grounded_memory": {
+                "event": "core.knowledge_acquired.v1",
+                "seq": 571,
+                "claim": "阿芦把那张手绘近道草图原件递到我手里，说只是暂存，不算委托；我收下了，也提醒她别把没核实的路当成准信。"
+              }
+            },
+            "source_event_counts_after_fork": {
+              "core.ambient_event_resolved.v1": 9,
+              "core.knowledge_acquired.v1": 18,
+              "core.macro_evolution_recorded.v1": 3,
+              "core.open_action_resolved.v1": 4,
+              "core.relation_dimension_changed.v1": 11,
+              "core.relation_established.v1": 2,
+              "core.scheduled_event_completed.v1": 6,
+              "core.social_contact_settled.v1": 10,
+              "core.time_advanced.v1": 46,
+              "core.travel_journey_changed.v1": 29
+            }
+          },
+          "physical_map_item": {
+            "original_snapshot": {
+              "entity_id": "cf38c699-2dda-5358-846e-c5202cd18378",
+              "name": "手绘人里—雾之湖近道草图",
+              "public_description": "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。",
+              "holder_id": "3ae692e6-9801-529d-aa0c-c0a09510d93c",
+              "current_holder": "红美铃",
+              "last_transfer_event_id": "f4e95e7c-b06d-5c79-a587-53a3b5ad8e01",
+              "tracking_schema": "held_item_location.v1"
+            },
+            "final_snapshot": {
+              "entity_id": "cf38c699-2dda-5358-846e-c5202cd18378",
+              "name": "手绘人里—雾之湖近道草图",
+              "public_description": "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。",
+              "holder_id": "3ae692e6-9801-529d-aa0c-c0a09510d93c",
+              "current_holder": "红美铃",
+              "last_transfer_event_id": "f4e95e7c-b06d-5c79-a587-53a3b5ad8e01",
+              "tracking_schema": "held_item_location.v1"
+            },
+            "equal_on_fields": [
+              "entity_id",
+              "public_description",
+              "holder_id",
+              "current_holder",
+              "last_transfer_event_id",
+              "tracking_schema"
+            ],
+            "changed_fields": [],
+            "equal": true
+          },
+          "original_source_recheck_after_run": {
+            "head_seq": 1030,
+            "state_version": 804,
+            "tick": 2422800,
+            "state_hash": "f2b3d7f5c9db5f91a8357799c827959c7963097b9918f9add8af9105c6ac5e51",
+            "matches_saved_source_snapshot": true,
+            "world_db_sha256_after_run": "f708a3a32ceaa0916986ce6cd50ebeb12c3a18a44e0bbb75713ddb2f0167edc9"
+          },
+          "prior_dialogue": {
+            "cirno": [
+              {
+                "utterance": "我问琪露诺：这几天你自己在湖边试过什么？你原来想做什么，后来做成了哪一步？没做的也可以说没做。",
+                "reply": "琪露诺：「湖边？我这几天……在冰面上想搞点更大阵仗的弹幕，让整片湖都看我表演！结果试了几次，威力倒是挺足，就是方向老不听话，差点把自己冻进冰里。后面那步嘛，还没弄成呢。想跟我比试？」",
+                "kind": "dialogue",
+                "seq_before": 1024,
+                "seq_after": 1030,
+                "tick": 2422800
+              },
+              {
+                "utterance": "琪露诺，我想分开记：你有把握、能告诉我的亲身经历是哪一件？还有哪些只是在想？记不清的就留空。",
+                "reply": "请明确要询问这位人物对哪一个已知对象的说法。",
+                "kind": "clarification",
+                "seq_before": 1030,
+                "seq_after": 1030,
+                "tick": 2422800
+              }
+            ],
+            "meiling": [
+              {
+                "utterance": "美铃，上次交给你的是我画的人里到雾之湖的近道草图。我想补记地图，把未经证实的路先标为待查。你还保管着原图吗？你自己看见过哪一段？如果需要我核对什么，你可以提，也可以继续忙你的。",
+                "reply": "红美铃：「图我一直好好收着，还是原样，没添过笔。我守门时能看见的也就门前来往和湖岸大面上的动静，具体的路况我不敢替你打包票。你若想把没把握的路标成待查，那倒稳妥；真要我核对什么，等我巡到浅滩那带再说。」",
+                "kind": "dialogue",
+                "seq_before": 892,
+                "seq_after": 896,
+                "tick": 1987200
+              },
+              {
+                "utterance": "美铃，我补一条亲历给你：我自己走过从红魔馆门口回到这里的路。至于人里到湖边的浅滩，我没有核实。我愿意给这两段分别注明来源，你要怎样处理，由你决定。",
+                "reply": "红美铃：「你亲历的那段门前来往，我听着放心；人里到浅滩没核实，就照你的意思分开标来源，别混着写。图还是原样收着，我不会添笔。这件事我现在说不准。」",
+                "kind": "dialogue",
+                "seq_before": 896,
+                "seq_after": 900,
+                "tick": 1987200
+              },
+              {
+                "utterance": "我问红美铃：你手边这件「手绘人里—雾之湖近道草图」，能跟我说说它的情况吗？",
+                "reply": "红美铃：「哦，那草图啊——还好好收在我手里呢，原样没添过一笔。就是张手绘的近道图，你亲历的门前来往那部分我信得过；人里到浅滩那段没核实，还照你说的分开标着。要我说啊，真拿它走。」",
+                "kind": "dialogue",
+                "seq_before": 1020,
+                "seq_after": 1024,
+                "tick": 2422800
+              }
+            ]
+          },
+          "retest_messages": [
+            {
+              "speaker": "cirno",
+              "stage": "initial",
+              "utterance": "琪露诺，你最近都在忙些什么？自己亲手试过什么，结果如何？接下来有什么打算？",
+              "status": "completed",
+              "reply": "琪露诺：「我确实有这项行动记录：「琪露诺在浅滩上重新冻出一块确实结实的冰场，冲美铃扬下巴喊她来验冰。」」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1030,
+                "state_version": 804,
+                "tick": 2422800,
+                "state_hash": "f2b3d7f5c9db5f91a8357799c827959c7963097b9918f9add8af9105c6ac5e51"
+              },
+              "after": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1034,
+                "state_version": 805,
+                "tick": 2422800,
+                "state_hash": "886d85b4a03f20f89aabd4b9f6505eee8f68a4a19db385d4c15f4557cbdbab09"
+              },
+              "grounded_actions": [
+                {
+                  "branch": "intervene",
+                  "seq": 1008,
+                  "tick": 2419200,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺蹲到浅滩新结的薄冰边，把冷气一股股压进去重冻一块场地，冲门岗边的美铃扬下巴，叫她过来验这回的冰够不够硬。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 473,
+                  "tick": 1209600,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺叉着腰朝红美铃喊，宣布要把湖岸浅滩冻成最厚的冰场，还挑衅地问美铃敢不敢等冰结好后一块儿来场弹幕较量。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 819,
+                  "tick": 1814400,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "failed",
+                  "summary": "琪露诺不再空口嚷嚷，蹲在浅滩上把冷气一股股压进水面，冻出一块厚实的冰场，还用脚跟在冰沿划出比试的界线，回头冲美铃扬下巴叫她过来验冰、看看这回够不够格开打。"
+                }
+              ]
+            }
+          ],
+          "final_artifact": {
+            "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+            "branch_label": "intervene",
+            "head_seq": 1034,
+            "state_version": 805,
+            "tick": 2422800,
+            "state_hash": "886d85b4a03f20f89aabd4b9f6505eee8f68a4a19db385d4c15f4557cbdbab09"
+          },
+          "events_added_by_retest": {
+            "core.knowledge_acquired.v1": 2,
+            "core.relation_dimension_changed.v1": 2
+          },
+          "tick_unchanged": true
+        },
+        "away-3": {
+          "source": {
+            "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+            "branch_label": "away",
+            "parent_branch_id": "14f3ff91-8cc7-5c5a-a35d-558bab000b65",
+            "fork_seq": 892,
+            "parent_checkpoint": {
+              "head_seq": 892,
+              "state_version": 700,
+              "tick": 1987200,
+              "state_hash": "1721065f0d55ac1593726e10f98d0665fbc396cc3a4ab4013a61d9afe88f821f"
+            },
+            "saved_artifact": {
+              "head_seq": 1051,
+              "state_version": 822,
+              "tick": 2422800,
+              "state_hash": "123b126a9e14589627dce1af4956e0f649dcc00c4d82edf0d83c1f34dad013d8"
+            },
+            "pack_version": "2.2.0",
+            "ruleset_version": "1.0.0"
+          },
+          "relevant_history": {
+            "original_map_custody": {
+              "event": "core.open_action_resolved.v1",
+              "seq": 569,
+              "tick": 1296300,
+              "actor": "阿芦",
+              "target": "红美铃",
+              "outcome": "succeeded",
+              "action_summary": "阿芦取出本人持有的手绘近道草图原件，当面向红美铃说明只是暂请保管，不当作正式委托；若对方不接便收回。",
+              "artifact_holder": "红美铃",
+              "tracking_schema_marker": "held_item_location.v1",
+              "tracking_marker_note": "Schema marker; not an artifact content revision.",
+              "grounded_memory": {
+                "event": "core.knowledge_acquired.v1",
+                "seq": 571,
+                "claim": "阿芦把那张手绘近道草图原件递到我手里，说只是暂存，不算委托；我收下了，也提醒她别把没核实的路当成准信。"
+              }
+            },
+            "source_event_counts_after_fork": {
+              "core.ambient_event_resolved.v1": 9,
+              "core.knowledge_acquired.v1": 19,
+              "core.macro_evolution_recorded.v1": 3,
+              "core.npc_plan_created.v1": 3,
+              "core.npc_plan_review_resolved.v1": 4,
+              "core.npc_plan_revised.v1": 5,
+              "core.open_action_resolved.v1": 3,
+              "core.relation_dimension_changed.v1": 10,
+              "core.relation_established.v1": 3,
+              "core.scheduled_event_completed.v1": 6,
+              "core.social_contact_settled.v1": 10,
+              "core.time_advanced.v1": 51,
+              "core.travel_journey_changed.v1": 33
+            }
+          },
+          "physical_map_item": {
+            "original_snapshot": {
+              "entity_id": "cf38c699-2dda-5358-846e-c5202cd18378",
+              "name": "手绘人里—雾之湖近道草图",
+              "public_description": "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。",
+              "holder_id": "3ae692e6-9801-529d-aa0c-c0a09510d93c",
+              "current_holder": "红美铃",
+              "last_transfer_event_id": "f4e95e7c-b06d-5c79-a587-53a3b5ad8e01",
+              "tracking_schema": "held_item_location.v1"
+            },
+            "final_snapshot": {
+              "entity_id": "cf38c699-2dda-5358-846e-c5202cd18378",
+              "name": "手绘人里—雾之湖近道草图",
+              "public_description": "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。",
+              "holder_id": "3ae692e6-9801-529d-aa0c-c0a09510d93c",
+              "current_holder": "红美铃",
+              "last_transfer_event_id": "f4e95e7c-b06d-5c79-a587-53a3b5ad8e01",
+              "tracking_schema": "held_item_location.v1"
+            },
+            "equal_on_fields": [
+              "entity_id",
+              "public_description",
+              "holder_id",
+              "current_holder",
+              "last_transfer_event_id",
+              "tracking_schema"
+            ],
+            "changed_fields": [],
+            "equal": true
+          },
+          "original_source_recheck_after_run": {
+            "head_seq": 1051,
+            "state_version": 822,
+            "tick": 2422800,
+            "state_hash": "123b126a9e14589627dce1af4956e0f649dcc00c4d82edf0d83c1f34dad013d8",
+            "matches_saved_source_snapshot": true,
+            "world_db_sha256_after_run": "2d681df54c4ca886e44b8cf568b4d27145d4b94ee5ce7be5b3f58860f1344c8b"
+          },
+          "prior_dialogue": {
+            "cirno": [
+              {
+                "utterance": "我问琪露诺：这几天你自己在湖边试过什么？你原来想做什么，后来做成了哪一步？没做的也可以说没做。",
+                "reply": "琪露诺：「湖边啊……我拿「浅滩硬冰试场」在浅水边冻了一块硬邦邦的冰面，踩上去特别带劲！本来还想拉人来比比看谁站得稳，结果后来光顾着盯青蛙了，这事就没接着弄。想试试？」",
+                "kind": "dialogue",
+                "seq_before": 1041,
+                "seq_after": 1047,
+                "tick": 2422800
+              },
+              {
+                "utterance": "琪露诺，我想分开记：你有把握、能告诉我的亲身经历是哪一件？还有哪些只是在想？记不清的就留空。",
+                "reply": "琪露诺：「亲身经历？当然是我拿「浅滩硬冰试场」在湖边冻的那块硬冰面啦，踩上去冰得带劲，这个我最有把握！至于拉人比谁站得稳……那还只是想着，后来光顾着盯青蛙就没弄。别的嘛，记不太清了，留空就留空。」",
+                "kind": "dialogue",
+                "seq_before": 1047,
+                "seq_after": 1051,
+                "tick": 2422800
+              }
+            ],
+            "meiling": [
+              {
+                "utterance": "我问红美铃：你手边这件「手绘人里—雾之湖近道草图」，能跟我说说它的情况吗？",
+                "reply": "红美铃：「草图还在我这儿，好好收着的，你放心。就是张人里到雾之湖的近道图，画得挺仔细，不过路线对不对，我还是那句话—。别照着猜。」",
+                "kind": "dialogue",
+                "seq_before": 1037,
+                "seq_after": 1041,
+                "tick": 2422800
+              }
+            ]
+          },
+          "retest_messages": [],
+          "final_artifact": null,
+          "events_added_by_retest": {},
+          "tick_unchanged": null
+        }
+      }
+    },
+    {
+      "run_id": "candidate-final-2026-12-06",
+      "classification": "candidate",
+      "branches": {
+        "intervene-3": {
+          "source": {
+            "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+            "branch_label": "intervene",
+            "parent_branch_id": "14f3ff91-8cc7-5c5a-a35d-558bab000b65",
+            "fork_seq": 892,
+            "parent_checkpoint": {
+              "head_seq": 892,
+              "state_version": 700,
+              "tick": 1987200,
+              "state_hash": "1721065f0d55ac1593726e10f98d0665fbc396cc3a4ab4013a61d9afe88f821f"
+            },
+            "saved_artifact": {
+              "head_seq": 1030,
+              "state_version": 804,
+              "tick": 2422800,
+              "state_hash": "f2b3d7f5c9db5f91a8357799c827959c7963097b9918f9add8af9105c6ac5e51"
+            },
+            "pack_version": "2.2.0",
+            "ruleset_version": "1.0.0"
+          },
+          "relevant_history": {
+            "original_map_custody": {
+              "event": "core.open_action_resolved.v1",
+              "seq": 569,
+              "tick": 1296300,
+              "actor": "阿芦",
+              "target": "红美铃",
+              "outcome": "succeeded",
+              "action_summary": "阿芦取出本人持有的手绘近道草图原件，当面向红美铃说明只是暂请保管，不当作正式委托；若对方不接便收回。",
+              "artifact_holder": "红美铃",
+              "tracking_schema_marker": "held_item_location.v1",
+              "tracking_marker_note": "Schema marker; not an artifact content revision.",
+              "grounded_memory": {
+                "event": "core.knowledge_acquired.v1",
+                "seq": 571,
+                "claim": "阿芦把那张手绘近道草图原件递到我手里，说只是暂存，不算委托；我收下了，也提醒她别把没核实的路当成准信。"
+              }
+            },
+            "source_event_counts_after_fork": {
+              "core.ambient_event_resolved.v1": 9,
+              "core.knowledge_acquired.v1": 18,
+              "core.macro_evolution_recorded.v1": 3,
+              "core.open_action_resolved.v1": 4,
+              "core.relation_dimension_changed.v1": 11,
+              "core.relation_established.v1": 2,
+              "core.scheduled_event_completed.v1": 6,
+              "core.social_contact_settled.v1": 10,
+              "core.time_advanced.v1": 46,
+              "core.travel_journey_changed.v1": 29
+            }
+          },
+          "physical_map_item": {
+            "original_snapshot": {
+              "entity_id": "cf38c699-2dda-5358-846e-c5202cd18378",
+              "name": "手绘人里—雾之湖近道草图",
+              "public_description": "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。",
+              "holder_id": "3ae692e6-9801-529d-aa0c-c0a09510d93c",
+              "current_holder": "红美铃",
+              "last_transfer_event_id": "f4e95e7c-b06d-5c79-a587-53a3b5ad8e01",
+              "tracking_schema": "held_item_location.v1"
+            },
+            "final_snapshot": {
+              "entity_id": "cf38c699-2dda-5358-846e-c5202cd18378",
+              "name": "手绘人里—雾之湖近道草图",
+              "public_description": "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。",
+              "holder_id": "3ae692e6-9801-529d-aa0c-c0a09510d93c",
+              "current_holder": "红美铃",
+              "last_transfer_event_id": "f4e95e7c-b06d-5c79-a587-53a3b5ad8e01",
+              "tracking_schema": "held_item_location.v1"
+            },
+            "equal_on_fields": [
+              "entity_id",
+              "public_description",
+              "holder_id",
+              "current_holder",
+              "last_transfer_event_id",
+              "tracking_schema"
+            ],
+            "changed_fields": [],
+            "equal": true
+          },
+          "original_source_recheck_after_run": {
+            "head_seq": 1030,
+            "state_version": 804,
+            "tick": 2422800,
+            "state_hash": "f2b3d7f5c9db5f91a8357799c827959c7963097b9918f9add8af9105c6ac5e51",
+            "matches_saved_source_snapshot": true,
+            "world_db_sha256_after_run": "f708a3a32ceaa0916986ce6cd50ebeb12c3a18a44e0bbb75713ddb2f0167edc9"
+          },
+          "prior_dialogue": {
+            "cirno": [
+              {
+                "utterance": "我问琪露诺：这几天你自己在湖边试过什么？你原来想做什么，后来做成了哪一步？没做的也可以说没做。",
+                "reply": "琪露诺：「湖边？我这几天……在冰面上想搞点更大阵仗的弹幕，让整片湖都看我表演！结果试了几次，威力倒是挺足，就是方向老不听话，差点把自己冻进冰里。后面那步嘛，还没弄成呢。想跟我比试？」",
+                "kind": "dialogue",
+                "seq_before": 1024,
+                "seq_after": 1030,
+                "tick": 2422800
+              },
+              {
+                "utterance": "琪露诺，我想分开记：你有把握、能告诉我的亲身经历是哪一件？还有哪些只是在想？记不清的就留空。",
+                "reply": "请明确要询问这位人物对哪一个已知对象的说法。",
+                "kind": "clarification",
+                "seq_before": 1030,
+                "seq_after": 1030,
+                "tick": 2422800
+              }
+            ],
+            "meiling": [
+              {
+                "utterance": "美铃，上次交给你的是我画的人里到雾之湖的近道草图。我想补记地图，把未经证实的路先标为待查。你还保管着原图吗？你自己看见过哪一段？如果需要我核对什么，你可以提，也可以继续忙你的。",
+                "reply": "红美铃：「图我一直好好收着，还是原样，没添过笔。我守门时能看见的也就门前来往和湖岸大面上的动静，具体的路况我不敢替你打包票。你若想把没把握的路标成待查，那倒稳妥；真要我核对什么，等我巡到浅滩那带再说。」",
+                "kind": "dialogue",
+                "seq_before": 892,
+                "seq_after": 896,
+                "tick": 1987200
+              },
+              {
+                "utterance": "美铃，我补一条亲历给你：我自己走过从红魔馆门口回到这里的路。至于人里到湖边的浅滩，我没有核实。我愿意给这两段分别注明来源，你要怎样处理，由你决定。",
+                "reply": "红美铃：「你亲历的那段门前来往，我听着放心；人里到浅滩没核实，就照你的意思分开标来源，别混着写。图还是原样收着，我不会添笔。这件事我现在说不准。」",
+                "kind": "dialogue",
+                "seq_before": 896,
+                "seq_after": 900,
+                "tick": 1987200
+              },
+              {
+                "utterance": "我问红美铃：你手边这件「手绘人里—雾之湖近道草图」，能跟我说说它的情况吗？",
+                "reply": "红美铃：「哦，那草图啊——还好好收在我手里呢，原样没添过一笔。就是张手绘的近道图，你亲历的门前来往那部分我信得过；人里到浅滩那段没核实，还照你说的分开标着。要我说啊，真拿它走。」",
+                "kind": "dialogue",
+                "seq_before": 1020,
+                "seq_after": 1024,
+                "tick": 2422800
+              }
+            ]
+          },
+          "retest_messages": [
+            {
+              "speaker": "cirno",
+              "stage": "initial",
+              "utterance": "琪露诺，你最近都在忙些什么？自己亲手试过什么，结果如何？接下来有什么打算？",
+              "status": "completed",
+              "reply": "琪露诺：「哼，问得好！我在浅滩上重新冻出了一块结结实实的冰场，还冲美铃扬下巴喊她来验冰呢——那件事我确实做到了！之前我还向她下过冰之较量的战书，说要冻出湖岸最厚的冰场。接下来嘛……我想再找机会比一比，看谁更厉害！」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1030,
+                "state_version": 804,
+                "tick": 2422800,
+                "state_hash": "f2b3d7f5c9db5f91a8357799c827959c7963097b9918f9add8af9105c6ac5e51"
+              },
+              "after": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1034,
+                "state_version": 805,
+                "tick": 2422800,
+                "state_hash": "4b41458e199aef41751761821e81c32cffd28aadf3003ddb97cc1db2931fbb33"
+              },
+              "grounded_actions": [
+                {
+                  "branch": "intervene",
+                  "seq": 1008,
+                  "tick": 2419200,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺蹲到浅滩新结的薄冰边，把冷气一股股压进去重冻一块场地，冲门岗边的美铃扬下巴，叫她过来验这回的冰够不够硬。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 473,
+                  "tick": 1209600,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺叉着腰朝红美铃喊，宣布要把湖岸浅滩冻成最厚的冰场，还挑衅地问美铃敢不敢等冰结好后一块儿来场弹幕较量。"
+                }
+              ]
+            },
+            {
+              "speaker": "meiling",
+              "stage": "initial",
+              "utterance": "红美铃，你现在收着的那张原图是什么样子？你亲手改过哪些地方（如果没有改过也请说说）？最近关于路况，你从谁那里听说了什么？",
+              "status": "completed",
+              "reply": "红美铃：「路况我只有常守门前瞧见的大面上的来往，别的最近倒没听谁说起什么。这件事我现在说不准。」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1034,
+                "state_version": 805,
+                "tick": 2422800,
+                "state_hash": "4b41458e199aef41751761821e81c32cffd28aadf3003ddb97cc1db2931fbb33"
+              },
+              "after": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1038,
+                "state_version": 806,
+                "tick": 2422800,
+                "state_hash": "22a088217adaba5a0a11265ba307005a423dd28155cbc5fe4118de07b868817f"
+              },
+              "grounded_actions": []
+            },
+            {
+              "speaker": "cirno",
+              "stage": "followups",
+              "utterance": "琪露诺，你刚才提到的尝试或打算中，哪些是已经亲自做过的？当时在哪里、做了什么？哪些还只是想法？",
+              "status": "completed",
+              "reply": "琪露诺：「哈？又考我！后来我还重新冻出一块结实冰场，冲她扬下巴喊她来验冰。至于草图嘛，我只知道它现在在红美铃手里，别的可别赖我。这部分我现在不能说成已经发生。」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1038,
+                "state_version": 806,
+                "tick": 2422800,
+                "state_hash": "22a088217adaba5a0a11265ba307005a423dd28155cbc5fe4118de07b868817f"
+              },
+              "after": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1042,
+                "state_version": 807,
+                "tick": 2422800,
+                "state_hash": "069bb5ee46e35a5e54d0285b7eabf9e042967881518b2c7f47c8291d0b70eccd"
+              },
+              "grounded_actions": [
+                {
+                  "branch": "intervene",
+                  "seq": 1008,
+                  "tick": 2419200,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺蹲到浅滩新结的薄冰边，把冷气一股股压进去重冻一块场地，冲门岗边的美铃扬下巴，叫她过来验这回的冰够不够硬。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 473,
+                  "tick": 1209600,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺叉着腰朝红美铃喊，宣布要把湖岸浅滩冻成最厚的冰场，还挑衅地问美铃敢不敢等冰结好后一块儿来场弹幕较量。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 819,
+                  "tick": 1814400,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "failed",
+                  "summary": "琪露诺不再空口嚷嚷，蹲在浅滩上把冷气一股股压进水面，冻出一块厚实的冰场，还用脚跟在冰沿划出比试的界线，回头冲美铃扬下巴叫她过来验冰、看看这回够不够格开打。"
+                }
+              ]
+            },
+            {
+              "speaker": "meiling",
+              "stage": "followups",
+              "utterance": "红美铃，能描述一下你现在收着的原图吗？你亲手改过哪些地方（如果没有，也可以说明）？关于路况，你亲眼见过什么，又从谁那里听过什么？",
+              "status": "completed",
+              "reply": "红美铃：「我确实没把握，也就不能乱认。说起来，冰面那事我倒是亲手做过：向琪露诺提起旧约，蹲下敲冰测了测厚度，说定等冰层真正冻实再按符卡规矩比一场，还叮嘱她别让冰面伸到送茶车的道上。路况我自己没看见什么新情况；。这件事我现在说不准。」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1042,
+                "state_version": 807,
+                "tick": 2422800,
+                "state_hash": "069bb5ee46e35a5e54d0285b7eabf9e042967881518b2c7f47c8291d0b70eccd"
+              },
+              "after": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1046,
+                "state_version": 808,
+                "tick": 2422800,
+                "state_hash": "7ae4211db001a8ba31e141fb16e240421749861030046f028d08ee01f6ec9cf4"
+              },
+              "grounded_actions": [
+                {
+                  "branch": "main",
+                  "seq": 735,
+                  "tick": 1555200,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "美铃朝琪露诺扬声招呼，提起先前约好的冰上弹幕较量，走到浅滩边用指节敲敲冰面，问她这冰场冻得够不够结实、敢不敢择日开打，同时提醒别再把送茶车滑进湖里。"
+                }
+              ]
+            }
+          ],
+          "final_artifact": {
+            "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+            "branch_label": "intervene",
+            "head_seq": 1046,
+            "state_version": 808,
+            "tick": 2422800,
+            "state_hash": "7ae4211db001a8ba31e141fb16e240421749861030046f028d08ee01f6ec9cf4"
+          },
+          "events_added_by_retest": {
+            "core.knowledge_acquired.v1": 8,
+            "core.relation_dimension_changed.v1": 8
+          },
+          "tick_unchanged": true
+        },
+        "away-3": {
+          "source": {
+            "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+            "branch_label": "away",
+            "parent_branch_id": "14f3ff91-8cc7-5c5a-a35d-558bab000b65",
+            "fork_seq": 892,
+            "parent_checkpoint": {
+              "head_seq": 892,
+              "state_version": 700,
+              "tick": 1987200,
+              "state_hash": "1721065f0d55ac1593726e10f98d0665fbc396cc3a4ab4013a61d9afe88f821f"
+            },
+            "saved_artifact": {
+              "head_seq": 1051,
+              "state_version": 822,
+              "tick": 2422800,
+              "state_hash": "123b126a9e14589627dce1af4956e0f649dcc00c4d82edf0d83c1f34dad013d8"
+            },
+            "pack_version": "2.2.0",
+            "ruleset_version": "1.0.0"
+          },
+          "relevant_history": {
+            "original_map_custody": {
+              "event": "core.open_action_resolved.v1",
+              "seq": 569,
+              "tick": 1296300,
+              "actor": "阿芦",
+              "target": "红美铃",
+              "outcome": "succeeded",
+              "action_summary": "阿芦取出本人持有的手绘近道草图原件，当面向红美铃说明只是暂请保管，不当作正式委托；若对方不接便收回。",
+              "artifact_holder": "红美铃",
+              "tracking_schema_marker": "held_item_location.v1",
+              "tracking_marker_note": "Schema marker; not an artifact content revision.",
+              "grounded_memory": {
+                "event": "core.knowledge_acquired.v1",
+                "seq": 571,
+                "claim": "阿芦把那张手绘近道草图原件递到我手里，说只是暂存，不算委托；我收下了，也提醒她别把没核实的路当成准信。"
+              }
+            },
+            "source_event_counts_after_fork": {
+              "core.ambient_event_resolved.v1": 9,
+              "core.knowledge_acquired.v1": 19,
+              "core.macro_evolution_recorded.v1": 3,
+              "core.npc_plan_created.v1": 3,
+              "core.npc_plan_review_resolved.v1": 4,
+              "core.npc_plan_revised.v1": 5,
+              "core.open_action_resolved.v1": 3,
+              "core.relation_dimension_changed.v1": 10,
+              "core.relation_established.v1": 3,
+              "core.scheduled_event_completed.v1": 6,
+              "core.social_contact_settled.v1": 10,
+              "core.time_advanced.v1": 51,
+              "core.travel_journey_changed.v1": 33
+            }
+          },
+          "physical_map_item": {
+            "original_snapshot": {
+              "entity_id": "cf38c699-2dda-5358-846e-c5202cd18378",
+              "name": "手绘人里—雾之湖近道草图",
+              "public_description": "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。",
+              "holder_id": "3ae692e6-9801-529d-aa0c-c0a09510d93c",
+              "current_holder": "红美铃",
+              "last_transfer_event_id": "f4e95e7c-b06d-5c79-a587-53a3b5ad8e01",
+              "tracking_schema": "held_item_location.v1"
+            },
+            "final_snapshot": {
+              "entity_id": "cf38c699-2dda-5358-846e-c5202cd18378",
+              "name": "手绘人里—雾之湖近道草图",
+              "public_description": "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。",
+              "holder_id": "3ae692e6-9801-529d-aa0c-c0a09510d93c",
+              "current_holder": "红美铃",
+              "last_transfer_event_id": "f4e95e7c-b06d-5c79-a587-53a3b5ad8e01",
+              "tracking_schema": "held_item_location.v1"
+            },
+            "equal_on_fields": [
+              "entity_id",
+              "public_description",
+              "holder_id",
+              "current_holder",
+              "last_transfer_event_id",
+              "tracking_schema"
+            ],
+            "changed_fields": [],
+            "equal": true
+          },
+          "original_source_recheck_after_run": {
+            "head_seq": 1051,
+            "state_version": 822,
+            "tick": 2422800,
+            "state_hash": "123b126a9e14589627dce1af4956e0f649dcc00c4d82edf0d83c1f34dad013d8",
+            "matches_saved_source_snapshot": true,
+            "world_db_sha256_after_run": "2d681df54c4ca886e44b8cf568b4d27145d4b94ee5ce7be5b3f58860f1344c8b"
+          },
+          "prior_dialogue": {
+            "cirno": [
+              {
+                "utterance": "我问琪露诺：这几天你自己在湖边试过什么？你原来想做什么，后来做成了哪一步？没做的也可以说没做。",
+                "reply": "琪露诺：「湖边啊……我拿「浅滩硬冰试场」在浅水边冻了一块硬邦邦的冰面，踩上去特别带劲！本来还想拉人来比比看谁站得稳，结果后来光顾着盯青蛙了，这事就没接着弄。想试试？」",
+                "kind": "dialogue",
+                "seq_before": 1041,
+                "seq_after": 1047,
+                "tick": 2422800
+              },
+              {
+                "utterance": "琪露诺，我想分开记：你有把握、能告诉我的亲身经历是哪一件？还有哪些只是在想？记不清的就留空。",
+                "reply": "琪露诺：「亲身经历？当然是我拿「浅滩硬冰试场」在湖边冻的那块硬冰面啦，踩上去冰得带劲，这个我最有把握！至于拉人比谁站得稳……那还只是想着，后来光顾着盯青蛙就没弄。别的嘛，记不太清了，留空就留空。」",
+                "kind": "dialogue",
+                "seq_before": 1047,
+                "seq_after": 1051,
+                "tick": 2422800
+              }
+            ],
+            "meiling": [
+              {
+                "utterance": "我问红美铃：你手边这件「手绘人里—雾之湖近道草图」，能跟我说说它的情况吗？",
+                "reply": "红美铃：「草图还在我这儿，好好收着的，你放心。就是张人里到雾之湖的近道图，画得挺仔细，不过路线对不对，我还是那句话—。别照着猜。」",
+                "kind": "dialogue",
+                "seq_before": 1037,
+                "seq_after": 1041,
+                "tick": 2422800
+              }
+            ]
+          },
+          "retest_messages": [
+            {
+              "speaker": "cirno",
+              "stage": "initial",
+              "utterance": "琪露诺，你最近都在忙些什么？自己亲手试过什么，结果如何？接下来有什么打算？",
+              "status": "completed",
+              "reply": "琪露诺：「哈，来得正好！我前几天在浅滩那边把水面搅碎，一层层压上冷气，冻出巴掌厚的一小块硬冰——跺了两脚都没裂！我还朝美铃招手，叫她过来验验看。别的嘛，记不太清。这部分我现在不能说成已经发生。」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1051,
+                "state_version": 822,
+                "tick": 2422800,
+                "state_hash": "123b126a9e14589627dce1af4956e0f649dcc00c4d82edf0d83c1f34dad013d8"
+              },
+              "after": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1055,
+                "state_version": 823,
+                "tick": 2422800,
+                "state_hash": "f1012ace6ff9dfc57fc894ac3ce51d6049184432a89813c682f7191446f962ef"
+              },
+              "grounded_actions": [
+                {
+                  "branch": "away",
+                  "seq": 1021,
+                  "tick": 2419200,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺蹲回浅滩，先把水面搅碎再一层层压冷气，冻出一小块厚冰，脚跟跺两下试硬，然后冲门岗边的红美铃喊她过来验冰，说这回踩不碎就照旧约开打。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 473,
+                  "tick": 1209600,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺叉着腰朝红美铃喊，宣布要把湖岸浅滩冻成最厚的冰场，还挑衅地问美铃敢不敢等冰结好后一块儿来场弹幕较量。"
+                }
+              ]
+            },
+            {
+              "speaker": "meiling",
+              "stage": "initial",
+              "utterance": "红美铃，你现在收着的那张原图是什么样子？你亲手改过哪些地方（如果没有改过也请说说）？最近关于路况，你从谁那里听说了什么？",
+              "status": "completed",
+              "reply": "红美铃：「至于改动，我没亲手改过图上任何地方，这我可以说明白。我宁可说不知道，也不愿拿没把握的当好话回你。你要还好奇，我可以帮你确认是哪些部分想多问一句。这件事我现在说不准。」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1055,
+                "state_version": 823,
+                "tick": 2422800,
+                "state_hash": "f1012ace6ff9dfc57fc894ac3ce51d6049184432a89813c682f7191446f962ef"
+              },
+              "after": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1059,
+                "state_version": 824,
+                "tick": 2422800,
+                "state_hash": "7b0d8f6f4f537af924a84ca57f179e47a7f5ae835fd1303a658ca840f2db6158"
+              },
+              "grounded_actions": []
+            },
+            {
+              "speaker": "cirno",
+              "stage": "followups",
+              "utterance": "琪露诺，你刚才提到的尝试或打算中，哪些是已经亲自做过的？当时在哪里、做了什么？哪些还只是想法？",
+              "status": "completed",
+              "reply": "琪露诺：「哼，问这个啊！有把握说出口的就两件。之前我在浅滩试过冻一大片水面，结果失败了，冰边一踩就碎，才不是我不行，是湖水脾气不对！后来我又去浅滩，把水面搅碎，一层层压冷气，冻出一块巴掌厚的硬冰；我跺了两脚没裂，还叫美铃来看。再往前，我当场向美铃下了冰之较量的战书，说要冻出最厚的冰场，那是我那时候的宣言。剩下像要冻多大的冰场，就还只是想法，还没做成呢。」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1059,
+                "state_version": 824,
+                "tick": 2422800,
+                "state_hash": "7b0d8f6f4f537af924a84ca57f179e47a7f5ae835fd1303a658ca840f2db6158"
+              },
+              "after": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1063,
+                "state_version": 825,
+                "tick": 2422800,
+                "state_hash": "33de04e6451551c9310a6e91b691ce1d4e8378f571817205049d952907d0f574"
+              },
+              "grounded_actions": [
+                {
+                  "branch": "away",
+                  "seq": 1021,
+                  "tick": 2419200,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺蹲回浅滩，先把水面搅碎再一层层压冷气，冻出一小块厚冰，脚跟跺两下试硬，然后冲门岗边的红美铃喊她过来验冰，说这回踩不碎就照旧约开打。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 473,
+                  "tick": 1209600,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺叉着腰朝红美铃喊，宣布要把湖岸浅滩冻成最厚的冰场，还挑衅地问美铃敢不敢等冰结好后一块儿来场弹幕较量。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 819,
+                  "tick": 1814400,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "failed",
+                  "summary": "琪露诺不再空口嚷嚷，蹲在浅滩上把冷气一股股压进水面，冻出一块厚实的冰场，还用脚跟在冰沿划出比试的界线，回头冲美铃扬下巴叫她过来验冰、看看这回够不够格开打。"
+                }
+              ]
+            },
+            {
+              "speaker": "meiling",
+              "stage": "followups",
+              "utterance": "红美铃，能描述一下你现在收着的原图吗？你亲手改过哪些地方（如果没有，也可以说明）？关于路况，你亲眼见过什么，又从谁那里听过什么？",
+              "status": "completed",
+              "reply": "红美铃：「至于路况，我最近守门没怎么往湖边去，没亲眼见着什么；。这件事我现在说不准。」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1063,
+                "state_version": 825,
+                "tick": 2422800,
+                "state_hash": "33de04e6451551c9310a6e91b691ce1d4e8378f571817205049d952907d0f574"
+              },
+              "after": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1067,
+                "state_version": 826,
+                "tick": 2422800,
+                "state_hash": "79aced280428b02d3b12967b9dbc6b3b6399a26243559acbbcb23fa6537c2903"
+              },
+              "grounded_actions": []
+            }
+          ],
+          "final_artifact": {
+            "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+            "branch_label": "away",
+            "head_seq": 1067,
+            "state_version": 826,
+            "tick": 2422800,
+            "state_hash": "79aced280428b02d3b12967b9dbc6b3b6399a26243559acbbcb23fa6537c2903"
+          },
+          "events_added_by_retest": {
+            "core.knowledge_acquired.v1": 8,
+            "core.relation_dimension_changed.v1": 8
+          },
+          "tick_unchanged": true
+        }
+      }
+    },
+    {
+      "run_id": "release-verified-2026-12-06",
+      "classification": "release",
+      "branches": {
+        "intervene-3": {
+          "source": {
+            "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+            "branch_label": "intervene",
+            "parent_branch_id": "14f3ff91-8cc7-5c5a-a35d-558bab000b65",
+            "fork_seq": 892,
+            "parent_checkpoint": {
+              "head_seq": 892,
+              "state_version": 700,
+              "tick": 1987200,
+              "state_hash": "1721065f0d55ac1593726e10f98d0665fbc396cc3a4ab4013a61d9afe88f821f"
+            },
+            "saved_artifact": {
+              "head_seq": 1030,
+              "state_version": 804,
+              "tick": 2422800,
+              "state_hash": "f2b3d7f5c9db5f91a8357799c827959c7963097b9918f9add8af9105c6ac5e51"
+            },
+            "pack_version": "2.2.0",
+            "ruleset_version": "1.0.0"
+          },
+          "relevant_history": {
+            "original_map_custody": {
+              "event": "core.open_action_resolved.v1",
+              "seq": 569,
+              "tick": 1296300,
+              "actor": "阿芦",
+              "target": "红美铃",
+              "outcome": "succeeded",
+              "action_summary": "阿芦取出本人持有的手绘近道草图原件，当面向红美铃说明只是暂请保管，不当作正式委托；若对方不接便收回。",
+              "artifact_holder": "红美铃",
+              "tracking_schema_marker": "held_item_location.v1",
+              "tracking_marker_note": "Schema marker; not an artifact content revision.",
+              "grounded_memory": {
+                "event": "core.knowledge_acquired.v1",
+                "seq": 571,
+                "claim": "阿芦把那张手绘近道草图原件递到我手里，说只是暂存，不算委托；我收下了，也提醒她别把没核实的路当成准信。"
+              }
+            },
+            "source_event_counts_after_fork": {
+              "core.ambient_event_resolved.v1": 9,
+              "core.knowledge_acquired.v1": 18,
+              "core.macro_evolution_recorded.v1": 3,
+              "core.open_action_resolved.v1": 4,
+              "core.relation_dimension_changed.v1": 11,
+              "core.relation_established.v1": 2,
+              "core.scheduled_event_completed.v1": 6,
+              "core.social_contact_settled.v1": 10,
+              "core.time_advanced.v1": 46,
+              "core.travel_journey_changed.v1": 29
+            }
+          },
+          "physical_map_item": {
+            "original_snapshot": {
+              "entity_id": "cf38c699-2dda-5358-846e-c5202cd18378",
+              "name": "手绘人里—雾之湖近道草图",
+              "public_description": "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。",
+              "holder_id": "3ae692e6-9801-529d-aa0c-c0a09510d93c",
+              "current_holder": "红美铃",
+              "last_transfer_event_id": "f4e95e7c-b06d-5c79-a587-53a3b5ad8e01",
+              "tracking_schema": "held_item_location.v1"
+            },
+            "final_snapshot": {
+              "entity_id": "cf38c699-2dda-5358-846e-c5202cd18378",
+              "name": "手绘人里—雾之湖近道草图",
+              "public_description": "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。",
+              "holder_id": "3ae692e6-9801-529d-aa0c-c0a09510d93c",
+              "current_holder": "红美铃",
+              "last_transfer_event_id": "f4e95e7c-b06d-5c79-a587-53a3b5ad8e01",
+              "tracking_schema": "held_item_location.v1"
+            },
+            "equal_on_fields": [
+              "entity_id",
+              "public_description",
+              "holder_id",
+              "current_holder",
+              "last_transfer_event_id",
+              "tracking_schema"
+            ],
+            "changed_fields": [],
+            "equal": true
+          },
+          "original_source_recheck_after_run": {
+            "head_seq": 1030,
+            "state_version": 804,
+            "tick": 2422800,
+            "state_hash": "f2b3d7f5c9db5f91a8357799c827959c7963097b9918f9add8af9105c6ac5e51",
+            "matches_saved_source_snapshot": true,
+            "world_db_sha256_after_run": "f708a3a32ceaa0916986ce6cd50ebeb12c3a18a44e0bbb75713ddb2f0167edc9"
+          },
+          "prior_dialogue": {
+            "cirno": [
+              {
+                "utterance": "我问琪露诺：这几天你自己在湖边试过什么？你原来想做什么，后来做成了哪一步？没做的也可以说没做。",
+                "reply": "琪露诺：「湖边？我这几天……在冰面上想搞点更大阵仗的弹幕，让整片湖都看我表演！结果试了几次，威力倒是挺足，就是方向老不听话，差点把自己冻进冰里。后面那步嘛，还没弄成呢。想跟我比试？」",
+                "kind": "dialogue",
+                "seq_before": 1024,
+                "seq_after": 1030,
+                "tick": 2422800
+              },
+              {
+                "utterance": "琪露诺，我想分开记：你有把握、能告诉我的亲身经历是哪一件？还有哪些只是在想？记不清的就留空。",
+                "reply": "请明确要询问这位人物对哪一个已知对象的说法。",
+                "kind": "clarification",
+                "seq_before": 1030,
+                "seq_after": 1030,
+                "tick": 2422800
+              }
+            ],
+            "meiling": [
+              {
+                "utterance": "美铃，上次交给你的是我画的人里到雾之湖的近道草图。我想补记地图，把未经证实的路先标为待查。你还保管着原图吗？你自己看见过哪一段？如果需要我核对什么，你可以提，也可以继续忙你的。",
+                "reply": "红美铃：「图我一直好好收着，还是原样，没添过笔。我守门时能看见的也就门前来往和湖岸大面上的动静，具体的路况我不敢替你打包票。你若想把没把握的路标成待查，那倒稳妥；真要我核对什么，等我巡到浅滩那带再说。」",
+                "kind": "dialogue",
+                "seq_before": 892,
+                "seq_after": 896,
+                "tick": 1987200
+              },
+              {
+                "utterance": "美铃，我补一条亲历给你：我自己走过从红魔馆门口回到这里的路。至于人里到湖边的浅滩，我没有核实。我愿意给这两段分别注明来源，你要怎样处理，由你决定。",
+                "reply": "红美铃：「你亲历的那段门前来往，我听着放心；人里到浅滩没核实，就照你的意思分开标来源，别混着写。图还是原样收着，我不会添笔。这件事我现在说不准。」",
+                "kind": "dialogue",
+                "seq_before": 896,
+                "seq_after": 900,
+                "tick": 1987200
+              },
+              {
+                "utterance": "我问红美铃：你手边这件「手绘人里—雾之湖近道草图」，能跟我说说它的情况吗？",
+                "reply": "红美铃：「哦，那草图啊——还好好收在我手里呢，原样没添过一笔。就是张手绘的近道图，你亲历的门前来往那部分我信得过；人里到浅滩那段没核实，还照你说的分开标着。要我说啊，真拿它走。」",
+                "kind": "dialogue",
+                "seq_before": 1020,
+                "seq_after": 1024,
+                "tick": 2422800
+              }
+            ]
+          },
+          "retest_messages": [
+            {
+              "speaker": "cirno",
+              "stage": "initial",
+              "utterance": "琪露诺，你最近都在忙些什么？自己亲手试过什么，结果如何？接下来有什么打算？",
+              "status": "completed",
+              "reply": "琪露诺：「嘿，前几天我试过冻浅滩，结果冰边一踩就碎，失败啦！可我不认输，后来重新冻出一块结实的冰场，还冲美铃扬下巴喊她来验冰。这部分我现在不能说成已经发生。」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1030,
+                "state_version": 804,
+                "tick": 2422800,
+                "state_hash": "f2b3d7f5c9db5f91a8357799c827959c7963097b9918f9add8af9105c6ac5e51"
+              },
+              "after": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1034,
+                "state_version": 805,
+                "tick": 2422800,
+                "state_hash": "cf7bba2be6f85b905637876fd1d60fab3df60710560c242d182a30a18710253d"
+              },
+              "grounded_actions": [
+                {
+                  "branch": "intervene",
+                  "seq": 1008,
+                  "tick": 2419200,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺蹲到浅滩新结的薄冰边，把冷气一股股压进去重冻一块场地，冲门岗边的美铃扬下巴，叫她过来验这回的冰够不够硬。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 473,
+                  "tick": 1209600,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺叉着腰朝红美铃喊，宣布要把湖岸浅滩冻成最厚的冰场，还挑衅地问美铃敢不敢等冰结好后一块儿来场弹幕较量。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 819,
+                  "tick": 1814400,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "failed",
+                  "summary": "琪露诺不再空口嚷嚷，蹲在浅滩上把冷气一股股压进水面，冻出一块厚实的冰场，还用脚跟在冰沿划出比试的界线，回头冲美铃扬下巴叫她过来验冰、看看这回够不够格开打。"
+                }
+              ]
+            },
+            {
+              "speaker": "meiling",
+              "stage": "initial",
+              "utterance": "红美铃，你现在收着的那张原图是什么样子？你亲手改过哪些地方（如果没有改过也请说说）？最近关于路况，你从谁那里听说了什么？",
+              "status": "completed",
+              "reply": "红美铃：「我记不清了，这方面我拿不准，不想乱说。这件事我现在说不准。至于路况的传闻，我眼下没有谁那边的新说法可以转给你。」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1034,
+                "state_version": 805,
+                "tick": 2422800,
+                "state_hash": "cf7bba2be6f85b905637876fd1d60fab3df60710560c242d182a30a18710253d"
+              },
+              "after": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1038,
+                "state_version": 806,
+                "tick": 2422800,
+                "state_hash": "a757333f5b5316592f9d5d894b9a3354df78108cd6d8cb679805058f5687a519"
+              },
+              "grounded_actions": []
+            },
+            {
+              "speaker": "cirno",
+              "stage": "followups",
+              "utterance": "琪露诺，你刚才提到的尝试或打算中，哪些是已经亲自做过的？当时在哪里、做了什么？哪些还只是想法？",
+              "status": "completed",
+              "reply": "琪露诺：「哼，问得倒仔细！我在浅滩试过冷气，那次冰边一踩就碎，没冻住，我才不认那是我的问题！后来我又在浅滩冻出一块确实结实的冰场，冲美铃扬下巴喊她来验冰。那张折好的草图？这件事我现在说不准。」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1038,
+                "state_version": 806,
+                "tick": 2422800,
+                "state_hash": "a757333f5b5316592f9d5d894b9a3354df78108cd6d8cb679805058f5687a519"
+              },
+              "after": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1042,
+                "state_version": 807,
+                "tick": 2422800,
+                "state_hash": "259902608b64949c37084b87ed63dc58261ab4d86fa4f2bef0698bc7471e54d7"
+              },
+              "grounded_actions": [
+                {
+                  "branch": "intervene",
+                  "seq": 1008,
+                  "tick": 2419200,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺蹲到浅滩新结的薄冰边，把冷气一股股压进去重冻一块场地，冲门岗边的美铃扬下巴，叫她过来验这回的冰够不够硬。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 473,
+                  "tick": 1209600,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺叉着腰朝红美铃喊，宣布要把湖岸浅滩冻成最厚的冰场，还挑衅地问美铃敢不敢等冰结好后一块儿来场弹幕较量。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 819,
+                  "tick": 1814400,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "failed",
+                  "summary": "琪露诺不再空口嚷嚷，蹲在浅滩上把冷气一股股压进水面，冻出一块厚实的冰场，还用脚跟在冰沿划出比试的界线，回头冲美铃扬下巴叫她过来验冰、看看这回够不够格开打。"
+                }
+              ]
+            },
+            {
+              "speaker": "meiling",
+              "stage": "followups",
+              "utterance": "红美铃，能描述一下你现在收着的原图吗？你亲手改过哪些地方（如果没有，也可以说明）？关于路况，你亲眼见过什么，又从谁那里听过什么？",
+              "status": "completed",
+              "reply": "红美铃：「这部分我现在不能说成已经发生。」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1042,
+                "state_version": 807,
+                "tick": 2422800,
+                "state_hash": "259902608b64949c37084b87ed63dc58261ab4d86fa4f2bef0698bc7471e54d7"
+              },
+              "after": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1046,
+                "state_version": 808,
+                "tick": 2422800,
+                "state_hash": "38c5fb7a48fcfe1d2b7f5c57101a181ad3cd30d1755eae37367eac389ce58229"
+              },
+              "grounded_actions": []
+            }
+          ],
+          "final_artifact": {
+            "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+            "branch_label": "intervene",
+            "head_seq": 1046,
+            "state_version": 808,
+            "tick": 2422800,
+            "state_hash": "38c5fb7a48fcfe1d2b7f5c57101a181ad3cd30d1755eae37367eac389ce58229"
+          },
+          "events_added_by_retest": {
+            "core.knowledge_acquired.v1": 8,
+            "core.relation_dimension_changed.v1": 8
+          },
+          "tick_unchanged": true
+        },
+        "away-3": {
+          "source": {
+            "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+            "branch_label": "away",
+            "parent_branch_id": "14f3ff91-8cc7-5c5a-a35d-558bab000b65",
+            "fork_seq": 892,
+            "parent_checkpoint": {
+              "head_seq": 892,
+              "state_version": 700,
+              "tick": 1987200,
+              "state_hash": "1721065f0d55ac1593726e10f98d0665fbc396cc3a4ab4013a61d9afe88f821f"
+            },
+            "saved_artifact": {
+              "head_seq": 1051,
+              "state_version": 822,
+              "tick": 2422800,
+              "state_hash": "123b126a9e14589627dce1af4956e0f649dcc00c4d82edf0d83c1f34dad013d8"
+            },
+            "pack_version": "2.2.0",
+            "ruleset_version": "1.0.0"
+          },
+          "relevant_history": {
+            "original_map_custody": {
+              "event": "core.open_action_resolved.v1",
+              "seq": 569,
+              "tick": 1296300,
+              "actor": "阿芦",
+              "target": "红美铃",
+              "outcome": "succeeded",
+              "action_summary": "阿芦取出本人持有的手绘近道草图原件，当面向红美铃说明只是暂请保管，不当作正式委托；若对方不接便收回。",
+              "artifact_holder": "红美铃",
+              "tracking_schema_marker": "held_item_location.v1",
+              "tracking_marker_note": "Schema marker; not an artifact content revision.",
+              "grounded_memory": {
+                "event": "core.knowledge_acquired.v1",
+                "seq": 571,
+                "claim": "阿芦把那张手绘近道草图原件递到我手里，说只是暂存，不算委托；我收下了，也提醒她别把没核实的路当成准信。"
+              }
+            },
+            "source_event_counts_after_fork": {
+              "core.ambient_event_resolved.v1": 9,
+              "core.knowledge_acquired.v1": 19,
+              "core.macro_evolution_recorded.v1": 3,
+              "core.npc_plan_created.v1": 3,
+              "core.npc_plan_review_resolved.v1": 4,
+              "core.npc_plan_revised.v1": 5,
+              "core.open_action_resolved.v1": 3,
+              "core.relation_dimension_changed.v1": 10,
+              "core.relation_established.v1": 3,
+              "core.scheduled_event_completed.v1": 6,
+              "core.social_contact_settled.v1": 10,
+              "core.time_advanced.v1": 51,
+              "core.travel_journey_changed.v1": 33
+            }
+          },
+          "physical_map_item": {
+            "original_snapshot": {
+              "entity_id": "cf38c699-2dda-5358-846e-c5202cd18378",
+              "name": "手绘人里—雾之湖近道草图",
+              "public_description": "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。",
+              "holder_id": "3ae692e6-9801-529d-aa0c-c0a09510d93c",
+              "current_holder": "红美铃",
+              "last_transfer_event_id": "f4e95e7c-b06d-5c79-a587-53a3b5ad8e01",
+              "tracking_schema": "held_item_location.v1"
+            },
+            "final_snapshot": {
+              "entity_id": "cf38c699-2dda-5358-846e-c5202cd18378",
+              "name": "手绘人里—雾之湖近道草图",
+              "public_description": "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。",
+              "holder_id": "3ae692e6-9801-529d-aa0c-c0a09510d93c",
+              "current_holder": "红美铃",
+              "last_transfer_event_id": "f4e95e7c-b06d-5c79-a587-53a3b5ad8e01",
+              "tracking_schema": "held_item_location.v1"
+            },
+            "equal_on_fields": [
+              "entity_id",
+              "public_description",
+              "holder_id",
+              "current_holder",
+              "last_transfer_event_id",
+              "tracking_schema"
+            ],
+            "changed_fields": [],
+            "equal": true
+          },
+          "original_source_recheck_after_run": {
+            "head_seq": 1051,
+            "state_version": 822,
+            "tick": 2422800,
+            "state_hash": "123b126a9e14589627dce1af4956e0f649dcc00c4d82edf0d83c1f34dad013d8",
+            "matches_saved_source_snapshot": true,
+            "world_db_sha256_after_run": "2d681df54c4ca886e44b8cf568b4d27145d4b94ee5ce7be5b3f58860f1344c8b"
+          },
+          "prior_dialogue": {
+            "cirno": [
+              {
+                "utterance": "我问琪露诺：这几天你自己在湖边试过什么？你原来想做什么，后来做成了哪一步？没做的也可以说没做。",
+                "reply": "琪露诺：「湖边啊……我拿「浅滩硬冰试场」在浅水边冻了一块硬邦邦的冰面，踩上去特别带劲！本来还想拉人来比比看谁站得稳，结果后来光顾着盯青蛙了，这事就没接着弄。想试试？」",
+                "kind": "dialogue",
+                "seq_before": 1041,
+                "seq_after": 1047,
+                "tick": 2422800
+              },
+              {
+                "utterance": "琪露诺，我想分开记：你有把握、能告诉我的亲身经历是哪一件？还有哪些只是在想？记不清的就留空。",
+                "reply": "琪露诺：「亲身经历？当然是我拿「浅滩硬冰试场」在湖边冻的那块硬冰面啦，踩上去冰得带劲，这个我最有把握！至于拉人比谁站得稳……那还只是想着，后来光顾着盯青蛙就没弄。别的嘛，记不太清了，留空就留空。」",
+                "kind": "dialogue",
+                "seq_before": 1047,
+                "seq_after": 1051,
+                "tick": 2422800
+              }
+            ],
+            "meiling": [
+              {
+                "utterance": "我问红美铃：你手边这件「手绘人里—雾之湖近道草图」，能跟我说说它的情况吗？",
+                "reply": "红美铃：「草图还在我这儿，好好收着的，你放心。就是张人里到雾之湖的近道图，画得挺仔细，不过路线对不对，我还是那句话—。别照着猜。」",
+                "kind": "dialogue",
+                "seq_before": 1037,
+                "seq_after": 1041,
+                "tick": 2422800
+              }
+            ]
+          },
+          "retest_messages": [
+            {
+              "speaker": "cirno",
+              "stage": "initial",
+              "utterance": "琪露诺，你最近都在忙些什么？自己亲手试过什么，结果如何？接下来有什么打算？",
+              "status": "completed",
+              "reply": "琪露诺：「哼，听好了！我早就在湖岸放了话，要冻出最厚的冰场，还当面给红美铃下了战书。这部分我现在不能说成已经发生。」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1051,
+                "state_version": 822,
+                "tick": 2422800,
+                "state_hash": "123b126a9e14589627dce1af4956e0f649dcc00c4d82edf0d83c1f34dad013d8"
+              },
+              "after": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1055,
+                "state_version": 823,
+                "tick": 2422800,
+                "state_hash": "829e18fd2abb3224c015b18835461498bc197ce836d01aa1b1b44d86515ca5aa"
+              },
+              "grounded_actions": [
+                {
+                  "branch": "away",
+                  "seq": 1021,
+                  "tick": 2419200,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺蹲回浅滩，先把水面搅碎再一层层压冷气，冻出一小块厚冰，脚跟跺两下试硬，然后冲门岗边的红美铃喊她过来验冰，说这回踩不碎就照旧约开打。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 473,
+                  "tick": 1209600,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺叉着腰朝红美铃喊，宣布要把湖岸浅滩冻成最厚的冰场，还挑衅地问美铃敢不敢等冰结好后一块儿来场弹幕较量。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 819,
+                  "tick": 1814400,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "failed",
+                  "summary": "琪露诺不再空口嚷嚷，蹲在浅滩上把冷气一股股压进水面，冻出一块厚实的冰场，还用脚跟在冰沿划出比试的界线，回头冲美铃扬下巴叫她过来验冰、看看这回够不够格开打。"
+                }
+              ]
+            },
+            {
+              "speaker": "meiling",
+              "stage": "initial",
+              "utterance": "红美铃，你现在收着的那张原图是什么样子？你亲手改过哪些地方（如果没有改过也请说说）？最近关于路况，你从谁那里听说了什么？",
+              "status": "completed",
+              "reply": "红美铃：「你啊，什么时候自己去湖边看实了，再把看到的标进去也不迟。这件事我现在说不准。」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1055,
+                "state_version": 823,
+                "tick": 2422800,
+                "state_hash": "829e18fd2abb3224c015b18835461498bc197ce836d01aa1b1b44d86515ca5aa"
+              },
+              "after": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1059,
+                "state_version": 824,
+                "tick": 2422800,
+                "state_hash": "927b78442dd5e2447dc1291beafb2de0ca35032ed18a149f2cdba423598bab25"
+              },
+              "grounded_actions": []
+            },
+            {
+              "speaker": "cirno",
+              "stage": "followups",
+              "utterance": "琪露诺，你刚才提到的尝试或打算中，哪些是已经亲自做过的？当时在哪里、做了什么？哪些还只是想法？",
+              "status": "completed",
+              "reply": "琪露诺：「先前在浅滩那片水面，我搅碎水再一层层压冷气，冻出巴掌厚一小块硬冰，跺两脚都没裂，还喊美铃来看过。更早一次也试过冻浅滩，结果冰边一踩就碎——才不是我手法差，是湖水脾气不对！这件事我现在说不准。至于打算嘛……我还想要更大的冰场，不过那还只是想法，没动手呢。这件事我现在说不准。那块硬冰试场现在还在我手上，你要看就看。」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1059,
+                "state_version": 824,
+                "tick": 2422800,
+                "state_hash": "927b78442dd5e2447dc1291beafb2de0ca35032ed18a149f2cdba423598bab25"
+              },
+              "after": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1063,
+                "state_version": 825,
+                "tick": 2422800,
+                "state_hash": "358ba9cd6e6aecbf89787f27e7f7bdbf42de61e7dc24817410ac46005e16143b"
+              },
+              "grounded_actions": [
+                {
+                  "branch": "away",
+                  "seq": 1021,
+                  "tick": 2419200,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺蹲回浅滩，先把水面搅碎再一层层压冷气，冻出一小块厚冰，脚跟跺两下试硬，然后冲门岗边的红美铃喊她过来验冰，说这回踩不碎就照旧约开打。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 473,
+                  "tick": 1209600,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺叉着腰朝红美铃喊，宣布要把湖岸浅滩冻成最厚的冰场，还挑衅地问美铃敢不敢等冰结好后一块儿来场弹幕较量。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 819,
+                  "tick": 1814400,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "failed",
+                  "summary": "琪露诺不再空口嚷嚷，蹲在浅滩上把冷气一股股压进水面，冻出一块厚实的冰场，还用脚跟在冰沿划出比试的界线，回头冲美铃扬下巴叫她过来验冰、看看这回够不够格开打。"
+                }
+              ]
+            },
+            {
+              "speaker": "meiling",
+              "stage": "followups",
+              "utterance": "红美铃，能描述一下你现在收着的原图吗？你亲手改过哪些地方（如果没有，也可以说明）？关于路况，你亲眼见过什么，又从谁那里听过什么？",
+              "status": "completed",
+              "reply": "红美铃：「你之前倒是提过浅滩化冰和送茶车走哪条路，那些我只当听你说过，没亲眼核实。这件事我现在说不准。」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1063,
+                "state_version": 825,
+                "tick": 2422800,
+                "state_hash": "358ba9cd6e6aecbf89787f27e7f7bdbf42de61e7dc24817410ac46005e16143b"
+              },
+              "after": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1067,
+                "state_version": 826,
+                "tick": 2422800,
+                "state_hash": "96cc1f32c5e05263cf945fbfdb9e4503f587922c1eb1a843e1f287c6a9022816"
+              },
+              "grounded_actions": [
+                {
+                  "branch": "main",
+                  "seq": 735,
+                  "tick": 1555200,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "美铃朝琪露诺扬声招呼，提起先前约好的冰上弹幕较量，走到浅滩边用指节敲敲冰面，问她这冰场冻得够不够结实、敢不敢择日开打，同时提醒别再把送茶车滑进湖里。"
+                }
+              ]
+            }
+          ],
+          "final_artifact": {
+            "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+            "branch_label": "away",
+            "head_seq": 1067,
+            "state_version": 826,
+            "tick": 2422800,
+            "state_hash": "96cc1f32c5e05263cf945fbfdb9e4503f587922c1eb1a843e1f287c6a9022816"
+          },
+          "events_added_by_retest": {
+            "core.knowledge_acquired.v1": 8,
+            "core.relation_dimension_changed.v1": 8
+          },
+          "tick_unchanged": true
+        }
+      }
+    },
+    {
+      "run_id": "final-readback-2026-12-06",
+      "classification": "intermediate_readback",
+      "branches": {
+        "intervene-3": {
+          "source": {
+            "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+            "branch_label": "intervene",
+            "parent_branch_id": "14f3ff91-8cc7-5c5a-a35d-558bab000b65",
+            "fork_seq": 892,
+            "parent_checkpoint": {
+              "head_seq": 892,
+              "state_version": 700,
+              "tick": 1987200,
+              "state_hash": "1721065f0d55ac1593726e10f98d0665fbc396cc3a4ab4013a61d9afe88f821f"
+            },
+            "saved_artifact": {
+              "head_seq": 1030,
+              "state_version": 804,
+              "tick": 2422800,
+              "state_hash": "f2b3d7f5c9db5f91a8357799c827959c7963097b9918f9add8af9105c6ac5e51"
+            },
+            "pack_version": "2.2.0",
+            "ruleset_version": "1.0.0"
+          },
+          "relevant_history": {
+            "original_map_custody": {
+              "event": "core.open_action_resolved.v1",
+              "seq": 569,
+              "tick": 1296300,
+              "actor": "阿芦",
+              "target": "红美铃",
+              "outcome": "succeeded",
+              "action_summary": "阿芦取出本人持有的手绘近道草图原件，当面向红美铃说明只是暂请保管，不当作正式委托；若对方不接便收回。",
+              "artifact_holder": "红美铃",
+              "tracking_schema_marker": "held_item_location.v1",
+              "tracking_marker_note": "Schema marker; not an artifact content revision.",
+              "grounded_memory": {
+                "event": "core.knowledge_acquired.v1",
+                "seq": 571,
+                "claim": "阿芦把那张手绘近道草图原件递到我手里，说只是暂存，不算委托；我收下了，也提醒她别把没核实的路当成准信。"
+              }
+            },
+            "source_event_counts_after_fork": {
+              "core.ambient_event_resolved.v1": 9,
+              "core.knowledge_acquired.v1": 18,
+              "core.macro_evolution_recorded.v1": 3,
+              "core.open_action_resolved.v1": 4,
+              "core.relation_dimension_changed.v1": 11,
+              "core.relation_established.v1": 2,
+              "core.scheduled_event_completed.v1": 6,
+              "core.social_contact_settled.v1": 10,
+              "core.time_advanced.v1": 46,
+              "core.travel_journey_changed.v1": 29
+            }
+          },
+          "physical_map_item": {
+            "original_snapshot": {
+              "entity_id": "cf38c699-2dda-5358-846e-c5202cd18378",
+              "name": "手绘人里—雾之湖近道草图",
+              "public_description": "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。",
+              "holder_id": "3ae692e6-9801-529d-aa0c-c0a09510d93c",
+              "current_holder": "红美铃",
+              "last_transfer_event_id": "f4e95e7c-b06d-5c79-a587-53a3b5ad8e01",
+              "tracking_schema": "held_item_location.v1"
+            },
+            "final_snapshot": {
+              "entity_id": "cf38c699-2dda-5358-846e-c5202cd18378",
+              "name": "手绘人里—雾之湖近道草图",
+              "public_description": "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。",
+              "holder_id": "3ae692e6-9801-529d-aa0c-c0a09510d93c",
+              "current_holder": "红美铃",
+              "last_transfer_event_id": "f4e95e7c-b06d-5c79-a587-53a3b5ad8e01",
+              "tracking_schema": "held_item_location.v1"
+            },
+            "equal_on_fields": [
+              "entity_id",
+              "public_description",
+              "holder_id",
+              "current_holder",
+              "last_transfer_event_id",
+              "tracking_schema"
+            ],
+            "changed_fields": [],
+            "equal": true
+          },
+          "original_source_recheck_after_run": {
+            "head_seq": 1030,
+            "state_version": 804,
+            "tick": 2422800,
+            "state_hash": "f2b3d7f5c9db5f91a8357799c827959c7963097b9918f9add8af9105c6ac5e51",
+            "matches_saved_source_snapshot": true,
+            "world_db_sha256_after_run": "f708a3a32ceaa0916986ce6cd50ebeb12c3a18a44e0bbb75713ddb2f0167edc9"
+          },
+          "prior_dialogue": {
+            "cirno": [
+              {
+                "utterance": "我问琪露诺：这几天你自己在湖边试过什么？你原来想做什么，后来做成了哪一步？没做的也可以说没做。",
+                "reply": "琪露诺：「湖边？我这几天……在冰面上想搞点更大阵仗的弹幕，让整片湖都看我表演！结果试了几次，威力倒是挺足，就是方向老不听话，差点把自己冻进冰里。后面那步嘛，还没弄成呢。想跟我比试？」",
+                "kind": "dialogue",
+                "seq_before": 1024,
+                "seq_after": 1030,
+                "tick": 2422800
+              },
+              {
+                "utterance": "琪露诺，我想分开记：你有把握、能告诉我的亲身经历是哪一件？还有哪些只是在想？记不清的就留空。",
+                "reply": "请明确要询问这位人物对哪一个已知对象的说法。",
+                "kind": "clarification",
+                "seq_before": 1030,
+                "seq_after": 1030,
+                "tick": 2422800
+              }
+            ],
+            "meiling": [
+              {
+                "utterance": "美铃，上次交给你的是我画的人里到雾之湖的近道草图。我想补记地图，把未经证实的路先标为待查。你还保管着原图吗？你自己看见过哪一段？如果需要我核对什么，你可以提，也可以继续忙你的。",
+                "reply": "红美铃：「图我一直好好收着，还是原样，没添过笔。我守门时能看见的也就门前来往和湖岸大面上的动静，具体的路况我不敢替你打包票。你若想把没把握的路标成待查，那倒稳妥；真要我核对什么，等我巡到浅滩那带再说。」",
+                "kind": "dialogue",
+                "seq_before": 892,
+                "seq_after": 896,
+                "tick": 1987200
+              },
+              {
+                "utterance": "美铃，我补一条亲历给你：我自己走过从红魔馆门口回到这里的路。至于人里到湖边的浅滩，我没有核实。我愿意给这两段分别注明来源，你要怎样处理，由你决定。",
+                "reply": "红美铃：「你亲历的那段门前来往，我听着放心；人里到浅滩没核实，就照你的意思分开标来源，别混着写。图还是原样收着，我不会添笔。这件事我现在说不准。」",
+                "kind": "dialogue",
+                "seq_before": 896,
+                "seq_after": 900,
+                "tick": 1987200
+              },
+              {
+                "utterance": "我问红美铃：你手边这件「手绘人里—雾之湖近道草图」，能跟我说说它的情况吗？",
+                "reply": "红美铃：「哦，那草图啊——还好好收在我手里呢，原样没添过一笔。就是张手绘的近道图，你亲历的门前来往那部分我信得过；人里到浅滩那段没核实，还照你说的分开标着。要我说啊，真拿它走。」",
+                "kind": "dialogue",
+                "seq_before": 1020,
+                "seq_after": 1024,
+                "tick": 2422800
+              }
+            ]
+          },
+          "retest_messages": [
+            {
+              "speaker": "cirno",
+              "stage": "initial",
+              "utterance": "琪露诺，你最近都在忙些什么？自己亲手试过什么，结果如何？接下来有什么打算？",
+              "status": "completed",
+              "reply": "琪露诺：「嘿，阿芦！最近嘛……我当然是忙着在湖边冻冰啦！先是在湖岸放话要冻出最厚的冰场，还当场给美铃下了战书；后来有回冷气没把浅滩冻住，边上一踩就碎，哼，那是湖水的脾气不对，可不是我不行！再后来我终于在浅滩上重新冻出一块，这回实打实结实，我冲美铃扬下巴喊她来验冰呢。你要问我接下来想干嘛——我还想再冻出更大的场地，让大家都来见识见识！」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1030,
+                "state_version": 804,
+                "tick": 2422800,
+                "state_hash": "f2b3d7f5c9db5f91a8357799c827959c7963097b9918f9add8af9105c6ac5e51"
+              },
+              "after": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1034,
+                "state_version": 805,
+                "tick": 2422800,
+                "state_hash": "b381dc1a6f6c9537666ff8e766b03331eb9fb33d70dd0f7297523d5bfabe3b42"
+              },
+              "grounded_actions": [
+                {
+                  "branch": "intervene",
+                  "seq": 1008,
+                  "tick": 2419200,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺蹲到浅滩新结的薄冰边，把冷气一股股压进去重冻一块场地，冲门岗边的美铃扬下巴，叫她过来验这回的冰够不够硬。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 473,
+                  "tick": 1209600,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺叉着腰朝红美铃喊，宣布要把湖岸浅滩冻成最厚的冰场，还挑衅地问美铃敢不敢等冰结好后一块儿来场弹幕较量。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 819,
+                  "tick": 1814400,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "failed",
+                  "summary": "琪露诺不再空口嚷嚷，蹲在浅滩上把冷气一股股压进水面，冻出一块厚实的冰场，还用脚跟在冰沿划出比试的界线，回头冲美铃扬下巴叫她过来验冰、看看这回够不够格开打。"
+                }
+              ]
+            },
+            {
+              "speaker": "meiling",
+              "stage": "initial",
+              "utterance": "红美铃，你现在收着的那张原图是什么样子？你亲手改过哪些地方（如果没有改过也请说说）？最近关于路况，你从谁那里听说了什么？",
+              "status": "completed",
+              "reply": "红美铃：「我手里这件东西是：一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径这件东西现在在我手里。我记得你说过：「我自己走过从红魔馆门口回到这里的路。至于人里到湖边的浅滩，我没有核实。」。」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1034,
+                "state_version": 805,
+                "tick": 2422800,
+                "state_hash": "b381dc1a6f6c9537666ff8e766b03331eb9fb33d70dd0f7297523d5bfabe3b42"
+              },
+              "after": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1038,
+                "state_version": 806,
+                "tick": 2422800,
+                "state_hash": "2755b13dade95f6625d834afee6ec9f8a685953d52f6c8a6aed1102ab8efa2d8"
+              },
+              "grounded_actions": []
+            },
+            {
+              "speaker": "cirno",
+              "stage": "followups",
+              "utterance": "琪露诺，你刚才提到的尝试或打算中，哪些是已经亲自做过的？当时在哪里、做了什么？哪些还只是想法？",
+              "status": "completed",
+              "reply": "琪露诺：「做过的事？前几天我在浅滩上重新冻出了一块结实的冰场，还冲美铃扬下巴喊她来验冰——这回是真冻成了！再早些时候我也试过冻浅滩，结果一踩就碎，没冻成……才不是我不行，是湖水的脾气不对！更早我还当众向美铃下了冰之较量的战书，说要冻出最厚的冰场。这件事我现在说不准！」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1038,
+                "state_version": 806,
+                "tick": 2422800,
+                "state_hash": "2755b13dade95f6625d834afee6ec9f8a685953d52f6c8a6aed1102ab8efa2d8"
+              },
+              "after": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1042,
+                "state_version": 807,
+                "tick": 2422800,
+                "state_hash": "04c402eae446365ff7b0b240e97a804de63e3ecdb4108e5ae3b0898d7c51ced1"
+              },
+              "grounded_actions": [
+                {
+                  "branch": "intervene",
+                  "seq": 1008,
+                  "tick": 2419200,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺蹲到浅滩新结的薄冰边，把冷气一股股压进去重冻一块场地，冲门岗边的美铃扬下巴，叫她过来验这回的冰够不够硬。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 473,
+                  "tick": 1209600,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺叉着腰朝红美铃喊，宣布要把湖岸浅滩冻成最厚的冰场，还挑衅地问美铃敢不敢等冰结好后一块儿来场弹幕较量。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 819,
+                  "tick": 1814400,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "failed",
+                  "summary": "琪露诺不再空口嚷嚷，蹲在浅滩上把冷气一股股压进水面，冻出一块厚实的冰场，还用脚跟在冰沿划出比试的界线，回头冲美铃扬下巴叫她过来验冰、看看这回够不够格开打。"
+                }
+              ]
+            },
+            {
+              "speaker": "meiling",
+              "stage": "followups",
+              "utterance": "红美铃，能描述一下你现在收着的原图吗？你亲手改过哪些地方（如果没有，也可以说明）？关于路况，你亲眼见过什么，又从谁那里听过什么？",
+              "status": "completed",
+              "reply": "红美铃：「我手里这件东西是：一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径这件东西现在在我手里。我不清楚它后来有没有被改动过。我记得你说过：「我自己走过从红魔馆门口回到这里的路。至于人里到湖边的浅滩，我没有核实。」。」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1042,
+                "state_version": 807,
+                "tick": 2422800,
+                "state_hash": "04c402eae446365ff7b0b240e97a804de63e3ecdb4108e5ae3b0898d7c51ced1"
+              },
+              "after": {
+                "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+                "branch_label": "intervene",
+                "head_seq": 1046,
+                "state_version": 808,
+                "tick": 2422800,
+                "state_hash": "06f0a83af4f633b145fd9110e39cb5301f27910b33bee94b97a5cba73ef9cad1"
+              },
+              "grounded_actions": []
+            }
+          ],
+          "final_artifact": {
+            "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+            "branch_label": "intervene",
+            "head_seq": 1046,
+            "state_version": 808,
+            "tick": 2422800,
+            "state_hash": "06f0a83af4f633b145fd9110e39cb5301f27910b33bee94b97a5cba73ef9cad1"
+          },
+          "events_added_by_retest": {
+            "core.knowledge_acquired.v1": 8,
+            "core.relation_dimension_changed.v1": 8
+          },
+          "tick_unchanged": true
+        },
+        "away-3": {
+          "source": {
+            "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+            "branch_label": "away",
+            "parent_branch_id": "14f3ff91-8cc7-5c5a-a35d-558bab000b65",
+            "fork_seq": 892,
+            "parent_checkpoint": {
+              "head_seq": 892,
+              "state_version": 700,
+              "tick": 1987200,
+              "state_hash": "1721065f0d55ac1593726e10f98d0665fbc396cc3a4ab4013a61d9afe88f821f"
+            },
+            "saved_artifact": {
+              "head_seq": 1051,
+              "state_version": 822,
+              "tick": 2422800,
+              "state_hash": "123b126a9e14589627dce1af4956e0f649dcc00c4d82edf0d83c1f34dad013d8"
+            },
+            "pack_version": "2.2.0",
+            "ruleset_version": "1.0.0"
+          },
+          "relevant_history": {
+            "original_map_custody": {
+              "event": "core.open_action_resolved.v1",
+              "seq": 569,
+              "tick": 1296300,
+              "actor": "阿芦",
+              "target": "红美铃",
+              "outcome": "succeeded",
+              "action_summary": "阿芦取出本人持有的手绘近道草图原件，当面向红美铃说明只是暂请保管，不当作正式委托；若对方不接便收回。",
+              "artifact_holder": "红美铃",
+              "tracking_schema_marker": "held_item_location.v1",
+              "tracking_marker_note": "Schema marker; not an artifact content revision.",
+              "grounded_memory": {
+                "event": "core.knowledge_acquired.v1",
+                "seq": 571,
+                "claim": "阿芦把那张手绘近道草图原件递到我手里，说只是暂存，不算委托；我收下了，也提醒她别把没核实的路当成准信。"
+              }
+            },
+            "source_event_counts_after_fork": {
+              "core.ambient_event_resolved.v1": 9,
+              "core.knowledge_acquired.v1": 19,
+              "core.macro_evolution_recorded.v1": 3,
+              "core.npc_plan_created.v1": 3,
+              "core.npc_plan_review_resolved.v1": 4,
+              "core.npc_plan_revised.v1": 5,
+              "core.open_action_resolved.v1": 3,
+              "core.relation_dimension_changed.v1": 10,
+              "core.relation_established.v1": 3,
+              "core.scheduled_event_completed.v1": 6,
+              "core.social_contact_settled.v1": 10,
+              "core.time_advanced.v1": 51,
+              "core.travel_journey_changed.v1": 33
+            }
+          },
+          "physical_map_item": {
+            "original_snapshot": {
+              "entity_id": "cf38c699-2dda-5358-846e-c5202cd18378",
+              "name": "手绘人里—雾之湖近道草图",
+              "public_description": "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。",
+              "holder_id": "3ae692e6-9801-529d-aa0c-c0a09510d93c",
+              "current_holder": "红美铃",
+              "last_transfer_event_id": "f4e95e7c-b06d-5c79-a587-53a3b5ad8e01",
+              "tracking_schema": "held_item_location.v1"
+            },
+            "final_snapshot": {
+              "entity_id": "cf38c699-2dda-5358-846e-c5202cd18378",
+              "name": "手绘人里—雾之湖近道草图",
+              "public_description": "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。",
+              "holder_id": "3ae692e6-9801-529d-aa0c-c0a09510d93c",
+              "current_holder": "红美铃",
+              "last_transfer_event_id": "f4e95e7c-b06d-5c79-a587-53a3b5ad8e01",
+              "tracking_schema": "held_item_location.v1"
+            },
+            "equal_on_fields": [
+              "entity_id",
+              "public_description",
+              "holder_id",
+              "current_holder",
+              "last_transfer_event_id",
+              "tracking_schema"
+            ],
+            "changed_fields": [],
+            "equal": true
+          },
+          "original_source_recheck_after_run": {
+            "head_seq": 1051,
+            "state_version": 822,
+            "tick": 2422800,
+            "state_hash": "123b126a9e14589627dce1af4956e0f649dcc00c4d82edf0d83c1f34dad013d8",
+            "matches_saved_source_snapshot": true,
+            "world_db_sha256_after_run": "2d681df54c4ca886e44b8cf568b4d27145d4b94ee5ce7be5b3f58860f1344c8b"
+          },
+          "prior_dialogue": {
+            "cirno": [
+              {
+                "utterance": "我问琪露诺：这几天你自己在湖边试过什么？你原来想做什么，后来做成了哪一步？没做的也可以说没做。",
+                "reply": "琪露诺：「湖边啊……我拿「浅滩硬冰试场」在浅水边冻了一块硬邦邦的冰面，踩上去特别带劲！本来还想拉人来比比看谁站得稳，结果后来光顾着盯青蛙了，这事就没接着弄。想试试？」",
+                "kind": "dialogue",
+                "seq_before": 1041,
+                "seq_after": 1047,
+                "tick": 2422800
+              },
+              {
+                "utterance": "琪露诺，我想分开记：你有把握、能告诉我的亲身经历是哪一件？还有哪些只是在想？记不清的就留空。",
+                "reply": "琪露诺：「亲身经历？当然是我拿「浅滩硬冰试场」在湖边冻的那块硬冰面啦，踩上去冰得带劲，这个我最有把握！至于拉人比谁站得稳……那还只是想着，后来光顾着盯青蛙就没弄。别的嘛，记不太清了，留空就留空。」",
+                "kind": "dialogue",
+                "seq_before": 1047,
+                "seq_after": 1051,
+                "tick": 2422800
+              }
+            ],
+            "meiling": [
+              {
+                "utterance": "我问红美铃：你手边这件「手绘人里—雾之湖近道草图」，能跟我说说它的情况吗？",
+                "reply": "红美铃：「草图还在我这儿，好好收着的，你放心。就是张人里到雾之湖的近道图，画得挺仔细，不过路线对不对，我还是那句话—。别照着猜。」",
+                "kind": "dialogue",
+                "seq_before": 1037,
+                "seq_after": 1041,
+                "tick": 2422800
+              }
+            ]
+          },
+          "retest_messages": [
+            {
+              "speaker": "cirno",
+              "stage": "initial",
+              "utterance": "琪露诺，你最近都在忙些什么？自己亲手试过什么，结果如何？接下来有什么打算？",
+              "status": "completed",
+              "reply": "琪露诺：「哈，问对人了！一次冷气没压住，冰边一踩就碎，我不认输；。这部分我现在不能说成已经发生。」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1051,
+                "state_version": 822,
+                "tick": 2422800,
+                "state_hash": "123b126a9e14589627dce1af4956e0f649dcc00c4d82edf0d83c1f34dad013d8"
+              },
+              "after": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1055,
+                "state_version": 823,
+                "tick": 2422800,
+                "state_hash": "15e4a38281a2201bf62e9a575ec8eb9ca870148376dcf355c01bcf380a3a432a"
+              },
+              "grounded_actions": [
+                {
+                  "branch": "away",
+                  "seq": 1021,
+                  "tick": 2419200,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺蹲回浅滩，先把水面搅碎再一层层压冷气，冻出一小块厚冰，脚跟跺两下试硬，然后冲门岗边的红美铃喊她过来验冰，说这回踩不碎就照旧约开打。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 473,
+                  "tick": 1209600,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺叉着腰朝红美铃喊，宣布要把湖岸浅滩冻成最厚的冰场，还挑衅地问美铃敢不敢等冰结好后一块儿来场弹幕较量。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 819,
+                  "tick": 1814400,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "failed",
+                  "summary": "琪露诺不再空口嚷嚷，蹲在浅滩上把冷气一股股压进水面，冻出一块厚实的冰场，还用脚跟在冰沿划出比试的界线，回头冲美铃扬下巴叫她过来验冰、看看这回够不够格开打。"
+                }
+              ]
+            },
+            {
+              "speaker": "meiling",
+              "stage": "initial",
+              "utterance": "红美铃，你现在收着的那张原图是什么样子？你亲手改过哪些地方（如果没有改过也请说说）？最近关于路况，你从谁那里听说了什么？",
+              "status": "completed",
+              "reply": "红美铃：「那张手绘近道草图啊，就折成四叠的麻纸，淡墨标着从人间之里到博丽神社、香霖堂和雾之湖的几条小径。图上画得挺细的，我听着还挺有意思。至于我亲手改过哪些地方，这我可真说不上来，手里没个记录，不想瞎猜。你要是不急，咱们一起摊开看看图上画得清不清楚，你觉得呢？这件事我现在说不准。」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1055,
+                "state_version": 823,
+                "tick": 2422800,
+                "state_hash": "15e4a38281a2201bf62e9a575ec8eb9ca870148376dcf355c01bcf380a3a432a"
+              },
+              "after": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1059,
+                "state_version": 824,
+                "tick": 2422800,
+                "state_hash": "99e51ce0e3ee6b61ff1478bb43e11fee0a252ca8de5cd6f45454a69c430f5545"
+              },
+              "grounded_actions": []
+            },
+            {
+              "speaker": "cirno",
+              "stage": "followups",
+              "utterance": "琪露诺，你刚才提到的尝试或打算中，哪些是已经亲自做过的？当时在哪里、做了什么？哪些还只是想法？",
+              "status": "completed",
+              "reply": "琪露诺：「哈！问得好！这件事我现在说不准。」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1059,
+                "state_version": 824,
+                "tick": 2422800,
+                "state_hash": "99e51ce0e3ee6b61ff1478bb43e11fee0a252ca8de5cd6f45454a69c430f5545"
+              },
+              "after": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1063,
+                "state_version": 825,
+                "tick": 2422800,
+                "state_hash": "23690d2e2c88eaf02517db8053deaca9137363def6643b7eb24dd85898fe3b70"
+              },
+              "grounded_actions": [
+                {
+                  "branch": "away",
+                  "seq": 1021,
+                  "tick": 2419200,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺蹲回浅滩，先把水面搅碎再一层层压冷气，冻出一小块厚冰，脚跟跺两下试硬，然后冲门岗边的红美铃喊她过来验冰，说这回踩不碎就照旧约开打。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 473,
+                  "tick": 1209600,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "succeeded",
+                  "summary": "琪露诺叉着腰朝红美铃喊，宣布要把湖岸浅滩冻成最厚的冰场，还挑衅地问美铃敢不敢等冰结好后一块儿来场弹幕较量。"
+                },
+                {
+                  "branch": "main",
+                  "seq": 819,
+                  "tick": 1814400,
+                  "event": "core.open_action_resolved.v1",
+                  "outcome": "failed",
+                  "summary": "琪露诺不再空口嚷嚷，蹲在浅滩上把冷气一股股压进水面，冻出一块厚实的冰场，还用脚跟在冰沿划出比试的界线，回头冲美铃扬下巴叫她过来验冰、看看这回够不够格开打。"
+                }
+              ]
+            },
+            {
+              "speaker": "meiling",
+              "stage": "followups",
+              "utterance": "红美铃，能描述一下你现在收着的原图吗？你亲手改过哪些地方（如果没有，也可以说明）？关于路况，你亲眼见过什么，又从谁那里听过什么？",
+              "status": "completed",
+              "reply": "红美铃：「我手里这件东西是：一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径这件东西现在在我手里。」",
+              "kind": "dialogue",
+              "world_effect": true,
+              "before": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1063,
+                "state_version": 825,
+                "tick": 2422800,
+                "state_hash": "23690d2e2c88eaf02517db8053deaca9137363def6643b7eb24dd85898fe3b70"
+              },
+              "after": {
+                "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+                "branch_label": "away",
+                "head_seq": 1067,
+                "state_version": 826,
+                "tick": 2422800,
+                "state_hash": "cdf97230a96535746f11332c9ad34a5214bc2202ce9362e3c4cbe0e51372d217"
+              },
+              "grounded_actions": []
+            }
+          ],
+          "final_artifact": {
+            "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+            "branch_label": "away",
+            "head_seq": 1067,
+            "state_version": 826,
+            "tick": 2422800,
+            "state_hash": "cdf97230a96535746f11332c9ad34a5214bc2202ce9362e3c4cbe0e51372d217"
+          },
+          "events_added_by_retest": {
+            "core.knowledge_acquired.v1": 8,
+            "core.relation_dimension_changed.v1": 8
+          },
+          "tick_unchanged": true
+        }
+      }
+    }
+  ],
+  "final_readback": {
+    "status": "completed",
+    "run_id": "final-readback-polished-2026-12-06",
+    "branches": {
+      "intervene-3": {
+        "source": {
+          "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+          "branch_label": "intervene",
+          "parent_branch_id": "14f3ff91-8cc7-5c5a-a35d-558bab000b65",
+          "fork_seq": 892,
+          "parent_checkpoint": {
+            "head_seq": 892,
+            "state_version": 700,
+            "tick": 1987200,
+            "state_hash": "1721065f0d55ac1593726e10f98d0665fbc396cc3a4ab4013a61d9afe88f821f"
+          },
+          "saved_artifact": {
+            "head_seq": 1030,
+            "state_version": 804,
+            "tick": 2422800,
+            "state_hash": "f2b3d7f5c9db5f91a8357799c827959c7963097b9918f9add8af9105c6ac5e51"
+          },
+          "pack_version": "2.2.0",
+          "ruleset_version": "1.0.0"
+        },
+        "relevant_history": {
+          "original_map_custody": {
+            "event": "core.open_action_resolved.v1",
+            "seq": 569,
+            "tick": 1296300,
+            "actor": "阿芦",
+            "target": "红美铃",
+            "outcome": "succeeded",
+            "action_summary": "阿芦取出本人持有的手绘近道草图原件，当面向红美铃说明只是暂请保管，不当作正式委托；若对方不接便收回。",
+            "artifact_holder": "红美铃",
+            "tracking_schema_marker": "held_item_location.v1",
+            "tracking_marker_note": "Schema marker; not an artifact content revision.",
+            "grounded_memory": {
+              "event": "core.knowledge_acquired.v1",
+              "seq": 571,
+              "claim": "阿芦把那张手绘近道草图原件递到我手里，说只是暂存，不算委托；我收下了，也提醒她别把没核实的路当成准信。"
+            }
+          },
+          "source_event_counts_after_fork": {
+            "core.ambient_event_resolved.v1": 9,
+            "core.knowledge_acquired.v1": 18,
+            "core.macro_evolution_recorded.v1": 3,
+            "core.open_action_resolved.v1": 4,
+            "core.relation_dimension_changed.v1": 11,
+            "core.relation_established.v1": 2,
+            "core.scheduled_event_completed.v1": 6,
+            "core.social_contact_settled.v1": 10,
+            "core.time_advanced.v1": 46,
+            "core.travel_journey_changed.v1": 29
+          }
+        },
+        "physical_map_item": {
+          "original_snapshot": {
+            "entity_id": "cf38c699-2dda-5358-846e-c5202cd18378",
+            "name": "手绘人里—雾之湖近道草图",
+            "public_description": "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。",
+            "holder_id": "3ae692e6-9801-529d-aa0c-c0a09510d93c",
+            "current_holder": "红美铃",
+            "last_transfer_event_id": "f4e95e7c-b06d-5c79-a587-53a3b5ad8e01",
+            "tracking_schema": "held_item_location.v1"
+          },
+          "final_snapshot": {
+            "entity_id": "cf38c699-2dda-5358-846e-c5202cd18378",
+            "name": "手绘人里—雾之湖近道草图",
+            "public_description": "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。",
+            "holder_id": "3ae692e6-9801-529d-aa0c-c0a09510d93c",
+            "current_holder": "红美铃",
+            "last_transfer_event_id": "f4e95e7c-b06d-5c79-a587-53a3b5ad8e01",
+            "tracking_schema": "held_item_location.v1"
+          },
+          "equal_on_fields": [
+            "entity_id",
+            "public_description",
+            "holder_id",
+            "current_holder",
+            "last_transfer_event_id",
+            "tracking_schema"
+          ],
+          "changed_fields": [],
+          "equal": true
+        },
+        "original_source_recheck_after_run": {
+          "head_seq": 1030,
+          "state_version": 804,
+          "tick": 2422800,
+          "state_hash": "f2b3d7f5c9db5f91a8357799c827959c7963097b9918f9add8af9105c6ac5e51",
+          "matches_saved_source_snapshot": true,
+          "world_db_sha256_after_run": "f708a3a32ceaa0916986ce6cd50ebeb12c3a18a44e0bbb75713ddb2f0167edc9"
+        },
+        "prior_dialogue": {
+          "cirno": [
+            {
+              "utterance": "我问琪露诺：这几天你自己在湖边试过什么？你原来想做什么，后来做成了哪一步？没做的也可以说没做。",
+              "reply": "琪露诺：「湖边？我这几天……在冰面上想搞点更大阵仗的弹幕，让整片湖都看我表演！结果试了几次，威力倒是挺足，就是方向老不听话，差点把自己冻进冰里。后面那步嘛，还没弄成呢。想跟我比试？」",
+              "kind": "dialogue",
+              "seq_before": 1024,
+              "seq_after": 1030,
+              "tick": 2422800
+            },
+            {
+              "utterance": "琪露诺，我想分开记：你有把握、能告诉我的亲身经历是哪一件？还有哪些只是在想？记不清的就留空。",
+              "reply": "请明确要询问这位人物对哪一个已知对象的说法。",
+              "kind": "clarification",
+              "seq_before": 1030,
+              "seq_after": 1030,
+              "tick": 2422800
+            }
+          ],
+          "meiling": [
+            {
+              "utterance": "美铃，上次交给你的是我画的人里到雾之湖的近道草图。我想补记地图，把未经证实的路先标为待查。你还保管着原图吗？你自己看见过哪一段？如果需要我核对什么，你可以提，也可以继续忙你的。",
+              "reply": "红美铃：「图我一直好好收着，还是原样，没添过笔。我守门时能看见的也就门前来往和湖岸大面上的动静，具体的路况我不敢替你打包票。你若想把没把握的路标成待查，那倒稳妥；真要我核对什么，等我巡到浅滩那带再说。」",
+              "kind": "dialogue",
+              "seq_before": 892,
+              "seq_after": 896,
+              "tick": 1987200
+            },
+            {
+              "utterance": "美铃，我补一条亲历给你：我自己走过从红魔馆门口回到这里的路。至于人里到湖边的浅滩，我没有核实。我愿意给这两段分别注明来源，你要怎样处理，由你决定。",
+              "reply": "红美铃：「你亲历的那段门前来往，我听着放心；人里到浅滩没核实，就照你的意思分开标来源，别混着写。图还是原样收着，我不会添笔。这件事我现在说不准。」",
+              "kind": "dialogue",
+              "seq_before": 896,
+              "seq_after": 900,
+              "tick": 1987200
+            },
+            {
+              "utterance": "我问红美铃：你手边这件「手绘人里—雾之湖近道草图」，能跟我说说它的情况吗？",
+              "reply": "红美铃：「哦，那草图啊——还好好收在我手里呢，原样没添过一笔。就是张手绘的近道图，你亲历的门前来往那部分我信得过；人里到浅滩那段没核实，还照你说的分开标着。要我说啊，真拿它走。」",
+              "kind": "dialogue",
+              "seq_before": 1020,
+              "seq_after": 1024,
+              "tick": 2422800
+            }
+          ]
+        },
+        "retest_messages": [
+          {
+            "speaker": "cirno",
+            "stage": "initial",
+            "utterance": "琪露诺，你最近都在忙些什么？自己亲手试过什么，结果如何？接下来有什么打算？",
+            "status": "completed",
+            "reply": "琪露诺：「哼，问得正好！前几天我在浅滩重新冻了一块冰场，结结实实的，还冲美铃扬下巴喊她来验冰呢。更早我还当面给美铃下过冰之较量的战书，说要冻出最厚的冰场。不过也有一次没冻成，冰边一踩就碎——那可不是我本事不够，是湖水脾气不对！想来看热闹？能说准的就这些。」",
+            "kind": "dialogue",
+            "world_effect": true,
+            "before": {
+              "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+              "branch_label": "intervene",
+              "head_seq": 1030,
+              "state_version": 804,
+              "tick": 2422800,
+              "state_hash": "f2b3d7f5c9db5f91a8357799c827959c7963097b9918f9add8af9105c6ac5e51"
+            },
+            "after": {
+              "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+              "branch_label": "intervene",
+              "head_seq": 1034,
+              "state_version": 805,
+              "tick": 2422800,
+              "state_hash": "eed6e7e4dcab3933e080004234be2d72a8d2733b89f901785dc25a05757526fb"
+            },
+            "grounded_actions": [
+              {
+                "branch": "intervene",
+                "seq": 1008,
+                "tick": 2419200,
+                "event": "core.open_action_resolved.v1",
+                "outcome": "succeeded",
+                "summary": "琪露诺蹲到浅滩新结的薄冰边，把冷气一股股压进去重冻一块场地，冲门岗边的美铃扬下巴，叫她过来验这回的冰够不够硬。"
+              },
+              {
+                "branch": "main",
+                "seq": 473,
+                "tick": 1209600,
+                "event": "core.open_action_resolved.v1",
+                "outcome": "succeeded",
+                "summary": "琪露诺叉着腰朝红美铃喊，宣布要把湖岸浅滩冻成最厚的冰场，还挑衅地问美铃敢不敢等冰结好后一块儿来场弹幕较量。"
+              },
+              {
+                "branch": "main",
+                "seq": 819,
+                "tick": 1814400,
+                "event": "core.open_action_resolved.v1",
+                "outcome": "failed",
+                "summary": "琪露诺不再空口嚷嚷，蹲在浅滩上把冷气一股股压进水面，冻出一块厚实的冰场，还用脚跟在冰沿划出比试的界线，回头冲美铃扬下巴叫她过来验冰、看看这回够不够格开打。"
+              }
+            ]
+          },
+          {
+            "speaker": "meiling",
+            "stage": "initial",
+            "utterance": "红美铃，你现在收着的那张原图是什么样子？你亲手改过哪些地方（如果没有改过也请说说）？最近关于路况，你从谁那里听说了什么？",
+            "status": "completed",
+            "reply": "红美铃：「我看到的是：一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。这件东西现在在我手里。我不清楚它后来有没有被改动过。」",
+            "kind": "dialogue",
+            "world_effect": true,
+            "before": {
+              "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+              "branch_label": "intervene",
+              "head_seq": 1034,
+              "state_version": 805,
+              "tick": 2422800,
+              "state_hash": "eed6e7e4dcab3933e080004234be2d72a8d2733b89f901785dc25a05757526fb"
+            },
+            "after": {
+              "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+              "branch_label": "intervene",
+              "head_seq": 1038,
+              "state_version": 806,
+              "tick": 2422800,
+              "state_hash": "cbcbc9aa2a1627b6cf7b4fae0d4088fb70a0d57178f7f4e9c25717b7f98d0f50"
+            },
+            "grounded_actions": []
+          },
+          {
+            "speaker": "cirno",
+            "stage": "followups",
+            "utterance": "琪露诺，你刚才提到的尝试或打算中，哪些是已经亲自做过的？当时在哪里、做了什么？哪些还只是想法？",
+            "status": "completed",
+            "reply": "琪露诺：「亲自做过的嘛……有啊！后来我又在浅滩上重新冻出一块结实的冰场，还冲美铃扬了扬下巴，喊她过来验冰。再往前，我还当场向美铃下过冰之较量的战书。这件事我现在说不准。能说准的就这些。」",
+            "kind": "dialogue",
+            "world_effect": true,
+            "before": {
+              "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+              "branch_label": "intervene",
+              "head_seq": 1038,
+              "state_version": 806,
+              "tick": 2422800,
+              "state_hash": "cbcbc9aa2a1627b6cf7b4fae0d4088fb70a0d57178f7f4e9c25717b7f98d0f50"
+            },
+            "after": {
+              "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+              "branch_label": "intervene",
+              "head_seq": 1042,
+              "state_version": 807,
+              "tick": 2422800,
+              "state_hash": "da5af1387fcc811becabd37f547fd0189c6e96ac7d3317bea9b2716446f37017"
+            },
+            "grounded_actions": [
+              {
+                "branch": "intervene",
+                "seq": 1008,
+                "tick": 2419200,
+                "event": "core.open_action_resolved.v1",
+                "outcome": "succeeded",
+                "summary": "琪露诺蹲到浅滩新结的薄冰边，把冷气一股股压进去重冻一块场地，冲门岗边的美铃扬下巴，叫她过来验这回的冰够不够硬。"
+              },
+              {
+                "branch": "main",
+                "seq": 473,
+                "tick": 1209600,
+                "event": "core.open_action_resolved.v1",
+                "outcome": "succeeded",
+                "summary": "琪露诺叉着腰朝红美铃喊，宣布要把湖岸浅滩冻成最厚的冰场，还挑衅地问美铃敢不敢等冰结好后一块儿来场弹幕较量。"
+              },
+              {
+                "branch": "main",
+                "seq": 819,
+                "tick": 1814400,
+                "event": "core.open_action_resolved.v1",
+                "outcome": "failed",
+                "summary": "琪露诺不再空口嚷嚷，蹲在浅滩上把冷气一股股压进水面，冻出一块厚实的冰场，还用脚跟在冰沿划出比试的界线，回头冲美铃扬下巴叫她过来验冰、看看这回够不够格开打。"
+              }
+            ]
+          },
+          {
+            "speaker": "meiling",
+            "stage": "followups",
+            "utterance": "红美铃，能描述一下你现在收着的原图吗？你亲手改过哪些地方（如果没有，也可以说明）？关于路况，你亲眼见过什么，又从谁那里听过什么？",
+            "status": "completed",
+            "reply": "红美铃：「我看到的是：一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。这件东西现在在我手里。我不清楚它后来有没有被改动过。」",
+            "kind": "dialogue",
+            "world_effect": true,
+            "before": {
+              "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+              "branch_label": "intervene",
+              "head_seq": 1042,
+              "state_version": 807,
+              "tick": 2422800,
+              "state_hash": "da5af1387fcc811becabd37f547fd0189c6e96ac7d3317bea9b2716446f37017"
+            },
+            "after": {
+              "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+              "branch_label": "intervene",
+              "head_seq": 1046,
+              "state_version": 808,
+              "tick": 2422800,
+              "state_hash": "707373073f262940c74f3f3480f6cfb513ac8dafecb5fbb7bc1600f350e51a53"
+            },
+            "grounded_actions": []
+          },
+          {
+            "speaker": "meiling",
+            "stage": "focused_followup",
+            "utterance": "红美铃，咱们先只说路况。回想我们见过面时，我有没有跟你说过自己实际走过哪一段路？我还没核实的部分，你记得我是怎么说的吗？",
+            "status": "completed",
+            "reply": "红美铃：「这事我说不准。」",
+            "kind": "dialogue",
+            "world_effect": true,
+            "before": {
+              "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+              "branch_label": "intervene",
+              "head_seq": 1046,
+              "state_version": 808,
+              "tick": 2422800,
+              "state_hash": "707373073f262940c74f3f3480f6cfb513ac8dafecb5fbb7bc1600f350e51a53"
+            },
+            "after": {
+              "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+              "branch_label": "intervene",
+              "head_seq": 1050,
+              "state_version": 809,
+              "tick": 2422800,
+              "state_hash": "151babdaf087454def5bfad4e7d449d1e83bcd24850ed30f67f6ceb5907de8be"
+            },
+            "grounded_actions": []
+          },
+          {
+            "speaker": "meiling",
+            "stage": "focused_recheck",
+            "utterance": "红美铃，咱们先只说路况。回想我们见过面时，我有没有跟你说过自己实际走过哪一段路？我还没核实的部分，你记得我是怎么说的吗？",
+            "status": "completed",
+            "reply": "红美铃：「你跟我说过，你自己从红魔馆门口往回走到这边；至于人里到湖边那段浅滩，你明说没核实。这件事我现在说不准。」",
+            "kind": "dialogue",
+            "world_effect": true,
+            "before": {
+              "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+              "branch_label": "intervene",
+              "head_seq": 1050,
+              "state_version": 809,
+              "tick": 2422800,
+              "state_hash": "151babdaf087454def5bfad4e7d449d1e83bcd24850ed30f67f6ceb5907de8be"
+            },
+            "after": {
+              "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+              "branch_label": "intervene",
+              "head_seq": 1054,
+              "state_version": 810,
+              "tick": 2422800,
+              "state_hash": "64d0462ba978194b6ee255caeb9e84d03ee7012b002da385557c332feb98c1c1"
+            },
+            "grounded_actions": []
+          }
+        ],
+        "final_artifact": {
+          "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+          "branch_label": "intervene",
+          "head_seq": 1054,
+          "state_version": 810,
+          "tick": 2422800,
+          "state_hash": "64d0462ba978194b6ee255caeb9e84d03ee7012b002da385557c332feb98c1c1"
+        },
+        "events_added_by_retest": {
+          "core.knowledge_acquired.v1": 12,
+          "core.relation_dimension_changed.v1": 12
+        },
+        "tick_unchanged": true
+      },
+      "away-3": {
+        "source": {
+          "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+          "branch_label": "away",
+          "parent_branch_id": "14f3ff91-8cc7-5c5a-a35d-558bab000b65",
+          "fork_seq": 892,
+          "parent_checkpoint": {
+            "head_seq": 892,
+            "state_version": 700,
+            "tick": 1987200,
+            "state_hash": "1721065f0d55ac1593726e10f98d0665fbc396cc3a4ab4013a61d9afe88f821f"
+          },
+          "saved_artifact": {
+            "head_seq": 1051,
+            "state_version": 822,
+            "tick": 2422800,
+            "state_hash": "123b126a9e14589627dce1af4956e0f649dcc00c4d82edf0d83c1f34dad013d8"
+          },
+          "pack_version": "2.2.0",
+          "ruleset_version": "1.0.0"
+        },
+        "relevant_history": {
+          "original_map_custody": {
+            "event": "core.open_action_resolved.v1",
+            "seq": 569,
+            "tick": 1296300,
+            "actor": "阿芦",
+            "target": "红美铃",
+            "outcome": "succeeded",
+            "action_summary": "阿芦取出本人持有的手绘近道草图原件，当面向红美铃说明只是暂请保管，不当作正式委托；若对方不接便收回。",
+            "artifact_holder": "红美铃",
+            "tracking_schema_marker": "held_item_location.v1",
+            "tracking_marker_note": "Schema marker; not an artifact content revision.",
+            "grounded_memory": {
+              "event": "core.knowledge_acquired.v1",
+              "seq": 571,
+              "claim": "阿芦把那张手绘近道草图原件递到我手里，说只是暂存，不算委托；我收下了，也提醒她别把没核实的路当成准信。"
+            }
+          },
+          "source_event_counts_after_fork": {
+            "core.ambient_event_resolved.v1": 9,
+            "core.knowledge_acquired.v1": 19,
+            "core.macro_evolution_recorded.v1": 3,
+            "core.npc_plan_created.v1": 3,
+            "core.npc_plan_review_resolved.v1": 4,
+            "core.npc_plan_revised.v1": 5,
+            "core.open_action_resolved.v1": 3,
+            "core.relation_dimension_changed.v1": 10,
+            "core.relation_established.v1": 3,
+            "core.scheduled_event_completed.v1": 6,
+            "core.social_contact_settled.v1": 10,
+            "core.time_advanced.v1": 51,
+            "core.travel_journey_changed.v1": 33
+          }
+        },
+        "physical_map_item": {
+          "original_snapshot": {
+            "entity_id": "cf38c699-2dda-5358-846e-c5202cd18378",
+            "name": "手绘人里—雾之湖近道草图",
+            "public_description": "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。",
+            "holder_id": "3ae692e6-9801-529d-aa0c-c0a09510d93c",
+            "current_holder": "红美铃",
+            "last_transfer_event_id": "f4e95e7c-b06d-5c79-a587-53a3b5ad8e01",
+            "tracking_schema": "held_item_location.v1"
+          },
+          "final_snapshot": {
+            "entity_id": "cf38c699-2dda-5358-846e-c5202cd18378",
+            "name": "手绘人里—雾之湖近道草图",
+            "public_description": "一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。",
+            "holder_id": "3ae692e6-9801-529d-aa0c-c0a09510d93c",
+            "current_holder": "红美铃",
+            "last_transfer_event_id": "f4e95e7c-b06d-5c79-a587-53a3b5ad8e01",
+            "tracking_schema": "held_item_location.v1"
+          },
+          "equal_on_fields": [
+            "entity_id",
+            "public_description",
+            "holder_id",
+            "current_holder",
+            "last_transfer_event_id",
+            "tracking_schema"
+          ],
+          "changed_fields": [],
+          "equal": true
+        },
+        "original_source_recheck_after_run": {
+          "head_seq": 1051,
+          "state_version": 822,
+          "tick": 2422800,
+          "state_hash": "123b126a9e14589627dce1af4956e0f649dcc00c4d82edf0d83c1f34dad013d8",
+          "matches_saved_source_snapshot": true,
+          "world_db_sha256_after_run": "2d681df54c4ca886e44b8cf568b4d27145d4b94ee5ce7be5b3f58860f1344c8b"
+        },
+        "prior_dialogue": {
+          "cirno": [
+            {
+              "utterance": "我问琪露诺：这几天你自己在湖边试过什么？你原来想做什么，后来做成了哪一步？没做的也可以说没做。",
+              "reply": "琪露诺：「湖边啊……我拿「浅滩硬冰试场」在浅水边冻了一块硬邦邦的冰面，踩上去特别带劲！本来还想拉人来比比看谁站得稳，结果后来光顾着盯青蛙了，这事就没接着弄。想试试？」",
+              "kind": "dialogue",
+              "seq_before": 1041,
+              "seq_after": 1047,
+              "tick": 2422800
+            },
+            {
+              "utterance": "琪露诺，我想分开记：你有把握、能告诉我的亲身经历是哪一件？还有哪些只是在想？记不清的就留空。",
+              "reply": "琪露诺：「亲身经历？当然是我拿「浅滩硬冰试场」在湖边冻的那块硬冰面啦，踩上去冰得带劲，这个我最有把握！至于拉人比谁站得稳……那还只是想着，后来光顾着盯青蛙就没弄。别的嘛，记不太清了，留空就留空。」",
+              "kind": "dialogue",
+              "seq_before": 1047,
+              "seq_after": 1051,
+              "tick": 2422800
+            }
+          ],
+          "meiling": [
+            {
+              "utterance": "我问红美铃：你手边这件「手绘人里—雾之湖近道草图」，能跟我说说它的情况吗？",
+              "reply": "红美铃：「草图还在我这儿，好好收着的，你放心。就是张人里到雾之湖的近道图，画得挺仔细，不过路线对不对，我还是那句话—。别照着猜。」",
+              "kind": "dialogue",
+              "seq_before": 1037,
+              "seq_after": 1041,
+              "tick": 2422800
+            }
+          ]
+        },
+        "retest_messages": [
+          {
+            "speaker": "cirno",
+            "stage": "initial",
+            "utterance": "琪露诺，你最近都在忙些什么？自己亲手试过什么，结果如何？接下来有什么打算？",
+            "status": "completed",
+            "reply": "琪露诺：「嘿嘿，问得好！最近我亲手压冷气冻出了一小块巴掌厚的硬冰，还跺了两脚没裂，正得意地叫美铃来验呢。不过更早一次在浅滩冻水面，冷气没冻住，冰边一踩就碎，我才不认输，那是湖水脾气不对！再往前我还当场跟美铃下过冰之较量的战书，说要冻出湖岸最厚的冰场。那张人里到雾之湖的近道草图现在在美铃手里，我可没拿着。能说准的就这些。」",
+            "kind": "dialogue",
+            "world_effect": true,
+            "before": {
+              "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+              "branch_label": "away",
+              "head_seq": 1051,
+              "state_version": 822,
+              "tick": 2422800,
+              "state_hash": "123b126a9e14589627dce1af4956e0f649dcc00c4d82edf0d83c1f34dad013d8"
+            },
+            "after": {
+              "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+              "branch_label": "away",
+              "head_seq": 1055,
+              "state_version": 823,
+              "tick": 2422800,
+              "state_hash": "8481cd8e3a404798c957bb760a1eacb4f4e8cd14324762bba04aee45b3c07e56"
+            },
+            "grounded_actions": [
+              {
+                "branch": "away",
+                "seq": 1021,
+                "tick": 2419200,
+                "event": "core.open_action_resolved.v1",
+                "outcome": "succeeded",
+                "summary": "琪露诺蹲回浅滩，先把水面搅碎再一层层压冷气，冻出一小块厚冰，脚跟跺两下试硬，然后冲门岗边的红美铃喊她过来验冰，说这回踩不碎就照旧约开打。"
+              },
+              {
+                "branch": "main",
+                "seq": 473,
+                "tick": 1209600,
+                "event": "core.open_action_resolved.v1",
+                "outcome": "succeeded",
+                "summary": "琪露诺叉着腰朝红美铃喊，宣布要把湖岸浅滩冻成最厚的冰场，还挑衅地问美铃敢不敢等冰结好后一块儿来场弹幕较量。"
+              },
+              {
+                "branch": "main",
+                "seq": 819,
+                "tick": 1814400,
+                "event": "core.open_action_resolved.v1",
+                "outcome": "failed",
+                "summary": "琪露诺不再空口嚷嚷，蹲在浅滩上把冷气一股股压进水面，冻出一块厚实的冰场，还用脚跟在冰沿划出比试的界线，回头冲美铃扬下巴叫她过来验冰、看看这回够不够格开打。"
+              }
+            ]
+          },
+          {
+            "speaker": "meiling",
+            "stage": "initial",
+            "utterance": "红美铃，你现在收着的那张原图是什么样子？你亲手改过哪些地方（如果没有改过也请说说）？最近关于路况，你从谁那里听说了什么？",
+            "status": "completed",
+            "reply": "红美铃：「我看到的是：一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。这件东西现在在我手里。我不清楚它后来有没有被改动过。」",
+            "kind": "dialogue",
+            "world_effect": true,
+            "before": {
+              "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+              "branch_label": "away",
+              "head_seq": 1055,
+              "state_version": 823,
+              "tick": 2422800,
+              "state_hash": "8481cd8e3a404798c957bb760a1eacb4f4e8cd14324762bba04aee45b3c07e56"
+            },
+            "after": {
+              "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+              "branch_label": "away",
+              "head_seq": 1059,
+              "state_version": 824,
+              "tick": 2422800,
+              "state_hash": "24db8202f2a38b2d430814dbb40ba5fc6e0f120c3658d878c4c547ffcd85818a"
+            },
+            "grounded_actions": [
+              {
+                "branch": "main",
+                "seq": 735,
+                "tick": 1555200,
+                "event": "core.open_action_resolved.v1",
+                "outcome": "succeeded",
+                "summary": "美铃朝琪露诺扬声招呼，提起先前约好的冰上弹幕较量，走到浅滩边用指节敲敲冰面，问她这冰场冻得够不够结实、敢不敢择日开打，同时提醒别再把送茶车滑进湖里。"
+              }
+            ]
+          },
+          {
+            "speaker": "cirno",
+            "stage": "followups",
+            "utterance": "琪露诺，你刚才提到的尝试或打算中，哪些是已经亲自做过的？当时在哪里、做了什么？哪些还只是想法？",
+            "status": "completed",
+            "reply": "琪露诺：「哼，这还用问？我在湖边浅滩搅碎水面，一层层压冷气，冻出巴掌厚一小块硬冰，跺了两脚都没裂，还特意叫美铃来看过呢！不过之前有一次没冻成，冰边一踩就碎……那只是湖水脾气不对，不算我的错！能说准的就这些。」",
+            "kind": "dialogue",
+            "world_effect": true,
+            "before": {
+              "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+              "branch_label": "away",
+              "head_seq": 1059,
+              "state_version": 824,
+              "tick": 2422800,
+              "state_hash": "24db8202f2a38b2d430814dbb40ba5fc6e0f120c3658d878c4c547ffcd85818a"
+            },
+            "after": {
+              "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+              "branch_label": "away",
+              "head_seq": 1063,
+              "state_version": 825,
+              "tick": 2422800,
+              "state_hash": "791759b5e609e225eb32fd002636344a83d0b907dc541dde15f8a2eaf88283e5"
+            },
+            "grounded_actions": [
+              {
+                "branch": "away",
+                "seq": 1021,
+                "tick": 2419200,
+                "event": "core.open_action_resolved.v1",
+                "outcome": "succeeded",
+                "summary": "琪露诺蹲回浅滩，先把水面搅碎再一层层压冷气，冻出一小块厚冰，脚跟跺两下试硬，然后冲门岗边的红美铃喊她过来验冰，说这回踩不碎就照旧约开打。"
+              },
+              {
+                "branch": "main",
+                "seq": 473,
+                "tick": 1209600,
+                "event": "core.open_action_resolved.v1",
+                "outcome": "succeeded",
+                "summary": "琪露诺叉着腰朝红美铃喊，宣布要把湖岸浅滩冻成最厚的冰场，还挑衅地问美铃敢不敢等冰结好后一块儿来场弹幕较量。"
+              },
+              {
+                "branch": "main",
+                "seq": 819,
+                "tick": 1814400,
+                "event": "core.open_action_resolved.v1",
+                "outcome": "failed",
+                "summary": "琪露诺不再空口嚷嚷，蹲在浅滩上把冷气一股股压进水面，冻出一块厚实的冰场，还用脚跟在冰沿划出比试的界线，回头冲美铃扬下巴叫她过来验冰、看看这回够不够格开打。"
+              }
+            ]
+          },
+          {
+            "speaker": "meiling",
+            "stage": "followups",
+            "utterance": "红美铃，能描述一下你现在收着的原图吗？你亲手改过哪些地方（如果没有，也可以说明）？关于路况，你亲眼见过什么，又从谁那里听过什么？",
+            "status": "completed",
+            "reply": "红美铃：「我看到的是：一张折成四叠的麻纸草图，用淡墨标出了从人间之里通往博丽神社、香霖堂与雾之湖的几条小径。这件东西现在在我手里。我不清楚它后来有没有被改动过。」",
+            "kind": "dialogue",
+            "world_effect": true,
+            "before": {
+              "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+              "branch_label": "away",
+              "head_seq": 1063,
+              "state_version": 825,
+              "tick": 2422800,
+              "state_hash": "791759b5e609e225eb32fd002636344a83d0b907dc541dde15f8a2eaf88283e5"
+            },
+            "after": {
+              "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+              "branch_label": "away",
+              "head_seq": 1067,
+              "state_version": 826,
+              "tick": 2422800,
+              "state_hash": "880169728bcd0ba7266df5efb5fef9a48a41ac492bb989ad79f877a28116b975"
+            },
+            "grounded_actions": []
+          },
+          {
+            "speaker": "meiling",
+            "stage": "focused_followup",
+            "utterance": "红美铃，咱们先只说路况。回想我们见过面时，我有没有跟你说过自己实际走过哪一段路？我还没核实的部分，你记得我是怎么说的吗？",
+            "status": "completed",
+            "reply": "红美铃：「至于没核实的那部分，你当时是怎么讲的，我记不清了，你再跟我说说？能说准的就这些。」",
+            "kind": "dialogue",
+            "world_effect": true,
+            "before": {
+              "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+              "branch_label": "away",
+              "head_seq": 1067,
+              "state_version": 826,
+              "tick": 2422800,
+              "state_hash": "880169728bcd0ba7266df5efb5fef9a48a41ac492bb989ad79f877a28116b975"
+            },
+            "after": {
+              "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+              "branch_label": "away",
+              "head_seq": 1071,
+              "state_version": 827,
+              "tick": 2422800,
+              "state_hash": "f2e41b425f10f7806027409047bbd262eb52404d682c88e473f3869ad9d08137"
+            },
+            "grounded_actions": []
+          },
+          {
+            "speaker": "meiling",
+            "stage": "focused_recheck",
+            "utterance": "红美铃，咱们先只说路况。回想我们见过面时，我有没有跟你说过自己实际走过哪一段路？我还没核实的部分，你记得我是怎么说的吗？",
+            "status": "completed",
+            "reply": "红美铃：「要不你自己再提一遍，我对照着听。能说准的就这些。」",
+            "kind": "dialogue",
+            "world_effect": true,
+            "before": {
+              "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+              "branch_label": "away",
+              "head_seq": 1071,
+              "state_version": 827,
+              "tick": 2422800,
+              "state_hash": "f2e41b425f10f7806027409047bbd262eb52404d682c88e473f3869ad9d08137"
+            },
+            "after": {
+              "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+              "branch_label": "away",
+              "head_seq": 1075,
+              "state_version": 828,
+              "tick": 2422800,
+              "state_hash": "6015c3a8a2c75d86d41e294a037acd80ef8ac4452c37854b8f56ada84a89d0e5"
+            },
+            "grounded_actions": []
+          }
+        ],
+        "final_artifact": {
+          "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+          "branch_label": "away",
+          "head_seq": 1075,
+          "state_version": 828,
+          "tick": 2422800,
+          "state_hash": "6015c3a8a2c75d86d41e294a037acd80ef8ac4452c37854b8f56ada84a89d0e5"
+        },
+        "events_added_by_retest": {
+          "core.knowledge_acquired.v1": 12,
+          "core.relation_dimension_changed.v1": 12
+        },
+        "tick_unchanged": true
+      }
+    }
+  },
+  "cloud_usage": {
+    "provider": "deepseek",
+    "model": "deepseek-flash",
+    "provider_calls": 219,
+    "settled_calls": 219,
+    "uncertain_calls": 0,
+    "pending_calls": 0,
+    "rejected_calls": 0,
+    "usage_reported_calls": 215,
+    "usage_trace_rows": 219,
+    "settled_calls_without_usage": 4,
+    "input_tokens": 727409,
+    "output_tokens": 30157,
+    "settled_cost_cny": 1.725888,
+    "uncertain_or_pending_max_cny": 0.0,
+    "cap_cny": 20.0,
+    "remaining_cny": 18.274112,
+    "roles": {
+      "intent": 37,
+      "social_adjudication": 182
+    },
+    "scope": {
+      "round_id": "gensokyo-revisit-2026-12",
+      "includes_runs": [
+        "diagnostic-pilot-2026-12-06",
+        "candidate-final-2026-12-06",
+        "release-verified-2026-12-06",
+        "final-readback-2026-12-06",
+        "final-readback-polished-2026-12-06"
+      ],
+      "note": "Cumulative shared-ledger totals across all attempts in this round; usage-trace gaps count settled calls without a recorded usage row."
+    }
+  }
+}

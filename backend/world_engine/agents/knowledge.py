@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from uuid import UUID
 
+from world_engine.domain.components import KnowledgeRecord
 from world_engine.domain.models import WorldEntity, WorldState
 
 
@@ -126,3 +127,47 @@ def build_agent_knowledge(state: WorldState, actor_id: UUID, *, tick: int | None
 def _public_text(entity: WorldEntity, key: str) -> str | None:
     value = entity.components.get(key)
     return value if isinstance(value, str) else None
+
+
+def action_memory_origin(record: KnowledgeRecord, actor_id: UUID) -> str | None:
+    """Classify a scoped observation relative to its reader, never granting access."""
+    if (
+        record.kind != "observation"
+        or record.owner_id != actor_id
+        or record.holder_id is not None
+        or record.subject_id is None
+        or record.source_event_id is None
+        or record.source_event_id not in record.source_refs
+        or record.action_outcome is None
+    ):
+        return None
+    # Historical saves encode the additional closure receipt with this exact
+    # prefix in the reducer's writer. It is not a second witnessed action.
+    if record.summary == "已办结：" + record.claim:
+        return "closure_note"
+    return "own_action" if record.subject_id == actor_id else "witnessed_action"
+
+
+def memory_perspective(record: KnowledgeRecord, actor_id: UUID) -> dict[str, str]:
+    """Label the evidence already visible to a planner without exposing new records."""
+    origin = action_memory_origin(record, actor_id)
+    if origin is not None:
+        return {
+            "memory_origin": origin,
+            "action_outcome": str(record.action_outcome),
+            "source_action_id": str(record.source_event_id),
+        }
+    if (
+        record.kind == "memory"
+        and record.owner_id == record.subject_id
+        and record.owner_id is not None
+        and record.holder_id is not None
+        and record.owner_id != record.holder_id
+        and record.visibility.policy == "subject_ids"
+        and set(record.visibility.subject_ids) == {record.owner_id, record.holder_id}
+    ):
+        if record.holder_id == actor_id:
+            return {"memory_origin": "heard_words"}
+        if record.owner_id == actor_id:
+            return {"memory_origin": "own_prior_words"}
+    return {}

@@ -231,6 +231,7 @@ class _OfflineModelOperations:
 
 
 def _living_npc_beat_state():
+    prior_action_event = uuid4()
     place_id, player_id, npc_id, local_person_id = (uuid4() for _ in range(4))
     schedule_id = uuid4()
     tick = 120
@@ -309,7 +310,8 @@ def _living_npc_beat_state():
                     "claim": "安宁当时说编号对应旧修理铺的外墙标记，位置已被拆迁后的路口遮住。",
                     "summary": "邵文向安宁询问街景底片边缘的编号",
                     "action_outcome": "succeeded",
-                    "source_event_id": str(uuid4()),
+                    "source_event_id": str(prior_action_event),
+                    "source_refs": [str(prior_action_event)],
                     "received_tick": tick - 1,
                     "kind": "observation",
                     "visibility": {"policy": "private"},
@@ -447,6 +449,10 @@ async def test_living_npc_host_sends_json_safe_actor_context_and_consumes_model_
     )
     assert prior_action["summary"] == "邵文向安宁询问街景底片边缘的编号"
     assert prior_action["action_outcome"] == "succeeded"
+    assert prior_action["memory_origin"] == "own_action"
+    assert prior_action["source_action_id"] == str(next(
+        row.source_event_id for row in state.knowledge if row.claim == prior_action["claim"]
+    ))
     assert prior_action["tick"] == state.current_tick - 1
     claims = {memory["claim"] for memory in context["recent_memories"]}
     assert "NPC knows this current fact." in claims
