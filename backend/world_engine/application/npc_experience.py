@@ -24,9 +24,8 @@ _CHINESE_SPEECH_FRAME = re.compile(r"(?:私下|悄悄|耳语|低声|告诉|承�
 def build_npc_experience(state: WorldState, actor_id: UUID, listener_id: UUID) -> dict[str, Any]:
     """Project one actor's grounded, disclosure-safe experience to a listener.
 
-    This read-only projection deliberately keeps four evidence types separate:
-    settled self-actions, the listener's own words heard by the actor, active
-    intentions, and current tracked artifact custody. It never turns plans or
+    This read-only projection separates settled self-actions, shareable eyewitness
+    observations, attributed reports, intentions and current artifact custody. It never turns plans or
     claims into world outcomes. Third-party private speech is omitted.
     """
     empty: dict[str, Any] = {
@@ -46,22 +45,25 @@ def build_npc_experience(state: WorldState, actor_id: UUID, listener_id: UUID) -
     ):
         return empty
 
+    actions, witnessed = _action_receipts(state, actor, listener_id)
     return {
-        "settled_actions": _settled_actions(state, actor, listener_id),
+        "settled_actions": actions,
+        **({"witnessed_actions": witnessed} if witnessed else {}),
         "heard_claims": _heard_claims(state, actor, listener),
         "intentions": _intentions(state, actor, listener),
         "artifacts": _artifacts(state, actor, listener),
     }
 
 
-def _settled_actions(
+def _action_receipts(
     state: WorldState, actor: WorldEntity, listener_id: UUID,
-) -> list[dict[str, Any]]:
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     by_event: dict[UUID, KnowledgeRecord] = {}
+    witnessed_by_event: dict[UUID, KnowledgeRecord] = {}
     for record in state.knowledge:
         if (
             not isinstance(record, KnowledgeRecord)
-            or action_memory_origin(record, actor.id) != "own_action"
+            or (origin := action_memory_origin(record, actor.id)) not in {"own_action", "witnessed_action"}
             or record.received_tick > state.current_tick
             or not known_observation(record, actor.id, state.current_tick)
             or not _self_action_text_safe(record.claim)
@@ -71,9 +73,16 @@ def _settled_actions(
         event_id = record.source_event_id
         if event_id is None:
             continue
-        current = by_event.get(event_id)
+        records = by_event
+        if origin == "witnessed_action":
+            if (not _record_visible_to_both(record, actor.id, listener_id)
+                    or record.subject_id not in state.entities
+                    or not _record_subject_safe_for_listener(state, record, actor.id, listener_id)):
+                continue
+            records = witnessed_by_event
+        current = records.get(event_id)
         if current is None or (record.received_tick, str(record.id)) > (current.received_tick, str(current.id)):
-            by_event[event_id] = record
+            records[event_id] = record
 
     rows = [
         {
@@ -123,8 +132,60 @@ def _settled_actions(
             "text": text,
         })
 
+    # Attendance is private to the pair. Keep the registrations attached to
+    # their own meeting, even when the same pair has several invitations.
+    for invitation in state.relationship_invitations:
+        if {invitation.proposer_id, invitation.invitee_id} != {actor.id, listener_id}:
+            continue
+        registrations = {
+            entry.actor_id: entry.attended_tick for entry in invitation.meeting_attendance
+            if entry.attended_tick <= state.current_tick
+        }
+        if actor.id not in registrations or invitation.meeting is None:
+            continue
+        text = f"I registered my attendance for our meeting starting at tick {invitation.meeting.start_tick}."
+        if listener_id in registrations:
+            text += " You also registered your attendance for that same meeting."
+        rows.append({
+            "evidence_ref": f"meeting-attendance:{invitation.invitation_id}",
+            "semantic_type": "settled_action",
+            "basis": "pair_meeting_attendance",
+            "meeting_start_tick": invitation.meeting.start_tick,
+            "speaker_name": actor.name,
+            "listener_name": state.entities[listener_id].name,
+            "speaker_id": str(actor.id),
+            "listener_id": str(listener_id),
+            "invitation_id": str(invitation.invitation_id),
+            "event_id": None,
+            "at_tick": max(registrations.values()),
+            "registrations": {str(person): tick for person, tick in registrations.items()},
+            "outcome": "succeeded",
+            "text": text,
+        })
+
     rows.sort(key=lambda row: (-row["at_tick"], row["evidence_ref"]))
-    return rows[:_MAX_ACTIONS]
+    witnessed = [
+        {
+            "evidence_ref": f"witness:{event_id}",
+            "semantic_type": "witnessed_action",
+            "basis": "witnessed_action_receipt",
+            "observer_id": str(actor.id),
+            "listener_id": str(listener_id),
+            "subject_id": str(record.subject_id),
+            "subject_name": state.entities[record.subject_id].name,
+            "event_id": str(event_id),
+            "at_tick": record.received_tick,
+            "outcome": record.action_outcome,
+            "text": record.claim[:800],
+        }
+        for event_id, record in witnessed_by_event.items()
+    ]
+    witnessed.sort(key=lambda row: (-row["at_tick"], row["evidence_ref"]))
+    recent, observed = rows[:_MAX_ACTIONS], witnessed[:_MAX_ACTIONS]
+    day_length = state.calendar.day_seconds
+    for receipt in (*recent, *observed):
+        receipt["days_before_current_date"] = state.current_tick // day_length - receipt["at_tick"] // day_length
+    return recent, observed
 
 
 def _heard_claims(

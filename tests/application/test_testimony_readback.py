@@ -207,3 +207,67 @@ def test_current_holder_already_named_by_description_is_not_repeated():
 
     assert "held by Mara" in rendered
     assert "I have it with me now" not in rendered
+
+
+def test_witness_readback_keeps_observer_and_subject_bound_to_the_same_event():
+    speaker_id, listener_id, subject_id, event_id = (uuid4() for _ in range(4))
+    experience = {"witnessed_actions": [{
+        "evidence_ref": f"witness:{event_id}",
+        "semantic_type": "witnessed_action",
+        "basis": "witnessed_action_receipt",
+        "observer_id": str(speaker_id),
+        "listener_id": str(listener_id),
+        "subject_id": str(subject_id),
+        "subject_name": "Mei",
+        "event_id": str(event_id),
+        "at_tick": 8,
+        "outcome": "succeeded",
+        "text": "Mei checked the blue map.",
+    }]}
+    selection = {
+        "witness_ref": f"witness:{event_id}",
+        "witness_excerpt": "Mei checked the blue map.",
+    }
+
+    rendered = render_testimony_readback(
+        selection, experience, speaker_id, listener_id, "Did you see Mei check the blue map?",
+    )
+
+    assert rendered == 'I saw it happen: “Mei checked the blue map.”'
+    assert render_testimony_readback(
+        selection, experience, uuid4(), listener_id, "Did you see Mei check the blue map?",
+    ) == ""
+    assert render_testimony_readback(
+        selection, experience, speaker_id, listener_id, "Did you see Morgan check the blue map?",
+    ) == ""
+
+
+def test_pair_meeting_readback_reports_registration_without_claiming_arrival():
+    from world_engine.application.testimony_context import retell_selected_action
+
+    speaker_id, listener_id, invitation_id = uuid4(), uuid4(), uuid4()
+    row = {
+        "evidence_ref": f"meeting-attendance:{invitation_id}",
+        "semantic_type": "settled_action",
+        "basis": "pair_meeting_attendance",
+        "speaker_id": str(speaker_id),
+        "listener_id": str(listener_id),
+        "speaker_name": "Mara",
+        "listener_name": "Morgan",
+        "invitation_id": str(invitation_id),
+        "meeting_start_tick": 180,
+        "at_tick": 190,
+        "registrations": {str(speaker_id): 185, str(listener_id): 190},
+        "text": "I registered my attendance for our meeting starting at tick 180. You also registered your attendance for that same meeting.",
+    }
+    experience = {"settled_actions": [row]}
+
+    rendered = retell_selected_action(
+        row["evidence_ref"], experience, "Mara", "Did you attend our meeting?",
+    )
+
+    assert rendered == "I registered my attendance for our meeting. You registered too."
+    assert "arrived" not in rendered
+    assert retell_selected_action(
+        row["evidence_ref"], experience, "Mara", "Will you attend our meeting?",
+    ) == ""

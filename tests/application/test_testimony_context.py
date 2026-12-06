@@ -61,3 +61,163 @@ def test_recalling_own_words_requires_a_unique_matching_report():
     }
     assert listener_quote_match(q, {"heard_claims": [question]}) == {}
     assert listener_quote_match(q, {"heard_claims": [rival, report]}) == {}
+
+
+def _autobiography_review(candidate, source, basis="settled_action"):
+    from world_engine.application.npc_autobiography import (
+        autobiography_review_spans, validate_autobiography_review,
+    )
+
+    spans = autobiography_review_spans(candidate)
+    review = {
+        "sentences": [
+            {"index": row["index"], "action": "keep", "basis": basis,
+             "evidence_refs": [source["evidence_ref"]]}
+            for row in spans
+        ],
+    }
+    return validate_autobiography_review(candidate, review, experience={
+        "settled_actions": [source] if source["semantic_type"] == "settled_action" else [],
+        "witnessed_actions": [source] if source["semantic_type"] == "witnessed_action" else [],
+    })
+
+
+def test_request_receipt_does_not_prove_the_recipient_carried_it_out():
+    from uuid import uuid4
+
+    from world_engine.application.npc_autobiography import (
+        is_npc_autobiographical_question, requires_autobiographical_review,
+    )
+
+    receipt = {
+        "evidence_ref": f"event:{uuid4()}",
+        "semantic_type": "settled_action",
+        "basis": "actor_action_receipt",
+        "outcome": "succeeded",
+        "text": "我请过美铃来核对这张地图。",
+    }
+    candidate = "我请过美铃来核对这张地图。美铃检查过地图。美铃接受了邀请。还特意叫美铃来看过呢。请对方核对过了。还招手叫美铃来验过呢。还招呼她来验了。"
+    review = _autobiography_review(candidate, receipt)
+
+    assert is_npc_autobiographical_question("Did you ask anyone to inspect the map?")
+    assert is_npc_autobiographical_question("你请过美铃来核对这张地图吗？")
+    assert requires_autobiographical_review("你说什么？", "还特意叫美铃来看过呢")
+    assert [row.action for row in review] == ["keep", "replace", "replace", "replace", "replace", "replace", "replace"]
+
+
+def test_exact_self_receipts_still_support_own_inspection_and_travel():
+    from uuid import uuid4
+
+    own_inspection = {
+        "evidence_ref": f"event:{uuid4()}", "semantic_type": "settled_action",
+        "basis": "actor_action_receipt", "outcome": "succeeded", "text": "我自己检查过了。",
+    }
+    own_travel = {
+        "evidence_ref": f"event:{uuid4()}", "semantic_type": "settled_action",
+        "basis": "actor_action_receipt", "outcome": "succeeded", "text": "I arrived at the station.",
+    }
+    own_call = {
+        "evidence_ref": f"event:{uuid4()}", "semantic_type": "settled_action",
+        "basis": "actor_action_receipt", "outcome": "succeeded", "text": "我叫她过来。",
+    }
+    own_report_request = {
+        "evidence_ref": f"event:{uuid4()}", "semantic_type": "settled_action",
+        "basis": "actor_action_receipt", "outcome": "succeeded", "text": "我请人看这份过期报告。",
+    }
+
+    inspection = _autobiography_review("我自己检查过了。", own_inspection)
+    travel = _autobiography_review("I arrived at the station.", own_travel)
+    call = _autobiography_review("我叫她过来。", own_call)
+    report_request = _autobiography_review("我请人看这份过期报告。", own_report_request)
+
+    assert inspection[0].action == "keep"
+    assert travel[0].action == "keep"
+    assert call[0].action == "keep"
+    assert report_request[0].action == "keep"
+
+
+def test_pair_attendance_registration_is_scoped_and_does_not_prove_meeting_outcome():
+    from uuid import uuid4
+
+    speaker_id, listener_id, invitation_id = uuid4(), uuid4(), uuid4()
+    row = {
+        "evidence_ref": f"meeting-attendance:{invitation_id}",
+        "semantic_type": "settled_action", "basis": "pair_meeting_attendance",
+        "invitation_id": str(invitation_id), "speaker_id": str(speaker_id),
+        "listener_id": str(listener_id), "speaker_name": "Mara", "listener_name": "Morgan",
+        "meeting_start_tick": 180, "at_tick": 190,
+        "registrations": {str(speaker_id): 185, str(listener_id): 190},
+        "outcome": "succeeded",
+        "text": "I registered my attendance for our meeting starting at tick 180. You also registered your attendance for that same meeting.",
+    }
+
+    registered = _autobiography_review("I registered my attendance for our meeting starting at tick 180.", row)
+    attended = _autobiography_review("I attended our meeting starting at tick 180.", row)
+    inspected = _autobiography_review("I checked the map at our meeting starting at tick 180.", row)
+    accepted = _autobiography_review("I accepted your invitation for our meeting.", row)
+    wrong_tick = _autobiography_review("I registered my attendance for our meeting starting at tick 181.", row)
+
+    assert registered[0].action == "keep"
+    assert attended[0].action == "replace"
+    assert inspected[0].action == "replace"
+    assert accepted[0].action == "replace"
+    assert wrong_tick[0].action == "replace"
+
+    later_invitation_id = uuid4()
+    later_row = {
+        **row,
+        "evidence_ref": f"meeting-attendance:{later_invitation_id}",
+        "invitation_id": str(later_invitation_id),
+        "meeting_start_tick": 181,
+    }
+    from world_engine.application.npc_autobiography import (
+        validate_autobiography_review,
+    )
+    candidate = "I registered my attendance for our meeting starting at tick 180."
+    result = {"sentences": [{
+        "index": 0, "action": "keep", "basis": "settled_action",
+        "evidence_refs": [later_row["evidence_ref"]],
+    }]}
+    assert validate_autobiography_review(
+        candidate, result, experience={"settled_actions": [row, later_row]},
+    )[0].action == "replace"
+
+
+def test_pair_registration_needs_the_recipient_registration_before_saying_we_both_registered():
+    from uuid import uuid4
+
+    speaker_id, listener_id, invitation_id = uuid4(), uuid4(), uuid4()
+    row = {
+        "evidence_ref": f"meeting-attendance:{invitation_id}",
+        "semantic_type": "settled_action", "basis": "pair_meeting_attendance",
+        "invitation_id": str(invitation_id), "speaker_id": str(speaker_id),
+        "listener_id": str(listener_id), "speaker_name": "Mara", "listener_name": "Morgan",
+        "meeting_start_tick": 180, "at_tick": 185,
+        "registrations": {str(speaker_id): 185}, "outcome": "succeeded",
+        "text": "I registered my attendance for our meeting starting at tick 180.",
+    }
+
+    both = _autobiography_review("You also registered your attendance for that same meeting at tick 180.", row)
+
+    assert both[0].action == "replace"
+
+
+def test_witnessed_action_requires_the_exact_firsthand_event_and_named_subject():
+    from uuid import uuid4
+
+    speaker_id, listener_id, subject_id, event_id = (uuid4() for _ in range(4))
+    witnessed = {
+        "evidence_ref": f"witness:{event_id}", "semantic_type": "witnessed_action",
+        "basis": "witnessed_action_receipt", "observer_id": str(speaker_id),
+        "listener_id": str(listener_id), "subject_id": str(subject_id),
+        "subject_name": "Mei", "event_id": str(event_id), "at_tick": 190,
+        "outcome": "succeeded", "text": "Mei checked the blue map.",
+    }
+
+    seen = _autobiography_review("I saw Mei check the blue map.", witnessed, "witnessed_action")
+    guessed = _autobiography_review("I think Mei checked the blue map.", witnessed, "witnessed_action")
+    wrong_person = _autobiography_review("I saw Morgan check the blue map.", witnessed, "witnessed_action")
+
+    assert seen[0].action == "keep"
+    assert guessed[0].action == "replace"
+    assert wrong_person[0].action == "replace"

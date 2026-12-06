@@ -375,3 +375,65 @@ def test_pack_memory_cannot_supply_a_speaker_for_a_shared_report():
     assert len(experience["heard_claims"]) == 1
     assert experience["heard_claims"][0]["speaker_id"] is None
     assert experience["heard_claims"][0]["speaker_name"] == "Unknown source"
+
+def test_meeting_attendance_is_scoped_to_same_meeting_pair_and_as_of_tick():
+    from world_engine.domain.relationship_invitations import (
+        InvitationMeeting, InvitationMeetingAttendance, RelationshipInvitation,
+    )
+
+    speaker, listener, other, place = [uuid4() for _ in range(4)]
+    state = WorldState(current_tick=50, entities={
+        place: WorldEntity(id=place, kind="place", name="Station"),
+        **{person: WorldEntity(id=person, kind="person", location_id=place, name=name)
+           for person, name in [(speaker, "Sam"), (listener, "Lee"), (other, "Kim")]},
+    })
+
+    def meeting(partner, attendance):
+        return RelationshipInvitation(
+            invitation_id=uuid4(), proposer_id=speaker, invitee_id=partner,
+            status="accepted", revision=2, proposed_tick=1, updated_tick=2,
+            meeting=InvitationMeeting(start_tick=10, end_tick=70),
+            meeting_attendance=[InvitationMeetingAttendance(actor_id=person, attended_tick=tick)
+                                for person, tick in attendance],
+        )
+
+    accepted_only = meeting(listener, [])
+    paired = meeting(listener, [(speaker, 20), (listener, 30)])
+    speaker_only = meeting(listener, [(speaker, 40), (listener, 60)])
+    private = meeting(other, [(speaker, 15), (other, 15)])
+    state = state.model_copy(update={"relationship_invitations": [accepted_only, paired, speaker_only, private]})
+    rows = build_npc_experience(state, speaker, listener)["settled_actions"]
+    by_meeting = {row["invitation_id"]: row for row in rows}
+    assert set(by_meeting) == {str(paired.invitation_id), str(speaker_only.invitation_id)}
+    assert by_meeting[str(paired.invitation_id)]["registrations"] == {str(speaker): 20, str(listener): 30}
+    assert by_meeting[str(speaker_only.invitation_id)]["registrations"] == {str(speaker): 40}
+    assert "also registered" not in by_meeting[str(speaker_only.invitation_id)]["text"]
+
+def test_shared_eyewitness_receipt_identifies_the_actual_actor_and_preserves_failure():
+    from world_engine.domain.components import VisibilityScope
+
+    speaker, listener, performer, place = [uuid4() for _ in range(4)]
+    event = uuid4()
+    witnessed = _action_record(
+        speaker, event, "Kim tried to open the cabinet. The lock held.",
+        "Kim planned to replace its handle.", outcome="failed", subject_id=performer,
+    )
+    state = WorldState(current_tick=30, calendar={"day_seconds": 15}, entities={
+        place: WorldEntity(id=place, kind="place", name="Store"),
+        **{person: WorldEntity(id=person, kind="person", location_id=place, name=name)
+           for person, name in [(speaker, "Sam"), (listener, "Lee"), (performer, "Kim")]},
+    }, knowledge=[witnessed])
+    assert not build_npc_experience(state, speaker, listener).get("witnessed_actions")
+
+    shared = witnessed.model_copy(update={
+        "visibility": VisibilityScope(policy="subject_ids", subject_ids=[speaker, listener]),
+    })
+    state = state.model_copy(update={"knowledge": [shared, shared]})
+    result = build_npc_experience(state, speaker, listener)
+    assert not result["settled_actions"]
+    row, = result["witnessed_actions"]
+    assert row["days_before_current_date"] == 2
+    assert row["subject_id"] == str(performer)
+    assert row["outcome"] == "failed"
+    assert row["text"] == witnessed.claim
+    assert row["evidence_ref"] == f"witness:{event}"

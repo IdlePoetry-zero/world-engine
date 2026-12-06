@@ -1,0 +1,788 @@
+"""Complete compound testimony answers without inventing or discarding evidence."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any
+from uuid import UUID
+
+from .testimony_context import retell_selected_action
+from .testimony_facets import TESTIMONY_FACETS
+from .testimony_readback import render_testimony_readback
+
+
+_FACETS = frozenset(TESTIMONY_FACETS)
+_BASIS_BY_FACET = {
+    "artifact_description": {"artifact_description"},
+    "artifact_custody": {"artifact_custody"},
+    "artifact_editing": set(),  # Edit history is not tracked by current item projections.
+    "first_hand_observation": {"witnessed_action", "settled_action"},
+    "reported_source": {"reported_claim", "heard_utterance"},
+    "personal_action": {"settled_action"},
+    "invitation": {"settled_action", "witnessed_action"},
+    "recipient_response": {"witnessed_action"},
+    "recipient_attendance": {"witnessed_action"},
+    "recipient_inspection": {"witnessed_action"},
+    "follow_up_intent": {"intention"},
+    "event_relation": {"settled_action", "witnessed_action"},
+}
+
+_REQUEST_MARKERS = {
+    "artifact_description": re.compile(r"(?:什么样|外观|看起来|画了哪些|描(?:述|画)|look like|appearance|depict)", re.I),
+    # A mention that the NPC is holding an object is not itself a question
+    # about custody. Require a question about who/where or whether they hold it.
+    "artifact_custody": re.compile(
+        r"(?:谁(?:在|还)?(?:拿着|保管|收着)|在谁手里|谁有|哪(?:里|儿)保管|"
+        r"(?:你|您)(?:还)?(?:拿着|保管|收着|持有).{0,10}(?:吗|没有|否)|"
+        r"(?:是否|有没有).{0,12}(?:拿着|保管|收着|持有)|"
+        r"who (?:has|holds|keeps)|where (?:is|do you keep)|do you still (?:have|hold|keep)|is it with you)", re.I,
+    ),
+    "artifact_editing": re.compile(r"(?:改过|改动|修改|编辑|标注|添过|动过|changed|edited|modified|marked|altered)", re.I),
+    "first_hand_observation": re.compile(r"(?:亲眼|亲耳|目击|看见|看到|观察|见过|听见|witness|firsthand|personally saw|personally heard|observed)", re.I),
+    "reported_source": re.compile(r"(?:谁(?:跟你|曾|之前)?(?:说|告诉|提到|透风)|从哪(?:里)?来|消息来源|听谁说|谁给你递|报告.{0,12}(?:写|说)|who (?:told|said)|from whom|who did you hear|where did you hear|source of)", re.I),
+    "personal_action": re.compile(r"(?:你(?:自己|本人|亲自)?(?:做过|试过|尝试过|行动过|完成过|去过)|what have you done|what did you do|what did you try)", re.I),
+    "invitation": re.compile(r"(?:邀请|邀约|谁提出|谁请.{0,8}(?:来|去)|叫.{0,8}(?:来|去|过来)|提出过什么|who invited|who asked .* to)", re.I),
+    "recipient_response": re.compile(r"(?:对方.{0,8}(?:如何|怎么|怎样)?(?:回应|回复|回答)|是否(?:答应|接受|同意)|(?:答应|接受|同意)了?吗|how did .{0,20}(?:respond|reply|answer)|did .{0,20}accept)", re.I),
+    "recipient_attendance": re.compile(r"(?:对方.{0,8}(?:到场|赴约|来|去)|(?:到场|赴约|出席|参加|来了吗|去了吗)|whether .{0,20}(?:attend|show up)|did .{0,20}(?:come|go|attend))", re.I),
+    "recipient_inspection": re.compile(r"(?:对方.{0,8}(?:检查|查看|验过|核实)|(?:检查|查看|验过|验收|核实).{0,8}(?:了吗|过吗|没有)|did .{0,20}(?:inspect|examine|check|verify))", re.I),
+    "follow_up_intent": re.compile(r"(?:接下来.{0,8}(?:打算|计划|准备)|之后.{0,8}(?:打算|计划|准备)|后续安排|下一步|what (?:is|are) your next|what do you plan)", re.I),
+    "event_relation": re.compile(r"(?:这(?:与|和).{0,50}(?:有什么|什么)关系|两次.{0,20}(?:关系|联系)|是否(?:同一|有关)|how .{0,40}(?:relate|connect)|same episode)", re.I),
+}
+_UNCERTAINTY = re.compile(
+    r"(?:说不准|说不好|不确定|不知道|不清楚|想不起|记不(?:太)?清|没印象|无法确认|没有依据|"
+    r"没收到(?:准信|确切消息|答复|回音)|"
+    r"can't tell|cannot tell|not sure|don't know|do not know|can't remember|cannot remember|"
+    r"don't recall|do not recall|not certain|can't confirm|cannot confirm)", re.I,
+)
+_NO_FIRSTHAND = re.compile(
+    r"(?:没(?:有)?亲眼(?:看见|看到|见到|见着)|未亲眼(?:看见|看到|见到)|没亲自看见|"
+    r"did(?:n['’]?t| not) (?:personally )?(?:see|witness)|haven['’]?t (?:personally )?seen|"
+    r"not (?:a )?firsthand account)", re.I,
+)
+_REFUSAL = re.compile(
+    r"(?:不愿(?:意)?(?:说|谈|透露|回答)|不方便(?:说|谈|透露)|不想(?:说|谈|透露)|"
+    r"不打算回答|不会告诉你|不予回答|won't (?:say|discuss|share|answer)|"
+    r"will not (?:say|discuss|share|answer)|don't want to (?:say|discuss|share|answer)|"
+    r"do not want to (?:say|discuss|share|answer)|prefer not to (?:say|discuss|share|answer))", re.I,
+)
+_FACET_TERMS = {
+    "artifact_description": re.compile(r"(?:样子|外观|画|描|看起来|look|depict|describe|appearance)", re.I),
+    "artifact_custody": _REQUEST_MARKERS["artifact_custody"],
+    "artifact_editing": _REQUEST_MARKERS["artifact_editing"],
+    "first_hand_observation": _REQUEST_MARKERS["first_hand_observation"],
+    "reported_source": _REQUEST_MARKERS["reported_source"],
+    "personal_action": _REQUEST_MARKERS["personal_action"],
+    "invitation": _REQUEST_MARKERS["invitation"],
+    "recipient_response": _REQUEST_MARKERS["recipient_response"],
+    "recipient_attendance": _REQUEST_MARKERS["recipient_attendance"],
+    "recipient_inspection": _REQUEST_MARKERS["recipient_inspection"],
+    "follow_up_intent": _REQUEST_MARKERS["follow_up_intent"],
+    "event_relation": _REQUEST_MARKERS["event_relation"],
+}
+
+
+@dataclass(frozen=True, slots=True)
+class _FacetRequest:
+    facet: str
+    scope: str
+    answered_excerpt: str | None = None
+    evidence_refs: tuple[str, ...] = ()
+    answer_kind: str = "none"
+
+
+def complete_testimony_coverage(
+    *,
+    question: str,
+    selection: Mapping[str, Any],
+    answer: str,
+    review: Sequence[Any] | None,
+    experience: Mapping[str, Any],
+    speaker_id: UUID,
+    listener_id: UUID,
+    speaker_name: str,
+) -> str:
+    """Preserve the reviewed reply and complete each explicitly requested facet.
+
+    The existing semantic selector identifies each clause and can point to an
+    exact answered span and its evidence refs. Those hints are validated here
+    against the verbatim question, the final answer, the autobiography review,
+    and the source typed projection. New factual text comes only from the
+    existing strict testimony renderer. Missing answers use short, scoped
+    uncertainty or refusal clauses. No provider call is made here.
+    """
+    if not isinstance(question, str) or not question.strip() or not isinstance(selection, Mapping):
+        return answer
+    original = answer.strip() if isinstance(answer, str) else ""
+    requests = _requested_facets(question, selection, original)
+    if not requests:
+        return original
+
+    refusals = _scoped_refusals(selection.get("refused_facets"), question)
+    missing: list[tuple[_FacetRequest, bool]] = []
+    additions: list[tuple[str, str]] = []
+    supplied_personal_action = False
+    for request in requests:
+        if _answer_covers_facet(request, original, review, selection, experience, speaker_id, listener_id, question):
+            continue
+        if request.facet == "invitation" and any(
+            row.action == "keep" and row.basis == "settled_action"
+            and row.text in original and _issued_request(row.text)
+            for row in review or ()
+        ):
+            continue
+        if _has_scoped_nonanswer(request, original):
+            continue
+        refused = (request.facet, request.scope) in refusals
+        rendered = "" if refused else _render_facet(
+            request, question, selection, experience, speaker_id, listener_id, speaker_name,
+        )
+        if rendered:
+            if request.facet in {"personal_action", "invitation"} and _issued_request(rendered):
+                supplied_personal_action = True
+            additions.append((rendered, _group_nonanswers([(request, False)], _is_chinese(question))))
+        else:
+            missing.append((request, refused))
+
+    # Keep one non-answer for a group of adjacent missing parts instead of
+    # emitting one generic disclaimer after every sentence.
+    if supplied_personal_action:
+        missing = [(item, refused) for item, refused in missing if refused or item.facet != "personal_action"]
+    additions.extend(
+        (_group_nonanswers(group, _is_chinese(question)), _group_nonanswers(group, _is_chinese(question)))
+        for group in _group_missing_facets(missing)
+    )
+    return _append_parts(original, additions, question)
+
+
+def _requested_facets(question: str, selection: Mapping[str, Any], answer: str) -> list[_FacetRequest]:
+    raw = selection.get("requested_facets")
+    requests: list[_FacetRequest] = []
+    if isinstance(raw, list):
+        for row in raw:
+            if not isinstance(row, Mapping):
+                continue
+            facet = row.get("facet")
+            if not isinstance(facet, str) or facet not in _FACETS:
+                continue
+            scope_value = row.get("question_excerpt")
+            # A model's paraphrase of the question is not a binding scope.
+            # Require an exact player-text span so one facet cannot absorb a
+            # neighboring clause or a premise the player did not ask about.
+            if not isinstance(scope_value, str) or not scope_value or scope_value not in question:
+                continue
+            scope = scope_value
+            if not _scope_asks_facet(facet, scope):
+                continue
+            excerpt_value = row.get("answered_excerpt")
+            excerpt = excerpt_value if isinstance(excerpt_value, str) and excerpt_value and excerpt_value in answer else None
+            raw_refs = row.get("evidence_refs")
+            refs = tuple(raw_refs) if isinstance(raw_refs, list) and len(raw_refs) <= 8 and all(
+                isinstance(ref, str) and ref for ref in raw_refs
+            ) else ()
+            answer_kind = row.get("answer_kind")
+            if not isinstance(answer_kind, str) or answer_kind not in {"supported", "uncertain", "refused", "none"}:
+                answer_kind = "none"
+            requests.append(_FacetRequest(facet, scope, excerpt, refs, answer_kind))
+
+    if not requests and not isinstance(raw, list):
+        # Older providers may omit the facet list. Recognize only directly
+        # expressed requests; evidence availability alone never creates scope.
+        for facet, marker in _REQUEST_MARKERS.items():
+            if marker.search(question):
+                requests.append(_FacetRequest(facet, question))
+
+    # Asking how someone replied and whether they arrived can occupy a
+    # single sentence. Even a partially filled semantic result must account
+    # for these explicit questions about the other person's conduct.
+    if requests or raw == []:
+        kinds = {request.facet for request in requests}
+        for clause in re.findall(r"[^，,、;；。.!?！？]+", question):
+            if not re.search(r"谁|如何|怎么|怎样|有没有|是否|(?:来|去)没(?:来|去)|了吗|"
+                             r"\b(?:did|whether|how|has|was)\b", clause, re.I):
+                continue
+            for facet in ("invitation", "recipient_response", "recipient_attendance"):
+                if facet not in kinds and _REQUEST_MARKERS[facet].search(clause):
+                    requests.append(_FacetRequest(facet, clause))
+                    kinds.add(facet)
+
+    seen: set[tuple[str, str]] = set()
+    return [
+        request for request in requests
+        if (request.facet, request.scope) not in seen
+        and not seen.add((request.facet, request.scope))
+    ]
+
+
+def _scope_asks_facet(facet: str, scope: str) -> bool:
+    # The semantic selector owns scope classification. Keep one narrow local
+    # guard for a known over-selection failure: a custody facet must contain
+    # an actual question about who/where holds an item, not merely call it
+    # "the map you're holding" while asking about its contents.
+    if facet == "reported_source" and re.search(r"谁提出|谁发起|对方如何回应|who proposed|who initiated", scope, re.I):
+        # Who made the proposal is a participant question. Add a hearsay
+        # answer only if the same span actually asks how the NPC heard of it.
+        return bool(re.search(r"听|告诉|转述|消息|来源|heard|told|source|reported", scope, re.I))
+    if facet != "artifact_custody":
+        return True
+    matcher = _REQUEST_MARKERS.get(facet)
+    return bool(matcher and matcher.search(scope))
+
+
+def _scoped_refusals(value: object, question: str) -> set[tuple[str, str]]:
+    result: set[tuple[str, str]] = set()
+    if not isinstance(value, list):
+        return result
+    for row in value:
+        if not isinstance(row, Mapping):
+            continue
+        facet, scope_value = row.get("facet"), row.get("question_excerpt")
+        if not isinstance(facet, str) or facet not in _FACETS:
+            continue
+        if not isinstance(scope_value, str) or not scope_value or scope_value not in question:
+            continue
+        scope = scope_value
+        if _scope_asks_facet(facet, scope):
+            result.add((facet, scope))
+    return result
+
+
+def _answer_covers_facet(
+    request: _FacetRequest,
+    answer: str,
+    review: Sequence[Any] | None,
+    selection: Mapping[str, Any],
+    experience: Mapping[str, Any],
+    speaker_id: UUID,
+    listener_id: UUID,
+    question: str,
+) -> bool:
+    facet = request.facet
+    allowed_bases = _BASIS_BY_FACET.get(facet, set())
+    if not answer or not allowed_bases:
+        return False
+    excerpt = request.answered_excerpt
+    if request.answer_kind not in {"supported", "uncertain"} or not excerpt:
+        return False
+
+    for row in review or ():
+        if getattr(row, "action", None) != "keep":
+            continue
+        basis = getattr(row, "basis", None)
+        if basis not in allowed_bases:
+            continue
+        reviewed_text = getattr(row, "text", "")
+        reviewed_sentence = f"{reviewed_text}{getattr(row, 'ending', '')}"
+        excerpt_matches_review = bool(
+            excerpt == reviewed_sentence
+            or (len(excerpt.strip()) >= 2 and excerpt in reviewed_sentence)
+            or (len(reviewed_sentence.strip()) >= 2 and reviewed_sentence in excerpt)
+        )
+        if not reviewed_sentence.strip() or reviewed_sentence not in answer or not excerpt_matches_review:
+            continue
+        cited = tuple(ref for ref in (getattr(row, "evidence_refs", ()) or ()) if isinstance(ref, str))
+        refs = _refs_for_reviewed_excerpt(request, selection, row, cited)
+        if not refs:
+            continue
+        if not set(refs).issubset(cited):
+            continue
+        asking_own_action = facet == "personal_action" or (
+            facet == "first_hand_observation" and re.search(
+                r"(?:自己|亲自|本人|亲手).{0,6}(?:做过什么|做了什么)|what (?:have you|did you) personally do",
+                request.scope, re.I,
+            )
+        )
+        if asking_own_action and basis == "settled_action" and request.answer_kind == "supported":
+            # The selector points to the exact spoken, independently cleared
+            # action and its receipt. The question may use different words.
+            if request.evidence_refs and set(request.evidence_refs) == set(cited):
+                return True
+        if _facet_sources_are_valid(
+            facet, basis, refs, excerpt, request.scope, question, experience, speaker_id, listener_id,
+        ):
+            return True
+    return False
+
+
+def _refs_for_reviewed_excerpt(
+    request: _FacetRequest,
+    selection: Mapping[str, Any],
+    reviewed_row: Any,
+    cited_refs: Sequence[str],
+) -> tuple[str, ...]:
+    """Resolve selected safe-action indexes to their exact kept source refs."""
+    raw_refs = request.evidence_refs or _selected_refs(request.facet, selection)
+    if raw_refs:
+        resolved: list[str] = []
+        for reference in raw_refs:
+            safe_action = re.fullmatch(r"safe_action:(\d+)", reference)
+            if safe_action is None:
+                resolved.append(reference)
+                continue
+            if getattr(reviewed_row, "index", None) != int(safe_action.group(1)):
+                return ()
+            resolved.extend(cited_refs)
+        return tuple(dict.fromkeys(resolved))
+
+    # Some selector versions return an exact answer excerpt and relevant
+    # indexes, but no refs. A kept autobiographical review row is the only
+    # permitted bridge back to its typed receipt.
+    if not cited_refs:
+        return ()
+    if request.facet in {"personal_action", "invitation", "first_hand_observation", "event_relation"}:
+        indexes = selection.get("relevant_action_indexes")
+        if isinstance(indexes, list) and indexes:
+            index = getattr(reviewed_row, "index", None)
+            if type(index) is not int or index not in indexes:
+                return ()
+    return tuple(cited_refs)
+
+
+def _facet_sources_are_valid(
+    facet: str,
+    basis: str,
+    refs: Sequence[str],
+    excerpt: str,
+    scope: str,
+    question: str,
+    experience: Mapping[str, Any],
+    speaker_id: UUID,
+    listener_id: UUID,
+) -> bool:
+    source_rows = [_source_for_ref(ref, experience) for ref in refs]
+    if any(row is None for row in source_rows):
+        return False
+    rows = [row for row in source_rows if row is not None]
+    if facet == "reported_source" and not _has_report_frame(excerpt):
+        return False
+    if facet == "invitation":
+        if basis == "witnessed_action":
+            return all(_recipient_witness_matches(row, scope, question, speaker_id, listener_id) for row in rows)
+        # Here the model selected an already reviewed autobiographical span,
+        # and the cited actor receipt substantiates that exact wording. Do not
+        # make invitation coverage depend on a fixed list of verbs such as
+        # "invite" or "call"; dialogue can phrase the same act many ways.
+        return basis == "settled_action" and all(
+            row.get("semantic_type") == "settled_action" and row.get("basis") == "actor_action_receipt"
+            for row in rows
+        )
+    if facet == "first_hand_observation":
+        if basis == "witnessed_action":
+            return all(
+                row.get("semantic_type") == "witnessed_action"
+                and row.get("basis") == "witnessed_action_receipt"
+                and row.get("observer_id") == str(speaker_id)
+                and row.get("listener_id") == str(listener_id)
+                for row in rows
+            )
+        # A settled action can answer a speaker-directed firsthand question
+        # when the reviewed wording and receipt concern the same topic. It
+        # cannot stand in for a different person's witness account.
+        if basis != "settled_action":
+            return False
+        if not all(row.get("semantic_type") == "settled_action" and row.get("basis") == "actor_action_receipt" for row in rows):
+            return False
+        return _source_matches_scope(scope, excerpt, rows)
+    if facet == "personal_action":
+        return (
+            basis == "settled_action"
+            and all(row.get("semantic_type") == "settled_action" and row.get("basis") == "actor_action_receipt" for row in rows)
+            and _source_matches_scope(scope, excerpt, rows)
+        )
+    if facet in {"recipient_response", "recipient_attendance", "recipient_inspection"}:
+        return all(_recipient_witness_matches(row, scope, question, speaker_id, listener_id) for row in rows)
+    if facet == "recipient_attendance" and any(row.get("basis") == "pair_meeting_attendance" for row in rows):
+        return False
+    if facet == "event_relation":
+        if len(set(refs)) < 2 or not _FACET_TERMS[facet].search(excerpt):
+            return False
+    return True
+
+
+def _source_matches_scope(scope: str, excerpt: str, rows: Sequence[Mapping[str, Any]]) -> bool:
+    """Reject an unrelated self-action while allowing broad experience asks."""
+    terms = _topic_terms(scope)
+    if not terms:
+        return True
+    source = " ".join([excerpt, *(str(row.get("text", "")) for row in rows)]).casefold()
+    return any(term in source for term in terms)
+
+
+def _topic_terms(text: str) -> set[str]:
+    common = {
+        "what", "who", "when", "where", "which", "your", "you", "did", "have", "been",
+        "about", "personally", "firsthand", "witness", "saw", "see", "seen", "the", "and",
+        "what", "later", "recently", "after", "before", "there", "then", "someone", "anyone",
+        "你", "我", "他", "她", "对方", "自己", "本人", "亲自", "亲眼", "见过", "看见",
+        "看到", "什么", "怎么", "是否", "有没有", "后来", "最近", "之前", "之后", "关于",
+        "做过", "做了", "实际", "发生", "关系", "方面", "哪件", "事情", "情况", "哪个",
+    }
+    terms = {token for token in re.findall(r"[A-Za-z0-9]{3,}", text.casefold()) if token not in common}
+    for run in re.findall(r"[\u3400-\u9fff]+", text):
+        for size in (2, 3, 4):
+            terms.update(
+                token for index in range(len(run) - size + 1)
+                if (token := run[index:index + size]) not in common
+            )
+    return terms
+
+
+def _source_for_ref(reference: str, experience: Mapping[str, Any]) -> Mapping[str, Any] | None:
+    for key in ("settled_actions", "heard_claims", "intentions", "artifacts", "witnessed_actions"):
+        rows = experience.get(key)
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if isinstance(row, Mapping) and row.get("evidence_ref") == reference:
+                return row
+    return None
+
+
+def _recipient_witness_matches(
+    row: Mapping[str, Any],
+    scope: str,
+    question: str,
+    speaker_id: UUID,
+    listener_id: UUID,
+) -> bool:
+    if (
+        row.get("semantic_type") != "witnessed_action"
+        or row.get("basis") != "witnessed_action_receipt"
+        or row.get("observer_id") != str(speaker_id)
+        or row.get("listener_id") != str(listener_id)
+    ):
+        return False
+    subject_id, subject_name = row.get("subject_id"), row.get("subject_name")
+    if not isinstance(subject_id, str) or not isinstance(subject_name, str):
+        return False
+    # The listener can be referred to as "you"/"the other person". A third
+    # party must be named in the exact question or its containing question;
+    # possession of an event row by itself does not identify the recipient.
+    is_listener = subject_id == str(listener_id)
+    scope_mentions_subject = subject_name.casefold() in scope.casefold()
+    full_question_mentions_subject = subject_name.casefold() in question.casefold()
+    pronoun_scoped_listener = is_listener and bool(re.search(r"(?:你|您|对方|you|they|them)", scope, re.I))
+    return scope_mentions_subject or full_question_mentions_subject or pronoun_scoped_listener
+
+
+def _selected_refs(facet: str, selection: Mapping[str, Any]) -> tuple[str, ...]:
+    if facet == "artifact_description" and isinstance(selection.get("artifact_id"), str):
+        return (f"artifact-description:{selection['artifact_id']}",)
+    if facet in {"artifact_custody", "artifact_editing"} and isinstance(selection.get("artifact_id"), str):
+        return (f"artifact:{selection['artifact_id']}",)
+    field = {
+        "reported_source": "report_ref",
+        "first_hand_observation": "witness_ref",
+        "invitation": "witness_ref",
+        "recipient_response": "witness_ref",
+        "recipient_attendance": "witness_ref",
+        "recipient_inspection": "witness_ref",
+        "personal_action": "retell_event_ref",
+        "invitation": "retell_event_ref",
+    }.get(facet)
+    value = selection.get(field) if field else None
+    if facet == "invitation" and not isinstance(value, str):
+        value = selection.get("retell_event_ref")
+    return (value,) if isinstance(value, str) and value else ()
+
+
+def _has_scoped_nonanswer(request: _FacetRequest, answer: str) -> bool:
+    if request.answer_kind in {"uncertain", "refused"} and request.answered_excerpt:
+        excerpt = request.answered_excerpt
+        marker = _REFUSAL if request.answer_kind == "refused" else _UNCERTAINTY
+        # The selector binds this exact, verbatim answer excerpt to this
+        # exact, verbatim question span. Don't require matching vocabulary:
+        # natural uncertainty and refusal wording is often indirect.
+        if request.answer_kind == "refused":
+            return bool(marker.search(excerpt))
+        return bool(marker.search(excerpt) or _NO_FIRSTHAND.search(excerpt))
+    matcher = _FACET_TERMS.get(request.facet)
+    if matcher is None:
+        return False
+    for clause in _clauses(answer):
+        if (_UNCERTAINTY.search(clause) or _REFUSAL.search(clause)) and matcher.search(clause):
+            return True
+    return False
+
+
+def _render_facet(
+    request: _FacetRequest,
+    question: str,
+    selection: Mapping[str, Any],
+    experience: Mapping[str, Any],
+    speaker_id: UUID,
+    listener_id: UUID,
+    speaker_name: str,
+) -> str:
+    facet = request.facet
+    if facet in {"artifact_description", "artifact_custody", "artifact_editing"}:
+        artifact_id = _artifact_id_for_request(request, selection, experience)
+        if not isinstance(artifact_id, str):
+            return ""
+        item_selection = {
+            "artifact_id": artifact_id,
+            "describe": facet == "artifact_description",
+            "custody": facet == "artifact_custody",
+            "editing": facet == "artifact_editing",
+            "report_ref": None,
+            "report_excerpt": None,
+        }
+        return render_testimony_readback(item_selection, experience, speaker_id, listener_id, question)
+
+    if facet == "reported_source":
+        reference, excerpt = selection.get("report_ref"), selection.get("report_excerpt")
+        if not isinstance(reference, str) or not isinstance(excerpt, str):
+            return ""
+        return render_testimony_readback({
+            "artifact_id": None, "describe": False, "custody": False, "editing": False,
+            "report_ref": reference, "report_excerpt": excerpt,
+        }, experience, speaker_id, listener_id, question)
+
+    if facet in {"first_hand_observation", "invitation", "recipient_response", "recipient_attendance", "recipient_inspection"}:
+        reference, excerpt = selection.get("witness_ref"), selection.get("witness_excerpt")
+        if isinstance(reference, str) and isinstance(excerpt, str):
+            witnessed = render_testimony_readback({
+                "witness_ref": reference, "witness_excerpt": excerpt,
+            }, experience, speaker_id, listener_id, question)
+            if witnessed:
+                return witnessed
+
+    if facet in {"personal_action", "invitation"}:
+        reference = selection.get("retell_event_ref")
+        source = _source_for_ref(reference, experience) if isinstance(reference, str) else None
+        if facet == "invitation" and (not source or not _issued_request(str(source.get("text", "")))):
+            # Use a dated self receipt when a recent, topically matching
+            # summons was missed. An inquiry about a particular older episode
+            # must not be silently answered from a different one.
+            if not re.search(r"最近|近期|latest|recent", question, re.I):
+                return ""
+            matches = [row for row in experience.get("settled_actions", ())
+                       if row.get("basis") == "actor_action_receipt"
+                       and _issued_request(str(row.get("text", "")))
+                       and _source_matches_scope(question, "", [row])]
+            if not matches:
+                return ""
+            newest_tick = max(row["at_tick"] for row in matches)
+            newest = [row for row in matches if row["at_tick"] == newest_tick]
+            if len(newest) != 1:
+                return ""
+            reference = newest[0]["evidence_ref"]
+        elif source is None:
+            return ""
+        return _retell_first_person(reference, experience, speaker_name, question)
+    return ""
+
+
+def _issued_request(text: str) -> bool:
+    return bool(re.search(
+        r"邀请|邀约|下.{0,3}战书|(?:喊|叫|请|招呼|招手).{0,10}(?:来|去|叫)|"
+        r"\b(?:invited|asked .{1,40} to|issued .{0,15}challenge|called .{1,30} over)\b",
+        text, re.I,
+    ))
+
+
+def _artifact_id_for_request(
+    request: _FacetRequest, selection: Mapping[str, Any], experience: Mapping[str, Any],
+) -> str | None:
+    """Resolve the material from this facet's refs before a global selection.
+
+    The selector may identify the correct object separately on each facet row
+    (or leave its top-level artifact_id empty). A stale global selection must
+    not override those scoped refs.
+    """
+    prefix = {
+        "artifact_description": "artifact-description:",
+        "artifact_custody": "artifact:",
+        "artifact_editing": "artifact:",
+    }.get(request.facet)
+    if prefix is None:
+        return None
+    expected_type = "artifact_description" if request.facet == "artifact_description" else "artifact_custody"
+    for reference in request.evidence_refs:
+        if not reference.startswith(prefix):
+            continue
+        candidate_id = reference[len(prefix):]
+        try:
+            if str(UUID(candidate_id)) != candidate_id:
+                continue
+        except (TypeError, ValueError):
+            continue
+        source = _source_for_ref(reference, experience)
+        if source is not None and source.get("semantic_type") == expected_type:
+            return candidate_id
+
+    candidate_id = selection.get("artifact_id")
+    if not isinstance(candidate_id, str):
+        return None
+    try:
+        if str(UUID(candidate_id)) != candidate_id:
+            return None
+    except (TypeError, ValueError):
+        return None
+    return candidate_id
+
+
+def _retell_first_person(reference: str, experience: Mapping[str, Any], speaker_name: str, question: str) -> str:
+    action = retell_selected_action(reference, dict(experience), speaker_name, question)
+    if not action or not speaker_name:
+        return action
+    # Old action receipts sometimes use a shortened form of the actor's name.
+    # They are already actor-owned receipts, so a leading self-name is safe to
+    # render in first person instead of exposing narration-like attribution.
+    names = [speaker_name]
+    if len(speaker_name) >= 2:
+        names.append(speaker_name[-2:])
+    for name in dict.fromkeys(names):
+        if len(name) >= 2 and action.startswith(name):
+            return "我" + action[len(name):]
+        prefix = "我记得当时是这样：" if _is_chinese(question) else "As I remember it: "
+        if action.startswith(prefix + name):
+            return prefix + "我" + action[len(prefix + name):]
+    return action
+
+
+def _has_report_frame(text: str) -> bool:
+    return bool(re.search(
+        r"(?:你(?:曾|之前|当时)?(?:告诉|说|提到)|我(?:听说|听你说|记得你说)|"
+        r"据.{0,12}说|听.{0,16}说|said by|you told me|i heard|i remember .* saying|according to)",
+        text, re.I,
+    ))
+
+
+def _clauses(value: str) -> list[str]:
+    return [part.strip() for part in re.split(
+        r"(?<=[。！？.!?;；])|[,，、]|(?:但是|不过|而且|并且|(?:and|but|however))", value, flags=re.I,
+    ) if part.strip()]
+
+
+def _group_missing_facets(missing: list[tuple[_FacetRequest, bool]]) -> list[list[tuple[_FacetRequest, bool]]]:
+    groups: dict[tuple[str, bool], list[tuple[_FacetRequest, bool]]] = {}
+    for entry in missing:
+        facet = entry[0].facet
+        group = (
+            "artifact" if facet.startswith("artifact_") else
+            "observation" if facet in {"first_hand_observation", "reported_source"} else
+            "participants" if facet in {"invitation", "recipient_response", "recipient_attendance", "recipient_inspection"} else
+            facet
+        )
+        # An explicit refusal to share one fact should not make neighboring
+        # unanswered facts sound like they were also refused.
+        groups.setdefault((group, entry[1]), []).append(entry)
+    return list(groups.values())
+
+
+def _group_nonanswers(group: list[tuple[_FacetRequest, bool]], chinese: bool) -> str:
+    facets = {request.facet for request, _ in group}
+    refused = all(is_refused for _, is_refused in group)
+    if chinese:
+        if facets & {"artifact_description", "artifact_custody", "artifact_editing"}:
+            parts = []
+            if "artifact_description" in facets:
+                parts.append("它具体是什么样子")
+            if "artifact_custody" in facets:
+                parts.append("现在由谁保管")
+            if "artifact_editing" in facets:
+                parts.append("后来有没有改动")
+            return "、".join(parts) + ("我不愿谈。" if refused else "，我现在说不准。")
+        if facets & {"first_hand_observation", "reported_source"}:
+            parts = []
+            if "first_hand_observation" in facets:
+                parts.append("我亲眼见到什么")
+            if "reported_source" in facets:
+                parts.append("又从谁那里听到什么")
+            return "、".join(parts) + ("我不愿说。" if refused else "，我现在说不准。")
+        if facets & {"invitation", "recipient_response", "recipient_attendance", "recipient_inspection"}:
+            parts = []
+            if "invitation" in facets:
+                parts.append("那次邀请由谁发起、邀请了谁")
+            if "recipient_response" in facets:
+                parts.append("对方怎么回应")
+            if "recipient_attendance" in facets:
+                parts.append("后来有没有到场")
+            if "recipient_inspection" in facets:
+                parts.append("对方有没有检查")
+            return "、".join(parts) + ("我不愿透露。" if refused else "，我没法确认。")
+        if "personal_action" in facets:
+            return "我自己实际做过什么" + ("我不想谈。" if refused else "，我现在说不准。")
+        if "follow_up_intent" in facets:
+            return "接下来具体怎么做" + ("我不想谈。" if refused else "，我现在说不准。")
+        if "event_relation" in facets:
+            return "这两次行动之间的关系" + ("我不愿讨论。" if refused else "，我现在说不准。")
+        return "这部分" + ("我不愿谈。" if refused else "我现在说不准。")
+
+    if facets & {"artifact_description", "artifact_custody", "artifact_editing"}:
+        parts = []
+        if "artifact_description" in facets:
+            parts.append("what it looks like")
+        if "artifact_custody" in facets:
+            parts.append("who holds it now")
+        if "artifact_editing" in facets:
+            parts.append("whether it was changed later")
+        return ", ".join(parts) + (" are not things I want to discuss." if refused else " are things I can’t say for certain.")
+    if facets & {"first_hand_observation", "reported_source"}:
+        return "What I saw firsthand and who told me" + (" are things I’d rather not discuss." if refused else " are both unclear to me.")
+    if facets & {"invitation", "recipient_response", "recipient_attendance", "recipient_inspection"}:
+        parts = []
+        if "invitation" in facets:
+            parts.append("who initiated that invitation, and whom it was for")
+        if "recipient_response" in facets:
+            parts.append("how they responded")
+        if "recipient_attendance" in facets:
+            parts.append("whether they later came")
+        if "recipient_inspection" in facets:
+            parts.append("whether they inspected it")
+        return ", ".join(parts) + (" are things I’d rather not discuss." if refused else " are things I can’t confirm.")
+    if "personal_action" in facets:
+        return "What I personally did" + (" is not something I want to discuss." if refused else " is still unclear to me.")
+    if "follow_up_intent" in facets:
+        return "My next step" + (" is not something I want to discuss." if refused else " is not settled yet.")
+    if "event_relation" in facets:
+        return "How those episodes relate" + (" is not something I want to discuss." if refused else " is not clear to me.")
+    return "That part" + (" is not something I want to discuss." if refused else " is not clear to me.")
+
+
+def _append_parts(answer: str, additions: list[tuple[str, str]], question: str) -> str:
+    chinese = _is_chinese(question)
+    existing = _fit_whole_clauses(answer.strip(), 4000)
+    if existing and len(existing) < 4000 and not existing.endswith(("。", "！", "？", ".", "!", "?", "」", "』", "”", '"')):
+        existing += "。" if chinese else "."
+    separator = "" if chinese else " "
+    rendered: list[str] = []
+    current_length = len(existing)
+    for text, compact in additions:
+        value = text.strip()
+        if not value or value in existing or any(value == old for old in rendered):
+            continue
+        next_length = current_length + (len(separator) if current_length else 0) + len(value)
+        if next_length > 4000:
+            value = compact.strip()
+            next_length = current_length + (len(separator) if current_length else 0) + len(value)
+            if not value or next_length > 4000:
+                continue
+        rendered.append(value)
+        current_length = next_length
+    return f"{existing}{separator if existing and rendered else ''}{separator.join(rendered)}" if rendered else existing
+
+
+def _fit_whole_clauses(value: str, limit: int) -> str:
+    """Keep only complete clauses when the persisted dialogue cap is reached."""
+    if len(value) <= limit:
+        return value
+    clauses = re.findall(r".+?(?:[。！？.!?](?:[」』”\"']*)|$)", value, flags=re.S)
+    kept: list[str] = []
+    total = 0
+    for clause in clauses:
+        if not clause.strip():
+            continue
+        if total + len(clause) > limit:
+            break
+        kept.append(clause)
+        total += len(clause)
+    return "".join(kept).rstrip()
+
+
+def _is_chinese(value: str) -> bool:
+    cjk = sum("\u3400" <= char <= "\u9fff" for char in value)
+    latin = sum(char.isascii() and char.isalpha() for char in value)
+    return cjk >= latin

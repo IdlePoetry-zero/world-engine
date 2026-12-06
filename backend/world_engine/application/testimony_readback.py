@@ -50,6 +50,11 @@ _BOUNDARY = set(":：,，;；。！？!?")
 _CLAUSE_END = set(".。！？!?")
 _DECLARATIVE_END = set(".。")
 _QUESTION_END = set("？?")
+_WITNESS_FIRSTHAND_FRAME = re.compile(
+    r"(?:我(?:亲眼|亲自|亲身|当时)?(?:看到|看见|见到|目睹|看着)|我当时在场|"
+    r"\bI\s+(?:saw|watched|witnessed|observed)|\bI\s+was\s+there\s+when\b)",
+    re.IGNORECASE,
+)
 
 
 def render_testimony_readback(
@@ -89,6 +94,11 @@ def render_testimony_readback(
     if report is not None:
         report_row, excerpt = report
         parts.append(_render_report(report_row, excerpt, listener_id, chinese))
+
+    witness = _selected_witness(selection, experience, speaker_id, listener_id, question)
+    if witness is not None:
+        _, excerpt = witness
+        parts.append(_render_witness(excerpt, chinese))
 
     return _join_parts(parts, chinese)
 
@@ -199,6 +209,87 @@ def _selected_report(
     if clause is None:
         return None
     return row, clause
+
+
+def _selected_witness(
+    selection: dict[str, Any], experience: dict[str, Any], speaker_id: UUID, listener_id: UUID, question: str,
+) -> tuple[dict[str, Any], str] | None:
+    reference = selection.get("witness_ref")
+    excerpt = selection.get("witness_excerpt")
+    if not isinstance(reference, str) or not reference or not isinstance(excerpt, str):
+        return None
+    rows = experience.get("witnessed_actions")
+    if not isinstance(rows, list):
+        return None
+    row = next((
+        item for item in rows
+        if isinstance(item, dict)
+        and item.get("evidence_ref") == reference
+        and item.get("semantic_type") == "witnessed_action"
+        and item.get("basis") == "witnessed_action_receipt"
+    ), None)
+    if row is None:
+        return None
+    event_id = row.get("event_id")
+    observer_id, row_listener_id = row.get("observer_id"), row.get("listener_id")
+    subject_id, subject_name = row.get("subject_id"), row.get("subject_name")
+    if (
+        not isinstance(event_id, str)
+        or reference != f"witness:{event_id}"
+        or row.get("observer_id") != str(speaker_id)
+        or row_listener_id != str(listener_id)
+        or not isinstance(subject_id, str)
+        or not isinstance(subject_name, str)
+        or not subject_name.strip()
+        or subject_id == observer_id
+        or not isinstance(row.get("text"), str)
+        or type(row.get("at_tick")) is not int or row["at_tick"] < 0
+    ):
+        return None
+    try:
+        if str(UUID(event_id)) != event_id or str(UUID(observer_id)) != observer_id:
+            return None
+        if str(UUID(row_listener_id)) != row_listener_id or str(UUID(subject_id)) != subject_id:
+            return None
+    except (TypeError, ValueError):
+        return None
+    source = row["text"]
+    subject_is_listener = subject_id == str(listener_id)
+    subject_in_question = (
+        subject_name.casefold() in question.casefold()
+        or (subject_is_listener and bool(re.search(r"(?:你|您|我|\byou\b|\bme\b|\bmy\b)", question, re.IGNORECASE)))
+    )
+    if not subject_in_question:
+        return None
+    if subject_is_listener:
+        if not re.search(r"(?:你|您|\byou\b)", source, re.IGNORECASE) and subject_name.casefold() not in source.casefold():
+            return None
+        if not re.search(r"(?:你|您|\byou\b)", excerpt, re.IGNORECASE) and subject_name.casefold() not in excerpt.casefold():
+            return None
+    else:
+        if subject_name.casefold() not in source.casefold() or subject_name.casefold() not in excerpt.casefold():
+            return None
+    clause = _validated_excerpt(source, excerpt)
+    if clause is None:
+        return None
+    if not _witness_question_matches(question, clause):
+        return None
+    return row, clause
+
+
+def _witness_question_matches(question: str, excerpt: str) -> bool:
+    stop = {
+        "about", "been", "being", "could", "did", "does", "have", "here", "just", "last",
+        "that", "them", "then", "there", "they", "this", "were", "what", "when", "where",
+        "with", "would", "your", "yesterday", "今天", "昨天", "最近", "你", "我", "他", "她",
+    }
+    question_tokens = {token.casefold() for token in re.findall(r"[A-Za-z0-9]{4,}", question)} - stop
+    source_tokens = {token.casefold() for token in re.findall(r"[A-Za-z0-9]{4,}", excerpt)} - stop
+    for value, tokens in ((question, question_tokens), (excerpt, source_tokens)):
+        for run in re.findall(r"[\u3400-\u9fff]+", value):
+            for size in (2, 3, 4):
+                tokens.update(run[index:index + size] for index in range(len(run) - size + 1))
+    return bool(question_tokens & source_tokens)
 
 
 def _validated_excerpt(source: str, excerpt: str) -> str | None:
@@ -321,6 +412,12 @@ def _render_report(row: dict[str, Any], excerpt: str, listener_id: UUID, chinese
     if chinese:
         return f"{prefix}『{excerpt}』"
     return f"{prefix}“{excerpt}”"
+
+
+def _render_witness(excerpt: str, chinese: bool) -> str:
+    if chinese:
+        return f"我亲眼看到：『{excerpt}』"
+    return f'I saw it happen: “{excerpt}”'
 
 
 def _sentence_text(value: str) -> str:
