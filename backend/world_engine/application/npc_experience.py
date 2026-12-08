@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import unicodedata
+from math import fsum, log
 from typing import Any
 from uuid import UUID
 
@@ -14,14 +16,40 @@ from world_engine.domain.models import WorldEntity, WorldState
 
 
 _MAX_ACTIONS = 12
+_MAX_QUESTION_MATCHED_ACTIONS = 2
 _MAX_HEARD_CLAIMS = 12
 _MAX_GOALS = 8
 _MAX_PLAN_STEPS = 8
 _MAX_ARTIFACTS = 16
 _CHINESE_SPEECH_FRAME = re.compile(r"(?:私下|悄悄|耳语|低声|告诉|承诺)|(?:对|向)[^，。！？;；:：]{0,24}(?:说|讲|道)")
+_QUESTION_NOISE = frozenset({
+    "a", "about", "account", "after", "all", "also", "an", "and", "any", "anything",
+    "are", "at", "before", "can", "could", "did", "do", "does", "during", "ever",
+    "for", "from", "get", "give", "happen", "happened", "have", "help", "how", "i",
+    "in", "into", "is", "it", "me", "memory", "my", "of", "on", "or", "our", "please",
+    "recently", "remember", "something", "that", "the", "then", "there", "these", "thing",
+    "things", "this", "those", "to", "try", "us", "was", "were", "what", "when", "where",
+    "which", "who", "why", "with", "would", "you", "your", "yourself", "action", "actions",
+    "activity", "personal", "experience", "thing", "went", "go", "make", "made", "done",
+    "didn", "didnt", "haven", "havent", "just", "last", "time", "day", "days", "place",
+    "town", "village", "city", "world",
+})
+_CHINESE_QUESTION_NOISE = re.compile(
+    r"请问|告诉我|你|我|我们|当时|最近|以前|之前|那次|那件事|什么事情|什么事|做了什么|做过什么|"
+    r"干了什么|干过什么|发生了什么|做过|做了|干过|干了|有什么|有没有|是否|怎么|什么|哪天|什么时候|"
+    r"事情|的事|然后|曾经|能够|可以|吗|呢|吧|啊|呀|了|在|去|来|跟|和|对|把|的|是|有"
+)
+_CJK_RUN = re.compile(r"[\u3400-\u4dbf\u4e00-\u9fff]+")
+_MAX_QUESTION_TOKENS = 32
 
 
-def build_npc_experience(state: WorldState, actor_id: UUID, listener_id: UUID) -> dict[str, Any]:
+def build_npc_experience(
+    state: WorldState,
+    actor_id: UUID,
+    listener_id: UUID,
+    *,
+    question: str | None = None,
+) -> dict[str, Any]:
     """Project one actor's grounded, disclosure-safe experience to a listener.
 
     This read-only projection separates settled self-actions, shareable eyewitness
@@ -45,7 +73,7 @@ def build_npc_experience(state: WorldState, actor_id: UUID, listener_id: UUID) -
     ):
         return empty
 
-    actions, witnessed = _action_receipts(state, actor, listener_id)
+    actions, witnessed = _action_receipts(state, actor, listener_id, question=question)
     return {
         "settled_actions": actions,
         **({"witnessed_actions": witnessed} if witnessed else {}),
@@ -56,7 +84,7 @@ def build_npc_experience(state: WorldState, actor_id: UUID, listener_id: UUID) -
 
 
 def _action_receipts(
-    state: WorldState, actor: WorldEntity, listener_id: UUID,
+    state: WorldState, actor: WorldEntity, listener_id: UUID, *, question: str | None = None,
 ) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
     by_event: dict[UUID, KnowledgeRecord] = {}
     witnessed_by_event: dict[UUID, KnowledgeRecord] = {}
@@ -181,11 +209,96 @@ def _action_receipts(
         for event_id, record in witnessed_by_event.items()
     ]
     witnessed.sort(key=lambda row: (-row["at_tick"], row["evidence_ref"]))
-    recent, observed = rows[:_MAX_ACTIONS], witnessed[:_MAX_ACTIONS]
+    recent = _select_settled_actions(rows, question)
+    observed = witnessed[:_MAX_ACTIONS]
     day_length = state.calendar.day_seconds
     for receipt in (*recent, *observed):
         receipt["days_before_current_date"] = state.current_tick // day_length - receipt["at_tick"] // day_length
     return recent, observed
+
+
+def _select_settled_actions(rows: list[dict[str, Any]], question: str | None) -> list[dict[str, Any]]:
+    """Keep the normal recent window, trading at most two tail slots for strong older matches."""
+    recent = rows[:_MAX_ACTIONS]
+    if not isinstance(question, str) or not question.strip() or len(rows) <= _MAX_ACTIONS:
+        return recent
+
+    own_actions = [row for row in rows if row["basis"] == "actor_action_receipt"]
+    question_topics = _question_topic_tokens(question)
+    if not question_topics or not own_actions:
+        return recent
+
+    action_topics = {row["evidence_ref"]: _question_topic_tokens(row["text"]) for row in own_actions}
+    document_frequency: dict[str, int] = {}
+    for topics in action_topics.values():
+        for topic in topics:
+            document_frequency[topic] = document_frequency.get(topic, 0) + 1
+
+    # Terms appearing in most own-action receipts do not narrow a personal
+    # question enough to justify evicting a newer receipt.
+    max_common_frequency = max(1, len(own_actions) // 2)
+    discriminative_topics = {
+        topic for topic in question_topics
+        if 0 < document_frequency.get(topic, 0) <= max_common_frequency
+    }
+    if not discriminative_topics:
+        return recent
+
+    older_matches: list[tuple[float, dict[str, Any]]] = []
+    for row in rows[_MAX_ACTIONS:]:
+        if row["basis"] != "actor_action_receipt":
+            continue
+        matched = action_topics[row["evidence_ref"]] & discriminative_topics
+        if not matched:
+            continue
+        score = fsum(
+            1.0 + log((len(own_actions) + 1) / (document_frequency[topic] + 1))
+            for topic in sorted(matched)
+        )
+        older_matches.append((score, row))
+    if not older_matches:
+        return recent
+
+    older_matches.sort(key=lambda item: (-item[0], -item[1]["at_tick"], item[1]["evidence_ref"]))
+    recent_own_actions = [row for row in recent if row["basis"] == "actor_action_receipt"]
+    replaceable = min(
+        len(recent_own_actions),
+        max(0, len(recent) - (_MAX_ACTIONS - _MAX_QUESTION_MATCHED_ACTIONS)),
+    )
+    recalled = [row for _, row in older_matches[:min(_MAX_QUESTION_MATCHED_ACTIONS, replaceable)]]
+    if not recalled:
+        return recent
+
+    recalled_count = len(recalled)
+    dropped_refs = {
+        row["evidence_ref"] for row in recent_own_actions[-recalled_count:]
+    }
+    selected = [row for row in recent if row["evidence_ref"] not in dropped_refs]
+    selected.extend(recalled)
+    selected.sort(key=lambda row: (-row["at_tick"], row["evidence_ref"]))
+    return selected
+
+
+def _question_topic_tokens(text: str) -> set[str]:
+    """Extract bounded content terms; discard question framing and generic actions."""
+    normalized = unicodedata.normalize("NFKC", text).casefold()[:2_000]
+    tokens: list[str] = []
+    seen: set[str] = set()
+
+    def add(token: str) -> None:
+        if token and token not in seen and len(seen) < _MAX_QUESTION_TOKENS:
+            seen.add(token)
+            tokens.append(token)
+
+    for token in re.findall(r"[a-z0-9]{3,}", normalized):
+        if token not in _QUESTION_NOISE:
+            add(token)
+    cleaned = _CHINESE_QUESTION_NOISE.sub(" ", normalized)
+    for run in _CJK_RUN.findall(cleaned):
+        for width in (2, 3):
+            for start in range(len(run) - width + 1):
+                add(run[start:start + width])
+    return set(tokens)
 
 
 def _heard_claims(

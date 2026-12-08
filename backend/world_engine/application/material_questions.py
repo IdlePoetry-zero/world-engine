@@ -5,6 +5,7 @@ from __future__ import annotations
 import re
 from dataclasses import dataclass
 
+from .testimony_context import asks_open_personal_history
 from .testimony_readback import render_testimony_readback
 
 
@@ -153,6 +154,10 @@ def screen_selected_reports(decision, checks, verdict):
 
 
 def material_reply(decision, questions, choices, refusals, review, original):
+    # The material picker has no option for an action performed by the
+    # speaker. Hand the entire mixed question to the general testimony pass.
+    if any(asks_open_personal_history(question) for question in questions):
+        return None
     if not isinstance(decision, dict) or set(decision) != {str(i) for i in range(len(questions))}:
         return None
     parts = []

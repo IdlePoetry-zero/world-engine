@@ -90,3 +90,10 @@ def test_source_can_answer_part_of_the_question_even_when_another_quote_is_irrel
     checks = selected_reports(selected, questions, choices)
     assert set(checks) == {"0_greeting", "0_inspection"}
     assert screen_selected_reports(selected, checks, {"0_greeting": False, "0_inspection": False}) == {"0": ["inspection"]}
+
+def test_hearsay_slots_cannot_replace_a_question_about_the_speakers_own_work():
+    questions = material_questions("你自己做过什么维修？是谁告诉你线路后来恢复了？")
+    choices = {"unknown_report": MaterialAnswer("report", "", "", "来源不清楚。")}
+    decision = {str(i): ["unknown_report"] for i in range(len(questions))}
+    assert len(questions) == 2
+    assert material_reply(decision, questions, choices, {}, [], "") is None

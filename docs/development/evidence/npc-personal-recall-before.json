@@ -1,0 +1,252 @@
+{
+  "source_commit": "3320dc03e8f5b304654b33be6fd2758f10747b98",
+  "note": "Whitelisted original provider outputs from the final ice follow-up, before local review validation. Answer text and relevant review fields only.",
+  "branches": {
+    "intervene-3": {
+      "steps": [
+        {
+          "draft": "说到这个，我能确认的其实不多。十天前我跟琪露诺提过旧约，还蹲下来敲过冰、试着量了量厚薄——那会儿冰没冻实，我就跟她说，等真冻实了再按符卡规矩比一场。最近她叫我去看冰、又提邀请什么的，我这儿没数，别把旧约和新话混成一件事了。至于浅滩现在化没化、能不能走，我没亲自去看过，不好乱讲。草图确实还收在我这儿，可冰的事我不敢替湖面打包票。"
+        },
+        {
+          "raw_sentence_review": [
+            {
+              "index": 0,
+              "action": "keep",
+              "basis": "non_factual",
+              "evidence_refs": []
+            },
+            {
+              "index": 1,
+              "action": "keep",
+              "basis": "settled_action",
+              "evidence_refs": [
+                "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+              ]
+            },
+            {
+              "index": 2,
+              "action": "replace",
+              "basis": "unsupported",
+              "evidence_refs": []
+            },
+            {
+              "index": 3,
+              "action": "keep",
+              "basis": "non_factual",
+              "evidence_refs": []
+            },
+            {
+              "index": 4,
+              "action": "keep",
+              "basis": "artifact_custody",
+              "evidence_refs": [
+                "artifact:cf38c699-2dda-5358-846e-c5202cd18378"
+              ]
+            }
+          ]
+        },
+        {
+          "draft": "说到这个，我能确认的其实不多。十天前我跟琪露诺提过旧约，也蹲下来敲过冰、试着量了量厚薄——那会儿冰没冻实，我就跟她说，等真冻实了再按符卡规矩比一场。最近她有没有叫我去看冰，我记不清了，也不能把这件事当成已经定下的约。草图确实还收在我这儿，可冰面和浅滩的事我不敢替湖面打包票。"
+        },
+        {
+          "raw_sentence_review": [
+            {
+              "index": 0,
+              "action": "keep",
+              "basis": "non_factual",
+              "evidence_refs": []
+            },
+            {
+              "index": 1,
+              "action": "keep",
+              "basis": "settled_action",
+              "evidence_refs": [
+                "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+              ]
+            },
+            {
+              "index": 2,
+              "action": "keep",
+              "basis": "non_factual",
+              "evidence_refs": []
+            },
+            {
+              "index": 3,
+              "action": "replace",
+              "basis": "artifact_custody",
+              "evidence_refs": [
+                "artifact:cf38c699-2dda-5358-846e-c5202cd18378"
+              ]
+            }
+          ]
+        },
+        {
+          "final_selection": {
+            "requested_facets": [
+              {
+                "facet": "personal_action",
+                "question_excerpt": "你能按先后说说自己亲自做过什么",
+                "answered_excerpt": "十天前我跟琪露诺提过旧约，也蹲下来敲过冰、试着量了量厚薄",
+                "evidence_refs": [
+                  "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+                ],
+                "answer_kind": "supported"
+              },
+              {
+                "facet": "reported_source",
+                "question_excerpt": "和琪露诺谈过什么",
+                "answered_excerpt": "那会儿冰没冻实，我就跟她说，等真冻实了再按符卡规矩比一场。",
+                "evidence_refs": [
+                  "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+                ],
+                "answer_kind": "supported"
+              },
+              {
+                "facet": "invitation",
+                "question_excerpt": "这与琪露诺最近叫你来看冰或提出的邀请有什么关系（如果有）？",
+                "answered_excerpt": "最近她有没有叫我去看冰，我记不清了，也不能把这件事当成已经定下的约。",
+                "evidence_refs": [],
+                "answer_kind": "uncertain"
+              }
+            ],
+            "retell_event_ref": null,
+            "declines": false,
+            "refused_facets": []
+          }
+        }
+      ],
+      "player_heard": "红美铃：「说到这个，我能确认的其实不多。十天前我跟琪露诺提过旧约，也蹲下来敲过冰、试着量了量厚薄——那会儿冰没冻实，我就跟她说，等真冻实了再按符卡规矩比一场。最近她有没有叫我去看冰，我记不清了，也不能把这件事当成已经定下的约。能说准的就这些。又从谁那里听到什么，我现在说不准。」"
+    },
+    "away-3": {
+      "steps": [
+        {
+          "draft": "浅滩那事我亲自去过——十天前在雾之湖边上碰见琪露诺，我笑着提起旧约，蹲下来敲过冰、估过厚薄，还跟她说好等冰层真冻实了，再按符卡规矩比一场；我也叮嘱过她，别让冰面扩到送茶车走的道上。至于她最近喊我来看冰、递邀请什么的，我这儿没这个印象，可能跟那天的事不是一回事。她手里那块试场硬冰我也只是看得见，没上手敲过。草图上画的近路我记着，不过最近路况我没新见闻，也不确定冰现在化到哪一步了。"
+        },
+        {
+          "raw_sentence_review": [
+            {
+              "index": 0,
+              "action": "keep",
+              "basis": "settled_action",
+              "evidence_refs": [
+                "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+              ]
+            },
+            {
+              "index": 1,
+              "action": "keep",
+              "basis": "settled_action",
+              "evidence_refs": [
+                "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+              ]
+            },
+            {
+              "index": 2,
+              "action": "replace",
+              "basis": "unsupported",
+              "evidence_refs": []
+            },
+            {
+              "index": 3,
+              "action": "keep",
+              "basis": "artifact_description",
+              "evidence_refs": [
+                "artifact-description:4936eb75-88ba-54e4-9285-7cf1e7bcb9e6"
+              ]
+            },
+            {
+              "index": 4,
+              "action": "replace",
+              "basis": "unsupported",
+              "evidence_refs": []
+            }
+          ]
+        },
+        {
+          "draft": "浅滩那事我确实亲自去过。十天前在雾之湖边上碰见琪露诺，我笑着提起旧约，还蹲下敲了敲冰，估了估厚薄；说好等冰层真冻实了，再按符卡规矩比一场，也叮嘱过她别让冰面扩到送茶车走的道上。至于她最近叫你来看冰、有没有再提邀请，我这边没有新消息，记不清的就直说了。那块试场冰我瞧着还在她那边，她反复压出的厚冰，跺上去不裂，可跟那回敲冰议的约定是不是同一件事，我不敢替她认定。"
+        },
+        {
+          "raw_sentence_review": [
+            {
+              "index": 0,
+              "action": "keep",
+              "basis": "settled_action",
+              "evidence_refs": [
+                "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+              ]
+            },
+            {
+              "index": 1,
+              "action": "replace",
+              "basis": "settled_action",
+              "evidence_refs": [
+                "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+              ]
+            },
+            {
+              "index": 2,
+              "action": "replace",
+              "basis": "settled_action",
+              "evidence_refs": [
+                "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+              ]
+            },
+            {
+              "index": 3,
+              "action": "keep",
+              "basis": "non_factual",
+              "evidence_refs": []
+            },
+            {
+              "index": 4,
+              "action": "replace",
+              "basis": "artifact_custody",
+              "evidence_refs": [
+                "artifact:4936eb75-88ba-54e4-9285-7cf1e7bcb9e6",
+                "artifact-description:4936eb75-88ba-54e4-9285-7cf1e7bcb9e6"
+              ]
+            }
+          ]
+        },
+        {
+          "final_selection": {
+            "requested_facets": [
+              {
+                "facet": "personal_action",
+                "question_excerpt": "按先后说说自己亲自做过什么",
+                "answered_excerpt": null,
+                "evidence_refs": [],
+                "answer_kind": "none"
+              },
+              {
+                "facet": "reported_source",
+                "question_excerpt": "和琪露诺谈过什么",
+                "answered_excerpt": null,
+                "evidence_refs": [],
+                "answer_kind": "none"
+              },
+              {
+                "facet": "first_hand_observation",
+                "question_excerpt": "你是否敲过冰或检查过厚度？",
+                "answered_excerpt": null,
+                "evidence_refs": [],
+                "answer_kind": "none"
+              },
+              {
+                "facet": "event_relation",
+                "question_excerpt": "这与琪露诺最近叫你来看冰或提出的邀请有什么关系（如果有）？",
+                "answered_excerpt": "至于她最近叫你来看冰、有没有再提邀请，我这边没有新消息，记不清的就直说了。",
+                "evidence_refs": [],
+                "answer_kind": "uncertain"
+              }
+            ],
+            "retell_event_ref": null,
+            "declines": false,
+            "refused_facets": []
+          }
+        }
+      ],
+      "player_heard": "红美铃：「至于她最近叫你来看冰、有没有再提邀请，我这边没有新消息，记不清的就直说了。能说准的就这些。我自己实际做过什么，我现在说不准。我亲眼见到什么、又从谁那里听到什么，我现在说不准。」"
+    }
+  }
+}

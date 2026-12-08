@@ -1980,6 +1980,7 @@ class RulesActionDispatcher:
     async def _answer_from_material_sources(
         self, scope, request, target, actor, npc_experience, autobiography_review, final_utterance,
         *, compound_question=False, navigation_requested=False, material_requested=False,
+        previously_cleared_action_refs=(),
     ):
         # All statements produced by this path come from the same verified
         # item/utterance projections used by the scene. The model can choose
@@ -2074,6 +2075,7 @@ class RulesActionDispatcher:
                 selection=picked,
                 answer=final_utterance,
                 review=autobiography_review,
+                previously_cleared_action_refs=previously_cleared_action_refs,
                 experience=npc_experience,
                 speaker_id=target.id,
                 listener_id=actor.id,
@@ -2161,11 +2163,12 @@ class RulesActionDispatcher:
             return response(request, "clarification", selection["clarification"] or "你想跟在场的哪一位交谈？", False)
 
         testimony_focus = selection.get("testimony_focus", "none")
-        if (
+        personal_question = (
             testimony_focus == "self_experience"
             or selection.get("requests_compound_testimony_coverage") is True
             or (testimony_focus != "explicit_fact_query" and is_npc_autobiographical_question(request.text))
-        ) and not has_explicit_navigation_request(request.text):
+        )
+        if personal_question and not has_explicit_navigation_request(request.text):
             # A past-location question is not a request for a place the player
             # can travel to. Preserve true mixed requests with an explicit route ask.
             navigation_intent = "none"
@@ -2334,7 +2337,7 @@ class RulesActionDispatcher:
             if record.holder_id == actor.id and record.subject_id == target.id and record.kind == "memory"
             and any(ref.kind == "observation" for ref in record.provenance)
         ]
-        npc_experience = build_npc_experience(state, target.id, actor.id)
+        npc_experience = build_npc_experience(state, target.id, actor.id, question=request.text if personal_question else "")
         autobiography_sources, autobiography_evidence_ids = autobiography_evidence_sources(npc_experience)
         public_readback = scene.get("scene_npc_readback", {}).get(str(target.id), {})
         public_routine = public_readback.get("public_schedule", [])
@@ -2486,9 +2489,7 @@ class RulesActionDispatcher:
             if partnership.proposal_terms:
                 invitation_context["latest_pair_partnership_proposed_terms"] = list(partnership.proposal_terms)
         testimony_grounding_requested = (
-            testimony_focus == "self_experience"
-            or selection.get("requests_compound_testimony_coverage") is True
-            or (testimony_focus != "explicit_fact_query" and is_npc_autobiographical_question(request.text))
+            personal_question
             or requires_autobiographical_review(
                 request.text, "", earlier_own_words=earlier_own_words[-8:],
                 shared_followup_topics=shared_followup_topics,
@@ -2619,6 +2620,7 @@ class RulesActionDispatcher:
             )
         )
         autobiography_review = None
+        previously_cleared_action_refs = ()
         if autobiography_needed:
             async def review_autobiography(candidate: str):
                 review_request = ConversationApplication._model_request(
@@ -2627,7 +2629,7 @@ class RulesActionDispatcher:
                             "你是独立的 NPC 经历核验器，只判断每句话里的自述是否与提供的分类型证据相符，不代写对白。"
                             "settled_actions 只证明 NPC 本人明确记录的行动和 outcome；不能由此推断额外副作用、因果、陌生人反应、动物或环境改变。heard_claims 记录当前玩家对 NPC 说过的话；玩家的陈述可以被引用为‘你告诉我/我听你说’，但它仍不证明外部事实。问题、请求、猜测、条件和引号中的设问前提，不能作为其中事实的证词；只可准确说玩家问过、猜过或请求过。混合发言只取明确陈述句，并保留发言人归属。intentions 只支持投影中的已披露或公共打算，不能支持完成、约定、日程或其他人同意。artifact_custody 只证明指定时点的当前保管者。artifact_description 可以支持双方眼前可见的外观或内容细节，但不能支持作者身份、何时改动、从未改动、物品来历或地图改造。"
                             "本人做过一件事也不能佐证未写明的感官细节、用过或没用过的工具、对方反应或当时只有一次。若一个句子含多个事实，必须每一部分都被同一种 basis 的引用支持，否则 action=replace；不要让一条行动收据替无关细节背书。每个条目只能引用对应证据的 evidence_ref。情绪、拒绝、态度和当下个人愿望可用 basis=non_factual 且不引用；不要把新愿望写成已有计划或承诺。没有依据的回忆不要统一改成失忆，只替换没有依据的句子。严格按原句全局 index 输出所有 sentence，不输出解释。"
-                            "邀请、口头接受、当前打算、出席登记和物件检查是不同语义类别。接收者回应、到场、完成或检查须有同一事件中明确以该接收者为主体的独立来源；邀约、说过愿意或说话者自己的计划都不支持接收者已到场或完成。pair_meeting_attendance 只证明对应人物登记了该次出席，不证明地点、准时、交谈、物件检查或接受邀约。遇到缺失依据时只替换缺证分句；不要删掉同一回答中另有证据支持的正向结果。"
+                            "逐项核对谁提出、谁接受、谁实际行动；原话的主语和宾语互换时替换该分句。邀请、口头接受、当前打算、出席登记和物件检查是不同语义类别。接收者回应、到场、完成或检查须有同一事件中明确以该接收者为主体的独立来源；邀约、说过愿意或说话者自己的计划都不支持接收者已到场或完成。pair_meeting_attendance 只证明对应人物登记了该次出席，不证明地点、准时、交谈、物件检查或接受邀约。遇到缺失依据时只替换缺证分句；不要删掉同一回答中另有证据支持的正向结果。"
                         )),
                         ChatMessage("user", json.dumps({
                             "candidate_sentence_spans": autobiography_review_spans(candidate),
@@ -2643,6 +2645,13 @@ class RulesActionDispatcher:
 
             autobiography_review = await review_autobiography(dialogue_candidate)
             if autobiography_review is None or any(row.action == "replace" for row in autobiography_review):
+                # Keep the source IDs across rewrites. A cleared clause can be lost
+                # when the retry adds unsupported details to the same sentence.
+                previously_cleared_action_refs = tuple(dict.fromkeys(
+                    ref for row in autobiography_review or ()
+                    if row.action == "keep" and row.basis == "settled_action"
+                    for ref in row.evidence_refs if ref.startswith("event:")
+                ))
                 rejected = (
                     [row.index for row in autobiography_review if row.action == "replace"]
                     if autobiography_review is not None
@@ -2674,6 +2683,7 @@ class RulesActionDispatcher:
                     *reply_request.messages[:-1],
                     ChatMessage("system", (
                         "本轮重写只使用新的 evidence-only context。保留 previously_cleared_statements 的事实和说话语气，"
+                        "把已有凭据的本人行动放在独立句子中；另一次邀约和对方反应分别成句。没有依据的地方可以保留。"
                         "不得补充外部结果、听闻内容或意图的后续，也不要复述先前未经核实的对白。"
                     )),
                     ChatMessage("user", json.dumps(retry_context, default=str, ensure_ascii=False)),
@@ -2774,6 +2784,7 @@ class RulesActionDispatcher:
                 scope, request, target, actor, npc_experience, autobiography_review, final_utterance,
                 compound_question=selection.get("requests_compound_testimony_coverage") is True,
                 navigation_requested=navigation_intent != "none", material_requested=material_or_report_requested,
+                previously_cleared_action_refs=previously_cleared_action_refs,
             )
         memories = [
             KnowledgeAcquiredEvent(record=KnowledgeRecord(

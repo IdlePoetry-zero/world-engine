@@ -1,0 +1,16 @@
+{
+  "intervene-3": {
+    "pre_question_state_hash": "b352519a1a5866f517bf1cfa6b07d41be080e74f2731e16251403a13cc4ee94d",
+    "recorded_model_responses_reused": 7,
+    "old_version_reproduces_published_answer": true,
+    "old_answer": "红美铃：「说到这个，我能确认的其实不多。十天前我跟琪露诺提过旧约，也蹲下来敲过冰、试着量了量厚薄——那会儿冰没冻实，我就跟她说，等真冻实了再按符卡规矩比一场。最近她有没有叫我去看冰，我记不清了，也不能把这件事当成已经定下的约。能说准的就这些。又从谁那里听到什么，我现在说不准。」",
+    "corrected_answer_using_same_model_responses": "红美铃：「说到这个，我能确认的其实不多。十天前我跟琪露诺提过旧约，也蹲下来敲过冰、试着量了量厚薄——那会儿冰没冻实，我就跟她说，等真冻实了再按符卡规矩比一场。最近她有没有叫我去看冰，我记不清了，也不能把这件事当成已经定下的约。能说准的就这些。这两次行动之间的关系，我现在说不准。」"
+  },
+  "away-3": {
+    "pre_question_state_hash": "54e7395a346b0fa208236cd53f702a03b61ece9df54d6368a9fcabb5e84c25d2",
+    "recorded_model_responses_reused": 7,
+    "old_version_reproduces_published_answer": true,
+    "old_answer": "红美铃：「至于她最近叫你来看冰、有没有再提邀请，我这边没有新消息，记不清的就直说了。能说准的就这些。我自己实际做过什么，我现在说不准。我亲眼见到什么、又从谁那里听到什么，我现在说不准。」",
+    "corrected_answer_using_same_model_responses": "红美铃：「至于她最近叫你来看冰、有没有再提邀请，我这边没有新消息，记不清的就直说了。能说准的就这些。10天前，我记得当时是这样：我笑着向琪露诺提起旧约，蹲下敲冰测厚，约定等冰层真正冻实再按符卡规矩比一场，还叮嘱她别让冰面延伸到送茶车的道上。」"
+  }
+}

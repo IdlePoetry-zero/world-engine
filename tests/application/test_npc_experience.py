@@ -437,3 +437,93 @@ def test_shared_eyewitness_receipt_identifies_the_actual_actor_and_preserves_fai
     assert row["outcome"] == "failed"
     assert row["text"] == witnessed.claim
     assert row["evidence_ref"] == f"witness:{event}"
+
+
+def test_personal_question_can_recall_a_bounded_older_action_without_widening_permissions():
+    from world_engine.domain.relationship_invitations import (
+        InvitationMeeting, InvitationMeetingAttendance, RelationshipInvitation,
+    )
+
+    actor_id, listener_id, place_id, secret_place_id, hidden_id = [uuid4() for _ in range(5)]
+    recent_event_ids = [uuid4() for _ in range(8)]
+    target_event_id, unrelated_event_id, hidden_event_id, quoted_event_id = [uuid4() for _ in range(4)]
+    tied_event_ids = [uuid4() for _ in range(5)]
+    knowledge = [
+        _action_record(
+            actor_id, event_id, f"I inspected the fence panel number {index}.",
+            "Inspected a fence panel.", received_tick=9_999 - index,
+        )
+        for index, event_id in enumerate(recent_event_ids)
+    ]
+    knowledge.extend([
+        _action_record(
+            actor_id, target_event_id, "I repaired the brass lantern beside the mill.",
+            "Repaired a brass lantern.", received_tick=8_050,
+        ),
+        _action_record(
+            actor_id, unrelated_event_id, "I planted beans in the eastern garden.",
+            "Planted beans.", received_tick=8_060,
+        ),
+        _action_record(
+            actor_id, hidden_event_id, "I returned the brass lantern to Secret Keeper.",
+            "Returned a brass lantern.", received_tick=8_070,
+        ),
+        _action_record(
+            actor_id, quoted_event_id, 'I whispered, "the brass lantern is missing."',
+            "Shared a private message.", received_tick=8_080,
+        ),
+        *[
+            _action_record(
+                actor_id, event_id, f"I carried the brass lantern near marker {index}.",
+                "Carried a brass lantern.", received_tick=8_049 - index,
+            )
+            for index, event_id in enumerate(tied_event_ids)
+        ],
+    ])
+    recent_meetings = [RelationshipInvitation(
+        invitation_id=uuid4(), proposer_id=actor_id, invitee_id=listener_id,
+        status="accepted", revision=2, proposed_tick=1, updated_tick=2,
+        meeting=InvitationMeeting(start_tick=9_900, end_tick=10_000),
+        meeting_attendance=[InvitationMeetingAttendance(actor_id=actor_id, attended_tick=9_990 - index)],
+    ) for index in range(4)]
+    state = WorldState(current_tick=10_000, calendar={"day_seconds": 100}, entities={
+        place_id: WorldEntity(id=place_id, kind="place", name="Market"),
+        secret_place_id: WorldEntity(
+            id=secret_place_id, kind="place", name="Sealed wing", components={"hidden": True},
+        ),
+        actor_id: WorldEntity(id=actor_id, kind="person", name="Mara", location_id=place_id),
+        listener_id: WorldEntity(id=listener_id, kind="person", name="Morgan", location_id=place_id),
+        hidden_id: WorldEntity(
+            id=hidden_id, kind="person", name="Secret Keeper", location_id=secret_place_id,
+            components={"hidden": True},
+        ),
+    }, knowledge=knowledge, relationship_invitations=recent_meetings)
+
+    default_rows = build_npc_experience(state, actor_id, listener_id)["settled_actions"]
+    generic_question_rows = build_npc_experience(
+        state, actor_id, listener_id, question="What did you do?",
+    )["settled_actions"]
+    recalled_rows = build_npc_experience(
+        state, actor_id, listener_id, question="What did you do with the brass lantern?",
+    )["settled_actions"]
+    default_event_ids = {row["event_id"] for row in default_rows if row["event_id"]}
+    generic_question_event_ids = {row["event_id"] for row in generic_question_rows if row["event_id"]}
+    recalled_event_ids = {row["event_id"] for row in recalled_rows}
+    default_refs = {row["evidence_ref"] for row in default_rows}
+    recalled_refs = {row["evidence_ref"] for row in recalled_rows}
+
+    assert len(default_rows) == len(generic_question_rows) == len(recalled_rows) == 12
+    assert default_event_ids == generic_question_event_ids == {
+        str(event_id) for event_id in recent_event_ids
+    }
+    assert str(target_event_id) not in default_event_ids
+    assert str(target_event_id) in recalled_event_ids
+    assert len(recalled_event_ids & {str(event_id) for event_id in tied_event_ids + [target_event_id]}) == 2
+    assert str(unrelated_event_id) not in recalled_event_ids
+    assert str(hidden_event_id) not in recalled_event_ids
+    assert str(quoted_event_id) not in recalled_event_ids
+    assert {f"event:{event_id}" for event_id in recent_event_ids[:6]}.issubset(recalled_refs)
+    assert {row["evidence_ref"] for row in default_rows if row["basis"] == "pair_meeting_attendance"} <= recalled_refs
+    assert len(default_refs & recalled_refs) == 10
+    target = next(row for row in recalled_rows if row["event_id"] == str(target_event_id))
+    assert target["days_before_current_date"] == 20
