@@ -47,7 +47,10 @@ def _actor_action(event_id, text, *, at_tick, days_before_current_date):
     }
 
 
-def _complete(question, selection, answer="", review=(), experience=None, *, speaker_id=None, listener_id=None):
+def _complete(
+    question, selection, answer="", review=(), experience=None, *, speaker_id=None, listener_id=None,
+    previously_cleared_action_refs=(),
+):
     speaker_id = speaker_id or uuid4()
     listener_id = listener_id or uuid4()
     return complete_testimony_coverage(
@@ -59,6 +62,7 @@ def _complete(question, selection, answer="", review=(), experience=None, *, spe
         speaker_id=speaker_id,
         listener_id=listener_id,
         speaker_name="红美铃",
+        previously_cleared_action_refs=previously_cleared_action_refs,
     )
 
 
@@ -262,12 +266,95 @@ def test_null_retell_reference_recovers_one_scoped_actor_receipt_and_keeps_relat
         speaker_id=speaker_id, listener_id=listener_id,
     )
 
-    assert result.startswith("7天前，我记得当时是这样：我朝琪露诺扬声招呼")
+    assert result.startswith("7天前，我朝琪露诺扬声招呼")
     assert "这部分我现在说不准" not in result
     assert "敲过冰或检查过厚度的事，我现在说不准" not in result
     assert "这两次行动之间的关系我现在说不准。" in result
     assert "仓库的门闩" not in result
     assert "叫美铃来看冰" not in result
+
+
+def test_recovered_receipt_precedes_scoped_unknown_and_closer_without_stacking_memory_frames():
+    speaker_id, listener_id, action_event = uuid4(), uuid4(), uuid4()
+    own_scope = "关于浅滩冰面和可能的比试，你能按先后说说自己亲自做过什么、和琪露诺谈过什么吗？"
+    inspection_scope = "你是否敲过冰或检查过厚度？"
+    relation_scope = "这与琪露诺最近叫你来看冰或提出的邀请有什么关系（如果有）？"
+    relation_unknown = "要说是同一码事，我自己也说不准。"
+    question = f"红美铃，{own_scope}{inspection_scope}{relation_scope}记不清、没亲自看过或觉得是不同的事，也可以直说。"
+    answer = f"这事我按记得的说。{relation_unknown}能说准的就这些。"
+    action = _actor_action(
+        action_event,
+        "我笑着向琪露诺提起旧约，蹲下敲冰测厚，约定等冰层真正冻实再按符卡规矩比一场，还叮嘱她别让冰面延伸到送茶车的道上。",
+        at_tick=100, days_before_current_date=10,
+    )
+    selection = {
+        "retell_event_ref": None,
+        "requested_facets": [
+            _facet("personal_action", own_scope),
+            _facet("event_relation", relation_scope, answer_kind="uncertain", answered_excerpt=relation_unknown),
+        ],
+    }
+
+    result = _complete(
+        question, selection, answer, experience={"settled_actions": [action]},
+        speaker_id=speaker_id, listener_id=listener_id,
+        previously_cleared_action_refs=(f"event:{action_event}",),
+    )
+
+    assert result.startswith("这事我按记得的说。10天前，我笑着向琪露诺提起旧约")
+    assert result.index("10天前") < result.index(relation_unknown) < result.index("能说准的就这些")
+    assert "我记得当时是这样" not in result
+    assert result.endswith("能说准的就这些。")
+
+
+def test_recovered_receipt_is_inserted_outside_an_existing_direct_quote():
+    speaker_id, listener_id, action_event = uuid4(), uuid4(), uuid4()
+    own_scope = "关于浅滩冰面，你亲自做过什么？"
+    question = own_scope
+    quoted_answer = "旧话我不改：『那次我先蹲下敲冰。要说它和后来那件事是不是一回事，我说不准。』"
+    action = _actor_action(
+        action_event, "美铃在浅滩敲了敲冰面。", at_tick=100, days_before_current_date=7,
+    )
+    selection = {
+        "retell_event_ref": None,
+        "requested_facets": [_facet("personal_action", own_scope)],
+    }
+
+    result = _complete(
+        question, selection, quoted_answer, experience={"settled_actions": [action]},
+        speaker_id=speaker_id, listener_id=listener_id,
+    )
+
+    assert result.startswith("7天前，我在浅滩敲了敲冰面。")
+    assert "『那次我先蹲下敲冰。要说它和后来那件事是不是一回事，我说不准。』" in result
+
+
+def test_recovered_receipt_precedes_but_does_not_rewrite_an_explicit_scoped_refusal():
+    speaker_id, listener_id, action_event = uuid4(), uuid4(), uuid4()
+    own_scope = "关于浅滩冰面，你亲自做过什么？"
+    relation_scope = "这两次行动之间是什么关系？"
+    refusal = "关系的事我不想谈。"
+    question = f"{own_scope}{relation_scope}"
+    action = _actor_action(
+        action_event, "美铃在浅滩敲了敲冰面。", at_tick=100, days_before_current_date=7,
+    )
+    selection = {
+        "retell_event_ref": None,
+        "requested_facets": [
+            _facet("personal_action", own_scope),
+            _facet("event_relation", relation_scope, answer_kind="refused", answered_excerpt=refusal),
+        ],
+        "refused_facets": [_facet("event_relation", relation_scope, answer_kind="refused")],
+    }
+
+    result = _complete(
+        question, selection, f"{refusal}能说准的就这些。",
+        experience={"settled_actions": [action]}, speaker_id=speaker_id, listener_id=listener_id,
+    )
+
+    assert result.startswith("7天前，我在浅滩敲了敲冰面。关系的事我不想谈。")
+    assert "关系的事我现在说不准" not in result
+    assert result.endswith("能说准的就这些。")
 
 
 def test_scoped_actor_action_retrieval_leaves_ambiguous_episodes_uncertain():
@@ -410,3 +497,66 @@ def test_incorrect_material_checklist_preserves_explicit_personal_action_and_epi
     assert facets == {"personal_action", "event_relation"}
     refused = {row.facet for row in _requested_facets(question, selection | {"declines": True}, "我不想谈。")}
     assert "personal_action" not in refused
+
+
+def test_partial_receipt_gets_specific_inspection_back_without_generic_doubts():
+    ref = uuid4()
+    row = _actor_action(ref, "我提醒同事关机，检查过机组的轴承。", at_tick=100, days_before_current_date=3)
+    said = "我提醒同事关机"
+    question = "关于机组，你自己做过什么？你是否检查过机组的轴承？这与后来的邀请有什么关系？"
+    result = _complete(
+        question,
+        {"requested_facets": [_facet("personal_action", "你自己做过什么", answer_kind="supported",
+                                     answered_excerpt=said, evidence_refs=[row["evidence_ref"]])]},
+        said + "。这件事我现在说不准。",
+        [_review(0, said, "settled_action", [row["evidence_ref"]])],
+        experience={"settled_actions": [row]}, previously_cleared_action_refs=(row["evidence_ref"],),
+    )
+    assert result.count("我提醒同事关机") == 1
+    assert "检查过机组的轴承" in result and "关系" in result
+    assert "这件事我现在说不准" not in result
+
+
+def test_uncertain_later_invitation_does_not_need_a_second_generic_closing():
+    scope = "这与她最近邀请你去验收有什么关系？"
+    answer = "签收是上个月的事。后来她有没有邀请我去验收，我这边还没有新消息。"
+    assert _complete(scope, {"requested_facets": [_facet("event_relation", scope)]}, answer) == answer
+
+
+def test_unqualified_that_after_an_affirmation_is_bound_to_the_unresolved_connection():
+    scope = "这与她最近邀请你去验收有什么关系？"
+    vague = "这件事我现在说不准。"
+    question = "你自己做过什么？" + scope
+    answer = "我当时检查过轴承。" + vague
+    selection = {"requested_facets": [_facet("personal_action", "你自己做过什么", answer_kind="supported"),
+                  _facet("event_relation", scope, answer_kind="uncertain", answered_excerpt=vague)]}
+    result = _complete(question, selection, answer)
+    assert "检查过轴承" in result and "邀约跟那回有没有关系" in result
+    assert vague not in result
+
+
+def test_generic_doubt_after_semicolon_adds_nothing_to_specific_doubt():
+    from world_engine.application.testimony_coverage import drop_redundant_doubt
+    assert drop_redundant_doubt("我检查过。至于新订单，我说不准；这件事我现在说不准。") == (
+        "我检查过。至于新订单，我说不准。"
+    )
+    quoted = "他告诉我：『没有盖章；这件事我现在说不准。』至于后来的邀请，我说不准。"
+    assert drop_redundant_doubt(quoted) == quoted
+
+
+def test_actor_action_cited_as_supported_inspection_does_not_grow_an_eyewitness_disclaimer():
+    ref = uuid4()
+    text = "我检查过水泵的压力"
+    row = _actor_action(ref, text, at_tick=100, days_before_current_date=3)
+    question = "你自己做过什么？你是否检查过水泵的压力？这与她最近邀请你去验收有什么关系？"
+    answer = text + "。后来她有没有邀请我去验收，我还没有新消息。"
+    requests = [
+        _facet("personal_action", "你自己做过什么", answer_kind="supported", answered_excerpt=text,
+               evidence_refs=[row["evidence_ref"]]),
+        _facet("first_hand_observation", "你是否检查过水泵的压力？", answer_kind="supported",
+               answered_excerpt=text, evidence_refs=[row["evidence_ref"]]),
+        _facet("event_relation", "你自己做过什么", answer_kind="supported", answered_excerpt=text),
+    ]
+    assert _complete(question, {"requested_facets": requests, "retell_event_ref": row["evidence_ref"]},
+                     answer, [_review(0, text, "settled_action", [row["evidence_ref"]])],
+                     experience={"settled_actions": [row]}) == answer

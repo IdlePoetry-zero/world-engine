@@ -1,0 +1,17 @@
+{
+  "method": "Replay of the published 2026-12-08 historical responses at each pre-question state; optional voice proposal reports INVALID_OUTPUT (no historical response exists). No new model responses in this comparison.",
+  "branches": {
+    "intervene-3": {
+      "state_hash": "b918da85c302fa549e039ef1c841fe4c822bb2aaf3a3451ef77e60ccbe1cf393",
+      "reused_model_responses": 7,
+      "original_published_answer": "红美铃：「哎呀，行，我就照我记得的说。十天前我确实跟琪露诺提过旧约，蹲下去敲了敲冰、试了试厚度，说好等冰层真正冻实再按符卡规矩比一场。哦，我还叮嘱她别让冰面扩到送茶车走的那条道上。能说准的就这些。这两次行动之间的关系，我现在说不准。」",
+      "new_answer_without_optional_polish": "红美铃：「哎呀，行，我就照我记得的说。十天前我确实跟琪露诺提过旧约，蹲下去敲了敲冰、试了试厚度，说好等冰层真正冻实再按符卡规矩比一场。哦，我还叮嘱她别让冰面扩到送茶车走的那条道上。你问的邀约跟那回有没有关系，我说不好。」"
+    },
+    "away-3": {
+      "state_hash": "0e4592f615b6d54d4675dc61452175060a1ab880c244c088dd2b06f846831267",
+      "reused_model_responses": 8,
+      "original_published_answer": "红美铃：「这事我按记得的说。要说是同一码事，我自己也说不准。能说准的就这些。10天前，我记得当时是这样：我笑着向琪露诺提起旧约，蹲下敲冰测厚，约定等冰层真正冻实再按符卡规矩比一场，还叮嘱她别让冰面延伸到送茶车的道上。」",
+      "new_answer_without_optional_polish": "红美铃：「这事我按记得的说。10天前，我笑着向琪露诺提起旧约，蹲下敲冰测厚，约定等冰层真正冻实再按符卡规矩比一场，还叮嘱她别让冰面延伸到送茶车的道上。要说是同一码事，我自己也说不准。」"
+    }
+  }
+}

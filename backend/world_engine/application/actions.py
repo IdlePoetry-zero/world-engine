@@ -135,7 +135,8 @@ from .material_questions import (
     actual_refusals, material_answers, material_questions, material_reply, material_selection_schema,
     screen_selected_reports, selected_reports,
 )
-from .testimony_coverage import complete_testimony_coverage
+from .testimony_coverage import complete_testimony_coverage, drop_redundant_doubt
+from .testimony_voice import rephrase_repaired_testimony
 from .work_chat import (
     FollowWorkRoutineIntent, QueueWorkIntent, SavedWorkRoutineError,
     build_saved_work_routine_plan, build_work_chat_plan, work_message_key, work_queue_reply,
@@ -2537,6 +2538,7 @@ class RulesActionDispatcher:
                     "shared_followup_topics 只列双方同一场旧对白、双方获准看到的记录，或玩家眼前可见且有追踪凭据的实物。"
                     "它们是可继续谈的话题，不代表旧话里的外部情况一直延续。只回答本次问到的事情，不因刚聊过另一件物品或消息就再次提起。实物条目只证明列出的 tick 由当前说话人保管。"
                     "玩家可能在一句话里复合追问；逐项回答有依据的部分，并自然表达记不清、没有新见闻或不便透露。"
+                    "用角色平时会说的话，先讲记得的经过，再指出具体哪里拿不准。除非人物在谈实际收条或文件，不要把供模型核对用的行动回执、证据、记录当成游戏里的物件。"
                     "玩家问你近期实际做过什么、尝试次数或结果时，只能回顾有可追溯来源且可向这位玩家透露的本人经历。"
                     "旧对白只证明当时说过这些话，不证明外部事情的结果；不得把性格、履历、志趣、技能或计划编成已经试过几次或取得了结果，也不得泄露只属于你的私事。"
                     "缺少可披露依据时，只对缺证的那一部分自然表达不确定，保留有证据的行动、拒绝、情绪和说话方式；缺证不代表相反结论，也不要为填满答案而编造后续。"
@@ -2702,6 +2704,7 @@ class RulesActionDispatcher:
                     fallback_candidate = retry_candidate or dialogue_candidate
                     dialogue_candidate = safe_autobiography_fallback(
                         fallback_review, npc_experience, question=request.text, candidate=fallback_candidate,
+                        defer_closing=personal_question,
                     )
                     autobiography_review = fallback_review
         navigation_reply = None
@@ -2780,12 +2783,33 @@ class RulesActionDispatcher:
                 material_or_report_requested and (npc_experience["artifacts"] or npc_experience["heard_claims"])
             ) or selection.get("requests_compound_testimony_coverage") is True
         )):
+            reviewed_utterance = final_utterance
             final_utterance = await self._answer_from_material_sources(
                 scope, request, target, actor, npc_experience, autobiography_review, final_utterance,
                 compound_question=selection.get("requests_compound_testimony_coverage") is True,
                 navigation_requested=navigation_intent != "none", material_requested=material_or_report_requested,
                 previously_cleared_action_refs=previously_cleared_action_refs,
             )
+            if final_utterance != reviewed_utterance and navigation_reply is None:
+                async def generate_voice(system_prompt, payload, schema):
+                    model_request = ConversationApplication._model_request(
+                        request, RoleTask.SOCIAL_ADJUDICATION, (
+                            ChatMessage("system", system_prompt),
+                            ChatMessage("user", json.dumps(payload, ensure_ascii=False)),
+                        ), schema,
+                    )
+                    return (await self.models.generate(scope, model_request)).normalized_output
+
+                # Use only words this NPC can already say to this listener as
+                # a style sample. No rejected draft, hidden lore or raw diary.
+                voice_sample = " ".join(
+                    row.text for row in autobiography_review or ()
+                    if row.action == "keep" and row.basis == "non_factual" and row.text in final_utterance
+                )[:240]
+                final_utterance = await rephrase_repaired_testimony(
+                    generate_voice, final_utterance, request.text, target.name or "", voice_sample,
+                )
+            final_utterance = drop_redundant_doubt(final_utterance)
         memories = [
             KnowledgeAcquiredEvent(record=KnowledgeRecord(
                 id=uuid5(request.request_id, str(holder)), holder_id=holder, subject_id=speaker,

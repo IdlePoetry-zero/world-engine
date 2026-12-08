@@ -81,6 +81,9 @@ def test_experience_review_keeps_cleared_action_and_voice_when_another_clause_is
     assert safe_autobiography_fallback(reviewed, experience, question="后来结果如何？", candidate=candidate) == (
         "浅滩那块，是我冻的！能说准的就这些。"
     )
+    assert safe_autobiography_fallback(
+        reviewed, experience, question="自己做了什么？后来谁到了？", candidate=candidate, defer_closing=True,
+    ) == "浅滩那块，是我冻的！"
 
 
 def test_only_attributed_declarative_hearsay_is_reported_and_intent_does_not_become_action():
@@ -264,3 +267,32 @@ async def test_null_subject_personal_question_uses_grounded_dialogue_and_one_ret
         assert after.state.current_tick == view.state.current_tick
     finally:
         database.dispose()
+
+
+def test_judging_a_later_check_did_not_occur_needs_evidence():
+    experience = {"settled_actions": [{"evidence_ref": "event:maintenance",
+                  "semantic_type": "settled_action", "basis": "actor_action_receipt",
+                  "text": "我测过轴承的温度。"}]}
+    for basis in ("non_factual", "settled_action"):
+        candidate = "我自己也没再去量过轴承。"
+        reviewed = validate_autobiography_review(candidate, {"sentences": [{
+            "index": 0, "action": "keep", "basis": basis,
+            "evidence_refs": ["event:maintenance"] if basis == "settled_action" else [],
+        }]}, experience=experience)
+        assert reviewed and reviewed[0].action == "replace"
+
+def test_unverified_event_absence_is_not_conversational_uncertainty():
+    experience = {"settled_actions": [{"evidence_ref": "event:maintenance",
+                  "semantic_type": "settled_action", "basis": "actor_action_receipt",
+                  "text": "我测过轴承的温度。"}]}
+    for text in ("后来有没有请我复检，我这边没有这回事。", "That never happened."):
+        for basis in ("non_factual", "settled_action"):
+            judgment = {"sentences": [{"index": 0, "action": "keep", "basis": basis,
+                        "evidence_refs": ["event:maintenance"] if basis == "settled_action" else []}]}
+            reviewed = validate_autobiography_review(text, judgment, experience=experience)
+            assert reviewed and reviewed[0].action == "replace"
+    for text in ("有没有新消息，我说不准。", "我不能说没有这回事。", "如果没有这回事，我就放心了。"):
+        reviewed = validate_autobiography_review(text, {"sentences": [{
+            "index": 0, "action": "keep", "basis": "non_factual", "evidence_refs": [],
+        }]}, experience=experience)
+        assert reviewed and reviewed[0].action == "keep"

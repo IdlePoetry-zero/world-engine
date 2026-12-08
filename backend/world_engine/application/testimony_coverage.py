@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import re
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 from uuid import UUID
 
@@ -51,7 +51,7 @@ _REQUEST_MARKERS = {
     "event_relation": re.compile(r"(?:这(?:与|和).{0,50}(?:有什么|什么)关系|两次.{0,20}(?:关系|联系)|是否(?:同一|有关)|how .{0,40}(?:relate|connect)|same episode)", re.I),
 }
 _UNCERTAINTY = re.compile(
-    r"(?:说不准|说不好|不确定|不知道|不清楚|想不起|记不(?:太)?清|没印象|无法确认|没有依据|"
+    r"(?:说不准|说不好|说不上来|不确定|不知道|不清楚|想不起|记不(?:太)?清|没印象|无法确认|没有依据|"
     r"没收到(?:准信|确切消息|答复|回音)|"
     r"can't tell|cannot tell|not sure|don't know|do not know|can't remember|cannot remember|"
     r"don't recall|do not recall|not certain|can't confirm|cannot confirm)", re.I,
@@ -120,6 +120,20 @@ def complete_testimony_coverage(
     if not requests:
         return original
 
+    # A temporal review may replace an entire clause with "I'm not sure
+    # about that." Once the speaker has just affirmed an older act, anchor
+    # that placeholder to the later connection the player actually asked for.
+    for item in requests:
+        excerpt = item.answered_excerpt
+        if (item.facet == "event_relation" and item.answer_kind == "uncertain"
+                and excerpt in _GENERIC_DOUBTS and excerpt in original
+                and _is_exact_answer_sentence(excerpt, original)
+                and all(other is item or other.answered_excerpt != excerpt for other in requests)):
+            explicit = _relation_doubt(item.scope, question)
+            original = original.replace(excerpt, explicit, 1)
+            requests = [replace(other, answered_excerpt=explicit) if other is item else other for other in requests]
+            break
+
     refusals = _scoped_refusals(selection.get("refused_facets"), question)
     resolved_action_by_scope: dict[tuple[str, str], Mapping[str, Any]] = {}
     if not isinstance(selection.get("retell_event_ref"), str) or not selection.get("retell_event_ref"):
@@ -140,9 +154,51 @@ def complete_testimony_coverage(
                     resolved_action_by_scope[(request.facet, request.scope)] = row
     recovered_actor_actions = list(resolved_action_by_scope.values())
     missing: list[tuple[_FacetRequest, bool]] = []
-    additions: list[tuple[str, str]] = []
+    factual_additions: list[tuple[str, str]] = []
+    nonanswer_additions: list[tuple[str, str]] = []
     supplied_personal_action = False
     for request in requests:
+        # A receipt can cover two acts (e.g. a discussion and an inspection).
+        # Verifying the former must not turn the latter into generic amnesia.
+        if (
+            request.facet == "first_hand_observation"
+            and not recovered_actor_actions
+            and request.answer_kind in {"none", "uncertain", "supported"}
+            and (request.facet, request.scope) not in refusals
+            and not _request_has_explicit_refusal(request, original)
+        ):
+            source = _best_scoped_actor_action(
+                request, question, experience, preferred_refs=previously_cleared_action_refs,
+                speaker_name=speaker_name,
+            )
+            if source and _speaker_action_receipt_covers(request, source):
+                supported = [row for row in review or () if row.action == "keep"
+                             and row.basis == "settled_action" and row.text in original
+                             and tuple(row.evidence_refs) == (source["evidence_ref"],)]
+                if any(_speaker_action_receipt_covers(request, {"text": row.text}) for row in supported):
+                    # The existing spoken clause already describes this concrete
+                    # act. A missed selector slot must not add a denial after it.
+                    continue
+                if supported:
+                    text = _retell_first_person(source["evidence_ref"], experience, speaker_name, question)
+                    if text:
+                        dated = _date_actor_action(text, source, question)
+                        # Both the earlier partial recollection and the missing
+                        # detail came from this single checked, realized act.
+                        first = supported[0]
+                        prior = first.text + first.ending
+                        if prior in original:
+                            original = original.replace(prior, dated, 1)
+                        else:
+                            factual_additions.append((dated, first.text))
+                        recovered_actor_actions.append(source)
+                        excerpt = request.answered_excerpt
+                        if excerpt and _is_exact_answer_sentence(excerpt, original):
+                            linked = [r for r in requests if r is not request and r.answered_excerpt == excerpt]
+                            if linked and all(r.facet == "event_relation" and r.answer_kind == "uncertain"
+                                              for r in linked):
+                                original = original.replace(excerpt, _group_nonanswers(
+                                    [(linked[0], False)], _is_chinese(question)), 1)
         covered_action = next((
             row for row in recovered_actor_actions
             if (request.facet, request.scope) not in refusals
@@ -188,7 +244,7 @@ def complete_testimony_coverage(
         if rendered:
             if request.facet in {"personal_action", "invitation"} and _issued_request(rendered):
                 supplied_personal_action = True
-            additions.append((rendered, _group_nonanswers([(request, False)], _is_chinese(question))))
+            factual_additions.append((rendered, _group_nonanswers([(request, False)], _is_chinese(question))))
         else:
             missing.append((request, refused))
 
@@ -196,11 +252,11 @@ def complete_testimony_coverage(
     # emitting one generic disclaimer after every sentence.
     if supplied_personal_action:
         missing = [(item, refused) for item, refused in missing if refused or item.facet != "personal_action"]
-    additions.extend(
+    nonanswer_additions.extend(
         (_group_nonanswers(group, _is_chinese(question)), _group_nonanswers(group, _is_chinese(question)))
         for group in _group_missing_facets(missing)
     )
-    return _append_parts(original, additions, question)
+    return _compose_testimony_reply(original, factual_additions, nonanswer_additions, question)
 
 
 def _requested_facets(question: str, selection: Mapping[str, Any], answer: str) -> list[_FacetRequest]:
@@ -239,12 +295,20 @@ def _requested_facets(question: str, selection: Mapping[str, Any], answer: str) 
     if asks_open_personal_history(question):
         requests = [
             item for item in requests
-            if not item.facet.startswith("artifact_") or _REQUEST_MARKERS[item.facet].search(question)
+            if (not item.facet.startswith("artifact_") or _REQUEST_MARKERS[item.facet].search(question))
+            and (item.facet != "event_relation" or not _REQUEST_MARKERS["event_relation"].search(question)
+                 or _REQUEST_MARKERS["event_relation"].search(item.scope))
         ]
         for clause in re.findall(r"[^，,；;。.!?！？]+", question):
             if (asks_open_personal_history(clause) and not _REFUSAL.search(answer)
                     and not selection.get("declines") and not any(r.facet == "personal_action" for r in requests)):
                 requests.append(_FacetRequest("personal_action", clause))
+            if (_asks_speaker_to_perform_action(clause) and _action_verb_terms(clause)
+                    and not asks_open_personal_history(clause) and not _REQUEST_MARKERS["event_relation"].search(clause)
+                    and not _REFUSAL.search(answer) and not selection.get("declines")
+                    and not any(r.facet == "first_hand_observation" and (r.scope in clause or clause in r.scope)
+                                for r in requests)):
+                requests.append(_FacetRequest("first_hand_observation", clause))
             if _REQUEST_MARKERS["event_relation"].search(clause) and not any(r.facet == "event_relation" for r in requests):
                 requests.append(_FacetRequest("event_relation", clause))
 
@@ -282,6 +346,8 @@ def _scope_asks_facet(facet: str, scope: str) -> bool:
     # guard for a known over-selection failure: a custody facet must contain
     # an actual question about who/where holds an item, not merely call it
     # "the map you're holding" while asking about its contents.
+    if facet == "invitation" and _REQUEST_MARKERS["event_relation"].search(scope):
+        return bool(re.search(r"谁(?:提出|邀|发起)|who (?:initiated|invited|asked)", scope, re.I))
     if facet == "reported_source":
         matcher = _REQUEST_MARKERS.get(facet)
         if not matcher or not matcher.search(scope):
@@ -623,8 +689,12 @@ def _date_actor_action(text: str, row: Mapping[str, Any], question: str) -> str:
         return text
     if _is_chinese(question):
         when = "今天" if days == 0 else "昨天" if days == 1 else f"{days}天前"
+        # The date already frames this as a remembered episode. Keep the
+        # first-person action, but avoid stacking a second memory preface.
+        text = re.sub(r"^我记得当时是这样[：:]\s*", "", text)
         return f"{when}，{text}"
     when = "today" if days == 0 else "yesterday" if days == 1 else f"{days} days ago"
+    text = re.sub(r"^As I remember it:\s*", "", text, flags=re.I)
     return f"{when}, {text}"
 
 
@@ -845,6 +915,17 @@ def _selected_refs(facet: str, selection: Mapping[str, Any]) -> tuple[str, ...]:
 
 
 def _has_scoped_nonanswer(request: _FacetRequest, answer: str) -> bool:
+    if request.facet == "event_relation" and _issued_request(request.scope):
+        # When even the later invitation is unconfirmed, a speaker can say
+        # that directly. Do not tack on a second generic relationship caveat.
+        for _, sentence in _sentence_spans(answer):
+            if (not any(mark in sentence for mark in ('「', '『', '“', '"'))
+                    and _issued_request(sentence)
+                    and re.search(r"有没有|是否|是不是|\bwhether\b|\bif (?:they|she|he|you)\b", sentence, re.I)
+                    and (_UNCERTAINTY.search(sentence) or re.search(
+                        r"(?:没|没有).{0,9}(?:消息|印象|见闻)|不好凭空|no (?:new )?(?:word|news)", sentence, re.I
+                    ))):
+                return True
     if request.answer_kind in {"uncertain", "refused"} and request.answered_excerpt:
         excerpt = request.answered_excerpt
         marker = _REFUSAL if request.answer_kind == "refused" else _UNCERTAINTY
@@ -1056,6 +1137,17 @@ def _group_missing_facets(missing: list[tuple[_FacetRequest, bool]]) -> list[lis
     return list(groups.values())
 
 
+_GENERIC_DOUBTS = {"这件事我现在说不准。", "这事我说不准。", "I’m not sure about that.", "I'm not sure about that."}
+
+
+def _relation_doubt(scope: str, question: str) -> str:
+    if _is_chinese(question):
+        return ("你问的邀约跟那回有没有关系，我说不好。" if _issued_request(scope)
+                else "这两件事有什么联系，我说不好。")
+    return ("I couldn't say whether the invitation had anything to do with that."
+            if _issued_request(scope) else "I couldn't say how the two were connected.")
+
+
 def _group_nonanswers(group: list[tuple[_FacetRequest, bool]], chinese: bool) -> str:
     facets = {request.facet for request, _ in group}
     refused = all(is_refused for _, is_refused in group)
@@ -1092,7 +1184,8 @@ def _group_nonanswers(group: list[tuple[_FacetRequest, bool]], chinese: bool) ->
         if "follow_up_intent" in facets:
             return "接下来具体怎么做" + ("我不想谈。" if refused else "，我现在说不准。")
         if "event_relation" in facets:
-            return "这两次行动之间的关系" + ("我不愿讨论。" if refused else "，我现在说不准。")
+            scope = next(request.scope for request, _ in group if request.facet == "event_relation")
+            return "这两件事有什么联系，我不愿谈。" if refused else _relation_doubt(scope, "中文")
         return "这部分" + ("我不愿谈。" if refused else "我现在说不准。")
 
     if facets & {"artifact_description", "artifact_custody", "artifact_editing"}:
@@ -1126,27 +1219,143 @@ def _group_nonanswers(group: list[tuple[_FacetRequest, bool]], chinese: bool) ->
     return "That part" + (" is not something I want to discuss." if refused else " is not clear to me.")
 
 
-def _append_parts(answer: str, additions: list[tuple[str, str]], question: str) -> str:
-    chinese = _is_chinese(question)
+def _compose_testimony_reply(
+    answer: str,
+    factual_additions: list[tuple[str, str]],
+    nonanswer_additions: list[tuple[str, str]],
+    question: str,
+) -> str:
+    """Place recovered facts before unresolved scopes and conversational closers.
+
+    The original wording stays intact. We only choose insertion points for
+    evidence-backed additions and generated nonanswers, so an uncertainty or
+    refusal keeps its original meaning and voice.
+    """
     existing = _fit_whole_clauses(answer.strip(), 4000)
-    if existing and len(existing) < 4000 and not existing.endswith(("。", "！", "？", ".", "!", "?", "」", "』", "”", '"')):
-        existing += "。" if chinese else "."
+    if factual_additions:
+        existing = _insert_parts(
+            existing, factual_additions, _first_nonanswer_or_closer(existing), question,
+        )
+    if nonanswer_additions:
+        existing = _insert_parts(
+            existing, nonanswer_additions, _first_closer(existing), question,
+        )
+    return drop_redundant_doubt(existing)
+
+
+def drop_redundant_doubt(existing: str) -> str:
+    # A generic temporal-review placeholder adds no further information
+    # when the speaker already states the specific remaining uncertainty.
+    spans = [(match.start(), match.group()) for match in
+             re.finditer(r"[^。！？.!?；;]+(?:[。！？.!?；;]+|$)", existing)]
+    if any(line.strip() not in _GENERIC_DOUBTS and _UNCERTAINTY.search(line) and
+           _quote_safe_insertion_offset(existing, start) == start for start, line in spans):
+        for start, line in reversed(spans):
+            if line.strip() in _GENERIC_DOUBTS and _quote_safe_insertion_offset(existing, start) == start:
+                prefix = existing[:start]
+                if prefix.endswith(("；", ";")):
+                    prefix = prefix[:-1] + ("。" if prefix.endswith("；") else ".")
+                existing = prefix + existing[start + len(line):]
+    return existing
+
+
+def _insert_parts(
+    answer: str,
+    additions: list[tuple[str, str]],
+    offset: int,
+    question: str,
+) -> str:
+    """Insert complete, deduplicated parts at an answer boundary within the cap."""
+    chinese = _is_chinese(question)
     separator = "" if chinese else " "
+    existing = _fit_whole_clauses(answer.strip(), 4000)
+    offset = min(max(offset, 0), len(existing))
+    before, after = existing[:offset].rstrip(), existing[offset:].lstrip()
+    terminal_punctuation = ("。", "！", "？", ".", "!", "?", "」", "』", "”", '"')
+    if before and not before.endswith(terminal_punctuation):
+        before += "。" if chinese else "."
+
+    def punctuate(value: str) -> str:
+        if value and not value.endswith(terminal_punctuation):
+            return value + ("。" if chinese else ".")
+        return value
+
     rendered: list[str] = []
-    current_length = len(existing)
+
+    def join(values: Sequence[str]) -> str:
+        parts = [part for part in (before, separator.join(values), after) if part]
+        return separator.join(parts)
+
     for text, compact in additions:
         value = text.strip()
         if not value or value in existing or any(value == old for old in rendered):
             continue
-        next_length = current_length + (len(separator) if current_length else 0) + len(value)
-        if next_length > 4000:
-            value = compact.strip()
-            next_length = current_length + (len(separator) if current_length else 0) + len(value)
-            if not value or next_length > 4000:
+        value = punctuate(value)
+        if len(join([*rendered, value])) > 4000:
+            value = punctuate(compact.strip())
+            if not value or value in existing or any(value == old for old in rendered):
+                continue
+            if len(join([*rendered, value])) > 4000:
                 continue
         rendered.append(value)
-        current_length = next_length
-    return f"{existing}{separator if existing and rendered else ''}{separator.join(rendered)}" if rendered else existing
+    return join(rendered) if rendered else existing
+
+
+def _sentence_spans(value: str) -> list[tuple[int, str]]:
+    return [
+        (match.start(), match.group())
+        for match in re.finditer(r".+?(?:[。！？.!?]+[」』”\"']*|$)", value, flags=re.S)
+        if match.group().strip()
+    ]
+
+
+_REPLY_CLOSER = re.compile(
+    r"(?:能说准的就这些|能说的就这些|能确认的就这些|我能告诉你的就这些|"
+    r"that's all (?:i (?:can (?:say|tell you|confirm)|know|remember)|there is)|"
+    r"that is all (?:i (?:can (?:say|tell you|confirm)|know|remember)|there is))",
+    re.I,
+)
+
+
+def _first_nonanswer_or_closer(answer: str) -> int:
+    for start, sentence in _sentence_spans(answer):
+        if (
+            _REPLY_CLOSER.search(sentence)
+            or _UNCERTAINTY.search(sentence)
+            or _NO_FIRSTHAND.search(sentence)
+            or _REFUSAL.search(sentence)
+        ):
+            return _quote_safe_insertion_offset(answer, start)
+    return len(answer)
+
+
+def _first_closer(answer: str) -> int:
+    for start, sentence in _sentence_spans(answer):
+        if _REPLY_CLOSER.search(sentence):
+            return _quote_safe_insertion_offset(answer, start)
+    return len(answer)
+
+
+def _quote_safe_insertion_offset(answer: str, offset: int) -> int:
+    """Keep insertions outside a quoted passage, even after its first sentence."""
+    opening = _open_quote_start(answer, offset)
+    if opening is None:
+        return offset
+    for start, sentence in _sentence_spans(answer):
+        if start <= opening < start + len(sentence):
+            return start
+    return opening
+
+
+def _open_quote_start(value: str, offset: int) -> int | None:
+    pairs = {"「": "」", "『": "』", "“": "”", "‘": "’", '"': '"'}
+    stack: list[tuple[str, int]] = []
+    for index, char in enumerate(value[:offset]):
+        if stack and char == stack[-1][0]:
+            stack.pop()
+        elif char in pairs:
+            stack.append((pairs[char], index))
+    return stack[-1][1] if stack else None
 
 
 def _fit_whole_clauses(value: str, limit: int) -> str:

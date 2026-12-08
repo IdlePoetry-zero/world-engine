@@ -1,0 +1,110 @@
+{
+  "method": "Original pre-question states and real upstream outputs fixed; release dialogue code run again, optional final voice proposal and independent audit made fresh DeepSeek Flash calls.",
+  "branches": {
+    "intervene-3": {
+      "answer": "红美铃：「哎呀，行，我就照我记得的说。十天前我确实跟琪露诺提过旧约，蹲下去敲了敲冰、试了试厚度，说好等冰层真正冻实再按符卡规矩比一场；我还叮嘱她别让冰面扩到送茶车走的那条道上。你问的邀约跟那回有没有关系，我说不好。」",
+      "previous": "红美铃：「哎呀，行，我就照我记得的说。十天前我确实跟琪露诺提过旧约，蹲下去敲了敲冰、试了试厚度，说好等冰层真正冻实再按符卡规矩比一场。哦，我还叮嘱她别让冰面扩到送茶车走的那条道上。能说准的就这些。这两次行动之间的关系，我现在说不准。」",
+      "inputs_consumed": 7,
+      "expected": 7,
+      "hash": "b918da85c302fa549e039ef1c841fe4c822bb2aaf3a3451ef77e60ccbe1cf393",
+      "cloud_voice_stages": [
+        {
+          "schema": [
+            "reply"
+          ],
+          "result": {
+            "reply": "哎呀，行，我就照我记得的说。十天前我确实跟琪露诺提过旧约，蹲下去敲了敲冰、试了试厚度，说好等冰层真正冻实再按符卡规矩比一场；我还叮嘱她别让冰面扩到送茶车走的那条道上。你问的邀约跟那回有没有关系，我说不好。"
+          },
+          "input": "哎呀，行，我就照我记得的说。十天前我确实跟琪露诺提过旧约，蹲下去敲了敲冰、试了试厚度，说好等冰层真正冻实再按符卡规矩比一场。哦，我还叮嘱她别让冰面扩到送茶车走的那条道上。你问的邀约跟那回有没有关系，我说不好。"
+        },
+        {
+          "schema": [
+            "no_omission",
+            "no_addition",
+            "same_roles_and_timing",
+            "same_scope_and_attribution",
+            "same_uncertainty_and_stance",
+            "quotes_preserved",
+            "natural_voice",
+            "ambiguous"
+          ],
+          "result": {
+            "no_omission": true,
+            "no_addition": true,
+            "same_roles_and_timing": true,
+            "same_scope_and_attribution": true,
+            "same_uncertainty_and_stance": true,
+            "quotes_preserved": true,
+            "natural_voice": true,
+            "ambiguous": false
+          },
+          "input": "哎呀，行，我就照我记得的说。十天前我确实跟琪露诺提过旧约，蹲下去敲了敲冰、试了试厚度，说好等冰层真正冻实再按符卡规矩比一场。哦，我还叮嘱她别让冰面扩到送茶车走的那条道上。你问的邀约跟那回有没有关系，我说不好。"
+        }
+      ]
+    },
+    "away-3": {
+      "answer": "红美铃：「这事我按记得的说：10天前我笑着向琪露诺提起旧约，蹲下敲冰测厚，约定等冰层真正冻实再按符卡规矩比一场，还叮嘱她别让冰面延伸到送茶车的道上；要说是同一码事，我自己也说不准。」",
+      "previous": "红美铃：「这事我按记得的说。要说是同一码事，我自己也说不准。能说准的就这些。10天前，我记得当时是这样：我笑着向琪露诺提起旧约，蹲下敲冰测厚，约定等冰层真正冻实再按符卡规矩比一场，还叮嘱她别让冰面延伸到送茶车的道上。」",
+      "inputs_consumed": 8,
+      "expected": 8,
+      "hash": "0e4592f615b6d54d4675dc61452175060a1ab880c244c088dd2b06f846831267",
+      "cloud_voice_stages": [
+        {
+          "schema": [
+            "reply"
+          ],
+          "result": {
+            "reply": "这事我按记得的说：10天前我笑着向琪露诺提起旧约，蹲下敲冰测厚，约定等冰层真正冻实再按符卡规矩比一场，还叮嘱她别让冰面延伸到送茶车的道上；要说是同一码事，我自己也说不准。"
+          },
+          "input": "这事我按记得的说。10天前，我笑着向琪露诺提起旧约，蹲下敲冰测厚，约定等冰层真正冻实再按符卡规矩比一场，还叮嘱她别让冰面延伸到送茶车的道上。要说是同一码事，我自己也说不准。"
+        },
+        {
+          "schema": [
+            "no_omission",
+            "no_addition",
+            "same_roles_and_timing",
+            "same_scope_and_attribution",
+            "same_uncertainty_and_stance",
+            "quotes_preserved",
+            "natural_voice",
+            "ambiguous"
+          ],
+          "result": {
+            "no_omission": true,
+            "no_addition": true,
+            "same_roles_and_timing": true,
+            "same_scope_and_attribution": true,
+            "same_uncertainty_and_stance": true,
+            "quotes_preserved": true,
+            "natural_voice": true,
+            "ambiguous": false
+          },
+          "input": "这事我按记得的说。10天前，我笑着向琪露诺提起旧约，蹲下敲冰测厚，约定等冰层真正冻实再按符卡规矩比一场，还叮嘱她别让冰面延伸到送茶车的道上。要说是同一码事，我自己也说不准。"
+        }
+      ]
+    }
+  },
+  "shared_ledger": {
+    "provider": "deepseek",
+    "model": "deepseek-flash",
+    "round_id": "gensokyo-compound-followup-2026-12",
+    "provider_calls": 881,
+    "settled_calls": 880,
+    "uncertain_calls": 1,
+    "pending_calls": 0,
+    "rejected_calls": 0,
+    "usage_reported_calls": 877,
+    "usage_trace_rows": 881,
+    "settled_calls_without_usage": 3,
+    "input_tokens": 2693522,
+    "output_tokens": 142152,
+    "settled_cost_cny": 6.556416,
+    "uncertain_or_pending_max_cny": 2.121728,
+    "cap_cny": 20.0,
+    "remaining_cny": 11.321856,
+    "roles": {
+      "intent": 121,
+      "social_adjudication": 760
+    }
+  }
+}

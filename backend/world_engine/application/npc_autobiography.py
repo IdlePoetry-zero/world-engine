@@ -277,6 +277,25 @@ def has_explicit_navigation_request(text: str) -> bool:
     return isinstance(text, str) and bool(_EXPLICIT_NAVIGATION_REQUEST.search(text))
 
 
+# An asserted absence is a factual claim even when the speaker adds a
+# conversational lead-in. Match whole clauses so quotes, hypotheticals and
+# "I cannot say that never happened" remain available to the character.
+_EVENT_ABSENCE = re.compile(
+    r"(?:^|[，,。.!！；;：:])\s*(?:我这(?:边|儿)|在我这(?:边|儿))?(?:根本|确实|肯定)?"
+    r"(?:没有|没|并无)(?:这回事|这档事|这件事)(?=\s*(?:$|[，,。.!！；;]))|"
+    r"(?:^|[,.!;:])\s*(?:that|it) (?:never happened|did not happen|didn['’]t happen)"
+    r"(?=\s*(?:$|[,.!;]))", re.I,
+)
+
+
+_LATER_SELF_NONACTION = re.compile(
+    r"我(?:自己|本人)?(?:也|后来|之后|此后)?(?:没再|没有再)(?:去|亲自)?"
+    r"(?:量|测|查|验|看|问|访|去|写|改|联系|参加)|"
+    r"\bI (?:haven['’]t|have not|didn['’]t|did not) (?:check(?:ed)?|measur(?:e|ed)|inspect(?:ed)?|visit(?:ed)?|contact(?:ed)?|attend(?:ed)?)"
+    r"\b.{0,32}\bagain\b", re.I,
+)
+
+
 def contains_autobiographical_assertion(text: str) -> bool:
     """Detect a specific first-person past action, report, plan, or artifact action."""
     if not isinstance(text, str) or not text.strip():
@@ -292,7 +311,8 @@ def contains_autobiographical_assertion(text: str) -> bool:
         r"(?:别|不要)(?:把我(?:算成|当作|算作)|(?:以为|当成?)我)(?:已经|就)?(?:答应|同意|接受)了?",
         "", text,
     )
-    return bool(_CHINESE_ACTION_ASSERTION.search(assertion_text) or _ENGLISH_ACTION_ASSERTION.search(assertion_text))
+    return bool(_CHINESE_ACTION_ASSERTION.search(assertion_text) or _ENGLISH_ACTION_ASSERTION.search(assertion_text)
+                or _LATER_SELF_NONACTION.search(assertion_text) or _EVENT_ABSENCE.search(assertion_text))
 
 
 def contains_categorical_self_experience_denial(text: str) -> bool:
@@ -509,6 +529,7 @@ def safe_autobiography_fallback(
     *,
     question: str,
     candidate: str,
+    defer_closing: bool = False,
 ) -> str:
     """Keep cleared wording and make uncertainty refer to what remains unknown."""
     is_chinese = _contains_cjk(question)
@@ -518,7 +539,7 @@ def safe_autobiography_fallback(
     answer = ("" if is_chinese else " ").join(preserved).strip().rstrip("，,；;：:— ")
     if not answer.endswith(("。", "！", "？", ".", "!", "?")):
         answer += "。" if is_chinese else "."
-    if any(row.action == "replace" for row in review or ()):
+    if not defer_closing and any(row.action == "replace" for row in review or ()):
         answer += "能说准的就这些。" if is_chinese else " That’s as much as I can vouch for."
     return answer
 
@@ -615,6 +636,12 @@ def _valid_witnessed_action_source(row: Mapping[str, Any]) -> bool:
 def _settled_action_supports_sentence(
     candidate: str, source: Mapping[str, Any], experience: Mapping[str, Any],
 ) -> bool:
+    if _EVENT_ABSENCE.search(candidate) and not _EVENT_ABSENCE.search(str(source.get("text", ""))):
+        return False
+    if _LATER_SELF_NONACTION.search(candidate) and not re.search(
+        r"没(?:有)?再|未再|did(?:n['’]t| not)|ha(?:s|ve)(?:n['’]t| not)", str(source.get("text", "")), re.I,
+    ):
+        return False
     if source.get("basis") == "pair_meeting_attendance":
         return _pair_attendance_supports_sentence(candidate, source, experience)
     if _RECIPIENT_EXECUTION_CLAIM.search(candidate):
