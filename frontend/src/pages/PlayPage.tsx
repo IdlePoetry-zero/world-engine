@@ -1,4 +1,4 @@
-import type { SceneDraftSource } from '../sceneDraft'
+import { sceneObservationFocusId, type SceneDraftSource } from '../sceneDraft'
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent, RefObject } from 'react'
 import type { DraftControl, JobStatusRecord, SceneCreditAction, SceneRecordAction } from '../api/client'
@@ -67,7 +67,7 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
   const [mode, setMode] = useState<Mode>('auto')
   const input = draftText
   const setInput = onDraftTextChange
-  const [sceneDraft, setSceneDraft] = useState<{ source: SceneDraftSource; sceneKey: string; mode: Mode } | null>(null)
+  const [sceneDraft, setSceneDraft] = useState<{ source: SceneDraftSource; sceneKey: string; mode: Mode; text: string } | null>(null)
   const [messages, setMessages] = useState<GameMessage[]>([])
   const [conversationLoad, setConversationLoad] = useState<{ key: string; conversation?: Conversation; error?: string } | null>(null)
   const [conversationAttempt, setConversationAttempt] = useState(0)
@@ -117,6 +117,7 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
     ? { jobId: job.jobId, worldId: job.worldId, branchId: job.branchId, actorId: job.actorId }
     : null
   const people = useMemo(() => Object.values(state?.entities ?? {}).filter((entity) => entity.kind === 'character' || entity.kind === 'person') as CharacterEntity[], [state?.entities])
+  const arrangementContacts = people.filter((person) => person.id !== playerId && person.status === 'active')
   const shipments = state?.own_shipments ?? []
   const shipmentReliefOptions = state?.shipment_relief_options
   const localWorkPostings = state?.local_work_postings
@@ -185,6 +186,14 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
       : sceneDraft.source.kind === 'followup'
       ? traveling || !sceneDraftFollowup || sceneDraftFollowupPerson?.location_id !== playerPlaceId
         || sceneDraftFollowupPerson?.status !== 'active'
+      : sceneDraft.source.kind === 'observation'
+      ? !state?.local_ambient_observations?.some((entry) => entry.id === sceneDraft.source.id)
+        && !state?.scene_revisit?.observations.some((entry) => entry.id === sceneDraft.source.id)
+        && !state?.scene_continuity?.since_return?.some((entry) => entry.id === sceneDraft.source.id)
+        && !state?.scene_continuity?.continuing_matters?.some((entry) => entry.id === sceneDraft.source.id && entry.kind === 'local_observation')
+      : sceneDraft.source.kind === 'continuity'
+      ? state?.scene_continuity?.location_id !== playerPlaceId
+        || !state?.scene_continuity?.continuing_matters?.some((entry) => entry.id === sceneDraft.source.id)
       : !state?.available_case_anchors?.some((entry) => entry.anchor_id === sceneDraft.source.id
         && !state.case_files?.some((file) => file.case_id === entry.case_id))))
 
@@ -439,11 +448,13 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
     if (scene && (!canPrepareSceneDraft || input.trim() || (scene.mode === 'action' && !characterCanAct))) return
     if (!scene && !close && (!input.trim() || sceneDraftStale)) return
     const text = scene?.text ?? (close ? (draft.operation === 'confirm' ? '确认执行这份草稿。' : '取消这份草稿。') : input.trim())
+    const observationFocusId = scene || draft ? undefined : sceneObservationFocusId(sceneDraft?.source ?? null, sceneDraft?.text ?? '', input, modeForActor)
     const request: MessageRequest = {
       request_id: crypto.randomUUID(), world_id: world.world_id, branch_id: branchId,
       session_id: conversation.session_id, actor_id: conversation.actor_id,
       expected_state_version: view?.branch.state_version ?? world.state_version,
       mode: draft ? 'action' : modeForActor, text, profile, draft, ...scene,
+      ...(observationFocusId ? { scene_observation: { focus_id: observationFocusId } } : {}),
     }
     setMessages((current) => [...current, { id: `local-${request.request_id}`, role: 'player', content: text, source: 'local', delivery: 'pending' }])
     if (!close) {
@@ -525,13 +536,18 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
     setMode(draftMode)
     const trimmedCurrent = input.trim()
     const trimmedNext = text.trim()
-    if (!trimmedCurrent || sceneDraft !== null || trimmedCurrent === trimmedNext) {
+    const preservingUserText = Boolean(trimmedCurrent && sceneDraft === null && trimmedCurrent !== trimmedNext)
+    const preparedText = !trimmedCurrent || sceneDraft !== null || trimmedCurrent === trimmedNext
+      ? text
+      : `${input.trimEnd()}\n${text}`
+    if (preparedText === text) {
       setInput(text)
     } else {
-      setInput(`${input.trimEnd()}\n${text}`)
+      setInput(preparedText)
       onNotice({ kind: 'info', text: '已保留你输入的内容，并在末尾补充了新的操作草稿。' })
     }
-    setSceneDraft(source ? { source, sceneKey, mode: draftMode } : null)
+    const boundSource = source?.kind === 'observation' && preservingUserText ? undefined : source
+    setSceneDraft(boundSource ? { source: boundSource, sceneKey, mode: draftMode, text: preparedText } : null)
     composer.current?.focus()
   }
   const prepareActionDraft = (text: string, action?: SceneRecordAction) => action
@@ -621,8 +637,9 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
               scene?.focus({ preventScroll: true })
               scene?.scrollIntoView({ block: 'start' })
             }}>返回现场</button>
-            <button type="button" className="scene-journey-link" data-traveling={traveling} aria-controls="play-journey-tools" onClick={openJourneyStatus}>
-              <Icon name="clock" size={15} />{traveling ? '行程进度' : '长行动'}
+            <button type="button" className="scene-journey-link" data-traveling={traveling} aria-controls="play-journey-tools"
+              aria-label={traveling ? '查看行程进度、暂停原因与选择' : '打开时间推进和长行动'} onClick={openJourneyStatus}>
+              <Icon name="clock" size={15} />{traveling ? '行程状态' : '时间与行动'}
             </button>
             <button type="button" className="icon-button quiet-button" aria-label="复制对话" title="复制对话" onClick={async () => {
               try {
@@ -757,7 +774,10 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
           profileError={profileError}
           onRetryProfile={() => setProfileAttempt((attempt) => attempt + 1)}
           onModeChange={setMode}
-          onInputChange={(next) => { setInput(next); if (!next.trim()) setSceneDraft(null) }}
+          onInputChange={(next) => {
+            setInput(next)
+            if (!next.trim() || (sceneDraft?.source.kind === 'observation' && next !== sceneDraft.text)) setSceneDraft(null)
+          }}
           onInputKey={onInputKey}
           onSend={() => { void send() }}
           onPrepare={() => { void send({ operation: 'prepare' }) }}
@@ -773,7 +793,7 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
         <section className="scene-tool-group" aria-labelledby="scene-tools-journey">
           <h3 id="scene-tools-journey">行动与调查</h3>
           {worldId && <div className="scene-journey-status" role="group" aria-labelledby="long-action-title" tabIndex={-1} ref={journeyStatus}>
-            <LongActionPanel worldId={worldId} branchId={branchId} currentTick={view?.branch.current_tick ?? world.current_tick} stateVersion={view?.branch.state_version ?? world.state_version} daySeconds={view?.state.calendar?.day_seconds} yearDays={view?.state.calendar?.year_days} travelOptions={state?.travel_options} travelDraftControls={travelDraftControls} itineraryRouteOptions={state?.itinerary_route_options} currentPlaceId={playerPlaceId} ownActiveTravel={state?.own_active_travel} ownStudySkills={state?.own_study_skills} ownWorkAssignments={state?.own_work_assignments} marketOffers={marketOffers} marketCurrency={marketCurrency} actorId={playerId} chatLongActionJob={chatLongActionJob} profile={profile} profileLoading={profileLoading} profileError={profileError} disabled={loading || Boolean(viewError) || !view || !playerId || !characterCanAct || departureHeld} onRefresh={onRefresh} onNotice={onNotice} />
+            <LongActionPanel worldId={worldId} branchId={branchId} currentTick={view?.branch.current_tick ?? world.current_tick} stateVersion={view?.branch.state_version ?? world.state_version} daySeconds={view?.state.calendar?.day_seconds} yearDays={view?.state.calendar?.year_days} travelOptions={state?.travel_options} travelDraftControls={travelDraftControls} itineraryRouteOptions={state?.itinerary_route_options} currentPlaceId={playerPlaceId} ownActiveTravel={state?.own_active_travel} visibleContacts={arrangementContacts} ownStudySkills={state?.own_study_skills} ownWorkAssignments={state?.own_work_assignments} marketOffers={marketOffers} marketCurrency={marketCurrency} actorId={playerId} chatLongActionJob={chatLongActionJob} profile={profile} profileLoading={profileLoading} profileError={profileError} disabled={loading || Boolean(viewError) || !view || !playerId || !characterCanAct || departureHeld} onRefresh={onRefresh} onNotice={onNotice} />
           </div>}
           <div className="scene-journey-status" role="group" aria-label="调查日志" tabIndex={-1} ref={investigationStatus}>
             <InvestigationJournal

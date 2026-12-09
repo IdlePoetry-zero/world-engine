@@ -13,7 +13,7 @@ const server = await createServer({
   server: { middlewareMode: true, ws: false },
 })
 after(() => server.close())
-const { sceneFollowupDraft } = await server.ssrLoadModule('/src/sceneDraft.ts')
+const { sceneContinuityDraft, sceneFollowupDraft, sceneObservationDraft, sceneObservationFocusId, scenePersonLifeQuestionDraft } = await server.ssrLoadModule('/src/sceneDraft.ts')
 const { PlaySceneCard } = await server.ssrLoadModule('/src/components/PlaySceneCard.tsx')
 
 const projection = {
@@ -74,12 +74,20 @@ function render(state, props = {}) {
 
 test('scene displays only known local mood, relationship labels and macro history', () => {
   const html = render(projection)
+  assert.match(html, /场景层.*aria-pressed="true" aria-controls="[^"]+-present"/s)
+  assert.match(html, /aria-controls="[^"]+-action"/)
+  assert.match(html, /aria-controls="[^"]+-memory"/)
+  assert.match(html, /id="[^"]+-present" class="play-scene-layer-panel" aria-label="此刻现场"[^>]*>/)
+  assert.doesNotMatch(html.match(/<section id="[^"]+-present"[^>]*>/)?.[0] ?? '', /hidden=/)
+  assert.match(html, /aria-label="行动与去处"[^>]*hidden=""/)
+  assert.match(html, /aria-label="记忆与变化"[^>]*hidden=""/)
   for (const text of ['市集', '与店员交谈', '摊位打烊前询价', '准备交谈', '往返至少半小时',
     '可能在打烊前留下报价', '世界历第 1 年第 2 日 00:05:00', '未签名的便条',
     '建立私人案卷', '编辑调查行动', '找到失物', '车站', '1 日 10 分钟',
     '心境 · 心怀期待', '心境 · 有些疲惫', '繁荣', '62/100',
     '河堤修缮', '进度 2/6', '旧桥坍塌', '市集往来的桥梁已坍塌。']) assert.ok(html.includes(text), text)
   assert.ok(html.includes('关系 · 挚友'))
+  assert.ok(html.includes('向店员问问近况'))
   assert.ok(html.includes('感激'))
   assert.ok(!html.includes('远方的人'))
   assert.ok(!html.includes('远方心境'))
@@ -88,6 +96,26 @@ test('scene displays only known local mood, relationship labels and macro histor
   assert.ok(!html.includes('未来可能发生的事'))
   assert.ok(!html.includes('归还借书'))
   assert.ok(!html.includes('当前状态'))
+})
+
+test('present people offer a non-leading, editable everyday conversation prompt', () => {
+  const draft = scenePersonLifeQuestionDraft({ id: 'clerk-id', name: '店员' })
+  assert.deepEqual(draft, {
+    mode: 'roleplay',
+    text: '我问「店员」：“最近过得怎么样？要是愿意，能聊聊你这几天亲自做过的一件事吗？”',
+    source: { kind: 'person', id: 'clerk-id' },
+  })
+  assert.match(render(projection), /向店员问问近况/)
+})
+
+test('the action layer retains a direct time-control entry when route submission is unavailable', () => {
+  const html = render(projection, { canPlanRoute: false })
+  assert.match(html, /时间推进与暂停/)
+  assert.match(html, /自由输入/)
+  const labelIndex = html.indexOf('时间推进与暂停')
+  const buttonStart = html.lastIndexOf('<button', labelIndex)
+  const buttonEnd = html.indexOf('</button>', labelIndex) + '</button>'.length
+  assert.doesNotMatch(html.slice(buttonStart, buttonEnd), /disabled/)
 })
 
 test('scene return shows local people and follow-ups with source, date and a roleplay draft affordance', () => {
@@ -104,9 +132,11 @@ test('scene return shows local people and follow-ups with source, date and a rol
   const peopleIndex = html.indexOf('在场人物')
   const followupsIndex = html.indexOf('可追问事项')
   const freeInputIndex = html.indexOf('自由输入')
-  assert.ok(peopleIndex > -1 && followupsIndex > peopleIndex && freeInputIndex > followupsIndex)
+  assert.ok(peopleIndex > -1 && followupsIndex > peopleIndex && freeInputIndex > -1 && freeInputIndex < peopleIndex)
   for (const text of ['她刚才提到有位戴蓝帽子的客人来过。', '来源 · 刚才的交谈',
-    '世界历第 1 年第 2 日 00:05:00', '那位戴蓝帽子的客人还说了什么？', '编辑角色扮演提问']) assert.ok(html.includes(text), text)
+    '世界历第 1 年第 2 日 00:05:00', '准备追问']) assert.ok(html.includes(text), text)
+  assert.ok(!html.includes('那位戴蓝帽子的客人还说了什么？'))
+  assert.ok(!html.includes('<blockquote>'))
 
   assert.deepEqual(sceneFollowupDraft(followup), {
     mode: 'roleplay',
@@ -125,7 +155,7 @@ test('follow-ups are limited to people at the current place and old projections 
   assert.doesNotMatch(html, /远方话题|远方的问题|来源 · 交谈/)
 
   const oldHtml = render({ ...projection, scene_followups: undefined })
-  assert.match(oldHtml, /在场人物.*可追问事项.*自由输入/s)
+  assert.match(oldHtml, /自由输入.*在场人物.*可追问事项/s)
   assert.match(oldHtml, /目前没有可追问事项/)
 })
 
@@ -137,11 +167,64 @@ test('a return revisit shows the departure period and currently visible observat
   }
   const html = render({ ...projection, scene_revisit: revisit })
   assert.match(html, /此次回访.*离开 世界历第 1 年第 2 日 00:00:00 · 返回 世界历第 1 年第 2 日 00:05:00/s)
-  assert.match(html, /仍可见的现场现象.*柜台边多了一张新告示。/s)
+  assert.match(html, /回来后仍能看到.*柜台边多了一张新告示。/s)
 
   const noObservationHtml = render({ ...projection, scene_revisit: { ...revisit, observations: [] } })
   assert.match(noObservationHtml, /此次回访.*离开 世界历第 1 年第 2 日 00:00:00 · 返回 世界历第 1 年第 2 日 00:05:00/s)
-  assert.doesNotMatch(noObservationHtml, /仍可见的现场现象|没有新的现场现象/)
+  assert.doesNotMatch(noObservationHtml, /回来后仍能看到|没有新的现场现象/)
+})
+
+test('visible scene changes become editable, player-only observation questions', () => {
+  const observation = { id: 'notice-id', title: '柜台边多了一张新告示。', description: '告示上写着今晚停电检修。' }
+  const html = render({ ...projection, local_ambient_observations: [{ ...observation, start_tick: '72300' }] })
+  assert.match(html, /此刻可见的变化.*柜台边多了一张新告示.*告示上写着今晚停电检修.*问问这项变化/s)
+  assert.deepEqual(sceneObservationDraft(observation), {
+    mode: 'ask_gm',
+    text: '我注意到「柜台边多了一张新告示。」：告示上写着今晚停电检修。根据我目前知道的情况，这是什么？',
+    source: { kind: 'observation', id: 'notice-id' },
+  })
+  const focusedDraft = sceneObservationDraft(observation)
+  assert.equal(sceneObservationFocusId(focusedDraft.source, focusedDraft.text, focusedDraft.text, 'ask_gm'), 'notice-id')
+  assert.equal(sceneObservationFocusId(focusedDraft.source, focusedDraft.text, `${focusedDraft.text} 还有这个细节`, 'ask_gm'), undefined)
+  assert.equal(sceneObservationFocusId(focusedDraft.source, focusedDraft.text, focusedDraft.text, 'roleplay'), undefined)
+})
+
+test('continuity adds a proved previous visit, return notices and known matters without exposing IDs', () => {
+  const continuity = {
+    location_id: 'market',
+    previous_visit: { arrival_tick: '70000', departure_tick: '71000' },
+    return_window: { departure_tick: '72000', arrival_tick: '72300' },
+    since_return: [{ id: 'notice-id', title: '店门换了新锁。', description: '锁匠贴了值守时段。', observed_tick: '72200' }],
+    scene_comparison: {
+      as_of_tick: '71000', current_tick: '72300', comparison_scope: ['visible_people', 'visible_items'],
+      previously_visible_people: [{ id: 'old-person-id', name: '先前在场的人' }],
+      currently_visible_people: [{ id: 'clerk', name: '店员' }],
+      newly_visible_people: [{ id: 'clerk', name: '店员' }],
+      no_longer_visible_people: [{ id: 'old-person-id', name: '先前在场的人' }],
+      previously_visible_items: [{ id: 'old-item-id', name: '旧告示架' }],
+      currently_visible_items: [{ id: 'new-item-id', name: '蓝色木箱' }],
+      newly_visible_items: [{ id: 'new-item-id', name: '蓝色木箱' }],
+      no_longer_visible_items: [{ id: 'old-item-id', name: '旧告示架' }],
+      evidence_ids: ['departure-event-id'],
+    },
+    continuing_matters: [{
+      id: 'known-topic-id', kind: 'discovered_topic', title: '失物的去向', summary: '店员提到昨晚的清扫队。',
+      updated_tick: '72300', evidence_ids: ['evidence-id'], people: [{ id: 'clerk', name: '店员', role: 'participant' }],
+      followup: { mode: 'ask_gm', text: '根据我掌握的线索，清扫队把失物送去了哪里？' },
+    }],
+  }
+  const html = render({ ...projection, scene_continuity: continuity }, { clockTick: 72300n })
+  for (const text of ['记得与变化', '上次停留', '回来后仍能看到', '店门换了新锁。', '锁匠贴了值守时段。',
+    '现场可见差异', '现在可见', '蓝色木箱', '上次离开前可见', '先前在场的人', '旧告示架',
+    '仍在继续', '失物的去向', '店员', '询问这件事']) assert.ok(html.includes(text), text)
+  assert.ok(!html.includes('known-topic-id'))
+  assert.ok(!html.includes('evidence-id'))
+  assert.ok(!html.includes('departure-event-id'))
+  assert.deepEqual(sceneContinuityDraft(continuity.continuing_matters[0]), {
+    mode: 'ask_gm',
+    text: '根据我掌握的线索，清扫队把失物送去了哪里？',
+    source: { kind: 'continuity', id: 'known-topic-id' },
+  })
 })
 
 test('a follow-up card uses the returned thread summary and timestamp without inventing NPC actions', () => {
@@ -155,8 +238,21 @@ test('a follow-up card uses the returned thread summary and timestamp without in
   })
   assert.match(html, /她仍在柜台旁整理旧账本。/)
   assert.match(html, /来源 · 本地目击/)
-  assert.match(html, /账本里这笔红色记号是怎么回事？/)
+  assert.doesNotMatch(html, /账本里这笔红色记号是怎么回事？/)
   assert.doesNotMatch(html, /她替我.*|她决定.*|她主动.*|她会.*行动/)
+})
+
+test('long follow-ups are shortened and keep one unsent ask action', () => {
+  const summary = '店员整理了柜台附近的账本，又回想起前几天来过的客人，补充了许多这次不需要在场景里展开的细节，也记下了柜台边的一点变化。'
+  const question = '根据她提到的账本和客人，我追问那笔记录为什么会出现。'
+  const html = render({ ...projection, scene_followups: [{
+    id: 'long-followup', person_id: 'clerk', person_name: '店员', summary,
+    source_label: '刚才的交谈', tick: '72300', question,
+  }] })
+  assert.ok(html.includes('准备追问'))
+  assert.ok(html.includes(`${Array.from(summary).slice(0, 48).join('')}…`))
+  assert.ok(!html.includes(summary))
+  assert.ok(!html.includes(question))
 })
 
 test('scene status only shows the player’s relevant health, low needs and owned resources', () => {
@@ -211,10 +307,10 @@ test('travel shows the known destination and arrival without showing previous lo
   const traveling = render({
     ...projection,
     scene_opportunities: [],
-    own_active_travel: { status: 'in_transit', route_id: 'local', to_place_id: 'station', arrival_tick: '72600' },
-  })
+    own_active_travel: { status: 'in_transit', route_id: 'local', to_place_id: 'station', departed_tick: '72000', arrival_tick: '72600' },
+  }, { clockTick: 72300n })
   assert.match(traveling, /前往车站.*世界历第 1 年第 2 日 00:10:00/s)
-  assert.match(traveling, /查看行程进度/)
+  assert.match(traveling, /已行进.*5 分钟.*10 分钟.*进度与暂停原因/s)
   assert.ok(!traveling.includes('河堤修缮'))
   assert.ok(!traveling.includes('旧桥坍塌'))
   assert.doesNotMatch(traveling, /店员|建立私人案卷|可走路线/)

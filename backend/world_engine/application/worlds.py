@@ -31,6 +31,7 @@ from .cultivation_breakthrough_context import cultivation_breakthrough_options
 from .institutional_credit_context import institutional_credit_context
 from .institutional_finance_context import institutional_finance_context
 from .shipment_relief_context import shipment_relief_options
+from .scene_continuity import project_scene_continuity
 from .scene_followups import project_scene_followups
 from .visibility import project_player_state
 
@@ -39,6 +40,7 @@ _WORLD_NAMESPACE = UUID("38f144c5-c172-4ed6-a931-98c71341a808")
 _PLAYER_PROJECTION_CACHE_MAX_ENTRIES = 24
 _PLAYER_PROJECTION_CACHE_MAX_ENTRY_BYTES = 1_048_576
 _PLAYER_PROJECTION_CACHE_MAX_BYTES = 8_388_608
+_SCENE_REPLAY_MAX_EVENTS = 1_000
 
 
 class PackCatalog(Protocol):
@@ -204,11 +206,7 @@ class WorldApplication:
             # The repository lends a verified snapshot for this read. Only the
             # detached player projection leaves this callback.
             actor_id = self.resolve_player_identity(scope, view.world, view.state.player_id)
-            cache_key = self._player_projection_key(scope, view.world, view.branch, actor_id)
-            projected = self._read_cached_player_projection(cache_key)
-            if projected is None:
-                projected = self._build_player_projection(scope, view, actor_id)
-                self._store_player_projection(cache_key, projected)
+            projected = self.player_projection_for_view(scope, view, actor_id)
             self._add_fresh_truce_authorization(scope, world_id, view.world, view.state.player_id, projected)
             if view.state.contest_definitions:
                 choices = contest_view(view.state, actor_id)
@@ -226,6 +224,15 @@ class WorldApplication:
             return self._world_view_response(view, projected, mode="player")
 
         return self.repository.project_verified_player_view(scope, world_id, branch_id, project)
+
+    def player_projection_for_view(self, scope: AccessScope, view: WorldView, actor_id: UUID) -> dict[str, Any]:
+        """Read a detached player projection at the caller's already authorized snapshot."""
+        cache_key = self._player_projection_key(scope, view.world, view.branch, actor_id)
+        projected = self._read_cached_player_projection(cache_key)
+        if projected is None:
+            projected = self._build_player_projection(scope, view, actor_id)
+            self._store_player_projection(cache_key, projected)
+        return projected
 
     @staticmethod
     def _player_projection_key(
@@ -279,6 +286,19 @@ class WorldApplication:
             projected["entities"],
             traveling=bool(projected.get("own_active_travel")),
         )
+        previous_scene = self._previous_player_scene_projection(
+            scope, view, actor_id, state, projected,
+        )
+        continuity = project_scene_continuity(
+            state,
+            str(actor_id),
+            projected,
+            previous_player_projection=previous_scene[0] if previous_scene is not None else None,
+            previous_view_tick=previous_scene[1] if previous_scene is not None else None,
+            previous_view_event_id=previous_scene[2] if previous_scene is not None else None,
+        )
+        if continuity is not None:
+            projected["scene_continuity"] = continuity
         enrich_modern_opening_goal(self.repository, scope, view, actor_id, state, projected)
         if view.state.challenges:
             choices = open_challenges(view.state, actor_id)
@@ -332,6 +352,97 @@ class WorldApplication:
             view.state, projected, str(actor_id), can_host=scope.user_id == view.world.owner_id,
         ))
         return projected
+
+    def _previous_player_scene_projection(
+        self, scope: AccessScope, view: WorldView, actor_id: UUID,
+        state: dict[str, Any], current_projection: dict[str, Any],
+    ) -> tuple[dict[str, Any], int, str] | None:
+        """Replay the actor-scoped scene immediately before their last departure."""
+
+        revisit = current_projection.get("scene_revisit")
+        if not isinstance(revisit, dict):
+            return None
+        actor = state.get("entities", {}).get(str(actor_id))
+        location_id = actor.get("location_id") if isinstance(actor, dict) else None
+        if not isinstance(location_id, str):
+            return None
+        try:
+            departure_tick = int(revisit["departed_tick"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            return None
+        journey = max(
+            (
+                row for row in state.get("travel_journeys", ())
+                if isinstance(row, dict)
+                and str(row.get("actor_id", "")) == str(actor_id)
+                and str(row.get("from_place_id", "")) == location_id
+                and row.get("status") == "arrived"
+                and row.get("departed_tick") is not None
+                and int(row["departed_tick"]) == departure_tick
+            ),
+            key=lambda row: str(row.get("journey_id", "")),
+            default=None,
+        )
+        if journey is None:
+            return None
+        try:
+            journey_id = UUID(str(journey["journey_id"]))
+        except (KeyError, TypeError, ValueError):
+            return None
+        locate_event = getattr(self.repository, "read_actor_travel_boundary_event", None)
+        if not callable(locate_event):
+            return None
+        boundary = locate_event(
+            scope,
+            view.world.world_id,
+            view.branch.branch_id,
+            actor_id,
+            journey_id,
+            "depart",
+            through_seq=view.last_seq,
+        )
+        if not isinstance(boundary, dict) or not isinstance(boundary.get("sequence"), int):
+            return None
+        sequence = boundary["sequence"]
+        replay_sequence = boundary.get("replay_sequence")
+        if (
+            sequence <= 0 or sequence > view.last_seq
+            or not isinstance(replay_sequence, int) or replay_sequence < 0 or replay_sequence >= sequence
+            or not isinstance(boundary.get("event_id"), str)
+            or not isinstance(boundary.get("replay_distance"), int)
+            or boundary["replay_distance"] > _SCENE_REPLAY_MAX_EVENTS
+        ):
+            return None
+        # A conversation changes the branch head, but the authorized historical
+        # departure stays immutable. Cache only the local comparison fields.
+        cache_key = (
+            "departure_scene", scope.tenant_id, scope.user_id, actor_id, view.world.world_id,
+            view.branch.branch_id, boundary["event_id"], location_id, view.world.ruleset_version,
+            view.world.pack_version,
+        )
+        previous_scene = self._read_cached_player_projection(cache_key)
+        if previous_scene is None:
+            previous_view = self.repository.replay(
+                scope, view.world.world_id, view.branch.branch_id, through_seq=replay_sequence,
+            )
+            try:
+                historical = project_player_state(previous_view.state.model_dump(mode="json"), str(actor_id))
+            except ValueError:
+                return None
+            visible = historical["entities"]
+            if (historical.get("own_active_travel")
+                    or visible.get(str(actor_id), {}).get("location_id") != location_id):
+                return None
+            previous_scene = {
+                "tick": previous_view.state.current_tick,
+                "entities": {
+                    ident: {k: row.get(k) for k in ("kind", "name", "location_id", "status")}
+                    for ident, row in visible.items()
+                    if row.get("kind") in {"person", "character", "item"} and row.get("location_id") == location_id
+                },
+            }
+            self._store_player_projection(cache_key, previous_scene)
+        return previous_scene, previous_scene["tick"], boundary["event_id"]
 
     def _add_fresh_truce_authorization(
         self, scope: AccessScope, world_id: UUID, world: WorldRecord, player_id: UUID | None,

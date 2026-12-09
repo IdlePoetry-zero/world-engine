@@ -1,6 +1,6 @@
-import { sceneFollowupDraft, type SceneDraft } from '../sceneDraft'
+import { sceneContinuityDraft, sceneFollowupDraft, sceneObservationDraft, scenePersonLifeQuestionDraft, type SceneDraft } from '../sceneDraft'
 import { useEffect, useId, useRef, useState } from 'react'
-import type { CharacterEntity, OwnPrivateLetter, RelationView, SceneFollowup, SceneOpportunity, SceneRecordAction, WorldState } from '../api/client'
+import type { CharacterEntity, OwnPrivateLetter, RelationView, SceneContinuity, SceneFollowup, SceneOpportunity, SceneRecordAction, WorldState } from '../api/client'
 import { initials } from '../utils'
 import { formatWorldDuration, formatWorldRelativeTick } from '../worldTime'
 import { Icon } from './Icon'
@@ -68,6 +68,20 @@ type LocalRumorView = { text: string; updated_tick?: string | number; carried_fr
 type OrgStanceView = { clockTitle?: string; org_name: string; summary: string; updated_tick?: string | number }
 type UnreadNoteView = { note_id: string; sender_name: string; text: string; sent_tick?: string | number }
 type SceneRevisitView = { departed_tick: string; returned_tick: string; observations: { id: string; title: string }[] }
+type SceneContinuityView = {
+  previousVisit?: { arrivalTick: string; departureTick: string }
+  returnWindow?: { departureTick: string; arrivalTick: string }
+  sinceReturn: { id: string; title: string; description?: string; observedTick?: string }[]
+  comparison?: {
+    asOfTick: string
+    currentTick: string
+    newlyVisiblePeople: { id: string; name: string }[]
+    noLongerVisiblePeople: { id: string; name: string }[]
+    newlyVisibleItems: { id: string; name: string }[]
+    noLongerVisibleItems: { id: string; name: string }[]
+  }
+  continuingMatters: NonNullable<SceneContinuity['continuing_matters']>
+}
 type MacroStateView = {
   metrics: { label: string; value: number }[]
   clocks: MacroClockView[]
@@ -100,14 +114,9 @@ type PlaySceneCardProps = {
 
 export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clockTick, canPrepareAction, canPrepareQuery, canPlanRoute, departureHint, onObserve, onOpenCase, onPrepareDraft, onPrepareAction, onPlanRoute, onOpenInvestigation, onOpenJourney, onOpenComposer }: PlaySceneCardProps) {
   const headingId = useId()
-  const detailsId = useId()
-  const [expanded, setExpanded] = useState(false)
+  const layerId = useId()
+  const [activeLayer, setActiveLayer] = useState<'present' | 'action' | 'memory'>('present')
   const [letterReplyDrafts, setLetterReplyDrafts] = useState<Record<string, string>>({})
-  const castSection = useRef<HTMLElement>(null)
-  const showPeople = () => {
-    setExpanded(true)
-    requestAnimationFrame(() => castSection.current?.focus())
-  }
   const player = state?.player_id ? state.entities[state.player_id] : undefined
   const currentPlace = player?.location_id ? state?.entities[player.location_id] : undefined
   const traveling = Boolean(state?.own_active_travel?.status === 'in_transit')
@@ -144,6 +153,21 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
   const macro = place ? macroStateView(place.components?.macro_state) : undefined
   const openingLead = place && macro ? sceneAtmosphereLead(placeName, macro) : ''
   const currentStage = place && stage?.placeId === place.id ? stage : undefined
+  const stageHasPresentPortrait = currentStage?.portraits?.some((portrait) => (
+    portrait.entityId === player?.id || cast.some((person) => person.id === portrait.entityId)
+  ))
+  const stageWithPresentPeople = stageHasPresentPortrait
+    ? currentStage
+    : place && cast.length > 0
+      ? {
+          ...currentStage,
+          placeId: place.id,
+          portraits: cast.slice(0, positions.length).map((person, index) => ({
+            entityId: person.id,
+            position: positions[index],
+          })),
+        }
+      : currentStage
   const byId = new Map([...(player && place ? [player] : []), ...cast].map((person) => [person.id, person]))
   const outgoingRelations = new Map((state?.relations ?? []).filter((relation) => relation.from_id === player?.id).map((relation) => [relation.to_id, relation]))
   const available = !loading && !viewError
@@ -175,10 +199,34 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
     ? state.entities[state.own_active_travel.to_place_id]?.name
     : undefined
   const revisit = available ? sceneRevisitView(state?.scene_revisit) : null
+  const continuity = available && place ? sceneContinuityView(state?.scene_continuity, place.id) : null
+  const returnWindow = continuity?.returnWindow ?? (revisit
+    ? { departureTick: revisit.departed_tick, arrivalTick: revisit.returned_tick }
+    : undefined)
+  const revisitObservations: SceneContinuityView['sinceReturn'] = continuity?.sinceReturn.length
+    ? continuity.sinceReturn
+    : revisit?.observations.map((observation) => ({ id: observation.id, title: observation.title })) ?? []
+  const returnObservationIds = new Set(revisitObservations.map((observation) => observation.id))
+  const currentObservations = localObservations.filter((observation) => !returnObservationIds.has(observation.id))
+  const continuingMatters = continuity?.continuingMatters.filter((matter) => (
+    matter.kind !== 'public_opportunity' || !opportunities.some((opportunity) => opportunity.title === matter.title)
+  )) ?? []
+  const comparison = continuity?.comparison
+  const hasComparisonChanges = Boolean(comparison && (
+    comparison.newlyVisiblePeople.length || comparison.noLongerVisiblePeople.length
+    || comparison.newlyVisibleItems.length || comparison.noLongerVisibleItems.length
+  ))
+  const memoryCount = revisitObservations.length + (continuity?.previousVisit ? 1 : 0)
+    + duringAbsence.length + recollections.length + playerUnreadNotes.length + privateLetters.length
+    + (hasComparisonChanges ? 1 : 0) + localTags.length + (macro ? 1 : 0)
+  const hasMemory = memoryCount > 0 || Boolean(returnWindow)
+  const actionCount = opportunities.length + continuingMatters.length + anchors.length + goals.length
+  const currentTravel = traveling ? state?.own_active_travel : undefined
+  const travelProgress = currentTravel ? sceneTravelProgress(currentTravel.departed_tick, currentTravel.arrival_tick, currentTick) : null
 
   return <aside id="play-current-scene" tabIndex={-1} className="play-scene-card" aria-labelledby={headingId}>
     <div className="play-scene-hero">
-      <SceneStage stage={available ? currentStage : undefined} people={byId} />
+      <SceneStage stage={available ? stageWithPresentPeople : undefined} people={byId} />
       <div className="play-scene-hero-caption">
         {available && (place || traveling) && <span className="play-scene-location-label"><Icon name="pin" size={13} />{traveling ? '当前位置' : '当前场景'}</span>}
         <h2 id={headingId}>{sceneName}</h2>
@@ -195,9 +243,25 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
         {playerReputation.length > 0 && <small className="play-scene-mood">口碑 · {playerReputation.join(' / ')}</small>}
         <small>{actorStatusLabels[player.status ?? ''] ?? '状态未知'}</small>
       </div>}
+      {available && player && <div className="play-scene-layer-nav" role="group" aria-label="场景层">
+        {([
+          ['present', '此刻', cast.length + currentObservations.length],
+          ['action', '行动', actionCount],
+          ['memory', '记忆', memoryCount],
+        ] as const).map(([layer, label, count]) => <button key={layer} type="button" aria-pressed={activeLayer === layer}
+          aria-controls={`${layerId}-${layer}`} onClick={() => setActiveLayer(layer)}>
+          <span>{label}</span>{count > 0 && <small>{count}</small>}
+        </button>)}
+      </div>}
+      {available && player && <div className="play-scene-layer-input">
+        <button type="button" className="play-scene-observe" onClick={onOpenComposer}><Icon name="edit" size={15} />自由输入</button>
+        <small>可输入问题或角色台词，编辑后再决定是否发送。</small>
+      </div>}
+      <section id={`${layerId}-present`} className="play-scene-layer-panel" aria-label="此刻现场" hidden={activeLayer !== 'present'}>
       {available && player && <section className="play-scene-section play-scene-return" aria-label="当前现场速览">
+        <div className="play-scene-layer-label"><strong>此刻</strong>{formatDate(currentTick) && <time>{formatDate(currentTick)}</time>}</div>
         <div className="play-scene-return-groups">
-          <section className="play-scene-return-group" aria-label="在场人物" tabIndex={-1} ref={castSection}>
+          <section className="play-scene-return-group" aria-label="在场人物">
             <h3><Icon name="users" size={16} />在场人物 <small>{cast.length}</small></h3>
             {cast.length ? <SceneList label="人物" items={cast} render={(person) => <ScenePerson key={person.id} person={person}
               relation={outgoingRelations.get(person.id)} state={state} formatDate={formatDate}
@@ -211,17 +275,13 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
               : <p className="play-scene-empty">目前没有可追问事项。</p>}
           </section>
         </div>
-        {revisit && <div className="play-scene-revisit" aria-label="此次回访">
-          <div className="play-scene-revisit-period"><strong>此次回访</strong><span>离开 {formatDate(revisit.departed_tick)} · 返回 {formatDate(revisit.returned_tick)}</span></div>
-          {revisit.observations.length > 0 && <div className="play-scene-revisit-observations">
-            <strong>仍可见的现场现象</strong>
-            <ul>{revisit.observations.map((observation) => <li key={observation.id}>{observation.title}</li>)}</ul>
-          </div>}
-        </div>}
-        <div className="play-scene-return-compose">
-          <button type="button" className="play-scene-observe" onClick={onOpenComposer}><Icon name="edit" size={16} />自由输入</button>
-          <small>可自行输入问题或角色台词，编辑后再决定是否发送。</small>
-        </div>
+        {(returnWindow || revisitObservations.length > 0) && <button type="button" className="play-scene-revisit-summary"
+          onClick={() => setActiveLayer('memory')} aria-controls={`${layerId}-memory`}>
+          <Icon name="book" size={15} /><strong>回访记录</strong>
+          {returnWindow && <small>离开 {formatDate(returnWindow.departureTick)} · 返回 {formatDate(returnWindow.arrivalTick)}</small>}
+          {revisitObservations.length > 0 && <small>{revisitObservations.length} 项回来后可见的记录</small>}
+          <span>查看记忆 <Icon name="arrow-right" size={14} /></span>
+        </button>}
       </section>}
       {available && playerStatus && <details className="play-scene-player-status">
         <summary><Icon name="activity" size={15} /><strong>当前状态</strong><small>{playerStatus.summary}</small></summary>
@@ -250,20 +310,37 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
       {available && traveling && <div className="play-scene-travel">
         {destination && <strong>前往{destination}</strong>}
         <p className="play-scene-empty">预计抵达 {formatDate(state?.own_active_travel?.arrival_tick) ?? '时间待确认'}</p>
-        <button type="button" className="play-scene-observe" onClick={onOpenJourney}><Icon name="clock" size={16} />查看行程进度<Icon name="arrow-right" size={15} /></button>
+        {travelProgress && <div className="play-scene-travel-progress">
+          <div><span>已行进</span><strong>{formatWorldDuration(travelProgress.elapsed, daySeconds, yearDays)} / {formatWorldDuration(travelProgress.total, daySeconds, yearDays)}</strong></div>
+          <progress max={100} value={travelProgress.percent} aria-label={`行程已推进 ${Math.round(travelProgress.percent)}%`} />
+          <small>{travelProgress.remaining > 0n
+            ? `约余 ${formatWorldDuration(travelProgress.remaining, daySeconds, yearDays)}；按已提交的世界时间计算。`
+            : '已到预计抵达时刻，等待旅程状态更新。'}</small>
+        </div>}
+        <button type="button" className="play-scene-observe" onClick={onOpenJourney}><Icon name="clock" size={16} />查看进度与暂停原因<Icon name="arrow-right" size={15} /></button>
       </div>}
       {available && player && <div className="play-scene-entry">
         <button type="button" className="play-scene-observe" disabled={!canPrepareQuery} onClick={onObserve}><Icon name="eye" size={16} />观察周围</button>
         <button type="button" className="play-scene-observe" onClick={onOpenComposer}><Icon name="message" size={16} />前往对话</button>
-        {cast.length > 0 && <button type="button" className="play-scene-observe mobile-cast-jump" onClick={showPeople}>在场人物 · {cast.length}</button>}
       </div>}
-      {available && player && <button type="button" className="scene-mobile-toggle" aria-expanded={expanded} aria-controls={detailsId} onClick={() => setExpanded(!expanded)}>
-        <span>{expanded ? '收起场景详情' : opportunities[0]?.title || localObservations[0]?.title || anchors[0]?.title || '线索、人物与路线'}</span>
-        <span>{expanded ? '收起' : '展开'} <Icon name="chevron" size={14} /></span>
-      </button>}
-      <div id={detailsId} className={'play-scene-detail' + (expanded ? ' is-expanded' : '')}>
-        {available && description && <p className="play-scene-description">{description}</p>}
-        {available && openingLead && <p className="play-scene-description" aria-label="此刻印象"><strong>此刻印象</strong> · {openingLead}</p>}
+      <div className="play-scene-detail">
+          {available && description && <p className="play-scene-description">{description}</p>}
+          {available && openingLead && <p className="play-scene-description" aria-label="此刻印象"><strong>此刻印象</strong> · {openingLead}</p>}
+          {available && currentObservations.length > 0 && <section className="play-scene-section" aria-label="此刻可见的变化">
+            <h3><Icon name="eye" size={16} />此刻可见的变化</h3>
+            <SceneList label="变化" items={currentObservations} render={(item) => (
+              <article key={item.id} className="play-scene-opportunity play-scene-observation">
+                <div className="play-scene-opportunity-title"><strong>{item.title}</strong></div>
+                <p>{item.description}</p>
+                <button type="button" className="play-scene-observation-ask" disabled={!canPrepareQuery}
+                  onClick={() => onPrepareDraft(sceneObservationDraft(item))}>问问这项变化</button>
+              </article>
+            )} />
+          </section>}
+      </div>
+      </section>
+      <div className="play-scene-detail">
+        <section id={`${layerId}-memory`} className="play-scene-layer-panel" aria-label="记忆与变化" hidden={activeLayer !== 'memory'}>
         {available && playerUnreadNotes.length > 0 && <section className="play-scene-section" aria-label="留给你的字条与捎信">
           <h3><Icon name="message" size={16} />留给你的字条与捎信</h3>
           <SceneList label="留言" items={playerUnreadNotes} render={(note) => {
@@ -321,16 +398,48 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
             })}
           </div>
         </section>}
-        {available && localTags.length > 0 && <details><summary>已知的现场变化</summary>
-          {localTags.map(item => <p key={item.id}><strong>{item.name}</strong> · {item.tags.join('、')}</p>)}
-        </details>}
-        {available && duringAbsence.length > 0 && <section className="play-scene-section" aria-label="快进见闻">
-          <h3><Icon name="timeline" size={16} />这段时间你获知的事</h3>
-          {duringAbsence.map(record => <p key={record.id}><small>{formatDate(record.received_tick)} · {knowledgeLabels[record.kind ?? ''] ?? '所知'}</small> {record.summary || record.claim}</p>)}
+        {(returnWindow || revisitObservations.length > 0) && <div className="play-scene-revisit" aria-label="此次回访">
+          {returnWindow && <div className="play-scene-revisit-period"><strong>回到这里</strong><span>离开 {formatDate(returnWindow.departureTick)} · 返回 {formatDate(returnWindow.arrivalTick)}</span></div>}
+          {revisitObservations.length > 0 && <div className="play-scene-revisit-observations">
+            <strong>回来后仍能看到</strong>
+            <ul>{revisitObservations.map((observation) => <li key={observation.id}>
+              <span>{observation.title}</span>
+              {observation.description && <small>{observation.description}</small>}
+              {observation.observedTick && <small>{formatDate(observation.observedTick)}</small>}
+              <button type="button" className="play-scene-observation-ask" disabled={!canPrepareQuery}
+                onClick={() => onPrepareDraft(sceneObservationDraft(observation))}>问问这项变化</button>
+            </li>)}</ul>
+          </div>}
+        </div>}
+        {available && (continuity?.previousVisit || returnWindow || hasComparisonChanges || duringAbsence.length > 0 || recollections.length > 0 || localTags.length > 0) && <section className="play-scene-section play-scene-memory" aria-label="记忆与变化">
+          <h3><Icon name="book" size={16} />记得与变化</h3>
+          {continuity?.previousVisit && <p className="play-scene-memory-period">上次停留：{formatDate(continuity.previousVisit.arrivalTick)} – {formatDate(continuity.previousVisit.departureTick)}</p>}
+          {hasComparisonChanges && comparison && <div className="play-scene-comparison" aria-label="角色视角中的现场差异">
+            <div className="play-scene-comparison-heading"><strong>现场可见差异</strong><small>{formatDate(comparison.asOfTick)} → {formatDate(comparison.currentTick)}</small></div>
+            <div className="play-scene-comparison-groups">
+              {(comparison.newlyVisiblePeople.length > 0 || comparison.newlyVisibleItems.length > 0) && <section>
+                <strong>现在可见</strong>
+                {comparison.newlyVisiblePeople.length > 0 && <p><span>人物</span>{comparison.newlyVisiblePeople.map((person) => person.name).join('、')}</p>}
+                {comparison.newlyVisibleItems.length > 0 && <p><span>物件</span>{comparison.newlyVisibleItems.map((item) => item.name).join('、')}</p>}
+              </section>}
+              {(comparison.noLongerVisiblePeople.length > 0 || comparison.noLongerVisibleItems.length > 0) && <section>
+                <strong>上次离开前可见</strong>
+                {comparison.noLongerVisiblePeople.length > 0 && <p><span>人物</span>{comparison.noLongerVisiblePeople.map((person) => person.name).join('、')}</p>}
+                {comparison.noLongerVisibleItems.length > 0 && <p><span>物件</span>{comparison.noLongerVisibleItems.map((item) => item.name).join('、')}</p>}
+              </section>}
+            </div>
+          </div>}
+          {available && duringAbsence.length > 0 && <div className="play-scene-memory-list" aria-label="这段时间获知的事">
+            <strong>这段时间获知的事</strong>
+            {duringAbsence.map(record => <p key={record.id}><small>{formatDate(record.received_tick)} · {knowledgeLabels[record.kind ?? ''] ?? '所知'}</small> {record.summary || record.claim}</p>)}
+          </div>}
+          {available && localTags.length > 0 && <details><summary>已知的现场变化</summary>
+            {localTags.map(item => <p key={item.id}><strong>{item.name}</strong> · {item.tags.join('、')}</p>)}
+          </details>}
+          {available && recollections.length > 0 && <details><summary>角色最近获知的事</summary>
+            {recollections.map(k => <p key={k.id}><small>{knowledgeLabels[k.kind ?? ''] ?? '所知'} · {formatDate(k.received_tick)}</small> {k.summary || k.claim}</p>)}
+          </details>}
         </section>}
-        {available && recollections.length > 0 && <details><summary>角色最近获知的事</summary>
-          {recollections.map(k => <p key={k.id}><small>{knowledgeLabels[k.kind ?? ''] ?? '所知'} · {formatDate(k.received_tick)}</small> {k.summary || k.claim}</p>)}
-        </details>}
         {available && place && macro && <section className="play-scene-section play-scene-macro" aria-label="地区变化">
           <h3><Icon name="spark" size={16} />地区变化</h3>
           {macro.metrics.length > 0 && <dl className="play-scene-macro-metrics">
@@ -384,21 +493,30 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
             }} />
           </div>}
         </section>}
-        {available && localObservations.length > 0 && <section className="play-scene-section" aria-label="当地近况">
-          <h3><Icon name="eye" size={16} />当地近况</h3>
-          <SceneList label="可观察的变化" items={localObservations} render={(item) => (
-            <article key={item.id} className="play-scene-opportunity">
-              <div className="play-scene-opportunity-title"><strong>{item.title}</strong></div>
-              <p>{item.description}</p>
-            </article>
-          )} />
-        </section>}
-        {available && player && <section className="play-scene-section play-scene-opportunities" aria-label="眼下可做">
-          <h3><Icon name="compass" size={16} />眼下可做</h3>
+        {!hasMemory && <p className="play-scene-empty">目前没有可回顾的记忆或回访记录。</p>}
+        </section>
+        <section id={`${layerId}-action`} className="play-scene-layer-panel" aria-label="行动与去处" hidden={activeLayer !== 'action'}>
+        {available && player && <section className="play-scene-section play-scene-opportunities" aria-label="行动与去处">
+          <h3><Icon name="compass" size={16} />行动与去处</h3>
           {opportunities.length > 0 && <SceneList label="机会" items={opportunities} render={(opportunity) => (
             <OpportunityCard key={opportunity.opportunity_id} opportunity={opportunity} formatDate={formatDate}
               canPrepareAction={canPrepareAction} canPrepareQuery={canPrepareQuery} onPrepareDraft={onPrepareDraft} />
           )} />}
+          {continuingMatters.length > 0 && <section className="play-scene-continuity" aria-label="仍在继续的事">
+            <strong>仍在继续</strong>
+            <SceneList label="事项" items={continuingMatters} render={(matter) => {
+              const draft = sceneContinuityDraft(matter)
+              const updatedDate = formatDate(matter.updated_tick)
+              return <article className="play-scene-opportunity play-scene-continuing-matter" key={`${matter.kind}:${matter.id}`}>
+                <div className="play-scene-opportunity-title"><Icon name="timeline" size={14} /><strong>{matter.title}</strong></div>
+                <p>{matter.summary}</p>
+                {matter.people && matter.people.length > 0 && <small>相关人物 · {matter.people.map((person) => person.name).join('、')}</small>}
+                {updatedDate && <small>你获知于 {updatedDate}</small>}
+                <button type="button" className="play-scene-observe" disabled={draft.mode === 'ask_gm' ? !canPrepareQuery : !canPrepareAction}
+                  onClick={() => onPrepareDraft(draft)}><Icon name="edit" size={15} />{draft.mode === 'roleplay' ? '准备交谈' : '询问这件事'}</button>
+              </article>
+            }} />
+          </section>}
           {anchors.length > 0 && <SceneList label="调查线索" items={anchors} render={(anchor) => {
             const existing = caseFiles.find((file) => file.case_id === anchor.case_id)
             return <article key={anchor.anchor_id} className="play-scene-opportunity play-scene-clue">
@@ -415,7 +533,7 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
             <button type="button" className="play-scene-observe" disabled={!canPrepareQuery} onClick={() => onPrepareDraft({ mode: 'ask_gm', text: '从我的角色视角，看看此刻周围有什么值得留意的？' })}>
               <Icon name="eye" size={16} />向 GM 自由提问
             </button>
-            {!traveling && <button type="button" className="play-scene-observe" disabled={!canPlanRoute} onClick={onOpenJourney}><Icon name="clock" size={16} />等待或长行动</button>}
+            {!traveling && <button type="button" className="play-scene-observe" onClick={onOpenJourney}><Icon name="clock" size={16} />时间推进与暂停</button>}
           </div>
         </section>}
         {available && place && <div className="play-scene-local">
@@ -434,6 +552,7 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
             </article>
           }} /> : <p className="play-scene-empty">目前没有进行中的个人目标。</p>}
         </section>}
+        </section>
       </div>
     </div>
   </aside>
@@ -489,6 +608,130 @@ function sceneRevisitView(value: unknown): SceneRevisitView | null {
   return { departed_tick: revisit.departed_tick, returned_tick: revisit.returned_tick, observations }
 }
 
+function sceneContinuityView(value: unknown, locationId: string): SceneContinuityView | null {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null
+  const continuity = value as Record<string, unknown>
+  if (continuity.location_id !== locationId) return null
+  const tick = (candidate: unknown) => {
+    if (typeof candidate !== 'string' && typeof candidate !== 'number') return undefined
+    const normalized = String(candidate)
+    return exactTick(normalized) === null ? undefined : normalized
+  }
+  const pair = (candidate: unknown, first: string, second: string) => {
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return undefined
+    const record = candidate as Record<string, unknown>
+    const firstTick = tick(record[first])
+    const secondTick = tick(record[second])
+    return firstTick && secondTick ? [firstTick, secondTick] as const : undefined
+  }
+  const previousVisit = pair(continuity.previous_visit, 'arrival_tick', 'departure_tick')
+  const returnWindow = pair(continuity.return_window, 'departure_tick', 'arrival_tick')
+  const sinceReturn = Array.isArray(continuity.since_return) ? continuity.since_return.flatMap((candidate) => {
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return []
+    const record = candidate as Record<string, unknown>
+    if (typeof record.id !== 'string' || !record.id.trim()
+      || typeof record.title !== 'string' || !record.title.trim()) return []
+    return [{
+      id: record.id,
+      title: record.title.trim(),
+      description: typeof record.description === 'string' && record.description.trim() ? record.description.trim() : undefined,
+      observedTick: tick(record.observed_tick),
+    }]
+  }) : []
+  const continuingMatters = Array.isArray(continuity.continuing_matters) ? continuity.continuing_matters.flatMap((candidate): SceneContinuityView['continuingMatters'] => {
+    if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return []
+    const record = candidate as Record<string, unknown>
+    const kind = record.kind
+    if (typeof record.id !== 'string' || !record.id.trim()
+      || typeof record.title !== 'string' || !record.title.trim()
+      || typeof record.summary !== 'string' || !record.summary.trim()
+      || (kind !== 'local_observation' && kind !== 'discovered_topic' && kind !== 'public_opportunity')) return []
+    const people = Array.isArray(record.people) ? record.people.flatMap((person) => {
+      if (!person || typeof person !== 'object' || Array.isArray(person)) return []
+      const entry = person as Record<string, unknown>
+      const role = entry.role
+      if (typeof entry.id !== 'string' || !entry.id.trim() || typeof entry.name !== 'string' || !entry.name.trim()
+        || (role !== 'initiator' && role !== 'participant' && role !== 'contact')) return []
+      return [{ id: entry.id, name: entry.name.trim(), role: role as 'initiator' | 'participant' | 'contact' }]
+    }) : []
+    const rawFollowup = record.followup
+    let followup: SceneContinuityView['continuingMatters'][number]['followup']
+    if (rawFollowup && typeof rawFollowup === 'object' && !Array.isArray(rawFollowup)) {
+      const entry = rawFollowup as Record<string, unknown>
+      if ((entry.mode === 'ask_gm' || entry.mode === 'roleplay') && typeof entry.text === 'string' && entry.text.trim()) {
+        followup = { mode: entry.mode, text: entry.text.trim() }
+      }
+    }
+    return [{
+      id: record.id,
+      kind,
+      title: record.title.trim(),
+      summary: record.summary.trim(),
+      updated_tick: tick(record.updated_tick),
+      evidence_ids: Array.isArray(record.evidence_ids) ? record.evidence_ids.filter((id): id is string => typeof id === 'string') : [],
+      people,
+      followup,
+    }]
+  }) : []
+  const rawComparison = continuity.scene_comparison
+  let comparison: SceneContinuityView['comparison']
+  if (rawComparison && typeof rawComparison === 'object' && !Array.isArray(rawComparison)) {
+    const record = rawComparison as Record<string, unknown>
+    const asOfTick = tick(record.as_of_tick)
+    const currentTick = tick(record.current_tick)
+    const scope = Array.isArray(record.comparison_scope) ? record.comparison_scope : []
+    const readVisible = (candidate: unknown) => Array.isArray(candidate) ? candidate.flatMap((entry) => {
+      if (!entry || typeof entry !== 'object' || Array.isArray(entry)) return []
+      const visible = entry as Record<string, unknown>
+      if (typeof visible.id !== 'string' || !visible.id.trim()
+        || typeof visible.name !== 'string' || !visible.name.trim()) return []
+      return [{ id: visible.id, name: visible.name.trim() }]
+    }) : []
+    const previouslyVisiblePeople = readVisible(record.previously_visible_people)
+    const currentlyVisiblePeople = readVisible(record.currently_visible_people)
+    const previouslyVisibleItems = readVisible(record.previously_visible_items)
+    const currentlyVisibleItems = readVisible(record.currently_visible_items)
+    if (asOfTick && currentTick && scope.some((entry) => entry === 'visible_people' || entry === 'visible_items')) {
+      const currentPersonIds = new Set(currentlyVisiblePeople.map((person) => person.id))
+      const previousPersonIds = new Set(previouslyVisiblePeople.map((person) => person.id))
+      const currentItemIds = new Set(currentlyVisibleItems.map((item) => item.id))
+      const previousItemIds = new Set(previouslyVisibleItems.map((item) => item.id))
+      comparison = {
+        asOfTick,
+        currentTick,
+        newlyVisiblePeople: scope.includes('visible_people')
+          ? readVisible(record.newly_visible_people).filter((person) => currentPersonIds.has(person.id))
+          : [],
+        noLongerVisiblePeople: scope.includes('visible_people')
+          ? readVisible(record.no_longer_visible_people).filter((person) => previousPersonIds.has(person.id))
+          : [],
+        newlyVisibleItems: scope.includes('visible_items')
+          ? readVisible(record.newly_visible_items).filter((item) => currentItemIds.has(item.id))
+          : [],
+        noLongerVisibleItems: scope.includes('visible_items')
+          ? readVisible(record.no_longer_visible_items).filter((item) => previousItemIds.has(item.id))
+          : [],
+      }
+    }
+  }
+  return {
+    previousVisit: previousVisit ? { arrivalTick: previousVisit[0], departureTick: previousVisit[1] } : undefined,
+    returnWindow: returnWindow ? { departureTick: returnWindow[0], arrivalTick: returnWindow[1] } : undefined,
+    sinceReturn,
+    comparison,
+    continuingMatters,
+  }
+}
+
+function sceneTravelProgress(departedValue: unknown, arrivalValue: unknown, currentTick: bigint | null) {
+  const departed = exactTick(departedValue)
+  const arrival = exactTick(arrivalValue)
+  if (departed === null || arrival === null || currentTick === null || arrival <= departed) return null
+  const total = arrival - departed
+  const elapsed = currentTick <= departed ? 0n : currentTick >= arrival ? total : currentTick - departed
+  return { elapsed, total, remaining: total - elapsed, percent: Number(elapsed * 10_000n / total) / 100 }
+}
+
 function SceneFollowupCard({ followup, formatDate, canPrepare, onPrepareDraft }: {
   followup: SceneFollowup
   formatDate: (value: unknown) => string | undefined
@@ -502,13 +745,17 @@ function SceneFollowupCard({ followup, formatDate, canPrepare, onPrepareDraft }:
       {followup.source_label && <span>来源 · {followup.source_label}</span>}
       {date && <small>{date}</small>}
     </div>
-    <p>{followup.summary}</p>
-    <blockquote>{followup.question}</blockquote>
+    <p>{briefSceneText(followup.summary)}</p>
     <button type="button" className="play-scene-observe" disabled={!canPrepare}
       onClick={() => onPrepareDraft(sceneFollowupDraft(followup))}>
-      <Icon name="edit" size={15} />编辑角色扮演提问
+      <Icon name="edit" size={15} />准备追问
     </button>
   </article>
+}
+
+function briefSceneText(text: string, limit = 48): string {
+  const characters = Array.from(text.trim())
+  return characters.length > limit ? `${characters.slice(0, limit).join('')}…` : characters.join('')
 }
 
 function OpportunityCard({ opportunity, formatDate, canPrepareAction, canPrepareQuery, onPrepareDraft }: {
@@ -580,7 +827,16 @@ function ScenePerson({ person, relation, state, formatDate, canTalk, onPrepareDr
     <div className="play-scene-person-row">
       <span className="play-scene-initial" aria-hidden="true">{initials(name ?? '未')}</span>
       <span><strong>{name || '未命名人物'}</strong>{role && <small>{role}</small>}{relationType && <small className="play-scene-person-relation">关系 · {relationType}</small>}{mood && <small className="play-scene-person-mood">心境 · {mood}</small>}{reputation.length > 0 && <small className="play-scene-person-mood">口碑 · {reputation.join(' / ')}</small>}</span>
-      {name && person.status === 'active' && <button type="button" className="play-scene-talk" aria-label={`与${name}交谈`} disabled={!canTalk} onClick={() => onPrepareDraft({ mode: 'roleplay', text: `我向「${name}」开口：“你好。”`, source: { kind: 'person', id: person.id } })}><Icon name="message" size={15} />交谈</button>}
+      {name && person.status === 'active' && <div className="play-scene-person-actions">
+        <button type="button" className="play-scene-talk" aria-label={`与${name}交谈`} disabled={!canTalk}
+          onClick={() => onPrepareDraft({ mode: 'roleplay', text: `我向「${name}」开口：“你好。”`, source: { kind: 'person', id: person.id } })}>
+          <Icon name="message" size={15} />交谈
+        </button>
+        <button type="button" className="play-scene-talk play-scene-life-question" aria-label={`向${name}问问近况`}
+          disabled={!canTalk} onClick={() => onPrepareDraft(scenePersonLifeQuestionDraft({ id: person.id, name }))}>
+          <Icon name="edit" size={15} />问问近况
+        </button>
+      </div>}
     </div>
     {(schedule.length > 0 || knownChanges.length > 0 || promises.length > 0 || meetings.length > 0 || lastContact) && <details className="play-scene-relation play-scene-person-readback">
       <summary>作息、约定与近况</summary>

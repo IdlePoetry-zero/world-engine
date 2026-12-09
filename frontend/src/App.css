@@ -456,6 +456,8 @@ select { color-scheme: dark; }
 .long-action-committed strong { margin-left: auto; color: #b3c7b7; font: 12px var(--mono); }
 
 .long-action-target-progress { display: grid; gap: 5px; margin-top: 8px; padding-top: 7px; border-top: 1px solid rgba(185, 214, 191, .07); color: #81958a; font-size: 12px; }
+.routine-study-readback h3 { margin: 0 0 2px; color: #c5d4ca; font-size: 13px; font-weight: 650; }
+.routine-study-readback > small { max-width: 58ch; line-height: 1.5; }
 .long-action-target-line { display: flex; align-items: baseline; gap: 7px; min-width: 0; color: #81958a; font-size: 12px; }
 .long-action-target-line strong { margin-left: auto; color: #b3c7b7; font: 12px var(--mono); }
 .long-action-target-line b { color: #9cc5a5; font: 12px var(--mono); }

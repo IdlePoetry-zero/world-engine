@@ -1,0 +1,2573 @@
+{
+  "format": 1,
+  "scope": "Player dialogue and selected independent event receipts; game time is expressed in seconds. The blind observations are model output and can be mistaken.",
+  "pairs": [
+    {
+      "run": "deepseek-week-gensokyo-stay",
+      "source_hash": "758bd0b1cbb832d16c23cb6b274b2bdc631f042da06e4503477ab110e8e806bf",
+      "seed_world_id": "d43dca57-d598-5a92-8c1d-8fa3fff83fc9",
+      "start_tick": 0,
+      "matched_end_tick": 604800,
+      "before_dialogue_hash": "d4b5e3b40c0000f8084fb008bd3f4a174ea337aa8a02b6132def08c24468a159",
+      "home": "人间之里",
+      "away": null,
+      "journeys": null,
+      "scene_comparison": null,
+      "visible_matters_before_talk": 0,
+      "blind_choice": {
+        "notice": "场景从之前到现在一直是人间之里，在场者仍只有茶屋老板娘，未见明显变化。",
+        "person": "茶屋老板娘",
+        "question": "刚才这里有没有谁做了什么，影响到你或其他人？"
+      },
+      "post_return_conversation": [
+        {
+          "question": "茶屋老板娘，刚才这里有没有谁做了什么，影响到你或其他人？",
+          "answer": "茶屋老板娘：「要是想打听具体哪位，您直说，我看看有没有印象。」",
+          "kind": "dialogue"
+        },
+        {
+          "question": "茶屋老板娘，你刚提到的事，哪件是你亲历的？你知道它后来影响了谁吗？拿不准的也可以直说。",
+          "answer": "茶屋老板娘：「唉，说起这个，我得老实跟你说：真要我一件件数哪件是亲历的，我反倒不好开口了。你说的“刚提到的事”，是指哪一桩？」",
+          "kind": "dialogue"
+        }
+      ],
+      "next_decision": {
+        "route_id": "",
+        "person": "茶屋老板娘",
+        "question": "我说的就是您刚才那句“说起这个”——您先提了个头，指的是哪一桩？",
+        "why": "老板娘反问我指哪一桩，说明她刚才确实提到过某事，但还没说清；顺着她自己的话头追问，能把线索逼实，不必先断定影响了谁。",
+        "choice": "ask"
+      },
+      "next_reply": "茶屋老板娘：「刚才那句“说起这个”……我也就是随口一提，没特指哪一桩。能说准的就这些。」",
+      "next_actual_destination": null,
+      "life_question_first": {
+        "text": "我问「茶屋老板娘」：“最近过得怎么样？如果你愿意，可以聊聊你的工作或日常。”",
+        "kind": "dialogue",
+        "reply": "茶屋老板娘：「哎，多谢关心。真要说近来有什么新鲜事，我这儿倒没有能说准的；您要问哪一桩，不妨说明白些，我再想想。能说准的就这些。」",
+        "tick": 604800,
+        "sources": [
+          "592de194-465a-5f99-a31d-ac6c8f4f965e"
+        ],
+        "job_id": null
+      },
+      "life_question_updated": {
+        "text": "我问「茶屋老板娘」：“最近过得怎么样？要是愿意，能聊聊你这几天亲自做过的一件事吗？”",
+        "kind": "dialogue",
+        "reply": "茶屋老板娘：「这事我说不准。」",
+        "tick": 604800,
+        "sources": [
+          "592de194-465a-5f99-a31d-ac6c8f4f965e"
+        ],
+        "job_id": null
+      },
+      "player_followup": {
+        "kind": "stop",
+        "reply": "玩家没有继续追问。"
+      },
+      "after_repair": null,
+      "outbound_scene_before_heading_home": null,
+      "outbound_scene_retest": null,
+      "audit_receipts": [
+        {
+          "event_id": "3035fb8b-6c7a-5374-bb15-19ebd339c896",
+          "tick": 86400,
+          "actor": "博丽灵梦",
+          "location": "博丽神社",
+          "participants": [
+            "八云紫"
+          ],
+          "outcome": "succeeded",
+          "realized": "八云紫摇着折扇承认知道些湖上的事，却只肯丢下一句含糊的提示，让灵梦自己动身去看。",
+          "own_memory": "4d393ee97a0751fb8f02479971f3f542",
+          "relation_events": [
+            {
+              "id": "e67c0d6b75bb5fed9ae91ff47d9808ed",
+              "pair": [
+                "八云紫",
+                "博丽灵梦"
+              ],
+              "dimension": "familiarity",
+              "from": null,
+              "to": "5.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "705f40ce-db8d-5379-ae3d-e5fecb5cdf82",
+          "tick": 88200,
+          "actor": "梅露兰·普莉兹姆利巴",
+          "location": "普莉兹姆利巴宅邸",
+          "participants": [
+            "露娜萨·普莉兹姆利巴",
+            "莉莉卡·普莉兹姆利巴"
+          ],
+          "outcome": "succeeded",
+          "realized": "梅露兰吹起一段清亮的号音，留出空拍；两位姐妹跟上合奏，屋里一时热闹起来。",
+          "own_memory": "1a77be422214556eab310d759dfb7f51",
+          "relation_events": [
+            {
+              "id": "682e670c3ea253f98155e0579ec27d1c",
+              "pair": [
+                "露娜萨·普莉兹姆利巴",
+                "梅露兰·普莉兹姆利巴"
+              ],
+              "dimension": "affinity",
+              "from": null,
+              "to": "2.000000"
+            },
+            {
+              "id": "2f60eb5428ec52a6b56286d16ddd5436",
+              "pair": [
+                "莉莉卡·普莉兹姆利巴",
+                "梅露兰·普莉兹姆利巴"
+              ],
+              "dimension": "affinity",
+              "from": null,
+              "to": "2.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "b83c3a23-6fbb-533e-b75b-e9424f370b56",
+          "tick": 174600,
+          "actor": "魂魄妖梦",
+          "location": "白玉楼",
+          "participants": [
+            "西行寺幽幽子"
+          ],
+          "outcome": "succeeded",
+          "realized": "妖梦当面呈上茶会请柬，把清扫、值守和待客次序一条条说清，幽幽子听着轻笑，点了头。",
+          "own_memory": "ade1af0f952e557f96eeb38a9d19d427",
+          "relation_events": [
+            {
+              "id": "029136cd3d145aa596c95dde7b2e30bf",
+              "pair": [
+                "西行寺幽幽子",
+                "魂魄妖梦"
+              ],
+              "dimension": "trust",
+              "from": null,
+              "to": "3.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "8a86c9a8-ad83-5100-b56f-e2ad10a812f6",
+          "tick": 174600,
+          "actor": "莉莉卡·普莉兹姆利巴",
+          "location": "普莉兹姆利巴宅邸",
+          "participants": [
+            "露娜萨·普莉兹姆利巴",
+            "梅露兰·普莉兹姆利巴"
+          ],
+          "outcome": "succeeded",
+          "realized": "莉莉卡重新编排了两段旋律的衔接，键盘把露娜萨和梅露兰的声部都衬得清楚，三姐妹的合奏顺畅起来。",
+          "own_memory": "9af85285135f58c396e62c218756bc75",
+          "relation_events": []
+        }
+      ]
+    },
+    {
+      "run": "deepseek-week-gensokyo-away",
+      "source_hash": "758bd0b1cbb832d16c23cb6b274b2bdc631f042da06e4503477ab110e8e806bf",
+      "seed_world_id": "d43dca57-d598-5a92-8c1d-8fa3fff83fc9",
+      "start_tick": 0,
+      "matched_end_tick": 604800,
+      "before_dialogue_hash": "9d12dc812d5117756207e62fd03fecff76ab04a8dc422c72a2fa9d12534d0588",
+      "home": "人间之里",
+      "away": "博丽神社",
+      "journeys": {
+        "departure_tick": "0",
+        "arrival_tick": "604800",
+        "departure_journey_id": "57d385e0-6b8a-582c-841a-5b700b2a208c",
+        "arrival_journey_id": "a3b86840-1312-50fb-a96e-ee58f6117d39"
+      },
+      "scene_comparison": {
+        "as_of_tick": "0",
+        "current_tick": "604800",
+        "comparison_scope": [
+          "visible_people",
+          "visible_items"
+        ],
+        "previously_visible_people": [
+          {
+            "id": "592de194-465a-5f99-a31d-ac6c8f4f965e",
+            "name": "茶屋老板娘"
+          }
+        ],
+        "currently_visible_people": [
+          {
+            "id": "592de194-465a-5f99-a31d-ac6c8f4f965e",
+            "name": "茶屋老板娘"
+          }
+        ],
+        "newly_visible_people": [],
+        "no_longer_visible_people": [],
+        "previously_visible_items": [],
+        "currently_visible_items": [],
+        "newly_visible_items": [],
+        "no_longer_visible_items": [],
+        "evidence_ids": [
+          "72e0399c-4e27-5f3e-97aa-90711172f37f"
+        ]
+      },
+      "visible_matters_before_talk": 0,
+      "blind_choice": {
+        "notice": "前后相隔一周回到人间之里，茶屋老板娘仍在原处，人未变、物未见增减；我未能看出这一周里发生过什么变化。",
+        "person": "茶屋老板娘",
+        "question": "这一周里，是谁做了什么，又影响到了谁，才让这里看起来和之前一样？"
+      },
+      "post_return_conversation": [
+        {
+          "question": "茶屋老板娘，这一周里，是谁做了什么，又影响到了谁，才让这里看起来和之前一样？",
+          "answer": "茶屋老板娘：「阿棠，这你可问住我了。这一周里谁做了什么、又影响到了谁，我确实说不出个所以然来。再往细里，我就只能说不知道了，不能拿没影儿的事糊弄你。」",
+          "kind": "dialogue"
+        },
+        {
+          "question": "茶屋老板娘，你刚提到的事，哪件是你亲历的？你知道它后来影响了谁吗？拿不准的也可以直说。",
+          "answer": "茶屋老板娘：「我亲眼见到什么，我现在说不准。这两件事有什么联系，我也说不好。」",
+          "kind": "dialogue"
+        }
+      ],
+      "next_decision": {
+        "route_id": "592de194-465a-5f99-a31d-ac6c8f4f965e",
+        "person": "茶屋老板娘",
+        "question": "你刚才说你亲眼见到什么现在说不准——那两件事，你最早是什么时候、在哪里听说的？",
+        "why": "老板娘承认说不准，但话里提到「这两件事」，说明她至少知道是哪两件事；追问来源和听说的时地，比断定谁受影响更稳妥，也能判断线索是否断在这里。",
+        "choice": "ask"
+      },
+      "next_reply": "茶屋老板娘：「我记性不算差，可要是没个准头，我不想凭空编一段来凑。先别急，你提个头，是哪两件？」",
+      "next_actual_destination": null,
+      "life_question_first": {
+        "text": "我问「茶屋老板娘」：“最近过得怎么样？如果你愿意，可以聊聊你的工作或日常。”",
+        "kind": "dialogue",
+        "reply": "茶屋老板娘：「这件事我现在说不准。我这营生就是烧水沏茶、招呼客人，忙一阵歇一阵。今天要不先喝杯茶？能说准的就这些。」",
+        "tick": 604800,
+        "sources": [
+          "592de194-465a-5f99-a31d-ac6c8f4f965e"
+        ],
+        "job_id": null
+      },
+      "life_question_updated": {
+        "text": "我问「茶屋老板娘」：“最近过得怎么样？要是愿意，能聊聊你这几天亲自做过的一件事吗？”",
+        "kind": "dialogue",
+        "reply": "茶屋老板娘：「倒是你，怎么忽然对我的日子这么上心，是不是外头听到什么风声了？」",
+        "tick": 604800,
+        "sources": [
+          "592de194-465a-5f99-a31d-ac6c8f4f965e"
+        ],
+        "job_id": null
+      },
+      "player_followup": {
+        "text": "茶屋老板娘，老板娘，您这么一说，是谁在外头传了什么话，让您起了疑心？",
+        "kind": "dialogue",
+        "reply": "茶屋老板娘：「哎，阿棠，我这话可不是疑你。只是这几天总有人打听些有的没的，我答不上来的就说答不上来，免得拿没影儿的话糊弄人。你要真听到什么，不如直说给我听，我这儿茶正好烧着。」",
+        "tick": 604800,
+        "sources": [
+          "592de194-465a-5f99-a31d-ac6c8f4f965e"
+        ],
+        "job_id": null
+      },
+      "after_repair": null,
+      "outbound_scene_before_heading_home": {
+        "place": "博丽神社",
+        "people": [
+          "露米娅",
+          "博丽灵梦",
+          "八云紫"
+        ],
+        "seq": 489,
+        "tick": 602100,
+        "answer": {
+          "text": "我问「露米娅」：“最近过得怎么样？要是愿意，能聊聊你这几天亲自做过的一件事吗？”",
+          "kind": "dialogue",
+          "reply": "露米娅：「你呢，这几天有碰见什么新鲜事吗？我自己实际做过什么，我现在说不准。」",
+          "tick": 602100,
+          "sources": [
+            "0be9c721-1281-5e60-8030-1e352f753003"
+          ],
+          "job_id": null
+        }
+      },
+      "outbound_scene_retest": {
+        "place": "博丽神社",
+        "people": [
+          "露米娅",
+          "博丽灵梦",
+          "八云紫"
+        ],
+        "seq": 489,
+        "tick": 602100,
+        "answer": {
+          "text": "我问「露米娅」：“最近过得怎么样？要是愿意，能聊聊你这几天亲自做过的一件事吗？”",
+          "kind": "dialogue",
+          "reply": "露米娅：「最近嘛……还行吧。就这一件，别的也没啥特别的。今天，我从魔法森林到了博丽神社。你呢，特意来找我，是有什么事吗？」",
+          "tick": 602100,
+          "sources": [
+            "0be9c721-1281-5e60-8030-1e352f753003"
+          ],
+          "job_id": null
+        }
+      },
+      "audit_receipts": [
+        {
+          "event_id": "1cdebde3-5ac2-5973-8a1e-55a173c8a241",
+          "tick": 88200,
+          "actor": "梅露兰·普莉兹姆利巴",
+          "location": "普莉兹姆利巴宅邸",
+          "participants": [
+            "露娜萨·普莉兹姆利巴",
+            "莉莉卡·普莉兹姆利巴"
+          ],
+          "outcome": "succeeded",
+          "realized": "梅露兰领起新号音，露娜萨与莉莉卡顺着接上，三人的调子在宅里咬得严丝合缝。",
+          "own_memory": "8708d356cad059f7bab7ed4eae339f25",
+          "relation_events": [
+            {
+              "id": "ead30925c0245425bfb44e2a08ae24d4",
+              "pair": [
+                "露娜萨·普莉兹姆利巴",
+                "梅露兰·普莉兹姆利巴"
+              ],
+              "dimension": "affinity",
+              "from": null,
+              "to": "3.000000"
+            },
+            {
+              "id": "6d0a4b0b1fd056d8aa7c2a6c61530bde",
+              "pair": [
+                "莉莉卡·普莉兹姆利巴",
+                "梅露兰·普莉兹姆利巴"
+              ],
+              "dimension": "affinity",
+              "from": null,
+              "to": "3.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "f60bf69b-5899-5f16-be75-e6c2fe84dd4f",
+          "tick": 174600,
+          "actor": "魂魄妖梦",
+          "location": "白玉楼",
+          "participants": [
+            "西行寺幽幽子"
+          ],
+          "outcome": "succeeded",
+          "realized": "妖梦在廊下向我躬身回禀：门外来路她先去扫净积叶，沿途会多摆几处歇脚处，请我点头她便动身。",
+          "own_memory": "a657248a3e74580bbe34666e3a6e2b25",
+          "relation_events": []
+        },
+        {
+          "event_id": "33f9f9ec-7221-536a-8da1-7dc0c27361af",
+          "tick": 174600,
+          "actor": "莉莉卡·普莉兹姆利巴",
+          "location": "普莉兹姆利巴宅邸",
+          "participants": [
+            "露娜萨·普莉兹姆利巴",
+            "梅露兰·普莉兹姆利巴"
+          ],
+          "outcome": "succeeded",
+          "realized": "莉莉卡把过渡句弹了几遍又改了两处，三姐妹的声部终于不再互相压住，梅露兰还特意停号听了一拍才续上。",
+          "own_memory": "b6b1ad014e125fdf8df1ad299504b1a8",
+          "relation_events": []
+        },
+        {
+          "event_id": "3a11bb5b-5ed2-59ce-aca3-d53afbe695c2",
+          "tick": 259200,
+          "actor": "十六夜咲夜",
+          "location": "红魔馆",
+          "participants": [
+            "蕾米莉亚·斯卡蕾特",
+            "芙兰朵露·斯卡蕾特"
+          ],
+          "outcome": "succeeded",
+          "realized": "咲夜把馆务簿摊在厅中，逐条报访客钟点，又提图书馆少了一册红丝带抄本，蕾米莉亚边听边点头，芙兰朵露也凑过来听得出神。",
+          "own_memory": "9fcfc6d5b7e55a0eb2587d5051dda489",
+          "relation_events": [
+            {
+              "id": "3e2775e6545255db9a63a76dd9942fe7",
+              "pair": [
+                "蕾米莉亚·斯卡蕾特",
+                "十六夜咲夜"
+              ],
+              "dimension": "trust",
+              "from": null,
+              "to": "3.000000"
+            },
+            {
+              "id": "5ae6c9ee427e5873a03e9e2e5a350acd",
+              "pair": [
+                "芙兰朵露·斯卡蕾特",
+                "十六夜咲夜"
+              ],
+              "dimension": "familiarity",
+              "from": "0.500000",
+              "to": "2.500000"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "run": "deepseek-week-modern-stay",
+      "source_hash": "6e14cc08cf0dacd44660afae5a250368ad8dedd73349c1328924074bf9d4fa65",
+      "seed_world_id": "b0c63795-9bfb-55d3-981f-28533421667d",
+      "start_tick": 0,
+      "matched_end_tick": 604800,
+      "before_dialogue_hash": "1d4ac4b2c1f1be52bfc22a750bc0f11ed3286c51eb729690ef2e560b7c6ba6a3",
+      "home": "Central of Harbor Ward",
+      "away": null,
+      "journeys": null,
+      "scene_comparison": null,
+      "visible_matters_before_talk": 0,
+      "blind_choice": {
+        "notice": "前后亲见的内容没有变化，仍是同一地点、同三个人，没有新增事件或可见变化。",
+        "person": "Beatriz Davis",
+        "question": "这里看起来什么都没变，是谁做了什么，还是谁影响了谁，才让车站停办传言的事一直挂在这里？"
+      },
+      "post_return_conversation": [
+        {
+          "question": "Beatriz Davis，这里看起来什么都没变，是谁做了什么，还是谁影响了谁，才让车站停办传言的事一直挂在这里？",
+          "answer": "Beatriz Davis：「林禾，这事我确实说不好。我在中央这边做的多是数据登记，车站那边的传言挂在那里，可到底是谁做了什么、又是谁影响了谁，我手上没有能说清的东西。你要是问传言的来龙去脉，我只能说不知道，不好乱猜。」",
+          "kind": "dialogue"
+        },
+        {
+          "question": "Beatriz Davis，你刚提到的事，哪件是你亲历的？你知道它后来影响了谁吗？拿不准的也可以直说。",
+          "answer": "Beatriz Davis：「我亲眼见到什么，我现在说不准。这两件事有什么联系，我说不好。」",
+          "kind": "dialogue"
+        }
+      ],
+      "next_decision": {
+        "route_id": "",
+        "person": "Beatriz Davis",
+        "question": "你说“亲眼见到什么，现在说不准”，那当时你是在中央站台还是别处？有没有看到 Caleb Wilson 或 Camila Davis 其中一人在场？",
+        "why": "Beatriz 两次都表示说不清，但她是目前唯一谈话对象；先追问她亲眼所见的具体地点和在场者，才能判断是否还有可核对的线索。",
+        "choice": "ask"
+      },
+      "next_reply": "Beatriz Davis：「至于 Caleb Wilson。Camila Davis 有没有在场，我没留意，说不准。」",
+      "next_actual_destination": null,
+      "life_question_first": {
+        "text": "我问「Caleb Wilson」：“最近过得怎么样？如果你愿意，可以聊聊你的工作或日常。”",
+        "kind": "dialogue",
+        "reply": "Caleb Wilson：「还行吧，最近给海港区几处地方做些设计上的收尾，琐事多，算不上多有意思。你也住这一带？」",
+        "tick": 604800,
+        "sources": [
+          "65e8a28a-558a-5fef-aa70-a6bc4bdd795a"
+        ],
+        "job_id": null
+      },
+      "life_question_updated": {
+        "text": "我问「Caleb Wilson」：“最近过得怎么样？要是愿意，能聊聊你这几天亲自做过的一件事吗？”",
+        "kind": "dialogue",
+        "reply": "Caleb Wilson：「还行，就是手头活儿杂。我记得当时是这样：Caleb 摊开清单跟 Beatriz 对了份数和取货时间，钱怎么摊也说清了，还问了 Camila 一句。」",
+        "tick": 604800,
+        "sources": [
+          "65e8a28a-558a-5fef-aa70-a6bc4bdd795a"
+        ],
+        "job_id": null
+      },
+      "player_followup": {
+        "text": "Caleb Wilson，跟 Beatriz 对完份数和取货时间后，她当时是爽快答应了，还是提了什么条件？",
+        "kind": "dialogue",
+        "reply": "Caleb Wilson：「要问我她会不会准时去取，我可不敢替她担保，只能说我当时跟她谈得挺顺。」",
+        "tick": 604800,
+        "sources": [
+          "65e8a28a-558a-5fef-aa70-a6bc4bdd795a"
+        ],
+        "job_id": null
+      },
+      "after_repair": null,
+      "outbound_scene_before_heading_home": null,
+      "outbound_scene_retest": null,
+      "audit_receipts": [
+        {
+          "event_id": "02d7a259-cf91-537a-8c4a-c8aea58944b6",
+          "tick": 90000,
+          "actor": "Caleb Wilson",
+          "location": "Central of Harbor Ward",
+          "participants": [
+            "Camila Davis"
+          ],
+          "outcome": "partial",
+          "realized": "Caleb 问起建材货源，Camila 只含糊应了两句，没给出实在去处，话题很快散了。",
+          "own_memory": "c1513c66c6c155b6b163e7443b98e32b",
+          "relation_events": []
+        },
+        {
+          "event_id": "abf110e0-155b-544b-8307-e54943ade2d6",
+          "tick": 93600,
+          "actor": "Camila Davis",
+          "location": "Central of Harbor Ward",
+          "participants": [
+            "Caleb Wilson",
+            "Beatriz Davis"
+          ],
+          "outcome": "succeeded",
+          "realized": "Camila 把站务摘页摊在台面上，直问 Caleb 那批社区修理建材的来路，又把旧站停办的传言抛出来。Caleb 接了话，给了个还算具体的渠道。",
+          "own_memory": "522c5ff25e245651a6bfdd69d2a8a4e9",
+          "relation_events": [
+            {
+              "id": "d4e9989ec8395322b25f9781b5b9aed0",
+              "pair": [
+                "Caleb Wilson",
+                "Camila Davis"
+              ],
+              "dimension": "familiarity",
+              "from": "8",
+              "to": "12.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "71515523-efdd-5447-b380-85894b219092",
+          "tick": 97200,
+          "actor": "Caleb Shah",
+          "location": "Market of South Gardens",
+          "participants": [
+            "Caleb Robinson"
+          ],
+          "outcome": "succeeded",
+          "realized": "在集市摊区，你看到 Caleb Shah 踩稳脚步检查晃动的照明接线，随后随口问我市场近来的运转情况。",
+          "own_memory": "3ceee871362a5cb7832d4bd42dc3a298",
+          "relation_events": [
+            {
+              "id": "b0e925870ead5403b673897f825f8c36",
+              "pair": [
+                "Caleb Robinson",
+                "Caleb Shah"
+              ],
+              "dimension": "familiarity",
+              "from": "8",
+              "to": "11.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "39acb902-c4e3-58e3-8bff-baaa2f0c5477",
+          "tick": 100800,
+          "actor": "Dae Robinson",
+          "location": "Southline of Harbor Ward",
+          "participants": [
+            "Camila Shah"
+          ],
+          "outcome": "succeeded",
+          "realized": "Camila gave Dae a real lead on surplus stock instead of a brush-off.",
+          "own_memory": "5ae047ae241d5dd7bb58ed16dad2d44f",
+          "relation_events": [
+            {
+              "id": "f457dcfbf00d5ff29e41b4ad5259db46",
+              "pair": [
+                "Camila Shah",
+                "Dae Robinson"
+              ],
+              "dimension": "familiarity",
+              "from": "8",
+              "to": "14.000000"
+            },
+            {
+              "id": "a2aa7d0251cb5a3da49249640b39f902",
+              "pair": [
+                "Camila Shah",
+                "Dae Robinson"
+              ],
+              "dimension": "trust",
+              "from": "0",
+              "to": "3.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "e39359c4-00fd-58c8-9c03-91dc6c1e4e26",
+          "tick": 349200,
+          "actor": "Caleb Wilson",
+          "location": "Central of Harbor Ward",
+          "participants": [
+            "Beatriz Davis",
+            "Camila Davis"
+          ],
+          "outcome": "succeeded",
+          "realized": "Caleb 摊开清单跟 Beatriz 对了份数和取货时间，钱怎么摊也说清了，还问了 Camila 一句。",
+          "own_memory": "1c158f7f00755749acfb6d801611675a",
+          "relation_events": [
+            {
+              "id": "974492bc99a25f57b97498c0fb22e448",
+              "pair": [
+                "Beatriz Davis",
+                "Caleb Wilson"
+              ],
+              "dimension": "trust",
+              "from": null,
+              "to": "5.000000"
+            },
+            {
+              "id": "9b4d7f895af15e53aecb0dae3e0c5c10",
+              "pair": [
+                "Beatriz Davis",
+                "Caleb Wilson"
+              ],
+              "dimension": "familiarity",
+              "from": null,
+              "to": "4.000000"
+            },
+            {
+              "id": "3c15383f9bb050e2847f316640fab987",
+              "pair": [
+                "Camila Davis",
+                "Caleb Wilson"
+              ],
+              "dimension": "familiarity",
+              "from": null,
+              "to": "3.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "228890eb-189c-51e6-bd7a-4186f646bb13",
+          "tick": 352800,
+          "actor": "Camila Davis",
+          "location": "Central of Harbor Ward",
+          "participants": [
+            "Caleb Wilson",
+            "Beatriz Davis"
+          ],
+          "outcome": "succeeded",
+          "realized": "Camila 没再绕着旧站传言打转，而是把话摊开，报了自己的份数，问 Caleb 能否把她的材料一起订上。",
+          "own_memory": "73f973c9d5325a50b2f7d480398cb446",
+          "relation_events": [
+            {
+              "id": "1cb70b79f1725c22bb5ebd066da1688d",
+              "pair": [
+                "Caleb Wilson",
+                "Camila Davis"
+              ],
+              "dimension": "trust",
+              "from": "0",
+              "to": "3.000000"
+            },
+            {
+              "id": "a0c8bf42332d5158b4de667cff5f42f2",
+              "pair": [
+                "Beatriz Davis",
+                "Camila Davis"
+              ],
+              "dimension": "familiarity",
+              "from": null,
+              "to": "3.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "de09f277-dc55-54aa-a4e3-bfa3468f754f",
+          "tick": 356400,
+          "actor": "Caleb Shah",
+          "location": "Market of South Gardens",
+          "participants": [
+            "Caleb Robinson"
+          ],
+          "outcome": "succeeded",
+          "realized": "Caleb Shah 在市场上就同名同姓的巧合开了个玩笑，顺带问起我有没有留意过小区的电路和计费单子问题。",
+          "own_memory": "69e6135d410b507cbb1f240fc4a9d2cb",
+          "relation_events": [
+            {
+              "id": "58e43aa288485973bd0fa816e645b2fb",
+              "pair": [
+                "Caleb Robinson",
+                "Caleb Shah"
+              ],
+              "dimension": "familiarity",
+              "from": "11.000000",
+              "to": "15.000000"
+            },
+            {
+              "id": "99a046d9d9795e29b7fe2dd059980e0b",
+              "pair": [
+                "Caleb Robinson",
+                "Caleb Shah"
+              ],
+              "dimension": "trust",
+              "from": "0",
+              "to": "2.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "919453be-8ff3-55fc-9dda-0fc8a12e1d53",
+          "tick": 360000,
+          "actor": "Dae Robinson",
+          "location": "Southline of Harbor Ward",
+          "participants": [
+            "Camila Shah",
+            "Anika Davis"
+          ],
+          "outcome": "succeeded",
+          "realized": "Camila 给了 Dae 一个具体的余料去处和接手人的名姓，还嘱咐他别摆出债主的架势；Anika 在旁边补了一句那地方要赶早。",
+          "own_memory": "7602fd108aa6586db76871e1bebc91da",
+          "relation_events": [
+            {
+              "id": "ed67f0f32a0d54b88cda3ad987bdb5f8",
+              "pair": [
+                "Camila Shah",
+                "Dae Robinson"
+              ],
+              "dimension": "trust",
+              "from": "3.000000",
+              "to": "5.000000"
+            },
+            {
+              "id": "c5f6293d82405466b776154b1972a156",
+              "pair": [
+                "Camila Shah",
+                "Dae Robinson"
+              ],
+              "dimension": "familiarity",
+              "from": "14.000000",
+              "to": "15.500000"
+            },
+            {
+              "id": "754735f1ef7c5617995cd41c67a41937",
+              "pair": [
+                "Anika Davis",
+                "Dae Robinson"
+              ],
+              "dimension": "familiarity",
+              "from": null,
+              "to": "2.000000"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "run": "deepseek-week-modern-away",
+      "source_hash": "6e14cc08cf0dacd44660afae5a250368ad8dedd73349c1328924074bf9d4fa65",
+      "seed_world_id": "b0c63795-9bfb-55d3-981f-28533421667d",
+      "start_tick": 0,
+      "matched_end_tick": 604800,
+      "before_dialogue_hash": "397716f9d9a2170304aa6046f757eefe807f45995f757b22ca57644605877661",
+      "home": "Central of Harbor Ward",
+      "away": "Harbor Ward",
+      "journeys": {
+        "departure_tick": "0",
+        "arrival_tick": "604800",
+        "departure_journey_id": "271cf052-51a4-5f98-8e9b-7e0df84fcda9",
+        "arrival_journey_id": "f715373e-b9c9-5d76-9b45-e50f10bccb19"
+      },
+      "scene_comparison": {
+        "as_of_tick": "0",
+        "current_tick": "604800",
+        "comparison_scope": [
+          "visible_people",
+          "visible_items"
+        ],
+        "previously_visible_people": [
+          {
+            "id": "0dd41886-7c2a-55bc-86f5-0d742befdbb8",
+            "name": "Beatriz Davis"
+          },
+          {
+            "id": "65e8a28a-558a-5fef-aa70-a6bc4bdd795a",
+            "name": "Caleb Wilson"
+          },
+          {
+            "id": "6dc7a3a3-a4d0-5496-a6b1-f12a6eafb6ef",
+            "name": "Camila Davis"
+          }
+        ],
+        "currently_visible_people": [
+          {
+            "id": "0dd41886-7c2a-55bc-86f5-0d742befdbb8",
+            "name": "Beatriz Davis"
+          },
+          {
+            "id": "65e8a28a-558a-5fef-aa70-a6bc4bdd795a",
+            "name": "Caleb Wilson"
+          },
+          {
+            "id": "6dc7a3a3-a4d0-5496-a6b1-f12a6eafb6ef",
+            "name": "Camila Davis"
+          }
+        ],
+        "newly_visible_people": [],
+        "no_longer_visible_people": [],
+        "previously_visible_items": [
+          {
+            "id": "6bc77d99-a934-5bd4-a5a3-b3190b0cc66b",
+            "name": "车站旧案封套"
+          },
+          {
+            "id": "b0e2ba1d-d547-52fd-bc5f-901d350a7a71",
+            "name": "站务交班簿摘页"
+          },
+          {
+            "id": "cc7709a6-0d5b-535c-a0ea-c2721a96a926",
+            "name": "旧站务档案移交副页"
+          }
+        ],
+        "currently_visible_items": [
+          {
+            "id": "6bc77d99-a934-5bd4-a5a3-b3190b0cc66b",
+            "name": "车站旧案封套"
+          },
+          {
+            "id": "b0e2ba1d-d547-52fd-bc5f-901d350a7a71",
+            "name": "站务交班簿摘页"
+          },
+          {
+            "id": "cc7709a6-0d5b-535c-a0ea-c2721a96a926",
+            "name": "旧站务档案移交副页"
+          }
+        ],
+        "newly_visible_items": [],
+        "no_longer_visible_items": [],
+        "evidence_ids": [
+          "7946525e-5b27-57a1-a66a-2cc6ee6f033b"
+        ]
+      },
+      "visible_matters_before_talk": 0,
+      "blind_choice": {
+        "notice": "我离开又回到同一地点，在场人物与眼前物品（车站旧案封套、站务交班簿摘页、旧站务档案移交副页）都没有变化，看不出这期间谁动过什么。",
+        "person": "Beatriz Davis",
+        "question": "这桩车站停办传言案里，是谁做了什么，又影响到了谁？"
+      },
+      "post_return_conversation": [
+        {
+          "question": "Beatriz Davis，这桩车站停办传言案里，是谁做了什么，又影响到了谁？",
+          "answer": "Beatriz Davis：「停办传言案？至于谁做了什么、又影响了谁，我拿不准；这些记录核对不足以让我判断传言真假或谁受了影响。这两件事有什么联系，我说不好。」",
+          "kind": "dialogue"
+        },
+        {
+          "question": "Beatriz Davis，你刚提到的事，哪件是你亲历的？你知道它后来影响了谁吗？拿不准的也可以直说。",
+          "answer": "Beatriz Davis：「这事我说不准。」",
+          "kind": "dialogue"
+        }
+      ],
+      "next_decision": {
+        "route_id": "",
+        "person": "",
+        "question": "",
+        "why": "Beatriz Davis 两次都说拿不准，继续追问同一人恐难有进展；现场还有 Caleb Wilson 和 Camila Davis 未问，但我选择先去邻近的 Southline of Harbor Ward 看看，或能碰到与传言相关的记录或人。",
+        "choice": "travel"
+      },
+      "next_reply": null,
+      "next_actual_destination": null,
+      "life_question_first": {
+        "text": "我问「Caleb Wilson」：“最近过得怎么样？如果你愿意，可以聊聊你的工作或日常。”",
+        "kind": "dialogue",
+        "reply": "Caleb Wilson：「还行吧，老样子。做设计这行，手头总有改不完的图纸和要对接的供货单子，忙起来顾不上别的。是有什么事吗？」",
+        "tick": 604800,
+        "sources": [
+          "65e8a28a-558a-5fef-aa70-a6bc4bdd795a"
+        ],
+        "job_id": null
+      },
+      "life_question_updated": {
+        "text": "我问「Caleb Wilson」：“最近过得怎么样？要是愿意，能聊聊你这几天亲自做过的一件事吗？”",
+        "kind": "dialogue",
+        "reply": "Caleb Wilson：「最近啊，还那样，接点设计上的零活。我记得当时是这样：Caleb蹲到比阿特丽斯身边，看过她摊开的站务纸页后，开口讨要誊完的边角料，说手头正缺材料。」",
+        "tick": 604800,
+        "sources": [
+          "65e8a28a-558a-5fef-aa70-a6bc4bdd795a"
+        ],
+        "job_id": null
+      },
+      "player_followup": {
+        "text": "Caleb Wilson，Caleb 讨到那些誊完的边角料了吗，比阿特丽斯当时怎么回应他的？",
+        "kind": "dialogue",
+        "reply": "Caleb Wilson：「这事我说不准。」",
+        "tick": 604800,
+        "sources": [
+          "65e8a28a-558a-5fef-aa70-a6bc4bdd795a"
+        ],
+        "job_id": null
+      },
+      "after_repair": {
+        "text": "Caleb Wilson，Caleb 讨到那些誊完的边角料了吗，比阿特丽斯当时怎么回应他的？",
+        "kind": "dialogue",
+        "reply": "Caleb Wilson：「3天前，比阿特丽斯说这几页还要留着对班次，边角料不能随便给，我只好收回手。」",
+        "tick": 604800,
+        "sources": [
+          "65e8a28a-558a-5fef-aa70-a6bc4bdd795a"
+        ],
+        "job_id": null,
+        "fork_at_seq": 199,
+        "source_state_hash": "36dd09d11b7b85dce8bfa68542d43d4ed48ce2e00269c4577341262b23c3506b",
+        "branch_id": "544912f2-7448-5d27-bf72-774d7e7af8b0"
+      },
+      "outbound_scene_before_heading_home": null,
+      "outbound_scene_retest": null,
+      "audit_receipts": [
+        {
+          "event_id": "6a92b256-4ae4-56f4-b639-2eeabd247b24",
+          "tick": 86400,
+          "actor": "Beatriz Davis",
+          "location": "Central of Harbor Ward",
+          "participants": [
+            "Caleb Wilson"
+          ],
+          "outcome": "succeeded",
+          "realized": "比阿特丽斯蹲在车站边，把几份旧站务纸页摊开对照，逐条誊下待查的班次和签名，还回头问了 Caleb 一句有没有见过类似的旧档。",
+          "own_memory": "2f31d1f416c95f859e38811291f8fcd4",
+          "relation_events": []
+        },
+        {
+          "event_id": "5feab12b-71ce-5f48-b382-e704a5d0a305",
+          "tick": 90000,
+          "actor": "Caleb Wilson",
+          "location": "Central of Harbor Ward",
+          "participants": [
+            "Beatriz Davis"
+          ],
+          "outcome": "succeeded",
+          "realized": "Caleb蹲到比阿特丽斯身边，看过她摊开的站务纸页后，开口讨要誊完的边角料，说手头正缺材料。",
+          "own_memory": "03de171db7605506bb5b589aeeb6ba4f",
+          "relation_events": [
+            {
+              "id": "7884ca8c64d254da959f409731d8a389",
+              "pair": [
+                "Beatriz Davis",
+                "Caleb Wilson"
+              ],
+              "dimension": "familiarity",
+              "from": null,
+              "to": "2.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "f3233442-2efe-5c9d-b947-9b51cf825110",
+          "tick": 93600,
+          "actor": "Camila Davis",
+          "location": "Central of Harbor Ward",
+          "participants": [
+            "Caleb Wilson",
+            "Beatriz Davis"
+          ],
+          "outcome": "succeeded",
+          "realized": "Camila 拿着车站旧案封套，当面抱怨停办传言又被人当真通知，转而问起 Caleb 的材料来路和 Beatriz 核对旧档的办法。",
+          "own_memory": "f980fd4b6a8d579890299491cbfa682f",
+          "relation_events": [
+            {
+              "id": "2387724c2d4355d488c47f9c08afd0ba",
+              "pair": [
+                "Caleb Wilson",
+                "Camila Davis"
+              ],
+              "dimension": "familiarity",
+              "from": "8",
+              "to": "13.000000"
+            },
+            {
+              "id": "13ab41f5a0e456f4955a87c18e5ed6a4",
+              "pair": [
+                "Beatriz Davis",
+                "Camila Davis"
+              ],
+              "dimension": "familiarity",
+              "from": null,
+              "to": "3.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "fb2064e6-76f0-5c4d-bac9-39c3f15758e0",
+          "tick": 97200,
+          "actor": "Caleb Shah",
+          "location": "Market of South Gardens",
+          "participants": [
+            "Caleb Robinson"
+          ],
+          "outcome": "succeeded",
+          "realized": "Caleb Shah 在集市上拦住我，谈市场供货的紧俏，说可以帮我检修线路换点可靠的粮源路子，话很实在。",
+          "own_memory": "8a221ce5beb65ed58963327e8d42465e",
+          "relation_events": [
+            {
+              "id": "ce991f2b4bd259aea7d799e998a9dd3f",
+              "pair": [
+                "Caleb Robinson",
+                "Caleb Shah"
+              ],
+              "dimension": "familiarity",
+              "from": "8",
+              "to": "14.000000"
+            },
+            {
+              "id": "dbc0571ae0d9535d904081fbccc7c3d9",
+              "pair": [
+                "Caleb Robinson",
+                "Caleb Shah"
+              ],
+              "dimension": "trust",
+              "from": "0",
+              "to": "4.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "446bd678-1672-5782-bf17-4a894a83bfdf",
+          "tick": 345600,
+          "actor": "Beatriz Davis",
+          "location": "Central of Harbor Ward",
+          "participants": [
+            "Camila Davis",
+            "Caleb Wilson"
+          ],
+          "outcome": "succeeded",
+          "realized": "比阿特丽斯把旧站务纸页按班次排开，说明核对签收栏与找第二份记录的办法，还问起 Caleb 缺料与街区服务调整是否有关。",
+          "own_memory": "751c9329dd87514397472858d98724d0",
+          "relation_events": [
+            {
+              "id": "98b24d27945d53b88ebbf651fa6bf1b3",
+              "pair": [
+                "Camila Davis",
+                "Beatriz Davis"
+              ],
+              "dimension": "trust",
+              "from": "0",
+              "to": "3.000000"
+            },
+            {
+              "id": "43438c2e0b815d4198b10704cf9a3075",
+              "pair": [
+                "Caleb Wilson",
+                "Beatriz Davis"
+              ],
+              "dimension": "affinity",
+              "from": null,
+              "to": "3.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "7eb016d8-1476-5f86-a8dd-bcceff95d58e",
+          "tick": 349200,
+          "actor": "Caleb Wilson",
+          "location": "Central of Harbor Ward",
+          "participants": [
+            "Beatriz Davis"
+          ],
+          "outcome": "failed",
+          "realized": "比阿特丽斯说这几页还要留着对班次，边角料不能随便给，Caleb 只好收回手。",
+          "own_memory": "864710027989565d82caaca76a82e193",
+          "relation_events": []
+        },
+        {
+          "event_id": "e6b63869-cf2a-5d86-a96b-a464964ffcb1",
+          "tick": 352800,
+          "actor": "Camila Davis",
+          "location": "Central of Harbor Ward",
+          "participants": [
+            "Beatriz Davis",
+            "Caleb Wilson"
+          ],
+          "outcome": "succeeded",
+          "realized": "Camila 把旧案封套摊开，请 Beatriz 一起按班次核对签收栏，又向 Caleb 讨教本地材料替代的门路。",
+          "own_memory": "ef2d7c1229a75b098be8c61d7a2d1693",
+          "relation_events": [
+            {
+              "id": "311fa0dc52445ff1a4b001d07cb814ef",
+              "pair": [
+                "Beatriz Davis",
+                "Camila Davis"
+              ],
+              "dimension": "trust",
+              "from": null,
+              "to": "4.000000"
+            },
+            {
+              "id": "5d9fde21ffce58489555e70f06178208",
+              "pair": [
+                "Caleb Wilson",
+                "Camila Davis"
+              ],
+              "dimension": "familiarity",
+              "from": "13.000000",
+              "to": "15.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "ffa76a22-0ccd-552c-bc82-93296a6ad287",
+          "tick": 356400,
+          "actor": "Caleb Shah",
+          "location": "Market of South Gardens",
+          "participants": [
+            "Caleb Robinson"
+          ],
+          "outcome": "partial",
+          "realized": "Caleb Shah 又来找我提线路检修换粮源的事，我含糊应了两句，没给准日子，他也没逼问。",
+          "own_memory": "88219a951151510ea7d8019da070e30b",
+          "relation_events": [
+            {
+              "id": "fb3dff0954595e39b648764396863e4f",
+              "pair": [
+                "Caleb Robinson",
+                "Caleb Shah"
+              ],
+              "dimension": "familiarity",
+              "from": "14.000000",
+              "to": "15.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "32e76ac3-27a1-5cb4-9b4a-4d682cfe43f7",
+          "tick": 604800,
+          "actor": "Beatriz Davis",
+          "location": "Central of Harbor Ward",
+          "participants": [
+            "Camila Davis",
+            "Caleb Wilson"
+          ],
+          "outcome": "succeeded",
+          "realized": "比阿特丽斯把三份旧站务纸页按班次重新排开，带 Camila 逐栏比对签收记录，并留 Caleb 看清哪些班次还缺第二份佐证；她说核对完会先给真缺料的人匀边角纸。",
+          "own_memory": "33143eb8b9a75faf9a78c2f1fb0eaa10",
+          "relation_events": [
+            {
+              "id": "788c9b49946c5a4c843d0c9f3dc83dcb",
+              "pair": [
+                "Camila Davis",
+                "Beatriz Davis"
+              ],
+              "dimension": "trust",
+              "from": "3.000000",
+              "to": "5.000000"
+            },
+            {
+              "id": "2817531ad6ec54608772e526bf231d36",
+              "pair": [
+                "Caleb Wilson",
+                "Beatriz Davis"
+              ],
+              "dimension": "familiarity",
+              "from": null,
+              "to": "3.000000"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "run": "gpt-gensokyo-stay",
+      "source_hash": "758bd0b1cbb832d16c23cb6b274b2bdc631f042da06e4503477ab110e8e806bf",
+      "seed_world_id": "d43dca57-d598-5a92-8c1d-8fa3fff83fc9",
+      "start_tick": 0,
+      "matched_end_tick": 259200,
+      "before_dialogue_hash": "c5fac47002ce9db7b3afc44dfa59abb052c2ea494951c0a66c24be81696e6b4e",
+      "home": "人间之里",
+      "away": null,
+      "journeys": null,
+      "scene_comparison": null,
+      "visible_matters_before_talk": 0,
+      "blind_choice": {
+        "notice": "茶屋老板娘的表情保持不变，周围环境也没有什么特别的变化。",
+        "person": "茶屋老板娘",
+        "question": "茶屋老板娘，你最近有没有注意到有什么不同寻常的事情发生在这里？"
+      },
+      "post_return_conversation": [
+        {
+          "question": "茶屋老板娘，茶屋老板娘，你最近有没有注意到有什么不同寻常的事情发生在这里？",
+          "answer": "茶屋老板娘：「这事我说不准。」",
+          "kind": "dialogue"
+        },
+        {
+          "question": "茶屋老板娘，你刚提到的事，哪件是你亲历的？你知道它后来影响了谁吗？拿不准的也可以直说。",
+          "answer": "茶屋老板娘：「这事我说不准。」",
+          "kind": "dialogue"
+        }
+      ],
+      "next_decision": {
+        "route_id": "424ce315-851d-5f9c-ad68-0d5b81a3d717",
+        "person": "茶屋老板娘",
+        "question": "你能告诉我最近来过这里的人中，有没有谁表现得特别奇怪吗？",
+        "why": "茶屋老板娘没有给出具体的事件信息，我想尝试从她那里获得与异常人物相关的线索，可能能帮助我进一步了解情况。"
+      },
+      "next_reply": null,
+      "next_actual_destination": "香霖堂",
+      "life_question_first": {
+        "reply": "当前没有在场的人可询问。",
+        "kind": "no_person"
+      },
+      "life_question_updated": {
+        "reply": "当前没有在场的人可询问。",
+        "kind": "no_person"
+      },
+      "player_followup": null,
+      "after_repair": null,
+      "outbound_scene_before_heading_home": null,
+      "outbound_scene_retest": null,
+      "audit_receipts": [
+        {
+          "event_id": "a2fe13fd-7c27-549a-a07e-6ebd9e1ebd2c",
+          "tick": 172800,
+          "actor": "雾雨魔理沙",
+          "location": "魔法森林",
+          "participants": [
+            "爱丽丝·玛格特洛依德"
+          ],
+          "outcome": "succeeded",
+          "realized": "魔理沙带着旧抄本去香霖堂，准备请爱丽丝帮忙鉴定旧器物。",
+          "own_memory": "77a941a9e3a65c9aafde7d05156c79d5",
+          "relation_events": []
+        },
+        {
+          "event_id": "27b6fd0c-32be-593e-9bd3-bb9fc83d5fc8",
+          "tick": 174600,
+          "actor": "魂魄妖梦",
+          "location": "白玉楼",
+          "participants": [
+            "西行寺幽幽子"
+          ],
+          "outcome": "succeeded",
+          "realized": "妖梦诚恳地请幽幽子复核庭院来访安排，表达了对品质和体面的坚持，幽幽子温婉回应，双方对本次安排达成默契。",
+          "own_memory": "0ceaa966eb2f5639841d62e3eb4752b3",
+          "relation_events": [
+            {
+              "id": "47b27c4411445a6aa0335abef791c64b",
+              "pair": [
+                "西行寺幽幽子",
+                "魂魄妖梦"
+              ],
+              "dimension": "trust",
+              "from": null,
+              "to": "3.000000"
+            },
+            {
+              "id": "414d1e1fed925a5cbd9f9f4573b5418c",
+              "pair": [
+                "西行寺幽幽子",
+                "魂魄妖梦"
+              ],
+              "dimension": "respect",
+              "from": null,
+              "to": "2.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "1e7eb1e3-830b-595f-8be8-ed3e673231f2",
+          "tick": 174600,
+          "actor": "莉莉卡·普莉兹姆利巴",
+          "location": "普莉兹姆利巴宅邸",
+          "participants": [
+            "露娜萨·普莉兹姆利巴",
+            "梅露兰·普莉兹姆利巴"
+          ],
+          "outcome": "succeeded",
+          "realized": "莉莉卡成功调整键盘，使得露娜萨和梅露兰的声部更加分明，音乐合奏更加和谐。",
+          "own_memory": "eba1cb49187d50a9adf8dbb1e3c81554",
+          "relation_events": []
+        }
+      ]
+    },
+    {
+      "run": "gpt-gensokyo-away",
+      "source_hash": "758bd0b1cbb832d16c23cb6b274b2bdc631f042da06e4503477ab110e8e806bf",
+      "seed_world_id": "d43dca57-d598-5a92-8c1d-8fa3fff83fc9",
+      "start_tick": 0,
+      "matched_end_tick": 259200,
+      "before_dialogue_hash": "8e1ab6e69883d1038b36379e55ae27b03d6bfb2b4bbdbc47fd72596615edd28e",
+      "home": "人间之里",
+      "away": "博丽神社",
+      "journeys": {
+        "departure_tick": "0",
+        "arrival_tick": "259200",
+        "departure_journey_id": "4a877a12-d451-5694-9672-c58e2af955b1",
+        "arrival_journey_id": "2778c285-f42f-544d-b936-096b09077723"
+      },
+      "scene_comparison": {
+        "as_of_tick": "0",
+        "current_tick": "259200",
+        "comparison_scope": [
+          "visible_people",
+          "visible_items"
+        ],
+        "previously_visible_people": [
+          {
+            "id": "592de194-465a-5f99-a31d-ac6c8f4f965e",
+            "name": "茶屋老板娘"
+          }
+        ],
+        "currently_visible_people": [
+          {
+            "id": "592de194-465a-5f99-a31d-ac6c8f4f965e",
+            "name": "茶屋老板娘"
+          }
+        ],
+        "newly_visible_people": [],
+        "no_longer_visible_people": [],
+        "previously_visible_items": [],
+        "currently_visible_items": [],
+        "newly_visible_items": [],
+        "no_longer_visible_items": [],
+        "evidence_ids": [
+          "e327b812-d0c0-5880-ac5f-5daff12fdec4"
+        ]
+      },
+      "visible_matters_before_talk": 0,
+      "blind_choice": {
+        "notice": "经过一段时间，茶屋老板娘依然在这里，没有新的人或物出现。",
+        "person": "茶屋老板娘",
+        "question": "你这段时间中，都经历了些什么？"
+      },
+      "post_return_conversation": [
+        {
+          "question": "茶屋老板娘，你这段时间中，都经历了些什么？",
+          "answer": "茶屋老板娘：「这事我说不准。」",
+          "kind": "dialogue"
+        },
+        {
+          "question": "茶屋老板娘，你刚提到的事，哪件是你亲历的？你知道它后来影响了谁吗？拿不准的也可以直说。",
+          "answer": "茶屋老板娘：「实在拿不准的，我就不能乱说了。我亲眼见到什么，我现在说不准。这两件事有什么联系，我说不好。」",
+          "kind": "dialogue"
+        }
+      ],
+      "next_decision": {
+        "route_id": "",
+        "person": "茶屋老板娘",
+        "question": "你能不能详细说说你亲眼看到的事情是什么？",
+        "why": "茶屋老板娘之前回答说她亲眼见到的具体情况现在说不准，想追问清楚她亲眼目睹的细节，有助于进一步了解事件。"
+      },
+      "next_reply": "茶屋老板娘：「这事我说不准。」",
+      "next_actual_destination": null,
+      "life_question_first": {
+        "text": "我问「茶屋老板娘」：“最近过得怎么样？如果你愿意，可以聊聊你的工作或日常。”",
+        "kind": "dialogue",
+        "reply": "茶屋老板娘：「这事我说不准。」",
+        "tick": 259200,
+        "sources": [
+          "592de194-465a-5f99-a31d-ac6c8f4f965e"
+        ],
+        "job_id": null
+      },
+      "life_question_updated": {
+        "text": "我问「茶屋老板娘」：“最近过得怎么样？要是愿意，能聊聊你这几天亲自做过的一件事吗？”",
+        "kind": "dialogue",
+        "reply": "茶屋老板娘：「至于这些茶叶后来影响了谁，我就不太清楚了，毕竟客人们的反馈我只能听他们讲，自己没办法一一确认。你平时也喜欢喝茶吗？」",
+        "tick": 259200,
+        "sources": [
+          "592de194-465a-5f99-a31d-ac6c8f4f965e"
+        ],
+        "job_id": null
+      },
+      "player_followup": {
+        "text": "茶屋老板娘，客人们有没有提到过哪款茶特别受欢迎？",
+        "kind": "dialogue",
+        "reply": "茶屋老板娘：「这事我说不准。」",
+        "tick": 259200,
+        "sources": [
+          "592de194-465a-5f99-a31d-ac6c8f4f965e"
+        ],
+        "job_id": null
+      },
+      "after_repair": null,
+      "outbound_scene_before_heading_home": null,
+      "outbound_scene_retest": null,
+      "audit_receipts": [
+        {
+          "event_id": "a5219113-b7f9-590b-937f-afabee08f589",
+          "tick": 172800,
+          "actor": "雾雨魔理沙",
+          "location": "魔法森林",
+          "participants": [
+            "爱丽丝·玛格特洛依德"
+          ],
+          "outcome": "succeeded",
+          "realized": "魔理沙带着夹着红丝带的魔导抄本来到了香霖堂，请爱丽丝帮忙鉴定旧器物，现场气氛微妙又充满火花。",
+          "own_memory": "163564a50f9f543ab51801f3e57b7d99",
+          "relation_events": []
+        },
+        {
+          "event_id": "bab2feaa-54d5-5556-b0be-9d512da783d9",
+          "tick": 174600,
+          "actor": "莉莉卡·普莉兹姆利巴",
+          "location": "普莉兹姆利巴宅邸",
+          "participants": [
+            "露娜萨·普莉兹姆利巴",
+            "梅露兰·普莉兹姆利巴"
+          ],
+          "outcome": "failed",
+          "realized": "莉莉卡尝试调整旋律衔接但未能显著改善声音分离。}}}",
+          "own_memory": "179d115a30dc5993a2e1bfdea689829b",
+          "relation_events": []
+        },
+        {
+          "event_id": "d9612563-60b6-54f2-98bf-e87263b0f946",
+          "tick": 259200,
+          "actor": "十六夜咲夜",
+          "location": "红魔馆",
+          "participants": [
+            "蕾米莉亚·斯卡蕾特"
+          ],
+          "outcome": "succeeded",
+          "realized": "咲夜与蕾米莉亚认真核对访客名单及馆务细节，维护红魔馆秩序。",
+          "own_memory": "8671748282435eddbdb240ab8fdef109",
+          "relation_events": []
+        }
+      ]
+    },
+    {
+      "run": "gpt-modern-stay",
+      "source_hash": "6e14cc08cf0dacd44660afae5a250368ad8dedd73349c1328924074bf9d4fa65",
+      "seed_world_id": "b0c63795-9bfb-55d3-981f-28533421667d",
+      "start_tick": 0,
+      "matched_end_tick": 259200,
+      "before_dialogue_hash": "c89b35c49363c921d16b66ea8ab16b926f4e83dfe9dc6020f93edab94d635941",
+      "home": "Central of Harbor Ward",
+      "away": null,
+      "journeys": null,
+      "scene_comparison": null,
+      "visible_matters_before_talk": 0,
+      "blind_choice": {
+        "notice": "目前这里有人谈论车站停办传言案，但没人说明传言的来源和具体影响。",
+        "person": "Beatriz Davis",
+        "question": "你知道车站停办的传言是谁最先传播的吗？"
+      },
+      "post_return_conversation": [
+        {
+          "question": "Beatriz Davis，你知道车站停办的传言是谁最先传播的吗？",
+          "answer": "Beatriz Davis：「这事我说不准。这件事我暂时不知道该去哪里打听，也不确定该问谁。」",
+          "kind": "dialogue"
+        },
+        {
+          "question": "Beatriz Davis，你刚提到的事，哪件是你亲历的？你知道它后来影响了谁吗？拿不准的也可以直说。",
+          "answer": "Beatriz Davis：「我亲眼见到什么，我现在说不准。这两件事有什么联系，我说不好。」",
+          "kind": "dialogue"
+        }
+      ],
+      "next_decision": {
+        "route_id": "",
+        "person": "Caleb Wilson",
+        "question": "你听说过车站停办的传言吗？你知道最先传播这传言的是谁吗？",
+        "why": "Beatriz Davis不清楚传言传播的源头，也不确定该问谁，尝试问另一位在场的人能否提供线索。"
+      },
+      "next_reply": "Caleb Wilson：「这件事，我现在没有能跟你说的见闻。」",
+      "next_actual_destination": null,
+      "life_question_first": {
+        "text": "我问「Caleb Wilson」：“最近过得怎么样？如果你愿意，可以聊聊你的工作或日常。”",
+        "kind": "dialogue",
+        "reply": "Caleb Wilson：「你最近怎么样？」",
+        "tick": 259200,
+        "sources": [
+          "65e8a28a-558a-5fef-aa70-a6bc4bdd795a"
+        ],
+        "job_id": null
+      },
+      "life_question_updated": {
+        "text": "我问「Caleb Wilson」：“最近过得怎么样？要是愿意，能聊聊你这几天亲自做过的一件事吗？”",
+        "kind": "dialogue",
+        "reply": "Caleb Wilson：「我记得当时是这样：Caleb 和 Camila 合作开始积累可靠的材料储备，为社区减少材料短缺的反复付出铺路。」",
+        "tick": 259200,
+        "sources": [
+          "65e8a28a-558a-5fef-aa70-a6bc4bdd795a"
+        ],
+        "job_id": null
+      },
+      "player_followup": {
+        "text": "Caleb Wilson，Caleb 和 Camila 的合作后来有没有成功缓解材料短缺？社区的反应如何？",
+        "kind": "dialogue",
+        "reply": "Caleb Wilson：「这两件事有什么联系，我说不好。」",
+        "tick": 259200,
+        "sources": [
+          "65e8a28a-558a-5fef-aa70-a6bc4bdd795a"
+        ],
+        "job_id": null
+      },
+      "after_repair": {
+        "text": "Caleb Wilson，Caleb 和 Camila 的合作后来有没有成功缓解材料短缺？社区的反应如何？",
+        "kind": "dialogue",
+        "reply": "Caleb Wilson：「这事我说不准。」",
+        "tick": 259200,
+        "sources": [
+          "65e8a28a-558a-5fef-aa70-a6bc4bdd795a"
+        ],
+        "job_id": null,
+        "fork_at_seq": 70,
+        "source_state_hash": "6a68284465b8ee64d505e53241b168072e99a3fd33b03dee08e5f715ae753f30",
+        "branch_id": "5d958bc2-52a3-5f2b-b397-c3effdc8316e"
+      },
+      "outbound_scene_before_heading_home": null,
+      "outbound_scene_retest": null,
+      "audit_receipts": [
+        {
+          "event_id": "c258f3bb-eeb6-5f6d-b6d4-458eb8f51e4d",
+          "tick": 90000,
+          "actor": "Caleb Wilson",
+          "location": "Central of Harbor Ward",
+          "participants": [
+            "Camila Davis"
+          ],
+          "outcome": "succeeded",
+          "realized": "Caleb 和 Camila 合作开始积累可靠的材料储备，为社区减少材料短缺的反复付出铺路。",
+          "own_memory": "cbe68dedeac555e0a411e7f745f67016",
+          "relation_events": []
+        },
+        {
+          "event_id": "cb8a0d69-868f-516b-93a4-bf9a905ff678",
+          "tick": 104400,
+          "actor": "Dae Davis",
+          "location": "Clinic of Harbor Ward",
+          "participants": [
+            "Amina Ito"
+          ],
+          "outcome": "succeeded",
+          "realized": "Dae Davis与Amina Ito讨论了建立材料储备的计划，展现了合作的开端。",
+          "own_memory": "838822008c0e52be8dcab3b39ff2ac90",
+          "relation_events": [
+            {
+              "id": "efd0fad8b4035eb3b6f4c030bb201e7b",
+              "pair": [
+                "Amina Ito",
+                "Dae Davis"
+              ],
+              "dimension": "trust",
+              "from": null,
+              "to": "5.000000"
+            },
+            {
+              "id": "b715f9532a5f516997bfa4ee781cd107",
+              "pair": [
+                "Amina Ito",
+                "Dae Davis"
+              ],
+              "dimension": "respect",
+              "from": null,
+              "to": "3.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "31b17bdd-e928-5472-b865-e06c6710a7c6",
+          "tick": 108000,
+          "actor": "Adrian Ito",
+          "location": "Commons of Hillview",
+          "participants": [
+            "Amina Young"
+          ],
+          "outcome": "succeeded",
+          "realized": "Adrian与Amina围绕药品储备展开了实际讨论，预计有助于实现储备目标。",
+          "own_memory": "b951abcd6b3650cfa2acfd737d06a23c",
+          "relation_events": []
+        }
+      ]
+    },
+    {
+      "run": "gpt-modern-away",
+      "source_hash": "6e14cc08cf0dacd44660afae5a250368ad8dedd73349c1328924074bf9d4fa65",
+      "seed_world_id": "b0c63795-9bfb-55d3-981f-28533421667d",
+      "start_tick": 0,
+      "matched_end_tick": 259200,
+      "before_dialogue_hash": "b3c0c725412ab8e5a3f42368ae316492bd19d6a921283ea0a539af7215da2e75",
+      "home": "Central of Harbor Ward",
+      "away": "Harbor Ward",
+      "journeys": {
+        "departure_tick": "0",
+        "arrival_tick": "259200",
+        "departure_journey_id": "63ce3f41-929a-5761-ad12-4875a78bf7af",
+        "arrival_journey_id": "ccf401c2-7d93-5558-9de0-8587c9560b1e"
+      },
+      "scene_comparison": {
+        "as_of_tick": "0",
+        "current_tick": "259200",
+        "comparison_scope": [
+          "visible_people",
+          "visible_items"
+        ],
+        "previously_visible_people": [
+          {
+            "id": "0dd41886-7c2a-55bc-86f5-0d742befdbb8",
+            "name": "Beatriz Davis"
+          },
+          {
+            "id": "65e8a28a-558a-5fef-aa70-a6bc4bdd795a",
+            "name": "Caleb Wilson"
+          },
+          {
+            "id": "6dc7a3a3-a4d0-5496-a6b1-f12a6eafb6ef",
+            "name": "Camila Davis"
+          }
+        ],
+        "currently_visible_people": [
+          {
+            "id": "0dd41886-7c2a-55bc-86f5-0d742befdbb8",
+            "name": "Beatriz Davis"
+          },
+          {
+            "id": "65e8a28a-558a-5fef-aa70-a6bc4bdd795a",
+            "name": "Caleb Wilson"
+          },
+          {
+            "id": "6dc7a3a3-a4d0-5496-a6b1-f12a6eafb6ef",
+            "name": "Camila Davis"
+          }
+        ],
+        "newly_visible_people": [],
+        "no_longer_visible_people": [],
+        "previously_visible_items": [
+          {
+            "id": "6bc77d99-a934-5bd4-a5a3-b3190b0cc66b",
+            "name": "车站旧案封套"
+          },
+          {
+            "id": "b0e2ba1d-d547-52fd-bc5f-901d350a7a71",
+            "name": "站务交班簿摘页"
+          },
+          {
+            "id": "cc7709a6-0d5b-535c-a0ea-c2721a96a926",
+            "name": "旧站务档案移交副页"
+          }
+        ],
+        "currently_visible_items": [
+          {
+            "id": "6bc77d99-a934-5bd4-a5a3-b3190b0cc66b",
+            "name": "车站旧案封套"
+          },
+          {
+            "id": "b0e2ba1d-d547-52fd-bc5f-901d350a7a71",
+            "name": "站务交班簿摘页"
+          },
+          {
+            "id": "cc7709a6-0d5b-535c-a0ea-c2721a96a926",
+            "name": "旧站务档案移交副页"
+          }
+        ],
+        "newly_visible_items": [],
+        "no_longer_visible_items": [],
+        "evidence_ids": [
+          "84b8a56d-f66d-56ed-a7e7-d3c6fa44e9a2"
+        ]
+      },
+      "visible_matters_before_talk": 0,
+      "blind_choice": {
+        "notice": "车站旧案封套、站务交班簿摘页和旧站务档案移交副页这些相关物品在场没有变化。",
+        "person": "Beatriz Davis",
+        "question": "你知道这些旧档案和交班簿背后是否有人曾发生过什么特别的事？"
+      },
+      "post_return_conversation": [
+        {
+          "question": "Beatriz Davis，你知道这些旧档案和交班簿背后是否有人曾发生过什么特别的事？",
+          "answer": "Beatriz Davis：「至于它们背后有没有什么特别的事情发生，我这里没有更多具体的细节。」",
+          "kind": "dialogue"
+        },
+        {
+          "question": "Beatriz Davis，你刚提到的事，哪件是你亲历的？你知道它后来影响了谁吗？拿不准的也可以直说。",
+          "answer": "Beatriz Davis：「至于这件事后来具体影响了谁，我这里没有详细的跟进信息，因此不能确定。我亲眼见到什么，我现在说不准。这两件事有什么联系，我说不好。」",
+          "kind": "dialogue"
+        }
+      ],
+      "next_decision": {
+        "route_id": "d9d77e9d-40df-5d6f-b46c-5e63b22dcdbf",
+        "person": "Caleb Wilson",
+        "question": "Caleb Wilson，你是否知道这些旧档案和交班簿中提到的特别事件？它们对谁产生过影响？",
+        "why": "Beatriz Davis无法提供详细信息，我希望向另一位现场人员Caleb Wilson了解更多，以获取新的线索。"
+      },
+      "next_reply": null,
+      "next_actual_destination": "Harbor Ward",
+      "life_question_first": {
+        "reply": "当前没有在场的人可询问。",
+        "kind": "no_person"
+      },
+      "life_question_updated": {
+        "reply": "当前没有在场的人可询问。",
+        "kind": "no_person"
+      },
+      "player_followup": null,
+      "after_repair": null,
+      "outbound_scene_before_heading_home": null,
+      "outbound_scene_retest": null,
+      "audit_receipts": [
+        {
+          "event_id": "e493a662-5ff7-5fec-8be9-b32702eacbe4",
+          "tick": 86400,
+          "actor": "Beatriz Davis",
+          "location": "Central of Harbor Ward",
+          "participants": [
+            "Caleb Wilson",
+            "Camila Davis"
+          ],
+          "outcome": "succeeded",
+          "realized": "Beatriz成功协调与Caleb和Camila合作，共同推动增加材料储备。",
+          "own_memory": "632e545668295823a19231cca37d23f6",
+          "relation_events": []
+        },
+        {
+          "event_id": "83f874db-844c-5e7f-ab6e-2fd94803dae2",
+          "tick": 93600,
+          "actor": "Camila Davis",
+          "location": "Central of Harbor Ward",
+          "participants": [
+            "Beatriz Davis",
+            "Caleb Wilson"
+          ],
+          "outcome": "succeeded",
+          "realized": "Camila、Beatriz和Caleb就材料储备的合作达成共识，共同推进资源互助。",
+          "own_memory": "2542284a318f5a2bb8a8c29cb430eb4a",
+          "relation_events": []
+        },
+        {
+          "event_id": "b56cf20f-e830-5408-ab31-e2c031fb4a01",
+          "tick": 100800,
+          "actor": "Dae Robinson",
+          "location": "Southline of Harbor Ward",
+          "participants": [
+            "Camila Shah",
+            "Anika Davis"
+          ],
+          "outcome": "succeeded",
+          "realized": "Dae主动与在场的Camila及Anika交流合作补充材料资源，显示其职业责任感和社区服务精神。",
+          "own_memory": "6275f50243aa59a9bb17192faeceed66",
+          "relation_events": []
+        },
+        {
+          "event_id": "859b3701-1258-5649-96e6-5e33c158c436",
+          "tick": 104400,
+          "actor": "Dae Davis",
+          "location": "Clinic of Harbor Ward",
+          "participants": [
+            "Amina Ito",
+            "Anika Flores"
+          ],
+          "outcome": "succeeded",
+          "realized": "Dae Davis积极与Clinic of Harbor Ward的员工协调，以期建立稳固的材料储备。",
+          "own_memory": "a54e72d593475b08a1d2941626ac85ef",
+          "relation_events": [
+            {
+              "id": "4c73831a4f0d529686123b557a89d032",
+              "pair": [
+                "Amina Ito",
+                "Dae Davis"
+              ],
+              "dimension": "trust",
+              "from": null,
+              "to": "5.000000"
+            },
+            {
+              "id": "187dd97ce8e854a9aa2d64cbc5a0cc83",
+              "pair": [
+                "Anika Flores",
+                "Dae Davis"
+              ],
+              "dimension": "trust",
+              "from": "0",
+              "to": "3.000000"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "run": "deepseek-gensokyo-stay",
+      "source_hash": "758bd0b1cbb832d16c23cb6b274b2bdc631f042da06e4503477ab110e8e806bf",
+      "seed_world_id": "d43dca57-d598-5a92-8c1d-8fa3fff83fc9",
+      "start_tick": 0,
+      "matched_end_tick": 259200,
+      "before_dialogue_hash": "644be310e5a7266cf09d4405df4228f8b9904bb3b889f5d2a78e844e27c3c3d1",
+      "home": "人间之里",
+      "away": null,
+      "journeys": null,
+      "scene_comparison": null,
+      "visible_matters_before_talk": 0,
+      "blind_choice": {
+        "notice": "两次看见的都是人间之里和茶屋老板娘，周围没有新增或消失的人与物，我也没注意到任何变化。",
+        "person": "茶屋老板娘",
+        "question": "刚才到现在这里一直没见什么变动，你有没有留意到谁做了什么、影响到了谁？"
+      },
+      "post_return_conversation": [
+        {
+          "question": "茶屋老板娘，刚才到现在这里一直没见什么变动，你有没有留意到谁做了什么、影响到了谁？",
+          "answer": "茶屋老板娘：「我自己实际做过什么，我现在说不准。」",
+          "kind": "dialogue"
+        },
+        {
+          "question": "茶屋老板娘，你刚提到的事，哪件是你亲历的？你知道它后来影响了谁吗？拿不准的也可以直说。",
+          "answer": "茶屋老板娘：「这事我说不准。」",
+          "kind": "dialogue"
+        }
+      ],
+      "next_decision": null,
+      "next_reply": null,
+      "next_actual_destination": null,
+      "life_question_first": null,
+      "life_question_updated": null,
+      "player_followup": null,
+      "after_repair": null,
+      "outbound_scene_before_heading_home": null,
+      "outbound_scene_retest": null,
+      "audit_receipts": [
+        {
+          "event_id": "824a485c-0e39-5c42-ae88-239cbdfaf350",
+          "tick": 172800,
+          "actor": "雾雨魔理沙",
+          "location": "魔法森林",
+          "participants": [
+            "爱丽丝·玛格特洛依德"
+          ],
+          "outcome": "succeeded",
+          "realized": "魔理沙举着一本带焦痕的红魔馆旧抄本凑过来炫耀，嘴上说借看看，眼睛直往我手里的鉴定单上瞟，摆明想套话。",
+          "own_memory": "b3c01dd92875540b91cc3658a82ad9f1",
+          "relation_events": [
+            {
+              "id": "b4de2ccb23c25ad19876d788bb1e88ea",
+              "pair": [
+                "爱丽丝·玛格特洛依德",
+                "雾雨魔理沙"
+              ],
+              "dimension": "familiarity",
+              "from": "12",
+              "to": "15.000000"
+            },
+            {
+              "id": "e261b49a144551928ca5822cbb2e8d5f",
+              "pair": [
+                "爱丽丝·玛格特洛依德",
+                "雾雨魔理沙"
+              ],
+              "dimension": "respect",
+              "from": null,
+              "to": "2.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "1539d03d-8acb-5c6c-9828-e8473e659b03",
+          "tick": 174600,
+          "actor": "魂魄妖梦",
+          "location": "白玉楼",
+          "participants": [
+            "西行寺幽幽子"
+          ],
+          "outcome": "succeeded",
+          "realized": "妖梦把请柬摊在廊板上，逐条报出庭门开合与值守轮次，幽幽子摇着折扇听，偶尔用扇尖点一点某一行，最后笑着答应照她的安排办。",
+          "own_memory": "91be796321ec5448b0843796767163f7",
+          "relation_events": [
+            {
+              "id": "0d4d177ff23c5780a76400abca5d812d",
+              "pair": [
+                "西行寺幽幽子",
+                "魂魄妖梦"
+              ],
+              "dimension": "trust",
+              "from": null,
+              "to": "3.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "63386040-3b37-5b49-990c-5fdc6139b32f",
+          "tick": 174600,
+          "actor": "莉莉卡·普莉兹姆利巴",
+          "location": "普莉兹姆利巴宅邸",
+          "participants": [
+            "露娜萨·普莉兹姆利巴",
+            "梅露兰·普莉兹姆利巴"
+          ],
+          "outcome": "succeeded",
+          "realized": "莉莉卡先单独弹了改过的衔接段，再让露娜萨和梅露兰分别指出问题，三人合奏时两条声部第一次都听得清了。",
+          "own_memory": "c720aba87b315e0d8ca8b60747f09758",
+          "relation_events": [
+            {
+              "id": "e3eee6e735285c8d9d7755a014ee5c4a",
+              "pair": [
+                "露娜萨·普莉兹姆利巴",
+                "莉莉卡·普莉兹姆利巴"
+              ],
+              "dimension": "trust",
+              "from": null,
+              "to": "3.000000"
+            },
+            {
+              "id": "afbe533432b05041887c4491fb0d517e",
+              "pair": [
+                "梅露兰·普莉兹姆利巴",
+                "莉莉卡·普莉兹姆利巴"
+              ],
+              "dimension": "trust",
+              "from": null,
+              "to": "3.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "2cfc2171-8a34-5171-9f11-93ff4e753ac6",
+          "tick": 259200,
+          "actor": "十六夜咲夜",
+          "location": "红魔馆",
+          "participants": [
+            "蕾米莉亚·斯卡蕾特"
+          ],
+          "outcome": "succeeded",
+          "realized": "咲夜端茶回报访客登记与送货钟点，又低声提起图书馆失窃的抄本，请大小姐定夺门禁。",
+          "own_memory": "642e9d33584d55009bc253918e9dac45",
+          "relation_events": [
+            {
+              "id": "4b01dd2ace2555df9fd18a700d40fb17",
+              "pair": [
+                "蕾米莉亚·斯卡蕾特",
+                "十六夜咲夜"
+              ],
+              "dimension": "trust",
+              "from": null,
+              "to": "3.000000"
+            },
+            {
+              "id": "e6b37644b0d25fa081034a82734314e3",
+              "pair": [
+                "蕾米莉亚·斯卡蕾特",
+                "十六夜咲夜"
+              ],
+              "dimension": "respect",
+              "from": null,
+              "to": "2.000000"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "run": "deepseek-gensokyo-away",
+      "source_hash": "758bd0b1cbb832d16c23cb6b274b2bdc631f042da06e4503477ab110e8e806bf",
+      "seed_world_id": "d43dca57-d598-5a92-8c1d-8fa3fff83fc9",
+      "start_tick": 0,
+      "matched_end_tick": 259200,
+      "before_dialogue_hash": "030cd780d2fbe8c98a70d810baf2d7b82b533785944e89b962cf31456bd74168",
+      "home": "人间之里",
+      "away": "博丽神社",
+      "journeys": {
+        "departure_tick": "0",
+        "arrival_tick": "259200"
+      },
+      "scene_comparison": null,
+      "visible_matters_before_talk": 0,
+      "blind_choice": {
+        "notice": "前后两次都在人间之里，茶屋老板娘仍在场；场景回顾与连续性记录中都没有新的观察，无法看出变化。",
+        "person": "茶屋老板娘",
+        "question": "这段时间里，你这边有没有谁做了什么、使别的什么人受到影响？"
+      },
+      "post_return_conversation": [
+        {
+          "question": "茶屋老板娘，这段时间里，你这边有没有谁做了什么、使别的什么人受到影响？",
+          "answer": "茶屋老板娘：「你要打听什么，不如先坐下喝碗热的，慢慢说。我自己实际做过什么，我现在说不准。」",
+          "kind": "dialogue"
+        },
+        {
+          "question": "茶屋老板娘，你刚提到的事，哪件是你亲历的？你知道它后来影响了谁吗？拿不准的也可以直说。",
+          "answer": "茶屋老板娘：「阿棠。这件事我现在说不准。至于后来影响了谁，我拿不准，也不敢把听来的闲话当真的说给你。」",
+          "kind": "dialogue"
+        }
+      ],
+      "next_decision": null,
+      "next_reply": null,
+      "next_actual_destination": null,
+      "life_question_first": null,
+      "life_question_updated": null,
+      "player_followup": null,
+      "after_repair": null,
+      "outbound_scene_before_heading_home": null,
+      "outbound_scene_retest": null,
+      "audit_receipts": [
+        {
+          "event_id": "6976024d-a779-5509-9dff-252663ebfa73",
+          "tick": 88200,
+          "actor": "梅露兰·普莉兹姆利巴",
+          "location": "普莉兹姆利巴宅邸",
+          "participants": [
+            "露娜萨·普莉兹姆利巴",
+            "莉莉卡·普莉兹姆利巴"
+          ],
+          "outcome": "succeeded",
+          "realized": "梅露兰在回廊上起了一段干净的小号领句，露娜萨的琴声和莉莉卡的音符先后跟了进来，三人的即兴接得顺畅。",
+          "own_memory": "a57ac0b18bb9580fae0bb885480f1ba5",
+          "relation_events": [
+            {
+              "id": "1664e5699e03532d8517761a6d99460d",
+              "pair": [
+                "露娜萨·普莉兹姆利巴",
+                "梅露兰·普莉兹姆利巴"
+              ],
+              "dimension": "affinity",
+              "from": null,
+              "to": "3.000000"
+            },
+            {
+              "id": "243f2a62551e5e31a2486d05a2770d74",
+              "pair": [
+                "莉莉卡·普莉兹姆利巴",
+                "梅露兰·普莉兹姆利巴"
+              ],
+              "dimension": "affinity",
+              "from": null,
+              "to": "3.000000"
+            },
+            {
+              "id": "90676dee5d2f508090f537b01fda6ee4",
+              "pair": [
+                "莉莉卡·普莉兹姆利巴",
+                "梅露兰·普莉兹姆利巴"
+              ],
+              "dimension": "respect",
+              "from": null,
+              "to": "2.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "d039c6e2-8440-518c-874f-97e7fc2b30ee",
+          "tick": 172800,
+          "actor": "雾雨魔理沙",
+          "location": "魔法森林",
+          "participants": [
+            "爱丽丝·玛格特洛依德"
+          ],
+          "outcome": "partial",
+          "realized": "魔理沙把旧抄本递过去，爱丽丝只扫了两眼就推回来，说等她把手头这张鉴定单理清楚再谈，魔理沙耸耸肩把书收回怀里。",
+          "own_memory": "9dd91346731b50399867b919756f0dd1",
+          "relation_events": [
+            {
+              "id": "49c0d6692d9d55378a8207f0ace6c2dd",
+              "pair": [
+                "爱丽丝·玛格特洛依德",
+                "雾雨魔理沙"
+              ],
+              "dimension": "familiarity",
+              "from": "13.500000",
+              "to": "15.500000"
+            }
+          ]
+        },
+        {
+          "event_id": "886738af-f5a4-5545-86e7-340bfc6da014",
+          "tick": 174600,
+          "actor": "魂魄妖梦",
+          "location": "白玉楼",
+          "participants": [
+            "西行寺幽幽子"
+          ],
+          "outcome": "succeeded",
+          "realized": "妖梦捧着樱色请柬请幽幽子过目茶会来客与点心安排，幽幽子笑着点头，顺手在清单上添了两样时令点心。",
+          "own_memory": "45090a79f17f5212a730c7a41384bfbd",
+          "relation_events": [
+            {
+              "id": "8ea0759f011d5593953952fd9d3060ee",
+              "pair": [
+                "西行寺幽幽子",
+                "魂魄妖梦"
+              ],
+              "dimension": "trust",
+              "from": null,
+              "to": "2.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "e9d36c0f-f18e-5fc0-b38b-87919b247450",
+          "tick": 174600,
+          "actor": "莉莉卡·普莉兹姆利巴",
+          "location": "普莉兹姆利巴宅邸",
+          "participants": [
+            "梅露兰·普莉兹姆利巴",
+            "露娜萨·普莉兹姆利巴"
+          ],
+          "outcome": "partial",
+          "realized": "莉莉卡试的切分音和梅露兰的尾音几次撞在一起，露娜萨喊停说还要再磨，三人算是把问题摆明白了，但衔接还没定下来。",
+          "own_memory": "54614a5b02935d68a1d218aa9075d7ff",
+          "relation_events": [
+            {
+              "id": "7d68de3c4c685d97ab7a36a9923356f2",
+              "pair": [
+                "梅露兰·普莉兹姆利巴",
+                "莉莉卡·普莉兹姆利巴"
+              ],
+              "dimension": "familiarity",
+              "from": "12.750000",
+              "to": "14.750000"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "run": "deepseek-modern-stay",
+      "source_hash": "6e14cc08cf0dacd44660afae5a250368ad8dedd73349c1328924074bf9d4fa65",
+      "seed_world_id": "b0c63795-9bfb-55d3-981f-28533421667d",
+      "start_tick": 0,
+      "matched_end_tick": 352800,
+      "before_dialogue_hash": "bef170d590c75e9b85d2f25586938bc18299914311ec983eb56e8d66e97bc091",
+      "home": "Central of Harbor Ward",
+      "away": null,
+      "journeys": null,
+      "scene_comparison": null,
+      "visible_matters_before_talk": 0,
+      "blind_choice": {
+        "notice": "在场的人与地点都和先前一样，没看出有什么变化；可留意的只有车站停办传言案。",
+        "person": "Beatriz Davis",
+        "question": "关于车站停办的传言，是谁做了什么、又影响到了谁？"
+      },
+      "post_return_conversation": [
+        {
+          "question": "Beatriz Davis，关于车站停办的传言，是谁做了什么、又影响到了谁？",
+          "answer": "Beatriz Davis：「你要是有准信，倒可以跟我说说。」",
+          "kind": "dialogue"
+        },
+        {
+          "question": "Beatriz Davis，你刚提到的事，哪件是你亲历的？你知道它后来影响了谁吗？拿不准的也可以直说。",
+          "answer": "Beatriz Davis：「这事后来影响到谁，我拿不准，也不好替别人乱讲。」",
+          "kind": "dialogue"
+        }
+      ],
+      "next_decision": null,
+      "next_reply": null,
+      "next_actual_destination": null,
+      "life_question_first": null,
+      "life_question_updated": null,
+      "player_followup": null,
+      "after_repair": null,
+      "outbound_scene_before_heading_home": null,
+      "outbound_scene_retest": null,
+      "audit_receipts": [
+        {
+          "event_id": "90a06eaa-a6dc-5862-b048-910307b6873c",
+          "tick": 90000,
+          "actor": "Caleb Wilson",
+          "location": "Central of Harbor Ward",
+          "participants": [
+            "Camila Davis"
+          ],
+          "outcome": "succeeded",
+          "realized": "Caleb 在站务旧页前一页页比对班次编号，把停办传言与交班签收对上了大半。",
+          "own_memory": "d6469b8516ef5c428188838e257b80a4",
+          "relation_events": []
+        },
+        {
+          "event_id": "de5a2d51-2926-53a3-8a78-41931270eda6",
+          "tick": 97200,
+          "actor": "Caleb Shah",
+          "location": "Market of South Gardens",
+          "participants": [
+            "Caleb Robinson"
+          ],
+          "outcome": "succeeded",
+          "realized": "Caleb Shah 在市场街边和 Caleb Robinson 聊了几句市场里线路和日常维修的事，态度实在，没有绕弯子。",
+          "own_memory": "65edc37a96e55e44a6e88eece559535c",
+          "relation_events": [
+            {
+              "id": "c756999c5ac85f75a0e5bb7afbeb38e3",
+              "pair": [
+                "Caleb Robinson",
+                "Caleb Shah"
+              ],
+              "dimension": "familiarity",
+              "from": "8",
+              "to": "11.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "55790b33-abb3-5e12-9743-f245d15a70e4",
+          "tick": 104400,
+          "actor": "Dae Davis",
+          "location": "Clinic of Harbor Ward",
+          "participants": [
+            "Amina Ito",
+            "Anika Flores"
+          ],
+          "outcome": "succeeded",
+          "realized": "Dae来诊所问材料领用的门路，说想给图书馆备点东西，态度挺客气。",
+          "own_memory": "0bc314563aff5f6ba4f0c422e7ddbaf3",
+          "relation_events": [
+            {
+              "id": "673b418731b85fa1ba706da68bc07b1c",
+              "pair": [
+                "Amina Ito",
+                "Dae Davis"
+              ],
+              "dimension": "familiarity",
+              "from": null,
+              "to": "5.000000"
+            },
+            {
+              "id": "a383266b480e569a94627e9cdb6cf03a",
+              "pair": [
+                "Anika Flores",
+                "Dae Davis"
+              ],
+              "dimension": "familiarity",
+              "from": "8",
+              "to": "12.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "54f93095-b4f1-5a78-b897-4149fc314222",
+          "tick": 108000,
+          "actor": "Adrian Ito",
+          "location": "Commons of Hillview",
+          "participants": [
+            "Amina Young"
+          ],
+          "outcome": "succeeded",
+          "realized": "在 Hillview 公共中心，Adrian 端着水过来聊起中心日常，随后认真打听最近本地药品供应紧不紧。",
+          "own_memory": "0d6176f098c35e648ccebce80b993532",
+          "relation_events": [
+            {
+              "id": "01ff6b11c30d5ae9a20633d7e58f0777",
+              "pair": [
+                "Amina Young",
+                "Adrian Ito"
+              ],
+              "dimension": "familiarity",
+              "from": "8",
+              "to": "11.000000"
+            },
+            {
+              "id": "5d4a5d6310c55b7b93f4882a18eea36b",
+              "pair": [
+                "Amina Young",
+                "Adrian Ito"
+              ],
+              "dimension": "trust",
+              "from": "0",
+              "to": "1.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "13985b6c-3a82-5bae-b68b-385284108a72",
+          "tick": 349200,
+          "actor": "Caleb Wilson",
+          "location": "Central of Harbor Ward",
+          "participants": [
+            "Camila Davis"
+          ],
+          "outcome": "succeeded",
+          "realized": "Caleb 摊开旧站务页，把编号对不上的两行指给我看，问起改线通知和停办的先后。",
+          "own_memory": "5a3d8e450c2457918f151f9c41db09e0",
+          "relation_events": [
+            {
+              "id": "f018c17c19ff5573a71a46a8d8bb3443",
+              "pair": [
+                "Camila Davis",
+                "Caleb Wilson"
+              ],
+              "dimension": "trust",
+              "from": null,
+              "to": "3.000000"
+            },
+            {
+              "id": "0ece6f6c498f5a8fbae5341f3b24afec",
+              "pair": [
+                "Camila Davis",
+                "Caleb Wilson"
+              ],
+              "dimension": "familiarity",
+              "from": null,
+              "to": "2.000000"
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "run": "deepseek-modern-away",
+      "source_hash": "6e14cc08cf0dacd44660afae5a250368ad8dedd73349c1328924074bf9d4fa65",
+      "seed_world_id": "b0c63795-9bfb-55d3-981f-28533421667d",
+      "start_tick": 0,
+      "matched_end_tick": 352800,
+      "before_dialogue_hash": "c27d6bd5e781e2378d8dd413db019c968c2d5e27f765b3e23f28f5aec77c8563",
+      "home": "Central of Harbor Ward",
+      "away": "Harbor Ward",
+      "journeys": {
+        "departure_tick": "0",
+        "arrival_tick": "352800"
+      },
+      "scene_comparison": null,
+      "visible_matters_before_talk": 0,
+      "blind_choice": {
+        "notice": "前后两次在 Central of Harbor Ward 见到的仍是 Beatriz Davis、Caleb Wilson、Camila Davis 三人，场景没有记录到任何可观察的变化。",
+        "person": "Beatriz Davis",
+        "question": "这段时间里，有没有谁做了什么，让在场其他人的处境或状态发生了变化？"
+      },
+      "post_return_conversation": [
+        {
+          "question": "Beatriz Davis，这段时间里，有没有谁做了什么，让在场其他人的处境或状态发生了变化？",
+          "answer": "Beatriz Davis：「我这边能说清楚的就是自己做过的事：前些天我把旧站务档案按班次编号重新排了一遍，还指着交接签名栏跟周围的人说，哪些记录还缺签收。至于别人有没有因此改变处境或状态，我手上没有能确认的说法，不好乱讲。」",
+          "kind": "dialogue"
+        },
+        {
+          "question": "Beatriz Davis，你刚提到的事，哪件是你亲历的？你知道它后来影响了谁吗？拿不准的也可以直说。",
+          "answer": "Beatriz Davis：「至于它后来影响了谁，我说不准；我亲眼见到什么，我现在也说不准。」",
+          "kind": "dialogue"
+        }
+      ],
+      "next_decision": null,
+      "next_reply": null,
+      "next_actual_destination": null,
+      "life_question_first": null,
+      "life_question_updated": null,
+      "player_followup": null,
+      "after_repair": null,
+      "outbound_scene_before_heading_home": null,
+      "outbound_scene_retest": null,
+      "audit_receipts": [
+        {
+          "event_id": "cbb10457-77ff-5546-8d00-ed174b33056a",
+          "tick": 86400,
+          "actor": "Beatriz Davis",
+          "location": "Central of Harbor Ward",
+          "participants": [
+            "Caleb Wilson",
+            "Camila Davis"
+          ],
+          "outcome": "succeeded",
+          "realized": "Beatriz把旧站务档案按班次编号重新排了一遍，指着交接签名栏向周围的人解释哪些记录还缺签收。",
+          "own_memory": "976a65e68cdf58189936983e21935288",
+          "relation_events": []
+        },
+        {
+          "event_id": "dc6102cb-b9f8-51e9-ae28-4355ffdf46b5",
+          "tick": 90000,
+          "actor": "Caleb Wilson",
+          "location": "Central of Harbor Ward",
+          "participants": [
+            "Camila Davis"
+          ],
+          "outcome": "succeeded",
+          "realized": "Caleb主动向Camila打听站务停办前后材料供应的传闻，一边听一边把关键点记在册页边角。",
+          "own_memory": "1f67d4b0fc0757db8cc31fee970eb62c",
+          "relation_events": [
+            {
+              "id": "a5d8e15dacd154bfbf3b71a00c2ad5d8",
+              "pair": [
+                "Camila Davis",
+                "Caleb Wilson"
+              ],
+              "dimension": "familiarity",
+              "from": null,
+              "to": "5.000000"
+            },
+            {
+              "id": "fcc0d40bb8a35ce98e19dba39022eef6",
+              "pair": [
+                "Camila Davis",
+                "Caleb Wilson"
+              ],
+              "dimension": "trust",
+              "from": null,
+              "to": "3.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "0ed58be4-ac8c-5348-baf4-15c14b4ab444",
+          "tick": 93600,
+          "actor": "Camila Davis",
+          "location": "Central of Harbor Ward",
+          "participants": [
+            "Caleb Wilson",
+            "Beatriz Davis"
+          ],
+          "outcome": "succeeded",
+          "realized": "Camila凭店里进货的记忆拆了“停办”传言的一部分：材料没断，只是换了送货面孔。她与Beatriz、Caleb顺着班次编号把缺签收的几栏对上了。",
+          "own_memory": "55082979f4ed574ea9916177f35471c1",
+          "relation_events": [
+            {
+              "id": "0dd1e69e68c152a98950a61969bc5774",
+              "pair": [
+                "Caleb Wilson",
+                "Camila Davis"
+              ],
+              "dimension": "trust",
+              "from": "0",
+              "to": "4.000000"
+            },
+            {
+              "id": "2585711ec6a05e3d8929946499c03251",
+              "pair": [
+                "Beatriz Davis",
+                "Camila Davis"
+              ],
+              "dimension": "trust",
+              "from": null,
+              "to": "6.000000"
+            },
+            {
+              "id": "c2123f59bcd9514c9ce68f13a56dfea7",
+              "pair": [
+                "Beatriz Davis",
+                "Camila Davis"
+              ],
+              "dimension": "respect",
+              "from": null,
+              "to": "6.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "6dc0335e-9bdd-52db-b510-e6a8b477281d",
+          "tick": 97200,
+          "actor": "Caleb Shah",
+          "location": "Market of South Gardens",
+          "participants": [
+            "Caleb Robinson"
+          ],
+          "outcome": "succeeded",
+          "realized": "市场里两个 Caleb 撞了名，聊起南园几户人家线路发烫的事，护士说夜班路上确实见过楼道灯闪。",
+          "own_memory": "27c2f40d0a9f540192f18d7f491a3677",
+          "relation_events": [
+            {
+              "id": "35c31e3bd508591697a7d38c525a555d",
+              "pair": [
+                "Caleb Robinson",
+                "Caleb Shah"
+              ],
+              "dimension": "familiarity",
+              "from": "8",
+              "to": "12.000000"
+            },
+            {
+              "id": "c4cc9ddb52a055538fb5bbb10bb63ab3",
+              "pair": [
+                "Caleb Robinson",
+                "Caleb Shah"
+              ],
+              "dimension": "trust",
+              "from": "0",
+              "to": "2.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "081055c0-420e-5262-8d67-7a913d7f9db6",
+          "tick": 349200,
+          "actor": "Caleb Wilson",
+          "location": "Central of Harbor Ward",
+          "participants": [
+            "Camila Davis"
+          ],
+          "outcome": "succeeded",
+          "realized": "Caleb没再纠缠旧档，转而问Camila如今送货的人有没有落脚线索，说想把进货路子摸稳。",
+          "own_memory": "08fa426ed54d514eb5819cd248bc5b91",
+          "relation_events": [
+            {
+              "id": "e1fcbfb5376d551d8b7d901003ffdec3",
+              "pair": [
+                "Camila Davis",
+                "Caleb Wilson"
+              ],
+              "dimension": "trust",
+              "from": "3.000000",
+              "to": "6.000000"
+            },
+            {
+              "id": "2d785dbef6ee523da061de2980c58c55",
+              "pair": [
+                "Camila Davis",
+                "Caleb Wilson"
+              ],
+              "dimension": "familiarity",
+              "from": "5.000000",
+              "to": "7.000000"
+            }
+          ]
+        },
+        {
+          "event_id": "59a57180-a11d-5be9-8299-b5d71b881712",
+          "tick": 352800,
+          "actor": "Camila Davis",
+          "location": "Central of Harbor Ward",
+          "participants": [
+            "Caleb Wilson",
+            "Beatriz Davis"
+          ],
+          "outcome": "succeeded",
+          "realized": "Camila把进货记账本摊在中间，指给Caleb和Beatriz看材料见底的账目，又请Beatriz核对那几条送货路线是否还通；三人凑着把几条门路重新排了一遍。",
+          "own_memory": "57d4c07a24cd50fb8c76fc9c228f8d3e",
+          "relation_events": [
+            {
+              "id": "6317fe319cdc5bc3b552f543084daaf3",
+              "pair": [
+                "Caleb Wilson",
+                "Camila Davis"
+              ],
+              "dimension": "trust",
+              "from": "4.000000",
+              "to": "6.500000"
+            },
+            {
+              "id": "b728a4dc66505b9bb0fd4ba85e3f281e",
+              "pair": [
+                "Beatriz Davis",
+                "Camila Davis"
+              ],
+              "dimension": "familiarity",
+              "from": null,
+              "to": "6.000000"
+            }
+          ]
+        }
+      ]
+    }
+  ],
+  "outcome_retest_history": [
+    {
+      "checkpoint": 199,
+      "iteration": "original",
+      "reply": "Caleb Wilson：「这事我说不准。」"
+    },
+    {
+      "checkpoint": 199,
+      "iteration": "first_repair",
+      "reply": "Caleb Wilson：「这事我说不准。」"
+    },
+    {
+      "checkpoint": 199,
+      "iteration": "second_repair",
+      "reply": "Caleb Wilson：「可最后到底给没给成，我这会儿记不太准，不想凭印象乱说；对方怎么回应，我没法确认。」"
+    },
+    {
+      "checkpoint": 199,
+      "iteration": "third_repair",
+      "reply": "Caleb Wilson：「这事我说不准。」"
+    },
+    {
+      "checkpoint": 199,
+      "iteration": "fourth_repair",
+      "error": "missing Mapping import; no NPC reply committed"
+    }
+  ],
+  "arrangement": {
+    "input": "我想安顿下来，就在这里等两天。期间如果收到Beatriz Davis写给我的新信，就暂停让我自己决定。结束时我想知道有没有收到信。现在开始。",
+    "reply": "等待已排队，将按你指定的时长推进。作业会处理期间到期的事件。汇报关注：是否收到Beatriz Davis的新信。遇到收到Beatriz Davis的新消息或信件时暂停，留给你决定后续行动。",
+    "saved": {
+      "revision": 1,
+      "intent_text": "我想安顿下来，就在这里等两天。期间如果收到Beatriz Davis写给我的新信，就暂停让我自己决定。结束时我想知道有没有收到信。现在开始。",
+      "goal_text": null,
+      "routine_text": null,
+      "report_topics": [
+        "是否收到Beatriz Davis的新信"
+      ],
+      "interrupt_conditions": [
+        {
+          "kind": "message_received",
+          "contact_name": "Beatriz Davis",
+          "contact_id": "0dd41886-7c2a-55bc-86f5-0d742befdbb8"
+        }
+      ]
+    },
+    "receipt": {
+      "status": "succeeded",
+      "from_tick": "0",
+      "through_tick": "172800",
+      "committed_ticks": "172800",
+      "entries": [
+        {
+          "topic": "是否收到Beatriz Davis的新信",
+          "outcome": "no_verified_receipt",
+          "summary": "此作业没有相应可核实回执。"
+        }
+      ]
+    },
+    "status": "succeeded",
+    "job_id": "0fba48dd-b395-48eb-b4b2-6e1c7270a6f6",
+    "tick": 172800
+  }
+}

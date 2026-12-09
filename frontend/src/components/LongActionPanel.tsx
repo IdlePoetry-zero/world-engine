@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState, type Ref } from 'react'
 
-import { api, ApiError, type ItineraryRouteOption, type JobDecision, type JobStatusRecord, type LongActionItineraryProgress, type LongActionRequest, type LongActionWorkProgress, type LongActionWorkPurchaseAffordability, type LongActionWorkPurchaseTarget, type LongActionWorkResume, type MarketOfferQuote, type OwnActiveTravel, type OwnStudySkill, type OwnWorkAssignment, type Settings, type TravelOption, type WorkShiftOffer, type WorldAdvanceRequest } from '../api/client'
+import { api, ApiError, type CharacterEntity, type ItineraryRouteOption, type JobDecision, type JobStatusRecord, type LongActionItineraryProgress, type LongActionRequest, type LongActionWorkProgress, type LongActionWorkPurchaseAffordability, type LongActionWorkPurchaseTarget, type LongActionWorkResume, type MarketOfferQuote, type OwnActiveTravel, type OwnStudySkill, type OwnWorkAssignment, type Settings, type TravelOption, type WorkShiftOffer, type WorldAdvanceRequest } from '../api/client'
 
 import { Icon } from './Icon'
 import { LongActionDecisionPanel } from './LongActionDecisionPanel'
+import { LifeArrangementPanel } from './LifeArrangementPanel'
+import { RoutineStudyReadback } from './RoutineStudyReadback'
 import './JourneyRoute.css'
 
 import type { Notice } from '../App'
@@ -123,6 +125,7 @@ export function LongActionPanel({
   travelDraftControls,
   itineraryRouteOptions,
   ownActiveTravel,
+  visibleContacts,
   currentPlaceId,
   ownStudySkills,
   ownWorkAssignments,
@@ -159,6 +162,7 @@ export function LongActionPanel({
   travelDraftControls?: Ref<TravelDraftControls>
   itineraryRouteOptions?: ItineraryRouteOption[] | null
   ownActiveTravel?: OwnActiveTravel | null
+  visibleContacts?: CharacterEntity[] | null
   currentPlaceId?: string | null
   ownStudySkills?: OwnStudySkill[] | null
   ownWorkAssignments?: OwnWorkAssignment[] | null
@@ -1147,6 +1151,11 @@ export function LongActionPanel({
               <div className="long-action-target-line"><span>安全暂停阈值</span><strong>{currentJobStudySafetyThreshold}</strong></div>
               <small>角色个人安全值达到或低于此值时暂停学习。</small>
             </div>}
+            {currentJob.routine_study_progress && <RoutineStudyReadback
+              progress={currentJob.routine_study_progress}
+              daySeconds={dayLength}
+              yearDays={yearLength}
+            />}
             {currentItineraryProgress && <section className="journey-route" aria-label="行程路段抵达进度">
               <header><h3>行程路线</h3><span>已抵达 {currentItineraryProgress.legs_arrived} / {currentItineraryProgress.legs_total} 段</span></header>
               {OPEN_STATUSES.has(currentJob.status) && itineraryWindowRemaining !== null && <small>剩余授权时窗 {formatTickDurationDetail(itineraryWindowRemaining, dayLength, yearLength)}</small>}
@@ -1213,6 +1222,17 @@ export function LongActionPanel({
             />}
 
             {currentJob.reason_code && currentJob.status !== 'paused' && (currentJob.status !== 'succeeded' || WORK_REASON_CODES.has(currentJob.reason_code) || ['discovered', 'nothing_hidden_found', 'search_failed'].includes(currentJob.reason_code)) && <p className="long-action-reason">{jobReasonLabel(currentJob.reason_code)}</p>}
+
+            {currentJob.life_arrangement && <LifeArrangementPanel
+              key={currentJob.job_id}
+              job={currentJob}
+              stateVersion={stateVersion}
+              daySeconds={dayLength}
+              yearDays={yearLength}
+              contacts={(visibleContacts ?? []).filter((person) => person.id !== actorId && person.status === 'active')}
+              onUpdated={applyJobStatus}
+              onRefresh={onRefresh}
+            />}
 
           </> : <div className="long-action-no-job">
 

@@ -662,6 +662,36 @@ export type SceneFollowup = {
   tick: string
   question: string
 }
+export type SceneContinuity = {
+  location_id: string
+  previous_visit?: { arrival_tick?: string | null; departure_tick?: string | null } | null
+  return_window?: { departure_tick?: string | null; arrival_tick?: string | null } | null
+  since_return?: { id: string; title: string; description?: string; observed_tick?: string | null }[]
+  scene_comparison?: {
+    as_of_tick: string
+    current_tick: string
+    comparison_scope: ('visible_people' | 'visible_items')[]
+    previously_visible_people: { id: string; name: string }[]
+    currently_visible_people: { id: string; name: string }[]
+    newly_visible_people: { id: string; name: string }[]
+    no_longer_visible_people: { id: string; name: string }[]
+    previously_visible_items: { id: string; name: string }[]
+    currently_visible_items: { id: string; name: string }[]
+    newly_visible_items: { id: string; name: string }[]
+    no_longer_visible_items: { id: string; name: string }[]
+    evidence_ids: string[]
+  } | null
+  continuing_matters?: {
+    id: string
+    kind: 'local_observation' | 'discovered_topic' | 'public_opportunity'
+    title: string
+    summary: string
+    updated_tick?: string | null
+    evidence_ids?: string[]
+    people?: { id: string; name: string; role: 'initiator' | 'participant' | 'contact' }[]
+    followup?: { mode: 'ask_gm' | 'roleplay'; text: string }
+  }[]
+}
 export type OwnPrivateLetter = {
   letter_id: string
   sender_id: string
@@ -691,6 +721,7 @@ export type WorldState = {
   story_milestones?: { record_id: string; title: string; summary: string; resolved_tick: string }[]
   scene_opportunities?: SceneOpportunity[]
   scene_followups?: SceneFollowup[]
+  scene_continuity?: SceneContinuity | null
   scene_revisit?: {
     departed_tick: string
     returned_tick: string
@@ -864,7 +895,7 @@ export type MessageRequest = {
   mode: 'auto' | 'ask_gm' | 'roleplay' | 'action' | 'author'
   text: string
   draft?: DraftControl
-  scene_observation?: true
+  scene_observation?: true | { focus_id: string }
   case_anchor_id?: string
   scene_action?: SceneCreditAction | SceneRecordAction
   profile: { speed: 'fast' | 'balanced' | 'patient'; depth: 'standard' | 'deep' | 'exhaustive' }
@@ -904,6 +935,55 @@ export type LongActionItineraryProgress = {
   legs_total: number
   legs_arrived: number
 }
+export type LifeArrangementInterruptKind = 'contact_arrives' | 'message_received' | 'combat_started'
+export type LifeArrangementInterrupt = {
+  kind: LifeArrangementInterruptKind
+  contact_id?: string | null
+  contact_name?: string | null
+}
+export type LifeArrangement = {
+  revision: number
+  intent_text?: string | null
+  goal_text?: string | null
+  routine_text?: string | null
+  report_topics: string[]
+  interrupt_conditions: LifeArrangementInterrupt[]
+}
+export type LifeArrangementReport = {
+  status: string
+  from_tick: string | null
+  through_tick: string
+  committed_ticks: string | null
+  entries: {
+    topic: string
+    outcome: 'matched' | 'no_verified_receipt' | 'receipt_history_incomplete' | 'no_matched_observable_change' | string
+    summary?: string
+    matches?: {
+      kind: string
+      tick: string
+      contact_name?: string
+      reference_id?: string
+      summary: string
+    }[]
+  }[]
+}
+export type LifeArrangementUpdateRequest = {
+  expected_revision: number
+  expected_state_version: string
+  goal_text?: string | null
+  routine_text?: string | null
+  report_topics?: string[]
+  interrupt_when?: { kind: 'contact_arrives' | 'message_received' | 'combat_started'; contact_id?: string }[]
+}
+export type RoutineStudyProgress = {
+  skill_id: string
+  planned_sessions: number
+  completed_sessions: number
+  missed_sessions: number
+  training_seconds: number
+  experience_gained: number
+  next_study_tick: string | null
+}
 export type JobStatusRecord = {
   job_id: string
   world_id: string
@@ -931,6 +1011,9 @@ export type JobStatusRecord = {
   }[]
   itinerary_requires_replan?: boolean
   study_stop_safety_at_or_below?: number
+  routine_study_progress?: RoutineStudyProgress | null
+  life_arrangement?: LifeArrangement | null
+  life_arrangement_report?: LifeArrangementReport | null
   asset?: StoredMediaAsset
   media_request?: MediaRequestMetadata
 }
@@ -1250,6 +1333,7 @@ const post = <T,>(path: string, body: unknown, idempotencyKey?: string) => reque
   method: 'POST', body: JSON.stringify(body), headers: idempotencyKey ? { 'Idempotency-Key': idempotencyKey } : undefined,
 }, false)
 const put = <T,>(path: string, body: unknown) => request<T>(path, { method: 'PUT', body: JSON.stringify(body) }, false)
+const patch = <T,>(path: string, body: unknown) => request<T>(path, { method: 'PATCH', body: JSON.stringify(body) }, false)
 
 export const api = {
   session: () => get<Session>('/session'),
@@ -1391,6 +1475,7 @@ export const api = {
   listJobs: (worldId: string, branchId: string) => get<{ items: JobStatusRecord[] }>(`/worlds/${encodeURIComponent(worldId)}/jobs?branch_id=${encodeURIComponent(branchId)}`),
   jobStatus: (jobId: string) => get<JobStatusRecord>(`/jobs/${encodeURIComponent(jobId)}`),
   controlJob: (jobId: string, action: JobControlRequest['action']) => post<LongActionAccepted>(`/jobs/${encodeURIComponent(jobId)}/control`, { action }, crypto.randomUUID()),
+  updateJobArrangement: (jobId: string, body: LifeArrangementUpdateRequest) => patch<JobStatusRecord>(`/jobs/${encodeURIComponent(jobId)}/arrangement`, body),
   jobDecisions: (jobId: string) => get<{ items: JobDecision[] }>(`/jobs/${encodeURIComponent(jobId)}/decision`),
   answerJobDecision: (jobId: string, request_id: JobDecisionRequest['request_id'], option_id: JobDecisionRequest['option_id']) => post<LongActionAccepted>(`/jobs/${encodeURIComponent(jobId)}/decision`, { request_id, option_id }),
   extensions: () => get<{ items: MediaManifest[] }>('/extensions'),

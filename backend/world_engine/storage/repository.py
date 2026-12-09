@@ -117,6 +117,7 @@ from world_engine.domain.market_pricing_events import MarketPriceReviewResolvedE
 from world_engine.domain.market_pricing_validation import validate_market_price_review_batch
 from world_engine.domain.shipment_validation import validate_shipment_spoilage_batch
 from world_engine.domain.events import validate_population_membership_batch
+from world_engine.simulation.contracts import LongActionPlan, RoutineStudySessionReceipt
 from world_engine.domain.gameplay_events import (
     AuthorComponentRevisedEvent, BackgroundDeprivationResolvedEvent, BackgroundNeedsAdvancedEvent,
     BackgroundRoutineAdvancedEvent, ComponentReplacedEvent,
@@ -290,6 +291,84 @@ def _has_nested_current_tick_key(payload: Mapping[str, object]) -> bool:
         if isinstance(value, (list, tuple)):
             return any(contains(item) for item in value)
         return False
+
+
+def _routine_study_session_receipt(
+    *,
+    state: WorldState,
+    events: Sequence[DomainEvent],
+    next_tick: int,
+    command: CommandEnvelope,
+    job: object | None,
+    lease: object | None,
+    submitted_by: UUID,
+) -> RoutineStudySessionReceipt | None:
+    """Qualify one exact scheduled study window from its committed skill delta."""
+
+    if job is None or lease is None or getattr(job, "job_type", None) != "simulation.long_action":
+        return None
+    payload = getattr(job, "payload_json", None)
+    if not isinstance(payload, dict) or payload.get("submitted_by") != str(submitted_by):
+        return None
+    try:
+        plan = LongActionPlan.model_validate(payload.get("plan"))
+    except (TypeError, ValueError, ValidationError):
+        return None
+    schedule = plan.routine_study_schedule
+    work = plan.work_schedule
+    if (
+        plan.activity != "work" or schedule is None or work is None
+        or plan.actor_id != command.actor_id
+        or command.command_type != "simulation.window"
+        or command.payload != {"job_id": str(job.job_id), "next_tick": str(next_tick)}
+    ):
+        return None
+    cadence = work.repeat_every_days * state.calendar.day_seconds
+    elapsed = state.current_tick - schedule.first_study_tick
+    duration = schedule.duration_seconds
+    if (
+        elapsed < 0 or elapsed % cadence != 0
+        or next_tick != state.current_tick + duration
+        or next_tick > plan.target_tick
+    ):
+        return None
+    actor = state.entities.get(plan.actor_id)
+    raw_skills = actor.components.get("skills") if actor is not None else None
+    try:
+        before = SkillsComponent.model_validate(raw_skills) if raw_skills is not None else None
+    except (TypeError, ValueError):
+        return None
+    if before is None or schedule.skill_id not in before.skills:
+        return None
+    skill_events = [
+        event for event in events
+        if isinstance(event, ComponentReplacedEvent)
+        and event.entity_id == plan.actor_id and event.component_name == "skills"
+    ]
+    if len(skill_events) != 1:
+        return None
+    try:
+        after = SkillsComponent.model_validate(skill_events[0].replacement)
+    except (TypeError, ValueError):
+        return None
+    after_skill = after.skills.get(schedule.skill_id)
+    before_skill = before.skills[schedule.skill_id]
+    if after_skill is None:
+        return None
+    trained_ticks = after_skill.trained_ticks - before_skill.trained_ticks
+    experience_gained = after_skill.experience - before_skill.experience
+    if (
+        trained_ticks != duration or experience_gained < 0
+        or after_skill.last_practiced_tick != next_tick
+    ):
+        return None
+    return RoutineStudySessionReceipt(
+        skill_id=schedule.skill_id,
+        start_tick=state.current_tick,
+        end_tick=next_tick,
+        duration_seconds=duration,
+        experience_gained=experience_gained,
+    )
 
     return any(contains(value) for key, value in payload.items() if key != "current_tick")
 
@@ -1425,6 +1504,99 @@ class WorldRepository:
                         "started_tick": move["started_tick"], "arrived_tick": move["arrived_tick"],
                     })
             return history
+
+    def read_actor_travel_boundary_event(
+        self,
+        scope: AccessScope,
+        world_id: UUID,
+        branch_id: UUID,
+        actor_id: UUID,
+        journey_id: UUID,
+        operation: str,
+        *,
+        through_seq: int,
+    ) -> dict[str, str | int] | None:
+        """Find one authorized travel boundary event in a branch's visible lineage.
+
+        The response is intentionally limited to an event reference and its
+        sequence/tick. It also identifies the commit boundary immediately
+        before the event's command, so callers can replay a complete earlier
+        state without reading raw history.
+        """
+        if operation not in {"depart", "arrive"}:
+            raise ValueError("A travel scene boundary must be a departure or arrival.")
+        if not isinstance(through_seq, int) or isinstance(through_seq, bool) or through_seq < 0:
+            raise ValueError("through_seq must be a nonnegative integer")
+        with self._transaction() as session:
+            _, role = self._require_membership(session, scope, world_id)
+            if role not in AUTHOR_ROLES and session.get(ActorControlRow, (world_id, scope.user_id, actor_id)) is None:
+                raise AccessDenied("This account does not control the requested actor.")
+            branch = self._get_branch(
+                session, world_id, branch_id, defer_state_json=True, defer_initial_state_json=True,
+            )
+            if through_seq > branch.head_seq:
+                raise ValueError("through_seq must not exceed the branch head")
+            visible_chain = self._branch_chain(
+                session, branch, through_seq, include_ancestors=True, defer_state_json=True,
+            )
+            found = None
+            for source_branch_id, cutoff in visible_chain:
+                row = session.scalar(
+                    select(EventRow)
+                    .where(
+                        EventRow.world_id == world_id,
+                        EventRow.branch_id == source_branch_id,
+                        EventRow.sequence <= cutoff,
+                        EventRow.event_type == "core.travel_journey_changed.v1",
+                        EventRow.actor_id == actor_id,
+                        EventRow.payload_json["operation"].as_string() == operation,
+                        EventRow.payload_json["journey"]["journey_id"].as_string() == str(journey_id),
+                    )
+                    .order_by(EventRow.sequence.desc())
+                    .limit(1)
+                )
+                if row is not None:
+                    found = row
+                    break
+            if found is None:
+                return None
+
+            first_event_seq = session.scalar(
+                select(func.min(EventRow.sequence)).where(
+                    EventRow.world_id == world_id,
+                    EventRow.branch_id == found.branch_id,
+                    EventRow.command_id == found.command_id,
+                )
+            )
+            if first_event_seq is None:
+                return None
+            target_seq = max(0, int(first_event_seq) - 1)
+            replay_chain = self._branch_chain(
+                session, branch, target_seq, include_ancestors=True, defer_state_json=True,
+            )
+            replay_base_seq = 0
+            for source_branch_id, cutoff in replay_chain:
+                source_branch = session.get(BranchRow, source_branch_id)
+                if (
+                    source_branch is not None and source_branch.parent_branch_id is not None
+                    and int(source_branch.fork_seq) <= cutoff
+                ):
+                    replay_base_seq = max(replay_base_seq, int(source_branch.fork_seq))
+                snapshot_seq = session.scalar(
+                    select(func.max(SnapshotRow.last_seq)).where(
+                        SnapshotRow.branch_id == source_branch_id,
+                        SnapshotRow.last_seq <= cutoff,
+                    )
+                )
+                if snapshot_seq is not None:
+                    replay_base_seq = max(replay_base_seq, int(snapshot_seq))
+            return {
+                "sequence": int(found.sequence),
+                "replay_sequence": target_seq,
+                "event_id": str(found.event_id),
+                "tick": int(found.tick),
+                "replay_distance": max(0, target_seq - replay_base_seq),
+            }
 
     def first_actor_direct_arrival(
         self, scope: AccessScope, world_id: UUID, branch_id: UUID, actor_id: UUID, destination_id: UUID,
@@ -3589,6 +3761,15 @@ class WorldRepository:
                     del encoded_payload
                 if not projection_reused:
                     next_state_tick = next_state.current_tick
+                routine_study_receipt = _routine_study_session_receipt(
+                    state=state,
+                    events=typed_events,
+                    next_tick=next_state_tick,
+                    command=command,
+                    job=leased_job if lease is not None else None,
+                    lease=lease,
+                    submitted_by=scope.user_id,
+                )
                 last_seq = first_seq + len(typed_events) - 1
                 queued_npc_reflection: dict[str, object] | None = None
                 if (
@@ -3702,6 +3883,56 @@ class WorldRepository:
                                     "last_paid_tick": str(paid.completed_tick),
                                     "balance_resource_id": worker_credit.resource_id,
                                     "balance_after_last_pay": format(worker_credit.balance_after, "f"),
+                                },
+                            }
+                        if routine_study_receipt is not None:
+                            prior_study = leased_job.payload_json.get("routine_study_progress")
+                            if prior_study is None:
+                                prior_study = {
+                                    "version": 1,
+                                    "skill_id": routine_study_receipt.skill_id,
+                                    "completed_sessions": 0,
+                                    "training_seconds": 0,
+                                    "experience_gained": 0,
+                                    "sessions": [],
+                                    "history_truncated": False,
+                                }
+                            if (
+                                not isinstance(prior_study, dict)
+                                or prior_study.get("version") != 1
+                                or prior_study.get("skill_id") != routine_study_receipt.skill_id
+                                or type(prior_study.get("completed_sessions")) is not int
+                                or type(prior_study.get("training_seconds")) is not int
+                                or type(prior_study.get("experience_gained")) is not int
+                                or not isinstance(prior_study.get("sessions"), list)
+                                or type(prior_study.get("history_truncated")) is not bool
+                                or len(prior_study["sessions"]) > 128
+                            ):
+                                raise Conflict("The durable recurring-study progress is invalid.")
+                            previous_sessions = [
+                                RoutineStudySessionReceipt.model_validate(value)
+                                for value in prior_study["sessions"]
+                            ]
+                            previous_completed = prior_study["completed_sessions"]
+                            if previous_completed < len(previous_sessions):
+                                raise Conflict("The recurring-study receipt history exceeds its completed count.")
+                            sessions = [*previous_sessions, routine_study_receipt]
+                            history_truncated = prior_study["history_truncated"]
+                            if len(sessions) > 128:
+                                sessions = sessions[-128:]
+                                history_truncated = True
+                            leased_job.payload_json = {
+                                **leased_job.payload_json,
+                                "routine_study_progress": {
+                                    "version": 1,
+                                    "skill_id": routine_study_receipt.skill_id,
+                                    "completed_sessions": previous_completed + 1,
+                                    "training_seconds": prior_study["training_seconds"]
+                                    + routine_study_receipt.duration_seconds,
+                                    "experience_gained": prior_study["experience_gained"]
+                                    + routine_study_receipt.experience_gained,
+                                    "sessions": [item.model_dump(mode="json") for item in sessions],
+                                    "history_truncated": history_truncated,
                                 },
                             }
                         if queued_npc_reflection is not None:
@@ -4749,6 +4980,180 @@ class WorldRepository:
             session.flush()
             return self._job_record(job)
 
+    def pause_job_for_arrangement_interrupt(
+        self,
+        scope: AccessScope,
+        lease: JobLease,
+        *,
+        expected_state_version: int,
+        committed_tick: int,
+        reason_code: str,
+        subject_id: UUID,
+        reference_id: UUID | None,
+        now: datetime | None = None,
+    ) -> JobRecord:
+        """Pause an owned player plan at an externally committed chosen trigger."""
+
+        reason_kinds = {
+            "life_contact_arrived": "contact_arrives",
+            "life_message_received": "message_received",
+            "life_combat_started": "combat_started",
+        }
+        condition_kind = reason_kinds.get(reason_code)
+        if condition_kind is None:
+            raise ValueError("The arrangement interruption reason is unsupported.")
+        effective_now = normalize_datetime(now or utc_now())
+        with self._transaction(write=True) as session:
+            self._validate_worker_lease(session, lease, lease.world_id, lease.branch_id, now=effective_now)
+            job = session.get(JobRow, lease.job_id)
+            branch = self._get_branch(session, lease.world_id, lease.branch_id, for_update=True)
+            current = session.get(BranchLeaseRow, lease.branch_id)
+            _world, role = self._require_membership(session, scope, lease.world_id)
+            if (job is None or current is None or job.status != JobStatus.RUNNING.value
+                    or job.job_type != "simulation.long_action"
+                    or job.payload_json.get("submitted_by") != str(scope.user_id)):
+                raise AccessDenied("Only the submitting player may pause this arrangement.")
+            try:
+                plan = LongActionPlan.model_validate(job.payload_json["plan"])
+            except (KeyError, ValidationError) as error:
+                raise InvalidLease("The saved arrangement plan is invalid.") from error
+            if plan.arrangement is None:
+                raise AccessDenied("The saved job has no player arrangement policy.")
+            self._require_actor_control(session, scope, lease.world_id, role, plan.actor_id)
+            state = self._checked_branch_state(branch)
+            if (branch.state_version != expected_state_version or state.current_tick != committed_tick
+                    or committed_tick > plan.target_tick):
+                raise StaleVersion(expected_state_version, branch.state_version)
+            from world_engine.simulation import SimulationEngine
+
+            trigger = SimulationEngine.matching_stop_condition(state, plan.stop_conditions)
+            if trigger is None or trigger.kind != condition_kind or trigger.subject_id != subject_id:
+                raise InvalidLease("The selected arrangement trigger is no longer satisfied.")
+            if trigger.contact_id != reference_id:
+                raise InvalidLease("The selected arrangement contact no longer matches the trigger.")
+            from world_engine.application.life_arrangements import ArrangementInterruptReceipt
+
+            receipt = ArrangementInterruptReceipt(
+                kind=trigger.kind, tick=committed_tick,
+                contact_id=trigger.contact_id, contact_name=trigger.contact_name,
+            ).model_dump(mode="json")
+            raw_receipts = job.payload_json.get("arrangement_interrupt_receipts", [])
+            try:
+                previous_receipts = [
+                    ArrangementInterruptReceipt.model_validate(item).model_dump(mode="json")
+                    for item in raw_receipts
+                ] if isinstance(raw_receipts, list) else []
+            except (TypeError, ValueError) as error:
+                raise InvalidLease("The saved arrangement receipts are invalid.") from error
+            truncated = job.payload_json.get("arrangement_interrupt_receipts_truncated") is True
+            identity = (receipt["kind"], receipt["tick"], receipt.get("contact_id"))
+            previous_identities = {
+                (item["kind"], item["tick"], item.get("contact_id")) for item in previous_receipts
+            }
+            if identity not in previous_identities:
+                if len(previous_receipts) < 128:
+                    previous_receipts.append(receipt)
+                else:
+                    truncated = True
+            updated_conditions = []
+            for condition in plan.stop_conditions:
+                if (condition.kind, condition.subject_id, condition.contact_id) != (
+                    trigger.kind, trigger.subject_id, trigger.contact_id,
+                ):
+                    updated_conditions.append(condition)
+                elif condition.kind == "message_received":
+                    delivered_at_checkpoint = tuple(
+                        row.letter_id for row in state.async_letters
+                        if row.sender_id == condition.contact_id and row.recipient_id == condition.subject_id
+                        and row.delivered_tick == committed_tick
+                    )
+                    updated_conditions.append(condition.model_copy(update={
+                        "after_tick": committed_tick,
+                        "known_message_ids": delivered_at_checkpoint,
+                    }))
+                else:
+                    updated_conditions.append(condition.model_copy(update={"after_tick": committed_tick}))
+            plan = plan.model_copy(update={"stop_conditions": tuple(updated_conditions)})
+            interruption = {
+                "kind": "stop_condition",
+                "tick": committed_tick,
+                "reason_code": reason_code,
+                "subject_id": str(subject_id),
+                **({"reference_id": str(reference_id)} if reference_id is not None else {}),
+            }
+            job.committed_through_tick = committed_tick
+            job.payload_json = {
+                **job.payload_json,
+                "plan": plan.model_dump(mode="json"),
+                "committed_state_version": branch.state_version,
+                "arrangement_interrupt_receipts": previous_receipts,
+                "arrangement_interrupt_receipts_truncated": truncated,
+            }
+            job.status = JobStatus.PAUSED.value
+            job.result_json = {"reason_code": reason_code, "interruption": interruption}
+            job.updated_at = job.lease_expires_at = effective_now
+            current.lease_expires_at = effective_now
+            session.flush()
+            return self._job_record(job)
+
+    def update_player_arrangement(
+        self,
+        scope: AccessScope,
+        job_id: UUID,
+        *,
+        expected_revision: int,
+        expected_state_version: int,
+        plan: LongActionPlan,
+        now: datetime | None = None,
+    ) -> JobRecord:
+        """Persist a paused player's revised intent and stop policy without changing its action."""
+
+        if not isinstance(plan, LongActionPlan) or plan.arrangement is None:
+            raise ValueError("A revised player arrangement requires a validated saved plan.")
+        effective_now = normalize_datetime(now or utc_now())
+        with self._transaction(write=True) as session:
+            job = session.get(JobRow, job_id)
+            if job is None or job.job_type != "simulation.long_action":
+                raise NotFound("Player arrangement not found.")
+            _world, role = self._require_membership(session, scope, job.world_id)
+            if (not self._job_visible_to(job, scope)
+                    or job.payload_json.get("submitted_by") != str(scope.user_id)):
+                raise NotFound("Player arrangement not found.")
+            branch = self._get_branch(session, job.world_id, job.branch_id, for_update=True)
+            session.refresh(job, with_for_update=True)
+            if job.status != JobStatus.PAUSED.value:
+                raise Conflict("Only a paused player arrangement can be edited.")
+            if branch.state_version != expected_state_version:
+                raise StaleVersion(expected_state_version, branch.state_version)
+            self._ensure_no_active_branch_lease(session, branch.branch_id, effective_now)
+            try:
+                old_plan = LongActionPlan.model_validate(job.payload_json["plan"])
+            except (KeyError, ValidationError) as error:
+                raise InvalidLease("The saved arrangement plan is invalid.") from error
+            if role == MembershipRole.PLAYER:
+                self._require_actor_control(session, scope, job.world_id, role, old_plan.actor_id)
+            if (old_plan.arrangement is None or old_plan.arrangement.revision != expected_revision
+                    or plan.actor_id != old_plan.actor_id or plan.activity != old_plan.activity
+                    or plan.started_tick != old_plan.started_tick or plan.target_tick != old_plan.target_tick
+                    or plan.route_id != old_plan.route_id or plan.travel_itinerary != old_plan.travel_itinerary
+                    or plan.work_schedule != old_plan.work_schedule or plan.skill_id != old_plan.skill_id
+                    or plan.producer_id != old_plan.producer_id or plan.recipe_id != old_plan.recipe_id
+                    or plan.consumption != old_plan.consumption or plan.exploration != old_plan.exploration
+                    or plan.itinerary_auto_care != old_plan.itinerary_auto_care
+                    or plan.commitment_conflict_preference != old_plan.commitment_conflict_preference
+                    or plan.constraints != old_plan.constraints or plan.stationary_only != old_plan.stationary_only):
+                raise Conflict("An arrangement edit may only revise intent, reporting, and interrupt policy.")
+            if plan.arrangement.revision != expected_revision + 1:
+                raise Conflict("The arrangement revision did not advance exactly once.")
+            job.payload_json = {
+                **job.payload_json,
+                "plan": plan.model_dump(mode="json"),
+                "committed_state_version": branch.state_version,
+            }
+            job.updated_at = effective_now
+            session.flush()
+            return self._job_record(job)
+
     def control_job(self, scope: AccessScope, job_id: UUID, action: str) -> JobRecord:
         transitions = {
             "pause": ({JobStatus.QUEUED, JobStatus.RUNNING}, JobStatus.PAUSED),
@@ -4793,7 +5198,9 @@ class WorldRepository:
             now = utc_now()
             if action == "resume" and job.job_type == "simulation.long_action":
                 plan = job.payload_json.get("plan")
-                if isinstance(plan, dict) and (plan.get("stationary_only") is True or plan.get("activity") == "explore"):
+                if isinstance(plan, dict) and (
+                    plan.get("stationary_only") is True or plan.get("activity") in {"wait", "rest", "explore"}
+                ):
                     self._resume_stationary_from_current_checkpoint(session, branch, job, now)
                 elif isinstance(plan, dict) and plan.get("activity") == "study":
                     self._resume_study_from_current_checkpoint(session, branch, job, plan, now)
@@ -4813,11 +5220,64 @@ class WorldRepository:
     def _resume_stationary_from_current_checkpoint(self, session: Session, branch: BranchRow, job: JobRow, now: datetime) -> None:
         payload = job.payload_json
         version = payload.get("committed_state_version", payload.get("initial_state_version"))
-        if branch.current_tick != job.committed_through_tick or payload.get("pending_decision") is not None:
-            raise Conflict("A fixed action cannot count time advanced outside its simulation window.")
-        if version != branch.state_version:
+        plan = LongActionPlan.model_validate(payload["plan"])
+        external_arrangement_interrupt = self._has_verified_arrangement_interrupt(job, plan)
+        if (payload.get("pending_decision") is not None
+                or branch.current_tick != job.committed_through_tick and (
+                    not external_arrangement_interrupt or branch.current_tick > plan.target_tick
+                )):
+            if plan.arrangement is None:
+                raise Conflict("The paused job's current time is outside its simulation window.")
+            raise Conflict("A fixed action cannot count time advanced outside its saved arrangement checkpoint.")
+        if version != branch.state_version and external_arrangement_interrupt:
             self._ensure_no_active_branch_lease(session, branch.branch_id, now)
+            job.committed_through_tick = branch.current_tick
             job.payload_json = {**payload, "committed_state_version": branch.state_version}
+
+    @staticmethod
+    def _has_verified_arrangement_interrupt(job: JobRow, plan: LongActionPlan) -> bool:
+        """Allow checkpoint rebasing only after this job saved a typed chosen trigger."""
+        if plan.arrangement is None:
+            return False
+        result = job.result_json if isinstance(job.result_json, Mapping) else {}
+        interruption = result.get("interruption")
+        if not isinstance(interruption, Mapping) or interruption.get("kind") != "stop_condition":
+            return False
+        reason_to_kind = {
+            "life_contact_arrived": "contact_arrives",
+            "life_message_received": "message_received",
+            "life_combat_started": "combat_started",
+        }
+        reason = result.get("reason_code")
+        kind = reason_to_kind.get(reason)
+        tick = interruption.get("tick")
+        if (kind is None or type(tick) is not int or tick != job.committed_through_tick
+                or interruption.get("subject_id") != str(plan.actor_id)):
+            return False
+        reference_id = interruption.get("reference_id")
+        conditions = [condition for condition in plan.stop_conditions if condition.kind == kind]
+        if kind == "combat_started":
+            if reference_id is not None or not any(condition.subject_id == plan.actor_id for condition in conditions):
+                return False
+        elif not any(
+            condition.subject_id == plan.actor_id and str(condition.contact_id) == reference_id
+            for condition in conditions
+        ):
+            return False
+        from world_engine.application.life_arrangements import ArrangementInterruptReceipt
+
+        raw_receipts = job.payload_json.get("arrangement_interrupt_receipts")
+        if not isinstance(raw_receipts, list):
+            return False
+        for raw in raw_receipts:
+            try:
+                receipt = ArrangementInterruptReceipt.model_validate(raw)
+            except (TypeError, ValueError):
+                continue
+            if (receipt.kind == kind and receipt.tick == tick
+                    and (str(receipt.contact_id) if receipt.contact_id is not None else None) == reference_id):
+                return True
+        return False
 
     def _resume_work_from_current_checkpoint(
         self, session: Session, branch: BranchRow, job: JobRow, raw_plan: dict, now: datetime,

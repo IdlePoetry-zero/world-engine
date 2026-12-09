@@ -473,6 +473,7 @@ class SimulationEngine:
         next_work_shift_tick: int | None = None
         next_work_rest_tick: int | None = None
         next_work_rest_duration: int | None = None
+        next_routine_study_tick: int | None = None
         between_work_shifts = False
         work_shift_due = False
         split_work_shift = False
@@ -546,6 +547,32 @@ class SimulationEngine:
                         reference_id=plan.work_schedule.assignment_id,
                     ),
                 )
+            if plan.routine_study_schedule is not None:
+                study_schedule = plan.routine_study_schedule
+                first_study_end = study_schedule.first_study_tick + study_schedule.duration_seconds
+                first_next_shift = plan.work_schedule.first_shift_tick + cadence_ticks
+                if (
+                    study_schedule.first_study_tick < plan.work_schedule.first_shift_tick + work_terms.duration_seconds
+                    or first_study_end > first_next_shift
+                    or first_study_end > plan.target_tick
+                ):
+                    self._reject_unconsumed_decisions(context)
+                    return self._empty(
+                        state, context, outcome="stopped", reason="routine_study_schedule_invalid",
+                        interruption=Interruption(
+                            kind="rule_required", tick=state.current_tick,
+                            reason_code="routine_study_schedule_invalid", subject_id=plan.actor_id,
+                            reference_id=plan.work_schedule.assignment_id,
+                        ),
+                    )
+                next_routine_study_tick = self._next_routine_study_tick(
+                    state.current_tick,
+                    first_study_tick=study_schedule.first_study_tick,
+                    cadence_ticks=cadence_ticks,
+                )
+                if (next_routine_study_tick is not None
+                    and next_routine_study_tick + study_schedule.duration_seconds > plan.target_tick):
+                    next_routine_study_tick = None
             next_work_shift_tick, schedule_error = self._next_routine_work_tick(
                 state.current_tick,
                 first_shift_tick=plan.work_schedule.first_shift_tick,
@@ -734,6 +761,15 @@ class SimulationEngine:
                 return self._resolve_npc_work(state, plan, context, NpcWorkTransition("started", attendance))
         elif proactive_rest_due and activity == "wait":
             activity = "rest"
+        routine_study_attending = (
+            not work_shift_due
+            and not proactive_rest_due
+            and next_routine_study_tick == state.current_tick
+            and plan.routine_study_schedule is not None
+            and activity == "wait"
+        )
+        if routine_study_attending:
+            activity = "study"
         if activity == "eat" and "do_not_eat" in plan.constraints:
             self._reject_unconsumed_decisions(context)
             return self._empty(
@@ -771,6 +807,15 @@ class SimulationEngine:
             action = (
                 WorkShiftIntent(assignment_id=plan.work_schedule.assignment_id),
                 work_terms.duration_seconds,
+                True,
+            )
+        elif routine_study_attending and plan.routine_study_schedule is not None:
+            action = (
+                TrainIntent(
+                    skill_id=plan.routine_study_schedule.skill_id,
+                    duration_ticks=plan.routine_study_schedule.duration_seconds,
+                ),
+                plan.routine_study_schedule.duration_seconds,
                 True,
             )
         elif proactive_rest_due and activity == "rest" and next_work_rest_duration is not None:
@@ -843,6 +888,10 @@ class SimulationEngine:
                 # above; a boundary exactly at shift completion is resolved in
                 # the next window after this one exact settlement.
                 external_horizon = action_horizon - 1
+            elif routine_study_attending and action_horizon > state.current_tick:
+                # Resolve earlier system boundaries before this exact session;
+                # a missed window is not resumed or credited later.
+                external_horizon = action_horizon - 1
             elif activity in {"travel", "produce"} or one_shot:
                 external_horizon = action_horizon
             else:
@@ -897,6 +946,20 @@ class SimulationEngine:
                     None,
                     plan.actor_id,
                 )
+        if (
+            between_work_shifts
+            and activity == "wait"
+            and not one_shot
+            and next_routine_study_tick is not None
+            and state.current_tick < next_routine_study_tick <= external_horizon
+            and (external is None or next_routine_study_tick < external[0])
+        ):
+            external = (
+                next_routine_study_tick,
+                "routine_work_study_start",
+                None,
+                plan.actor_id,
+            )
         if between_work_shifts:
             stop_boundary = self._next_background_stop_boundary(state, plan.stop_conditions)
             if (
@@ -1076,7 +1139,16 @@ class SimulationEngine:
                         reason="stop_condition_already_satisfied",
                         interruption=Interruption(kind="stop_condition", tick=state.current_tick, reason_code="stop_condition_already_satisfied", subject_id=condition.subject_id),
                     )
-                intent = self._with_duration(intent, stop_boundary - state.current_tick)
+                if routine_study_attending:
+                    # The exact recurring session was interrupted before its
+                    # authorized duration. Advance to the interrupt without
+                    # invoking the training rule or crediting attendance.
+                    intent = WaitIntent(duration_ticks=stop_boundary - state.current_tick)
+                    activity = "wait"
+                    routine_study_attending = False
+                    one_shot = False
+                else:
+                    intent = self._with_duration(intent, stop_boundary - state.current_tick)
                 natural_duration = stop_boundary - state.current_tick
                 action_end = stop_boundary
 
@@ -1092,7 +1164,9 @@ class SimulationEngine:
             actor_id=plan.actor_id,
             ruleset_version=context.ruleset_version or RULES_VERSION,
             simulation_command_id=context.command_id,
-            continuous_training=plan.activity == "study" and activity == "study",
+            continuous_training=activity == "study" and (
+                plan.activity == "study" or routine_study_attending
+            ),
         )
         is_paid_work_shift = plan.activity == "work" and activity == "work"
         if is_paid_work_shift:
@@ -2562,6 +2636,26 @@ class SimulationEngine:
             return next_tick, "work_shift_start_missed"
         return next_tick, None
 
+    @staticmethod
+    def _next_routine_study_tick(
+        current_tick: int,
+        *,
+        first_study_tick: int,
+        cadence_ticks: int,
+    ) -> int | None:
+        """Find the next exact study start, skipping any window already missed."""
+
+        if cadence_ticks <= 0 or current_tick > 2**63 - 1:
+            return None
+        if current_tick < first_study_tick:
+            return first_study_tick
+        elapsed = current_tick - first_study_tick
+        index, offset = divmod(elapsed, cadence_ticks)
+        if offset == 0:
+            return first_study_tick + index * cadence_ticks
+        next_tick = first_study_tick + (index + 1) * cadence_ticks
+        return next_tick if next_tick <= 2**63 - 1 else None
+
     def _routine_work_rest_plan(
         self, state: WorldState, actor_id: UUID, shift_start_tick: int,
     ) -> tuple[int, int] | None:
@@ -3658,6 +3752,7 @@ class SimulationEngine:
         if reason in {
             "background_deprivation_boundary", "background_self_care_boundary", "travel_in_progress",
             "routine_work_shift_start", "routine_work_rest_start", "stop_condition_boundary",
+            "routine_work_study_start",
             "itinerary_auto_care_threshold", "autonomous_vacancy_year_boundary",
             "npc_meeting_start", "player_commitment_boundary", "npc_routine_boundary", "npc_work_boundary", "work_attendance_boundary",
             "stationary_action_window",
@@ -4645,14 +4740,49 @@ class SimulationEngine:
     @staticmethod
     def _stop_satisfied_after(state: WorldState, events: tuple[DomainEvent, ...], condition: StopCondition) -> bool:
         """Evaluate stop conditions from typed events without another full projection."""
+        from world_engine.domain.async_letters import AsyncLetterChangedEvent
         from world_engine.domain.gameplay_events import (
             ComponentReplacedEvent,
             DamageAppliedEvent,
             GoalCreatedEvent,
             GoalUpdatedEvent,
             HealthRestoredEvent,
+            MovementCompletedEvent,
         )
         from world_engine.domain.models import EntityFieldChangedEvent
+        from world_engine.domain.travel_journey_events import TravelJourneyChangedEvent
+
+        if condition.kind in {"contact_arrives", "message_received"}:
+            player = state.entities.get(condition.subject_id)
+            if player is None:
+                return False
+            if condition.kind == "contact_arrives":
+                for event in events:
+                    if isinstance(event, TravelJourneyChangedEvent) and (
+                        event.operation == "arrive" and event.actor_id == condition.contact_id
+                        and event.journey.to_place_id == player.location_id
+                        and event.journey.resolved_tick is not None
+                        and event.journey.resolved_tick > condition.after_tick
+                    ):
+                        return True
+                    if isinstance(event, MovementCompletedEvent) and (
+                        event.actor_id == condition.contact_id and event.to_place_id == player.location_id
+                        and event.arrived_tick > condition.after_tick
+                    ):
+                        return True
+                return False
+            for event in events:
+                if not isinstance(event, AsyncLetterChangedEvent) or event.operation != "send":
+                    continue
+                letter = event.resulting_letter
+                if (letter.sender_id != condition.contact_id or letter.recipient_id != condition.subject_id
+                        or letter.delivered_tick is None):
+                    continue
+                if (letter.delivered_tick > condition.after_tick
+                        or letter.delivered_tick == condition.after_tick
+                        and letter.letter_id not in condition.known_message_ids):
+                    return True
+            return False
 
         if condition.kind in {"need_at_or_below", "need_at_or_above"}:
             entity = state.entities.get(condition.subject_id)
@@ -4791,7 +4921,13 @@ class SimulationEngine:
         return uuid5(context.command_id, f"{context.world_seed}:{context.state_version}:{tick}:{key}")
 
     @staticmethod
-    def _stop_satisfied(state: WorldState, conditions: tuple[StopCondition, ...]) -> bool:
+    def matching_stop_condition(
+        state: WorldState, conditions: tuple[StopCondition, ...],
+    ) -> StopCondition | None:
+        """Return the first true saved interrupt, preserving its player choice."""
+
+        from world_engine.domain.combat import active_combat_opponent
+
         for condition in conditions:
             if condition.kind in {"need_at_or_below", "need_at_or_above"}:
                 entity = state.entities.get(condition.subject_id)
@@ -4809,8 +4945,35 @@ class SimulationEngine:
                     return True
             elif condition.kind == "goal_completed":
                 if any(goal.id == condition.goal_id and goal.status == "succeeded" for goal in state.goals):
-                    return True
-        return False
+                    return condition
+            elif condition.kind == "message_received":
+                if any(
+                    row.sender_id == condition.contact_id and row.recipient_id == condition.subject_id
+                    and row.delivered_tick is not None
+                    and (row.delivered_tick > condition.after_tick
+                         or row.delivered_tick == condition.after_tick
+                         and row.letter_id not in condition.known_message_ids)
+                    for row in state.async_letters
+                ):
+                    return condition
+            elif condition.kind == "contact_arrives":
+                actor = state.entities.get(condition.subject_id)
+                if actor is not None and actor.location_id is not None and any(
+                    row.actor_id == condition.contact_id and row.to_place_id == actor.location_id
+                    and row.status == "arrived" and row.resolved_tick is not None
+                    and row.resolved_tick > condition.after_tick
+                    for row in state.travel_journeys
+                ):
+                    return condition
+            elif condition.kind == "combat_started":
+                actor = state.entities.get(condition.subject_id)
+                if actor is not None and active_combat_opponent(state, actor) is not None:
+                    return condition
+        return None
+
+    @staticmethod
+    def _stop_satisfied(state: WorldState, conditions: tuple[StopCondition, ...]) -> bool:
+        return SimulationEngine.matching_stop_condition(state, conditions) is not None
 
 _PHASE_ORDER = {
     "environment": 0,

@@ -221,6 +221,16 @@ def _own_relationships(state: WorldState, actor_id: UUID) -> list[dict[str, Any]
     return sorted(rows, key=lambda row: (row["name"].casefold(), row["person_id"]))[:12]
 
 
+_ORGANIZATION_EFFECT_FIELDS = {
+    "transfer": {"resource_id", "quantity", "from_account_id", "to_account_id"},
+    "office_appointment": {"office_id", "member_id"},
+    "work_posting_change": {"posting_id", "resulting_status"},
+    "service_provision": {"recipient_id", "resource_id", "quantity", "service_site_id"},
+    "skill_development_offer": {"recipient_id", "skill_id"},
+    "work_application_offer": {"recipient_id", "posting_id"},
+}
+
+
 def _own_organizations(state: WorldState, actor_id: UUID) -> list[dict[str, Any]]:
     memberships: dict[UUID, dict[str, Any]] = {}
     for entity in state.entities.values():
@@ -253,6 +263,22 @@ def _own_organizations(state: WorldState, actor_id: UUID) -> list[dict[str, Any]
 
     if not memberships:
         return []
+    # A decision implemented under this member's authority is a different
+    # source from a stance announced publicly. Project its effect, never the
+    # private charter, rejected options or other people's needs/balances.
+    for org_id, organization in memberships.items():
+        record = state.organizational_strategy_reviews.get(org_id)
+        if (record is None or record.authorized_actor_id != actor_id
+                or record.reason != "action_executed" or record.reviewed_tick > state.current_tick):
+            continue
+        for kind, fields in _ORGANIZATION_EFFECT_FIELDS.items():
+            receipt = getattr(record, kind)
+            if receipt is not None:
+                organization["latest_authorized_effect"] = {
+                    "kind": kind, "tick": record.reviewed_tick,
+                    **receipt.model_dump(mode="json", include=fields),
+                }
+                break
     # Only public stances published in the actor's current visible location
     # can add context; do not inspect remote regions or private strategies.
     actor = state.entities.get(actor_id)

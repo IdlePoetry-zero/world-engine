@@ -73,6 +73,7 @@ def build_npc_experience(
     ):
         return empty
 
+    question = _resolve_followup_subject(state, actor_id, listener_id, question)
     actions, witnessed = _action_receipts(state, actor, listener_id, question=question)
     return {
         "settled_actions": actions,
@@ -81,6 +82,26 @@ def build_npc_experience(
         "intentions": _intentions(state, actor, listener),
         "artifacts": _artifacts(state, actor, listener),
     }
+
+
+def _resolve_followup_subject(
+    state: WorldState, speaker_id: UUID, listener_id: UUID, question: str | None,
+) -> str | None:
+    """Use the last direct reply as search terms, never as proof an action happened."""
+    if not question or not re.search(
+        r"你刚(?:才)?(?:说|提)|您刚(?:才)?(?:说|提)|你方才(?:说|提)|you (?:just )?(?:mentioned|just said)",
+        question, re.IGNORECASE,
+    ):
+        return question
+    for record in reversed(state.knowledge):
+        if (isinstance(record, KnowledgeRecord) and record.kind == "memory"
+                and record.received_tick == state.current_tick
+                and record.holder_id == listener_id and record.subject_id == speaker_id
+                and record.owner_id == speaker_id and record.speech_reply_to is not None
+                and (record.valid_from_tick is None or record.valid_from_tick <= state.current_tick)
+                and _pair_private_to_actor_and_listener(record, speaker_id, listener_id)):
+            return f"{question} {record.claim[:480]}"
+    return question
 
 
 def _action_receipts(
@@ -152,6 +173,8 @@ def _action_receipts(
             "evidence_ref": f"journey:{journey.journey_id}",
             "semantic_type": "settled_action",
             "basis": "settled_travel_journey",
+            "origin_name": origin.name,
+            "destination_name": destination.name,
             "event_id": None,
             "journey_id": str(journey.journey_id),
             "memory_id": None,

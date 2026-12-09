@@ -23,7 +23,13 @@ from fastapi.staticfiles import StaticFiles
 
 from world_engine.application.visibility import project_event, project_player_state
 from world_engine.application.autonomy_coverage import aggregate_autonomy_coverage
-from world_engine.application.long_action_readback import current_job_reason_code, work_purchase_affordability
+from world_engine.application.long_action_readback import (
+    current_job_reason_code, routine_study_progress, work_purchase_affordability,
+)
+from world_engine.application.life_arrangements import (
+    ArrangementResolutionError, PlayerArrangementUpdateRequest, arrangement_report_receipt,
+    build_player_arrangement, public_arrangement, update_player_arrangement,
+)
 from world_engine.application.work_chat import RoutineWorkScheduleRequest, build_routine_work_plan
 from world_engine.application.worlds import WorldApplication
 from world_engine.application.world_pack_import import WorldPackApplication
@@ -60,19 +66,23 @@ from world_engine.domain.travel_itinerary_progress import itinerary_requires_rep
 from world_engine.rules.engine import route_access_reason
 
 from .contracts import (
-    BranchRequest, ChallengeRequest, ContestRequest, ContinueAfterDeathRequest, CreateWorldRequest, JobControlRequest, JobDecisionRequest,
+    BranchRequest, ChallengeRequest, ContestRequest, ContinueAfterDeathRequest, CreateWorldRequest,
+    JobControlRequest, JobDecisionRequest, LifeArrangementUpdateRequest,
     LongActionRequest, MediaJobRequest, WorldAdvanceRequest,
 )
 from world_engine.application.simulation_jobs import SimulationJobs
 from world_engine.application.study_chat import study_safety_stop
 from world_engine.simulation import LongActionPlan
-from world_engine.simulation.contracts import RoutineWorkSchedule, WorldAdvancePlan
+from world_engine.simulation.contracts import RoutineStudySchedule, RoutineWorkSchedule, WorldAdvancePlan
 from .security import IdentityProvider, LocalSession, LocalSessionMiddleware
 from .serialization import wire
 from .world_packs import world_pack_router
 
 
-def _work_schedule_request(schedule: RoutineWorkSchedule | None) -> RoutineWorkScheduleRequest | None:
+def _work_schedule_request(
+    schedule: RoutineWorkSchedule | None,
+    study_schedule: RoutineStudySchedule | None = None,
+) -> RoutineWorkScheduleRequest | None:
     """Recover the submitted form fields from an already-resolved durable schedule."""
     if schedule is None:
         return None
@@ -81,6 +91,8 @@ def _work_schedule_request(schedule: RoutineWorkSchedule | None) -> RoutineWorkS
         fields["purchase_target"] = schedule.purchase_target.model_dump(
             mode="python", include={"listing_id", "quantity"},
         )
+    if study_schedule is not None:
+        fields["study_schedule"] = study_schedule.model_dump(mode="python")
     return RoutineWorkScheduleRequest.model_validate(fields)
 
 
@@ -409,6 +421,17 @@ def create_app(
                 committed_version = job.payload.get("initial_state_version")
             if type(committed_version) is int and 0 <= committed_version <= 2**63 - 1:
                 view["committed_state_version"] = str(committed_version)
+        if (job.job_type == "simulation.long_action" and access is not None
+                and job.payload.get("submitted_by") == str(access.user_id)):
+            try:
+                saved_plan = LongActionPlan.model_validate(plan)
+            except (TypeError, ValueError):
+                saved_plan = None
+            if saved_plan is not None and saved_plan.arrangement is not None:
+                view["life_arrangement"] = public_arrangement(saved_plan)
+                receipt = arrangement_report_receipt(saved_plan, job)
+                if receipt is not None:
+                    view["life_arrangement_report"] = receipt
         if (plan.get("activity") == "study" and access is not None
             and job.payload.get("submitted_by") == str(access.user_id)):
             stop_conditions = plan.get("stop_conditions")
@@ -433,6 +456,12 @@ def create_app(
             if job.status.value == "succeeded" and not view["reason_code"]:
                 view["reason_code"] = (result.get("metrics") or {}).get("integration_boundary")
             view["work_progress"] = job.payload.get("work_progress")
+            if saved_plan is not None:
+                study_progress = routine_study_progress(
+                    saved_plan, job.payload, job.committed_through_tick,
+                )
+                if study_progress is not None:
+                    view["routine_study_progress"] = study_progress
             if "work_resume" in job.payload:
                 view["work_resume"] = job.payload["work_resume"]
             purchase_target = (plan.get("work_schedule") or {}).get("purchase_target")
@@ -580,6 +609,21 @@ def create_app(
         if existing is not None:
             plan = LongActionPlan.model_validate(existing.payload["plan"])
             expected_study_stop = study_safety_stop(actor, body.study_stop_safety_at_or_below)
+            actual_study_stop = tuple(condition for condition in plan.stop_conditions
+                                      if condition.kind == "need_at_or_below")
+            expected_interrupts = tuple((row.kind, row.contact_id) for row in (body.life_arrangement.interrupt_when
+                                    if body.life_arrangement is not None else ()))
+            actual_interrupts = tuple((row.kind, row.contact_id) for row in plan.stop_conditions
+                                      if row.kind in {"contact_arrives", "message_received", "combat_started"})
+            arrangement_matches = (
+                plan.arrangement is None if body.life_arrangement is None else (
+                    plan.arrangement is not None
+                    and plan.arrangement.goal_text == body.life_arrangement.goal_text
+                    and plan.arrangement.routine_text == body.life_arrangement.routine_text
+                    and plan.arrangement.report_topics == body.life_arrangement.report_topics
+                    and actual_interrupts == expected_interrupts
+                )
+            )
             itinerary = plan.travel_itinerary
             itinerary_route_ids = tuple(leg.route_id for leg in itinerary.legs) if itinerary else None
             if (plan.actor_id != actor or plan.activity != body.activity
@@ -588,8 +632,9 @@ def create_app(
                 or plan.itinerary_auto_care != body.itinerary_auto_care
                 or plan.commitment_conflict_preference != body.commitment_conflict_preference
                 or plan.skill_id != body.skill_id
-                or plan.stop_conditions != expected_study_stop
-                or _work_schedule_request(plan.work_schedule) != body.work_schedule
+                or actual_study_stop != expected_study_stop
+                or not arrangement_matches
+                or _work_schedule_request(plan.work_schedule, plan.routine_study_schedule) != body.work_schedule
                 or plan.target_tick - plan.started_tick != body.duration_seconds
                 or existing.payload["initial_state_version"] != version
                 or existing.payload["speed"] != body.profile.speed
@@ -691,6 +736,22 @@ def create_app(
                 stop_conditions=study_safety_stop(actor, body.study_stop_safety_at_or_below),
                 itinerary_auto_care=body.itinerary_auto_care,
             )
+        if body.life_arrangement is not None:
+            visible_state = project_player_state(view.state.model_dump(mode="json"), str(actor))
+            try:
+                arrangement, interrupts = build_player_arrangement(
+                    view.state, actor, body.life_arrangement,
+                    visible_entities=visible_state.get("entities", {}),
+                )
+            except ArrangementResolutionError as error:
+                raise ApplicationFailure(
+                    "LIFE_ARRANGEMENT_INVALID", "请核对联系人、持续目标和暂停条件。", status_code=422,
+                ) from error
+            if arrangement is not None:
+                plan = plan.model_copy(update={
+                    "arrangement": arrangement,
+                    "stop_conditions": (*plan.stop_conditions, *interrupts),
+                })
         job = SimulationJobs(worlds.repository).enqueue(
             access, world_id, body.branch_id, plan, idempotency_key=key,
             speed=body.profile.speed, depth=body.profile.depth, expected_state_version=version,
@@ -737,6 +798,43 @@ def create_app(
         job = worlds.repository.control_job(scope(request), job_id, body.action)
         return wire({"job_id": job.job_id, "status": job.status,
                      "committed_through_tick": job.committed_through_tick})
+
+    @app.patch("/api/v1/jobs/{job_id}/arrangement")
+    def revise_life_arrangement(request: Request, job_id: UUID, body: LifeArrangementUpdateRequest):
+        access = scope(request)
+        repository = worlds.repository
+        job = repository.read_job(access, job_id)
+        if (job.job_type != "simulation.long_action"
+                or job.payload.get("submitted_by") != str(access.user_id)):
+            raise NotFound("Player arrangement not found.")
+        view = repository.read_world(access, job.world_id, job.branch_id)
+        version = int(body.expected_state_version)
+        if view.branch.state_version != version:
+            raise StaleVersion(version, view.branch.state_version)
+        try:
+            plan = LongActionPlan.model_validate(job.payload.get("plan"))
+        except (TypeError, ValueError) as error:
+            raise Conflict("The saved long-action plan is invalid.") from error
+        visible_state = project_player_state(view.state.model_dump(mode="json"), str(plan.actor_id))
+        internal_request = PlayerArrangementUpdateRequest.model_validate(
+            body.model_dump(exclude_unset=True) | {"expected_state_version": version},
+        )
+        try:
+            revised_plan = update_player_arrangement(
+                plan, view.state, internal_request,
+                visible_entities=visible_state.get("entities", {}),
+            )
+        except ArrangementResolutionError as error:
+            if error.code == "stale_arrangement_revision":
+                raise Conflict("The player arrangement revision is stale.") from error
+            raise ApplicationFailure(
+                "LIFE_ARRANGEMENT_INVALID", "请核对联系人、持续目标和暂停条件。", status_code=422,
+            ) from error
+        revised = repository.update_player_arrangement(
+            access, job_id, expected_revision=body.expected_revision,
+            expected_state_version=version, plan=revised_plan,
+        )
+        return wire(public_job(revised, access))
 
     @app.get("/api/v1/worlds/{world_id}/backup")
     def download_world_backup(request: Request, world_id: UUID, format_version: Literal["1.0", "2.0"] | None = None):

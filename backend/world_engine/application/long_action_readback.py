@@ -15,7 +15,10 @@ from world_engine.domain.travel_itinerary import (
 )
 from world_engine.domain.travel_journeys import TravelJourney
 from world_engine.simulation import LongActionPlan
-from world_engine.simulation.contracts import WorkPurchaseAffordabilityReceipt
+from world_engine.simulation.contracts import (
+    RoutineStudySessionReceipt, WorkPurchaseAffordabilityReceipt,
+)
+from .life_arrangements import arrangement_report_receipt, public_arrangement
 
 
 MAX_OWN_LONG_ACTION_READBACKS = 8
@@ -52,6 +55,7 @@ def own_long_action_readbacks(
     work_rows: list[tuple[str, dict[str, Any]]] = []
     study_rows: list[tuple[str, dict[str, Any]]] = []
     itinerary_rows: list[tuple[str, dict[str, Any]]] = []
+    arrangement_rows: list[tuple[str, dict[str, Any]]] = []
     journey_index = None
     if state is not None:
         if not isinstance(state, WorldState) or state.current_tick != snapshot_tick:
@@ -77,11 +81,27 @@ def own_long_action_readbacks(
 
         common = _common_job_readback(job, plan)
         sort_key = _recent_sort_key(job)
+        if plan.arrangement is not None:
+            arrangement_row = common | {
+                "activity": plan.activity,
+                "life_arrangement": public_arrangement(plan),
+            }
+            receipt = arrangement_report_receipt(plan, job)
+            if receipt is not None:
+                arrangement_row["life_arrangement_report"] = receipt
+            arrangement_rows.append((sort_key, arrangement_row))
         if plan.activity == "work":
             progress = _work_progress(payload.get("work_progress"), getattr(job, "committed_through_tick", None))
             if progress is None:
                 continue
             work_row = common | {"work_progress": progress}
+            study_progress = routine_study_progress(
+                plan,
+                payload,
+                getattr(job, "committed_through_tick", None),
+            )
+            if study_progress is not None:
+                work_row["routine_study_progress"] = study_progress
             purchase_target = plan.work_schedule.purchase_target if plan.work_schedule is not None else None
             if purchase_target is not None:
                 work_row["purchase_target"] = purchase_target.model_dump(
@@ -134,11 +154,15 @@ def own_long_action_readbacks(
     work_rows.sort(key=lambda item: (item[0], item[1]["job_id"]), reverse=True)
     study_rows.sort(key=lambda item: (item[0], item[1]["job_id"]), reverse=True)
     itinerary_rows.sort(key=lambda item: (item[0], item[1]["job_id"]), reverse=True)
-    return {
+    arrangement_rows.sort(key=lambda item: (item[0], item[1]["job_id"]), reverse=True)
+    result = {
         "work": [row for _, row in work_rows[:MAX_OWN_LONG_ACTION_READBACKS]],
         "studies": [row for _, row in study_rows[:MAX_OWN_LONG_ACTION_READBACKS]],
         "itineraries": [row for _, row in itinerary_rows[:MAX_OWN_LONG_ACTION_READBACKS]],
     }
+    if arrangement_rows:
+        result["arrangements"] = [row for _, row in arrangement_rows[:MAX_OWN_LONG_ACTION_READBACKS]]
+    return result
 
 
 def work_purchase_affordability(job: JobRecord, plan: LongActionPlan) -> dict[str, Any] | None:
@@ -164,6 +188,111 @@ def work_purchase_affordability(job: JobRecord, plan: LongActionPlan) -> dict[st
     ):
         return None
     return receipt.model_dump(mode="json") | {"confirmed_tick": str(receipt.confirmed_tick)}
+
+
+def routine_study_progress(
+    plan: LongActionPlan,
+    payload: Mapping[str, Any],
+    committed_tick_raw: Any,
+) -> dict[str, Any] | None:
+    """Build owner-visible progress from exact scheduled windows and durable receipts."""
+
+    schedule = plan.routine_study_schedule
+    work = plan.work_schedule
+    if plan.activity != "work" or plan.started_tick is None or schedule is None or work is None:
+        return None
+    cadence = work.repeat_every_days
+    if cadence <= 0:
+        return None
+    # Calendar conversion is performed by the caller's persisted job schedule
+    # metadata when available. The plan's cadence is in days; persist the
+    # resolved tick cadence with the first receipt for stable progress math.
+    raw_progress = payload.get("routine_study_progress")
+    if not isinstance(raw_progress, dict):
+        if raw_progress is not None:
+            return None
+        completed = 0
+        training_seconds = 0
+        experience_gained = 0
+        receipts: list[RoutineStudySessionReceipt] = []
+        history_truncated = False
+        calendar = payload.get("work_calendar")
+    else:
+        if (
+            raw_progress.get("version") != 1
+            or raw_progress.get("skill_id") != schedule.skill_id
+            or type(raw_progress.get("completed_sessions")) is not int
+            or raw_progress["completed_sessions"] < 0
+            or type(raw_progress.get("training_seconds")) is not int
+            or raw_progress["training_seconds"] < 0
+            or type(raw_progress.get("experience_gained")) is not int
+            or raw_progress["experience_gained"] < 0
+            or not isinstance(raw_progress.get("sessions"), list)
+            or len(raw_progress["sessions"]) > 128
+            or type(raw_progress.get("history_truncated")) is not bool
+        ):
+            return None
+        try:
+            receipts = [RoutineStudySessionReceipt.model_validate(value) for value in raw_progress["sessions"]]
+        except (TypeError, ValueError):
+            return None
+        completed = raw_progress["completed_sessions"]
+        training_seconds = raw_progress["training_seconds"]
+        experience_gained = raw_progress["experience_gained"]
+        history_truncated = raw_progress["history_truncated"]
+        calendar = payload.get("work_calendar")
+        if completed < len(receipts) or (not history_truncated and completed != len(receipts)):
+            return None
+        if not history_truncated and (
+            training_seconds != sum(row.duration_seconds for row in receipts)
+            or experience_gained != sum(row.experience_gained for row in receipts)
+        ):
+            return None
+
+    try:
+        day_seconds = calendar.get("day_seconds") if isinstance(calendar, dict) else None
+        cadence_ticks = work.repeat_every_days * day_seconds if type(day_seconds) is int else 0
+        committed_tick = _integer_value(committed_tick_raw)
+    except (TypeError, ValueError, OverflowError):
+        return None
+    if cadence_ticks <= 0 or committed_tick is None:
+        return None
+    first = schedule.first_study_tick
+    session_end = first + schedule.duration_seconds
+    if session_end > plan.target_tick:
+        return None
+    planned = 1 + (plan.target_tick - session_end) // cadence_ticks
+    effective_tick = min(max(committed_tick, plan.started_tick), plan.target_tick)
+    eligible = 0 if effective_tick < session_end else 1 + (effective_tick - session_end) // cadence_ticks
+    if completed > eligible or eligible > planned:
+        return None
+    for receipt in receipts:
+        elapsed = receipt.start_tick - first
+        if (
+            receipt.skill_id != schedule.skill_id
+            or elapsed < 0 or elapsed % cadence_ticks != 0
+            or receipt.duration_seconds != schedule.duration_seconds
+            or receipt.end_tick > plan.target_tick
+        ):
+            return None
+    elapsed = max(0, effective_tick - first)
+    index, offset = divmod(elapsed, cadence_ticks)
+    next_tick = first + (index if offset == 0 else index + 1) * cadence_ticks
+    if next_tick + schedule.duration_seconds > plan.target_tick:
+        next_value = None
+    else:
+        next_value = str(next_tick)
+    return {
+        "skill_id": schedule.skill_id,
+        "planned_sessions": planned,
+        "completed_sessions": completed,
+        "missed_sessions": eligible - completed,
+        "training_seconds": training_seconds,
+        "experience_gained": experience_gained,
+        "next_study_tick": next_value,
+        "sessions": [row.model_dump(mode="json") for row in receipts],
+        "history_truncated": history_truncated,
+    }
 
 
 def _study_stop_safety_threshold(plan: LongActionPlan, raw_plan: Any) -> int | None:

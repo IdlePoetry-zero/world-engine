@@ -30,12 +30,19 @@ PlanConstraint = Literal["do_not_eat", "do_not_drink", "do_not_rest"]
 
 
 class StopCondition(FrozenModel):
-    kind: Literal["need_at_or_below", "need_at_or_above", "entity_status", "goal_completed"]
+    kind: Literal[
+        "need_at_or_below", "need_at_or_above", "entity_status", "goal_completed",
+        "contact_arrives", "message_received", "combat_started",
+    ]
     subject_id: UUID | None = None
     need: NeedName | None = None
     threshold: int | None = Field(default=None, ge=0, le=100)
     status: str | None = Field(default=None, min_length=1, max_length=64)
     goal_id: UUID | None = None
+    contact_id: UUID | None = None
+    contact_name: str | None = Field(default=None, min_length=1, max_length=120)
+    after_tick: StrictInt | None = Field(default=None, ge=-(2**63), le=2**63 - 1)
+    known_message_ids: tuple[UUID, ...] = Field(default=(), max_length=512)
 
     @model_validator(mode="after")
     def condition_shape(self) -> StopCondition:
@@ -46,6 +53,35 @@ class StopCondition(FrozenModel):
             raise ValueError("entity_status stop conditions require subject_id and status")
         elif self.kind == "goal_completed" and self.goal_id is None:
             raise ValueError("goal_completed stop conditions require goal_id")
+        elif self.kind in {"contact_arrives", "message_received"}:
+            if (self.subject_id is None or self.contact_id is None or self.contact_name is None
+                    or self.after_tick is None or self.subject_id == self.contact_id):
+                raise ValueError("contact and message stop conditions require the player, contact, name, and start tick")
+            if self.kind == "contact_arrives" and self.known_message_ids:
+                raise ValueError("contact-arrival conditions cannot carry a message cursor")
+        elif self.kind == "combat_started" and (
+            self.subject_id is None or self.after_tick is None or self.contact_id is not None
+            or self.contact_name is not None or self.known_message_ids
+        ):
+            raise ValueError("combat stop conditions require only the player and start tick")
+        return self
+
+
+class LongActionArrangement(FrozenModel):
+    """Player-authored intent preserved beside a durable, bounded action."""
+
+    intent_text: str | None = Field(default=None, min_length=1, max_length=4000)
+    goal_text: str | None = Field(default=None, min_length=1, max_length=1000)
+    routine_text: str | None = Field(default=None, min_length=1, max_length=1000)
+    report_topics: tuple[str, ...] = Field(default=(), max_length=12)
+    revision: StrictInt = Field(default=1, ge=1, le=2**31 - 1)
+
+    @model_validator(mode="after")
+    def report_topics_are_bounded(self) -> LongActionArrangement:
+        if any(not value.strip() or len(value) > 160 for value in self.report_topics):
+            raise ValueError("arrangement report topics must be nonempty and at most 160 characters")
+        if len(set(self.report_topics)) != len(self.report_topics):
+            raise ValueError("arrangement report topics must be unique")
         return self
 
 
@@ -82,6 +118,36 @@ class RoutineWorkSchedule(FrozenModel):
         return self
 
 
+class RoutineStudySchedule(FrozenModel):
+    """One registered training window repeated on the work schedule cadence."""
+
+    skill_id: str = Field(min_length=1, max_length=160, pattern=r"^[a-zA-Z][a-zA-Z0-9_.-]*$")
+    first_study_tick: StrictInt = Field(ge=-(2**63), le=2**63 - 1)
+    duration_seconds: StrictInt = Field(gt=0, le=8 * 60 * 60)
+
+    @model_validator(mode="after")
+    def session_end_fits_clock(self) -> RoutineStudySchedule:
+        if self.first_study_tick > 2**63 - 1 - self.duration_seconds:
+            raise ValueError("the routine study session exceeds the supported world clock")
+        return self
+
+
+class RoutineStudySessionReceipt(FrozenModel):
+    """Evidence that a planned study session produced actual training events."""
+
+    skill_id: str = Field(min_length=1, max_length=160, pattern=r"^[a-zA-Z][a-zA-Z0-9_.-]*$")
+    start_tick: StrictInt = Field(ge=-(2**63), le=2**63 - 1)
+    end_tick: StrictInt = Field(ge=-(2**63), le=2**63 - 1)
+    duration_seconds: StrictInt = Field(gt=0, le=8 * 60 * 60)
+    experience_gained: StrictInt = Field(ge=0, le=2**31 - 1)
+
+    @model_validator(mode="after")
+    def interval_matches_duration(self) -> RoutineStudySessionReceipt:
+        if self.end_tick - self.start_tick != self.duration_seconds:
+            raise ValueError("a study receipt must span exactly its attended training duration")
+        return self
+
+
 class LongActionPlan(FrozenModel):
     """A bounded player/NPC action request. It is not itself a world event."""
 
@@ -94,6 +160,7 @@ class LongActionPlan(FrozenModel):
     )
     constraints: tuple[PlanConstraint, ...] = Field(default=(), max_length=64)
     stop_conditions: tuple[StopCondition, ...] = Field(default=(), max_length=256)
+    arrangement: LongActionArrangement | None = Field(default=None, exclude_if=lambda value: value is None)
     route_id: UUID | None = None
     travel_itinerary: TravelItinerary | None = Field(default=None, exclude_if=lambda value: value is None)
     itinerary_auto_care: StrictBool = Field(default=False, exclude_if=lambda value: not value)
@@ -102,6 +169,7 @@ class LongActionPlan(FrozenModel):
     producer_id: UUID | None = None
     recipe_id: str | None = Field(default=None, min_length=1, max_length=160, pattern=r"^[a-zA-Z][a-zA-Z0-9_.-]*$")
     work_schedule: RoutineWorkSchedule | None = Field(default=None, exclude_if=lambda value: value is None)
+    routine_study_schedule: RoutineStudySchedule | None = Field(default=None, exclude_if=lambda value: value is None)
     started_tick: int | None = Field(default=None, ge=-(2**63), le=2**63 - 1)
     consumption: ConsumeIntent | None = Field(default=None, exclude_if=lambda value: value is None)
     exploration: ExploreIntent | None = Field(default=None, exclude_if=lambda value: value is None)
@@ -149,6 +217,10 @@ class LongActionPlan(FrozenModel):
             raise ValueError("work actions require an explicit recurring work schedule")
         if self.activity != "work" and self.work_schedule is not None:
             raise ValueError("work_schedule is only valid for work actions")
+        if self.activity == "work" and self.routine_study_schedule is not None and self.work_schedule is None:
+            raise ValueError("a recurring study window requires a recurring paid-work schedule")
+        if self.activity != "work" and self.routine_study_schedule is not None:
+            raise ValueError("routine_study_schedule is only valid with paid work")
         if (
             self.activity == "work"
             and self.started_tick is not None
@@ -156,6 +228,12 @@ class LongActionPlan(FrozenModel):
             and self.work_schedule.first_shift_tick < self.started_tick
         ):
             raise ValueError("the first work shift cannot precede the long action start")
+        if (self.routine_study_schedule is not None and self.started_tick is not None
+                and self.routine_study_schedule.first_study_tick < self.started_tick):
+            raise ValueError("the first study window cannot precede the long action start")
+        if (self.routine_study_schedule is not None
+                and self.routine_study_schedule.first_study_tick + self.routine_study_schedule.duration_seconds > self.target_tick):
+            raise ValueError("the first recurring study window must finish within the work plan")
         if self.activity != "travel" and self.route_id is not None:
             raise ValueError("route_id is only valid for travel actions")
         if self.activity != "travel" and self.travel_itinerary is not None:
@@ -178,6 +256,13 @@ class WorldAdvancePlan(FrozenModel):
     target_tick: int = Field(ge=-(2**63), le=2**63 - 1)
     started_tick: int | None = Field(default=None, ge=-(2**63), le=2**63 - 1)
     stop_conditions: tuple[StopCondition, ...] = Field(default=(), max_length=256)
+
+    @model_validator(mode="after")
+    def player_interrupts_are_not_world_advance_policy(self) -> WorldAdvancePlan:
+        if any(condition.kind in {"contact_arrives", "message_received", "combat_started"}
+               for condition in self.stop_conditions):
+            raise ValueError("player-specific interrupts are only valid on player long actions")
+        return self
 
 
 SimulationPlan: TypeAlias = LongActionPlan | WorldAdvancePlan
@@ -428,6 +513,9 @@ class ResolutionMetrics(FrozenModel):
     needs_changed: tuple[str, ...] = ()
     resources_consumed: tuple[tuple[str, str], ...] = ()
     work_purchase_affordability: WorkPurchaseAffordabilityReceipt | None = Field(
+        default=None, exclude_if=lambda value: value is None,
+    )
+    routine_study_session: RoutineStudySessionReceipt | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
 

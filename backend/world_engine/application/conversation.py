@@ -657,7 +657,7 @@ class ConversationApplication:
             return duplicate
         try:
             if getattr(request, "scene_observation", None):
-                result = await asyncio.to_thread(self._observe_scene, view, request)
+                result = await asyncio.to_thread(self._observe_scene, scope, view, request)
                 self.store.finish(scope, request.request_id, result, succeeded=True)
                 return result
             if (anchor_id := getattr(request, "case_anchor_id", None)) is not None:
@@ -996,10 +996,19 @@ class ConversationApplication:
             "job_id": receipt["job_id"], "elapsed_ticks": "0", "references": [receipt["job_id"]],
         }
 
-    def _observe_scene(self, view, request):
-        raw = view.state.model_dump(mode="json")
+    def _observe_scene(self, scope, view, request):
         actor_id = str(request.actor_id)
-        projected = project_player_state(raw, actor_id)
+        projected = self.worlds.player_projection_for_view(scope, view, request.actor_id)
+        continuity = projected.get("scene_continuity", {})
+        focus_id = getattr(request.scene_observation, "focus_id", None)
+        if focus_id is not None:
+            matter = next((item for item in continuity.get("continuing_matters", ())
+                           if item["id"] == focus_id), None)
+            content = matter["summary"] if matter else "在你现在能观察到的线索里，已经找不到这一条了。"
+            return self._response(request, "query", content, False) | {
+                "references": matter["evidence_ids"] if matter else [],
+                "context_tick": str(view.branch.current_tick),
+            }
         actor = projected["entities"][actor_id]
         location_id = actor.get("location_id")
         recently_visible_place = projected["entities"].get(location_id, {})
@@ -1021,6 +1030,18 @@ class ConversationApplication:
             if named_people:
                 paragraphs.append(f"可以当面交谈的人有{'、'.join(name for _, name in named_people)}。")
                 references.extend(ident for ident, _ in named_people)
+        comparison = continuity.get("scene_comparison")
+        if comparison:
+            for prefix, suffix in (("newly_visible", "这次能在这里看到"),
+                                   ("no_longer_visible", "上次在这里看见，这次没看见")):
+                rows = comparison.get(f"{prefix}_people", []) + comparison.get(f"{prefix}_items", [])
+                if rows:
+                    names = "、".join(row["name"] for row in rows[:8])
+                    paragraphs.append(f"{names}，{suffix}。")
+            references.extend(comparison.get("evidence_ids", []))
+        for notice in continuity.get("since_return", ())[-3:]:
+            paragraphs.append(notice["description"])
+            references.append(notice["id"])
         titles = [row["title"] for row in projected.get("scene_opportunities", ())[:4]]
         titles.extend(row["title"] for row in projected.get("available_case_anchors", ())[:4])
         if titles:
@@ -1072,7 +1093,7 @@ class ConversationApplication:
             except ProviderError as retry_error:
                 if retry_error.code is not ProviderErrorCode.CONTEXT_LIMIT:
                     raise
-                local = self._observe_scene(view, request)
+                local = await asyncio.to_thread(self._observe_scene, scope, view, request)
                 local["content"] = "当前模型的上下文仍不足，以下是已核对的场景。可以缩短问题后再问。\n" + local["content"]
                 return local
             if not set(answer.normalized_output["references"]).issubset(compact["reference_ids"]):
@@ -1261,6 +1282,7 @@ class ConversationApplication:
             "own_study_jobs": long_actions["studies"],
             "own_work_jobs": long_actions["work"],
             "own_itinerary_jobs": long_actions["itineraries"],
+            "own_life_arrangements": long_actions.get("arrangements", []),
             "own_waiting_waypoint_choices": waypoint_choices,
             "own_completed_breakthroughs": breakthrough_history,
             "own_travel_job": own_travel_job,
@@ -1310,6 +1332,7 @@ class ConversationApplication:
                 "work_purchase_target_unavailable 表示商品当前无法按已授权条件估价或购买，工作已暂停。不要把后续价格或库存当成已保证。"
                 "玩家问恢复或漏班时，如果有 work_resume，按 skipped_shifts 说明历次恢复时累计跳过的班次。next_shift_tick 记录最近一次恢复时找到的班次，只有该时刻尚未到达且作业仍在执行时才可描述为将来班次。"
                 "回顾连续行程时用 own_itinerary_jobs 的 itinerary_progress 按确切数值说明已抵达段数和总段数。"
+                "回顾玩家保存的长期目标、例行说明和关注主题时，只用 own_life_arrangements。routine_text 是玩家的计划描述，不表示规则已执行该例行；具体执行证据只按该作业真实进度说明。life_arrangement_report 中的 matched 表示有明确暂停触发记录，no_matched_observable_change 仅表示在可核对记录中没有与该主题可靠匹配的变化，不能扩大为‘什么都没发生’。"
                 "用同一作业的 arrived_legs 按路段顺序说明已抵达地点和实际抵达时刻，并引用对应 journey_id。"
                 "询问现在有什么值得停留的机会时，只使用 own_waiting_waypoint_choices，引用对应 job_id。列出可选项，等待玩家在行动通道决定。"
                 "缺少地点名称时不要猜测。成功完成以 job status 和全部抵达记录为准。"

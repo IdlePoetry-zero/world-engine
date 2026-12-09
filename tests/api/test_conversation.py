@@ -230,6 +230,14 @@ async def test_scene_observation_and_selected_case_bypass_model_and_remain_idemp
     assert baseline.state.entities[baseline.state.entities[request.actor_id].location_id].name in readback["content"]
     assert await service.send(identity, request) == readback
 
+    focused = MessageRequest.model_validate(request.model_dump() | {
+        "request_id": uuid4(), "scene_observation": {"focus_id": "an-unseen-clue"},
+    })
+    unavailable = await service.send(identity, focused)
+    assert unavailable["references"] == [] and not unavailable["world_effect"]
+    assert await service.send(identity, focused) == unavailable
+    assert repository.read_world(identity, request.world_id, request.branch_id).state_hash == baseline.state_hash
+
     public = project_player_state(baseline.state.model_dump(mode="json"), str(request.actor_id))
     service.actions = RulesActionDispatcher(repository, service.models, RuleEngine(), ACTION_INTENT_ADAPTER, RuleContext)
     open_case = request.model_copy(update={
@@ -245,6 +253,26 @@ async def test_scene_observation_and_selected_case_bypass_model_and_remain_idemp
     assert len(after.state.investigation_cases) == 1
     assert after.state.current_tick == baseline.state.current_tick
     assert not captured
+
+
+@pytest.mark.asyncio
+async def test_focused_observation_reads_only_selected_projected_notice(setup_conversation, monkeypatch):
+    identity, repository, service, request, captured = setup_conversation
+    monkeypatch.setattr(service.worlds, "player_projection_for_view", lambda *_: {
+        "scene_continuity": {"continuing_matters": [
+            {"id": "pier", "summary": "The ferry notice has a new date.", "evidence_ids": ["pier"]},
+            {"id": "market", "summary": "The market is closed.", "evidence_ids": ["market"]},
+        ]},
+    })
+    request = MessageRequest.model_validate(request.model_dump() | {
+        "mode": "ask_gm", "scene_observation": {"focus_id": "pier"},
+    })
+    initial = repository.read_world(identity, request.world_id, request.branch_id)
+    result = await service.send(identity, request)
+    assert result["references"] == ["pier"]
+    assert result["content"] == "The ferry notice has a new date."
+    assert not result["world_effect"] and not captured
+    assert repository.read_world(identity, request.world_id, request.branch_id).state_hash == initial.state_hash
 
 
 @pytest.mark.asyncio

@@ -506,6 +506,21 @@ def test_personal_question_can_recall_a_bounded_older_action_without_widening_pe
     recalled_rows = build_npc_experience(
         state, actor_id, listener_id, question="What did you do with the brass lantern?",
     )["settled_actions"]
+    last_reply = KnowledgeRecord(
+        id=uuid4(), holder_id=listener_id, subject_id=actor_id, owner_id=actor_id,
+        kind="memory", claim="I was talking about the brass lantern.",
+        received_tick=state.current_tick, speech_reply_to=uuid4(),
+        visibility={"policy": "subject_ids", "subject_ids": [actor_id, listener_id]},
+        provenance=[ProvenanceReference(kind="observation", reference_id=str(uuid4()))],
+    )
+    followup = "Which part of what you just mentioned did you personally do?"
+    for record, expected in ((last_reply, True),
+                             (last_reply.model_copy(update={"received_tick": state.current_tick - 1}), False)):
+        updated = state.model_copy(update={"knowledge": [*state.knowledge, record]})
+        grounded = build_npc_experience(updated, actor_id, listener_id, question=followup)["settled_actions"]
+        assert (str(target_event_id) in {row["event_id"] for row in grounded}) is expected
+        assert all(row["text"] != last_reply.claim for row in grounded)
+
     default_event_ids = {row["event_id"] for row in default_rows if row["event_id"]}
     generic_question_event_ids = {row["event_id"] for row in generic_question_rows if row["event_id"]}
     recalled_event_ids = {row["event_id"] for row in recalled_rows}

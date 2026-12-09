@@ -144,6 +144,85 @@ def test_exact_self_receipts_still_support_own_inspection_and_travel():
     assert report_request[0].action == "keep"
 
 
+def test_typed_own_action_refs_repair_mislabeled_basis_before_claim_validation():
+    from uuid import uuid4
+
+    from world_engine.application.npc_autobiography import (
+        autobiography_review_spans, validate_autobiography_review,
+    )
+    from world_engine.application.testimony_context import canonicalize_typed_review_bases
+
+    request_id, outcome_id = uuid4(), uuid4()
+    request = {
+        "evidence_ref": f"event:{request_id}", "semantic_type": "settled_action",
+        "basis": "actor_action_receipt", "event_id": str(request_id), "at_tick": 100,
+        "days_before_current_date": 6, "outcome": "succeeded",
+        "text": "Caleb蹲到比阿特丽斯身边，看过她摊开的站务纸页后，开口讨要誊完的边角料，说手头正缺材料。",
+    }
+    outcome = {
+        "evidence_ref": f"event:{outcome_id}", "semantic_type": "settled_action",
+        "basis": "actor_action_receipt", "event_id": str(outcome_id), "at_tick": 349_200,
+        "days_before_current_date": 3, "outcome": "failed",
+        "text": "比阿特丽斯说这几页还要留着对班次，边角料不能随便给，Caleb 只好收回手。",
+    }
+    experience = {"settled_actions": [request, outcome], "witnessed_actions": []}
+    candidate = request["text"] + outcome["text"]
+    spans = autobiography_review_spans(candidate)
+    support_by_index = {
+        0: [
+            ("Caleb蹲到比阿特丽斯身边", request["evidence_ref"]),
+            ("看过她摊开的站务纸页后", request["evidence_ref"]),
+            ("开口讨要誊完的边角料", request["evidence_ref"]),
+            ("说手头正缺材料", request["evidence_ref"]),
+        ],
+        1: [
+            ("比阿特丽斯说这几页还要留着对班次", outcome["evidence_ref"]),
+            ("边角料不能随便给", outcome["evidence_ref"]),
+            ("Caleb 只好收回手", outcome["evidence_ref"]),
+        ],
+    }
+    wrong_basis = {"sentences": [
+        {
+            "index": row["index"], "action": "keep", "basis": "witnessed_action",
+            "evidence_refs": [support_by_index[row["index"]][0][1]],
+            "claim_support": [
+                {"claim_text": claim, "evidence_ref": reference, "source_excerpt": excerpt}
+                for claim, (excerpt, reference) in zip(row["claim_spans"], support_by_index[row["index"]], strict=True)
+            ],
+        }
+        for row in spans
+    ]}
+
+    repaired = canonicalize_typed_review_bases(wrong_basis, experience)
+    checked = validate_autobiography_review(candidate, repaired, experience=experience)
+
+    assert [row["basis"] for row in repaired["sentences"]] == ["settled_action"] * len(spans)
+    assert [row.action for row in checked] == ["keep"] * len(spans)
+
+
+def test_typed_basis_repair_does_not_change_mixed_or_unreferenced_authorship():
+    from uuid import uuid4
+
+    from world_engine.application.testimony_context import canonicalize_typed_review_bases
+
+    event_id, witness_id = uuid4(), uuid4()
+    actor_ref, witness_ref = f"event:{event_id}", f"witness:{witness_id}"
+    experience = {
+        "settled_actions": [{"evidence_ref": actor_ref, "semantic_type": "settled_action"}],
+        "witnessed_actions": [{"evidence_ref": witness_ref, "semantic_type": "witnessed_action"}],
+    }
+    review = {"sentences": [
+        {"index": 0, "action": "keep", "basis": "witnessed_action",
+         "evidence_refs": [actor_ref, witness_ref], "claim_support": []},
+        {"index": 1, "action": "replace", "basis": "witnessed_action",
+         "evidence_refs": [actor_ref], "claim_support": []},
+    ]}
+
+    normalized = canonicalize_typed_review_bases(review, experience)
+
+    assert normalized["sentences"] == review["sentences"]
+
+
 def test_pair_attendance_registration_is_scoped_and_does_not_prove_meeting_outcome():
     from uuid import uuid4
 
@@ -229,3 +308,17 @@ def test_witnessed_action_requires_the_exact_firsthand_event_and_named_subject()
     assert seen[0].action == "keep"
     assert guessed[0].action == "replace"
     assert wrong_person[0].action == "replace"
+
+def test_personal_journey_recollection_distinguishes_arrival_from_interruption():
+    from world_engine.application.testimony_context import retell_selected_action
+
+    trip = "058ee2ca-c1f4-53c4-a489-dd9ca6daac88"
+    ref = f"journey:{trip}"
+    row = {"evidence_ref": ref, "journey_id": trip, "basis": "settled_travel_journey",
+           "origin_name": "码头", "destination_name": "书店", "outcome": "succeeded"}
+    def answer(receipt):
+        return retell_selected_action(ref, {"settled_actions": [receipt]}, "小叶", "后来到哪儿了？")
+    assert answer(row) == "我从码头到了书店。"
+    assert "中断" in answer(row | {"outcome": "partial"})
+    assert not answer(row | {"outcome": "in_transit"})
+    assert not answer(row | {"origin_name": None})

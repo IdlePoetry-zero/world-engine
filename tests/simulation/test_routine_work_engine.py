@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from types import SimpleNamespace
 from uuid import UUID, uuid4
 
 import pytest
 from pydantic import ValidationError
 
+from world_engine.agents import AgentPolicy
 from world_engine.domain.components import (
-    LifeComponent, NeedsComponent, ProductionQuotaPolicy, ScheduledEventRecord, TreasuryComponent,
+    LifeComponent, NeedsComponent, ProductionQuotaPolicy, ScheduledEventRecord, SkillsComponent, TreasuryComponent,
 )
 from world_engine.domain.models import ResourceAccount, WorldEntity, WorldState
 from world_engine.domain.occupations import OccupationSource, WorkAssignment, WorkPosting, occupation_assignment_id
@@ -15,7 +17,7 @@ from world_engine.domain.reducers import apply_event
 from world_engine.domain.travel_itinerary import TravelItinerary, TravelItineraryLeg, travel_itinerary_leg_id
 from world_engine.domain.work_shift import WorkShiftTerms
 from world_engine.domain.work_shift_events import WorkShiftPaidEvent
-from world_engine.simulation.contracts import LongActionPlan, RoutineWorkSchedule
+from world_engine.simulation.contracts import LongActionPlan, RoutineStudySchedule, RoutineWorkSchedule
 from world_engine.simulation.engine import SimulationContext, SimulationEngine
 
 
@@ -31,7 +33,7 @@ EMPLOYER_ACCOUNT_ID = UUID("70000000-0000-4000-8000-000000000007")
 RESOURCE_ID = "core.silver"
 
 
-def _state(*, tick=0, rest_value=None, scheduled_events=(), with_expiring_npc=False):
+def _state(*, tick=0, rest_value=None, scheduled_events=(), with_expiring_npc=False, with_skill=False):
     source = OccupationSource(kind="event", reference_id=str(SOURCE_ID))
     assignment = WorkAssignment(
         assignment_id=occupation_assignment_id(source, WORKER_ID, POSTING_ID),
@@ -49,6 +51,8 @@ def _state(*, tick=0, rest_value=None, scheduled_events=(), with_expiring_npc=Fa
         worker_components["needs"] = NeedsComponent(
             rest={"value": rest_value, "critical_below": 20},
         ).model_dump(mode="json")
+    if with_skill:
+        worker_components["skills"] = SkillsComponent(skills={"alchemy": {}}).model_dump(mode="json")
     entities = {
         WORKER_ID: WorldEntity(
             id=WORKER_ID, kind="character", status="active", location_id=WORKPLACE_ID,
@@ -86,7 +90,7 @@ def _state(*, tick=0, rest_value=None, scheduled_events=(), with_expiring_npc=Fa
     )
 
 
-def _plan(*, first_shift_tick, target_tick=3 * DAY, repeat_every_days=1, balance_target=None):
+def _plan(*, first_shift_tick, target_tick=3 * DAY, repeat_every_days=1, balance_target=None, study_schedule=None):
     return LongActionPlan(
         actor_id=WORKER_ID,
         started_tick=0,
@@ -100,6 +104,7 @@ def _plan(*, first_shift_tick, target_tick=3 * DAY, repeat_every_days=1, balance
             repeat_every_days=repeat_every_days,
             balance_target=balance_target,
         ),
+        routine_study_schedule=study_schedule,
     )
 
 
@@ -233,6 +238,76 @@ def test_future_first_shift_and_later_recurrence_settle_once_at_registered_start
     assert len(paid) == 2
     assert state.resources[WORKER_ACCOUNT_ID].balance == Decimal("30")
     assert state.resources[EMPLOYER_ACCOUNT_ID].balance == Decimal("75.00")
+
+
+def test_routine_study_runs_after_the_paid_shift_only_at_its_exact_scheduled_window():
+    state = _state(with_skill=True)
+    study_start = SHIFT + 1_400
+    plan = _plan(
+        first_shift_tick=0,
+        target_tick=DAY,
+        study_schedule=RoutineStudySchedule(
+            skill_id="alchemy", first_study_tick=study_start, duration_seconds=600,
+        ),
+    )
+    engine = SimulationEngine()
+
+    paid = engine.plan_window(state, plan, _context(0))
+    assert any(isinstance(event, WorkShiftPaidEvent) for event in paid.events)
+    state = _apply(state, paid.events)
+    assert state.current_tick == SHIFT
+
+    to_study = engine.plan_window(state, plan, _context(1))
+    assert to_study.metrics.integration_boundary == "routine_work_study_start"
+    assert to_study.next_tick == study_start
+    state = _apply(state, to_study.events)
+
+    attended = engine.plan_window(state, plan, _context(2))
+    assert attended.next_tick == study_start + 600
+    assert attended.rule_resolution.outcome.code == "training_completed"
+    assert attended.rule_resolution.outcome.details["experience_gained"] == 2
+    state = _apply(state, attended.events)
+    skill = SkillsComponent.model_validate(state.entities[WORKER_ID].components["skills"]).skills["alchemy"]
+    assert skill.trained_ticks == 600
+    assert skill.experience == 2
+
+
+def test_missed_routine_study_window_is_not_caught_up_or_credited():
+    class RestAtStudyStart:
+        def __init__(self):
+            self.default = AgentPolicy()
+
+        def choose(self, state, actor_id, requested_activity, **kwargs):
+            if state.current_tick == SHIFT + 1_400:
+                return SimpleNamespace(activity="rest")
+            return self.default.choose(state, actor_id, requested_activity, **kwargs)
+
+        def __getattr__(self, name):
+            return getattr(self.default, name)
+
+    state = _state(with_skill=True)
+    study_start = SHIFT + 1_400
+    plan = _plan(
+        first_shift_tick=0,
+        target_tick=DAY,
+        study_schedule=RoutineStudySchedule(
+            skill_id="alchemy", first_study_tick=study_start, duration_seconds=600,
+        ),
+    )
+    engine = SimulationEngine(agent_policy=RestAtStudyStart())
+    events = []
+    for version in range(4):
+        resolution = engine.plan_window(state, plan, _context(version))
+        events.extend(resolution.events)
+        state = _apply(state, resolution.events)
+        if state.current_tick == DAY:
+            break
+
+    assert state.current_tick == DAY
+    assert sum(isinstance(event, WorkShiftPaidEvent) for event in events) == 1
+    skill = SkillsComponent.model_validate(state.entities[WORKER_ID].components["skills"]).skills["alchemy"]
+    assert skill.trained_ticks == 0
+    assert skill.experience == 0
 
 
 def test_critical_self_care_at_exact_shift_start_pauses_without_clock_or_wage():

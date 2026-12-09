@@ -13,6 +13,7 @@ from world_engine.rules.contracts import MoveIntent, RuleContext
 from world_engine.rules.engine import RuleEngine
 from world_engine.simulation import LongActionPlan
 
+from .life_arrangements import append_arrangement_acknowledgment
 from .simulation_jobs import SimulationJobs
 
 
@@ -185,6 +186,9 @@ def enqueue_travel_for_move(
     intent: MoveIntent,
     simulation_jobs: SimulationJobs,
     rule_engine: RuleEngine,
+    *,
+    arrangement=None,
+    interrupts=(),
 ) -> dict[str, Any]:
     """Queue a durable route plan after rechecking departure eligibility.
 
@@ -229,6 +233,11 @@ def enqueue_travel_for_move(
         route_id=route.route_id,
         depart_immediately=True,
     )
+    if arrangement is not None:
+        plan = plan.model_copy(update={
+            "arrangement": arrangement,
+            "stop_conditions": (*plan.stop_conditions, *interrupts),
+        })
     job = simulation_jobs.enqueue(
         scope,
         view.world.world_id,
@@ -239,4 +248,4 @@ def enqueue_travel_for_move(
         depth=request.profile.depth,
         expected_state_version=int(request.expected_state_version),
     )
-    return travel_queue_reply(request.request_id, job)
+    return append_arrangement_acknowledgment(travel_queue_reply(request.request_id, job), plan)

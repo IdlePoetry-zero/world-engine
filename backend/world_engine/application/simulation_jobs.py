@@ -105,6 +105,9 @@ class SimulationJobs:
             raise Conflict("This worker only handles registered simulation jobs.")
         read_state = self._borrow_simulation_input or self.repository.read_world
         view = read_state(scope, lease.world_id, lease.branch_id)
+        paused_for_interrupt = self._pause_if_external_player_interrupt(scope, lease, job, view)
+        if paused_for_interrupt is not None:
+            return paused_for_interrupt
         if job.job_type == "simulation.world_advance":
             self._authorize_world_advance(scope, view)
         if job.committed_through_tick != view.state.current_tick:
@@ -114,6 +117,35 @@ class SimulationJobs:
                 lease, JobStatus.FAILED, result={"error": "BRANCH_CLOCK_CHANGED"},
             )
         return self._advance_owned_job(scope, lease, job, view, model_decision)
+
+    def _pause_if_external_player_interrupt(self, scope, lease, job, view):
+        """Honor a saved player interrupt committed outside this job's last window."""
+
+        if job.job_type != "simulation.long_action":
+            return None
+        plan = LongActionPlan.model_validate(job.payload.get("plan"))
+        if not any(condition.kind in {"contact_arrives", "message_received", "combat_started"}
+                   for condition in plan.stop_conditions):
+            return None
+        condition = SimulationEngine.matching_stop_condition(view.state, plan.stop_conditions)
+        if condition is None or view.state.current_tick > plan.target_tick:
+            return None
+        reason_code = {
+            "contact_arrives": "life_contact_arrived",
+            "message_received": "life_message_received",
+            "combat_started": "life_combat_started",
+        }.get(condition.kind)
+        if reason_code is None:
+            return None
+        return self.repository.pause_job_for_arrangement_interrupt(
+            scope,
+            lease,
+            expected_state_version=view.branch.state_version,
+            committed_tick=view.state.current_tick,
+            reason_code=reason_code,
+            subject_id=condition.subject_id,
+            reference_id=condition.contact_id,
+        )
 
     def _advance_owned_job(self, scope, lease, job, view, model_decision):
         try:
@@ -195,6 +227,9 @@ class SimulationJobs:
         if committed_version is None and view.state.current_tick == plan.started_tick:
             committed_version = initial_version
         if committed_version is not None and view.branch.state_version != committed_version:
+            paused = self._pause_if_external_player_interrupt(scope, lease, job, view)
+            if paused is not None:
+                return paused
             if self._has_pending_waypoint_answer(job):
                 return self._pause_stale_waypoint(lease)
             return self.repository.finish_job(

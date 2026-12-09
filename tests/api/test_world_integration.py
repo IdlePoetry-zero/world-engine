@@ -73,6 +73,35 @@ def create(client, key="creation-1", title="Integration"):
     })
 
 
+def test_normal_player_view_adds_scene_continuity_without_advancing_world(service):
+    client, application, session, _ = service
+    created = create(client, key="scene-continuity-view").raise_for_status().json()
+    world_id = UUID(created["world_id"])
+    branch_id = UUID(created["active_branch_id"])
+    before = application.repository.read_world(
+        AccessScope(tenant_id=UUID(session.tenant_id), user_id=UUID(session.principal_id)),
+        world_id,
+        branch_id,
+    )
+
+    response = client.get(f"/api/v1/worlds/{world_id}/view", params={"branch_id": str(branch_id)})
+
+    assert response.status_code == 200
+    state = response.json()["state"]
+    player_id = state["player_id"]
+    assert state["scene_continuity"] == {
+        "location_id": state["entities"][player_id]["location_id"],
+        "continuing_matters": [],
+    }
+    after = application.repository.read_world(
+        AccessScope(tenant_id=UUID(session.tenant_id), user_id=UUID(session.principal_id)),
+        world_id,
+        branch_id,
+    )
+    assert after.last_seq == before.last_seq
+    assert after.state.current_tick == before.state.current_tick
+
+
 @pytest.mark.parametrize("import_archive", [False, True], ids=["catalog", "archive"])
 def test_living_world_creation_option_is_bound_to_genesis_and_retry(service, import_archive):
     client, application, session, _ = service

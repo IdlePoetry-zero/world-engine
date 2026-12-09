@@ -8,6 +8,7 @@ from uuid import UUID
 from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, model_validator
 from world_engine.adapters.models.contracts import Capability
 from world_engine.application.action_drafts import CreditResolutionSelection, DraftControl
+from world_engine.application.life_arrangements import PlayerArrangementIntent, PlayerInterruptIntent
 from world_engine.application.scene_actions import SceneActionSelection
 from world_engine.application.work_chat import RoutineWorkScheduleRequest
 from world_engine.domain.contests import ContestAction
@@ -48,6 +49,10 @@ class CreateWorldRequest(RequestModel):
     enable_living_world_v2: StrictBool = False
 
 
+class SceneObservationFocus(RequestModel):
+    focus_id: str = Field(min_length=1, max_length=240)
+
+
 class MessageRequest(RequestModel):
     schema_version: Literal["1.0"] = "1.0"
     request_id: UUID
@@ -60,7 +65,7 @@ class MessageRequest(RequestModel):
     text: str = Field(min_length=1, max_length=100_000)
     profile: QualityProfile = Field(default_factory=QualityProfile)
     draft: DraftControl | None = Field(default=None, exclude_if=lambda value: value is None)
-    scene_observation: Literal[True] | None = Field(default=None, exclude_if=lambda value: value is None)
+    scene_observation: Literal[True] | SceneObservationFocus | None = Field(default=None, exclude_if=lambda value: value is None)
     case_anchor_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     scene_action: CreditResolutionSelection | SceneActionSelection | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -112,6 +117,25 @@ class JobControlRequest(RequestModel):
     action: Literal["pause", "resume", "cancel"]
 
 
+class LifeArrangementUpdateRequest(RequestModel):
+    expected_revision: StrictInt = Field(ge=1, le=2**31 - 1)
+    expected_state_version: Version
+    goal_text: str | None = Field(default=None, min_length=1, max_length=1000)
+    routine_text: str | None = Field(default=None, min_length=1, max_length=1000)
+    report_topics: tuple[str, ...] | None = Field(default=None, max_length=12)
+    interrupt_when: tuple[PlayerInterruptIntent, ...] | None = None
+
+    @model_validator(mode="after")
+    def requires_an_edit(self) -> LifeArrangementUpdateRequest:
+        if not (set(self.model_fields_set) - {"expected_revision", "expected_state_version"}):
+            raise ValueError("An arrangement update must change at least one saved field.")
+        if self.report_topics is not None and any(not item.strip() or len(item) > 160 for item in self.report_topics):
+            raise ValueError("Report topics must be nonempty and at most 160 characters.")
+        if self.interrupt_when is not None and len(set(self.interrupt_when)) != len(self.interrupt_when):
+            raise ValueError("Interrupt conditions must be unique.")
+        return self
+
+
 class JobDecisionRequest(RequestModel):
     request_id: UUID
     option_id: str = Field(min_length=1, max_length=120, pattern=r"^[a-zA-Z][a-zA-Z0-9_.-]*$")
@@ -126,6 +150,7 @@ class WorldAdvanceRequest(RequestModel):
 
 class LongActionRequest(WorldAdvanceRequest):
     activity: Literal["wait", "rest", "travel", "study", "work"]
+    life_arrangement: PlayerArrangementIntent | None = None
     commitment_conflict_preference: Literal["remind", "allow_miss"] | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )

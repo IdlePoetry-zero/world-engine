@@ -273,3 +273,20 @@ def test_strategy_profile_requires_multiple_goals():
         OrganizationalStrategy.model_validate(
             strategy.model_dump(mode="python") | {"goals": [strategy.goals[0]]}
         )
+
+
+def test_authorized_member_can_recall_the_effect_without_revealing_private_accounts():
+    from world_engine.application.npc_continuation_context import build_npc_continuation_context
+
+    state, strategy = _strategy_world()
+    schedule = next(row for row in state.scheduled_events if row.id == organization_strategy_schedule_id(strategy))
+    event = RuleEngine().resolve_scheduled(state, schedule, _rule_context()).events[0]
+    state = apply_event(state, event)
+    state = apply_event(state, TimeAdvancedEvent(to_tick=10))
+    member = event.review.authorized_actor_id
+    evidence = build_npc_continuation_context(state, member)["own_organizations"][0]["latest_authorized_effect"]
+    assert evidence["kind"] == "transfer"
+    assert evidence["to_account_id"] == str(event.review.transfer.to_account_id)
+    assert "target_balance_after" not in evidence
+    outsider = uuid4()
+    assert build_npc_continuation_context(state, outsider)["own_organizations"] == []

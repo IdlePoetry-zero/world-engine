@@ -49,7 +49,7 @@ def _actor_action(event_id, text, *, at_tick, days_before_current_date):
 
 def _complete(
     question, selection, answer="", review=(), experience=None, *, speaker_id=None, listener_id=None,
-    previously_cleared_action_refs=(),
+    speaker_name="红美铃", previously_cleared_action_refs=(),
 ):
     speaker_id = speaker_id or uuid4()
     listener_id = listener_id or uuid4()
@@ -61,7 +61,7 @@ def _complete(
         experience=experience or {},
         speaker_id=speaker_id,
         listener_id=listener_id,
-        speaker_name="红美铃",
+        speaker_name=speaker_name,
         previously_cleared_action_refs=previously_cleared_action_refs,
     )
 
@@ -406,6 +406,117 @@ def test_scoped_actor_action_retrieval_never_overrides_an_explicit_refusal():
     )
 
     assert result == answer
+
+
+def test_selector_chosen_actor_receipt_answers_scoped_outcome_without_treating_request_as_receipt():
+    request_id, outcome_id = uuid4(), uuid4()
+    question = "Caleb 讨到那些誊完的边角料了吗，比阿特丽斯当时怎么回应他的？"
+    request = _actor_action(
+        request_id,
+        "Caleb蹲到比阿特丽斯身边，看过她摊开的站务纸页后，开口讨要誊完的边角料，说手头正缺材料。",
+        at_tick=90, days_before_current_date=6,
+    )
+    outcome = _actor_action(
+        outcome_id,
+        "比阿特丽斯说这几页还要留着对班次，边角料不能随便给，Caleb 只好收回手。",
+        at_tick=349_200, days_before_current_date=3,
+    ) | {"outcome": "failed"}
+    answer = "这事我说不准。"
+    selection = {
+        "requested_facets": [_facet("recipient_response", "比阿特丽斯当时怎么回应他的？",
+                                     answer_kind="uncertain",
+                                     answered_excerpt="可最后到底给没给成，我这会儿记不太准，不想凭印象乱说。",
+                                     evidence_refs=[outcome["evidence_ref"]])],
+    }
+
+    result = _complete(
+        question, selection, answer, experience={"settled_actions": [outcome, request]},
+        speaker_name="Caleb Wilson",
+    )
+
+    assert "比阿特丽斯说这几页还要留着对班次" in result
+    assert "边角料不能随便给" in result
+    assert "我只好收回手" in result
+    assert "开口讨要" not in result
+    assert "讨到了" not in result
+
+
+def test_scoped_outcome_recovery_replaces_only_the_selected_uncertain_sentence():
+    event_id = uuid4()
+    question = "Caleb 讨到那些誊完的边角料了吗，比阿特丽斯当时怎么回应他的？"
+    outcome = _actor_action(
+        event_id,
+        "比阿特丽斯说这几页还要留着对班次，边角料不能随便给，Caleb 只好收回手。",
+        at_tick=349_200, days_before_current_date=3,
+    ) | {"outcome": "failed"}
+    uncertain = "可最后到底给没给成，我这会儿记不太准，不想凭印象乱说。"
+    prior_fact = "我先前确实去问过这件事。"
+    question_scope = "比阿特丽斯当时怎么回应他的？"
+    selection = {"requested_facets": [_facet(
+        "recipient_response", question_scope, answer_kind="uncertain", answered_excerpt=uncertain,
+        evidence_refs=[outcome["evidence_ref"]],
+    )]}
+
+    result = _complete(
+        question, selection, prior_fact + uncertain,
+        experience={"settled_actions": [outcome]}, speaker_name="Caleb Wilson",
+    )
+
+    assert result.startswith(prior_fact)
+    assert "比阿特丽斯说这几页还要留着对班次" in result
+    assert "边角料不能随便给" in result
+    assert "我只好收回手" in result
+    assert uncertain not in result
+
+
+def test_scoped_outcome_without_selector_receipt_keeps_uncertainty_and_refusal():
+    request_id, outcome_id = uuid4(), uuid4()
+    question = "Caleb 讨到那些誊完的边角料了吗，比阿特丽斯当时怎么回应他的？"
+    rows = [
+        _actor_action(request_id, "Caleb开口讨要誊完的边角料。", at_tick=90, days_before_current_date=6),
+        _actor_action(outcome_id, "比阿特丽斯说边角料不能随便给，Caleb收回手。",
+                      at_tick=349_200, days_before_current_date=3) | {"outcome": "failed"},
+    ]
+    answer = "这事我说不准。"
+    misclassified = {"requested_facets": [_facet("reported_source", question,
+                                                   answer_kind="uncertain", answered_excerpt=answer)]}
+
+    assert _complete(question, misclassified, answer, experience={"settled_actions": rows},
+                     speaker_name="Caleb Wilson") == answer
+    refusal = "我不想回答。"
+    assert _complete(question, {"declines": True, "retell_event_ref": rows[1]["evidence_ref"]},
+                     refusal, experience={"settled_actions": rows}, speaker_name="Caleb Wilson") == refusal
+
+
+def test_open_personal_history_can_use_one_checked_own_journey_but_not_pair_attendance():
+    journey_id = str(uuid4())
+    journey = {
+        "evidence_ref": f"journey:{journey_id}", "semantic_type": "settled_action",
+        "basis": "settled_travel_journey", "event_id": None, "journey_id": journey_id,
+        "origin_name": "森林", "destination_name": "神社", "at_tick": 100,
+        "outcome": "succeeded", "text": "Traveled from 森林 to 神社.",
+    }
+    question = "这几天亲自做过的一件事是什么？"
+    answer = "这件事我现在说不准。"
+    selection = {"requested_facets": [_facet("personal_action", question,
+                                               answer_kind="uncertain", answered_excerpt=answer)]}
+    result = _complete(question, selection, answer, experience={"settled_actions": [journey]})
+    assert result == "我从森林到了神社。"
+
+    meeting_id = str(uuid4())
+    meeting = {
+        "evidence_ref": f"meeting-attendance:{meeting_id}", "semantic_type": "settled_action",
+        "basis": "pair_meeting_attendance", "invitation_id": meeting_id,
+        "speaker_id": str(uuid4()), "listener_id": str(uuid4()),
+        "speaker_name": "美铃", "listener_name": "林禾", "meeting_start_tick": 100,
+        "registrations": {}, "at_tick": 100, "outcome": "succeeded",
+        "text": "I registered my attendance for our meeting.",
+    }
+    attendance_selection = {"retell_event_ref": meeting["evidence_ref"],
+                            "requested_facets": [_facet("personal_action", question,
+                                                         answer_kind="uncertain", answered_excerpt=answer)]}
+    assert _complete(question, attendance_selection, answer,
+                     experience={"settled_actions": [meeting]}) == answer
 
 
 def test_reported_source_overselection_does_not_turn_conversation_into_hearsay():

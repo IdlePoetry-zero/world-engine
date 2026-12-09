@@ -50,8 +50,32 @@ _REQUEST_MARKERS = {
     "follow_up_intent": re.compile(r"(?:接下来.{0,8}(?:打算|计划|准备)|之后.{0,8}(?:打算|计划|准备)|后续安排|下一步|what (?:is|are) your next|what do you plan)", re.I),
     "event_relation": re.compile(r"(?:这(?:与|和).{0,50}(?:有什么|什么)关系|两次.{0,20}(?:关系|联系)|是否(?:同一|有关)|how .{0,40}(?:relate|connect)|same episode)", re.I),
 }
+_ACQUISITION_OUTCOME_QUESTION = re.compile(
+    r"(?:讨到|要到|拿到|收到|得到|取到|取得|获得|领到|收下|接过|带走|捡到).{0,30}"
+    r"(?:了吗|没有|没|吗|是否|有无|能否|能不能)|"
+    r"(?:是否|有没有|有无|能否|能不能).{0,30}(?:讨到|要到|拿到|收到|得到|取到|取得|获得|领到|收下|接过|带走)|"
+    r"\b(?:did|had|has|have|whether)\b.{0,100}\b(?:get|got|receive|received|obtain|obtained|"
+    r"acquire|acquired|collect|collected|take possession|took possession|pick up|picked up)\b",
+    re.I,
+)
+_RECIPIENT_RESPONSE_QUESTION = re.compile(
+    r".{0,36}(?:当时|那时|后来)?.{0,16}(?:怎么|如何|怎样)(?:回应|答复|回复|回答|说)|"
+    r".{0,36}(?:回应|答复|回复|回答).{0,12}(?:了吗|没有|吗|当时|那时)|"
+    r"\b(?:how|what)\s+(?:did|does|do|has|had)\b.{0,100}\b(?:respond|reply|answer|say)\b|"
+    r"\b(?:did|does|do|has|had)\b.{0,100}\b(?:respond|reply|answer)\b",
+    re.I,
+)
+_OUTCOME_TOPIC_NOISE = re.compile(
+    r"(?:是否|有没有|有无|了吗|没有|吗|呢|吧|能否|能不能|当时|那时|后来|最近|之前|之后|"
+    r"怎么|如何|怎样|回应|答复|回复|回答|说|我|我们|你|您|他|她|对方|自己|本人|亲自|"
+    r"讨到|要到|拿到|收到|得到|取到|取得|获得|领到|收下|接过|带走|捡到)|"
+    r"\b(?:did|does|do|had|has|have|whether|how|what|he|she|they|you|got|get|received|receive|"
+    r"obtained|obtain|acquired|acquire|collected|collect|respond|responded|reply|replied|answer|answered|say|said)\b",
+    re.I,
+)
 _UNCERTAINTY = re.compile(
-    r"(?:说不准|说不好|说不上来|不确定|不知道|不清楚|想不起|记不(?:太)?清|没印象|无法确认|没有依据|"
+    r"(?:说不准|说不好|说不上来|不确定|不知道|不清楚|想不起|记不(?:太)?(?:清|准)|没印象|无法确认|没法确认|"
+    r"没法确定|没有依据|"
     r"没收到(?:准信|确切消息|答复|回音)|"
     r"can't tell|cannot tell|not sure|don't know|do not know|can't remember|cannot remember|"
     r"don't recall|do not recall|not certain|can't confirm|cannot confirm)", re.I,
@@ -92,6 +116,123 @@ class _FacetRequest:
     answer_kind: str = "none"
 
 
+def asks_scoped_actor_outcome(question: str) -> bool:
+    """Return true only for explicit past acquisition or response questions."""
+    return bool(_actor_outcome_question_scopes(question))
+
+
+def asks_scoped_actor_outcome_and_response(question: str) -> bool:
+    """Identify the narrow paired result-plus-response follow-up."""
+    kinds = {kind for kind, _scope in _actor_outcome_question_scopes(question)}
+    return {"acquisition", "response"}.issubset(kinds)
+
+
+def has_scoped_actor_outcome_uncertainty(question: str, answer: str) -> bool:
+    """Gate the readback pass on an outcome question with an uncertain reply."""
+    return bool(
+        asks_scoped_actor_outcome(question)
+        and isinstance(answer, str)
+        and _UNCERTAINTY.search(answer)
+        and not _REFUSAL.search(answer)
+    )
+
+
+def scoped_actor_outcome_receipts(
+    question: str, experience: Mapping[str, Any], speaker_name: str, *, limit: int = 4,
+) -> list[dict[str, Any]]:
+    """Return a small topical candidate set; meaning is left to the selector."""
+    scopes = _actor_outcome_question_scopes(question)
+    rows = experience.get("settled_actions")
+    if (
+        not asks_scoped_actor_outcome_and_response(question)
+        or not isinstance(rows, list)
+        or type(limit) is not int or not 1 <= limit <= 8
+    ):
+        return []
+    terms_by_scope = [
+        terms for _kind, scope in scopes
+        if (terms := _outcome_topic_terms(scope, speaker_name))
+    ]
+    if not terms_by_scope:
+        return []
+
+    ranked: list[tuple[int, int, str, Mapping[str, Any]]] = []
+    for row in rows:
+        if not isinstance(row, Mapping) or not _valid_actor_action_receipt(row):
+            continue
+        text = str(row["text"])
+        hits_by_scope = [_distinct_topic_hits(terms, text) for terms in terms_by_scope]
+        if any(not hits for hits in hits_by_scope):
+            continue
+        score = sum(len(hits) for hits in hits_by_scope)
+        ranked.append((score, row["at_tick"], str(row["evidence_ref"]), row))
+    ranked.sort(key=lambda item: (-item[0], -item[1], item[2]))
+    return [
+        {"index": index, "evidence_ref": item[3]["evidence_ref"], "text": item[3]["text"],
+         "outcome": item[3].get("outcome"), "at_tick": item[3]["at_tick"]}
+        for index, item in enumerate(ranked[:limit])
+    ]
+
+
+def has_scoped_actor_outcome_receipt(
+    question: str, selection: Mapping[str, Any], experience: Mapping[str, Any], speaker_name: str,
+) -> bool:
+    return _selected_scoped_actor_outcome_receipt(question, selection, experience, speaker_name) is not None
+
+
+def bind_selected_outcome_uncertainty(question: str, selection: Mapping[str, Any], answer: str) -> Mapping[str, Any]:
+    """Bind one standalone uncertain answer sentence to the selector's exact outcome facet."""
+    if (
+        not isinstance(answer, str) or not answer.strip()
+        or selection.get("declines") or selection.get("refused_facets")
+        or _REFUSAL.search(answer)
+    ):
+        return selection
+    scopes = [scope for _kind, scope in _actor_outcome_question_scopes(question)]
+    rows = selection.get("requested_facets")
+    if not scopes or not isinstance(rows, list):
+        return selection
+    eligible = [
+        (index, row) for index, row in enumerate(rows)
+        if isinstance(row, Mapping)
+        and row.get("facet") in {"personal_action", "recipient_response"}
+        and row.get("answer_kind") == "uncertain"
+        and isinstance(row.get("question_excerpt"), str)
+        and any(row["question_excerpt"] in scope or scope in row["question_excerpt"] for scope in scopes)
+    ]
+    if len(eligible) != 1:
+        return selection
+    index, selected = eligible[0]
+    excerpt = selected.get("answered_excerpt")
+    if isinstance(excerpt, str) and excerpt and excerpt in answer:
+        return selection
+    uncertain_sentences = [
+        sentence.strip() for _start, sentence in _sentence_spans(answer)
+        if _UNCERTAINTY.search(sentence) and not _REFUSAL.search(sentence)
+        and _is_unquoted_exact_answer_sentence(sentence.strip(), answer)
+    ]
+    if len(uncertain_sentences) != 1:
+        return selection
+    updated_rows = list(rows)
+    updated_rows[index] = {**selected, "answered_excerpt": uncertain_sentences[0]}
+    return {**selection, "requested_facets": updated_rows}
+
+
+def _actor_outcome_question_scopes(question: str) -> list[tuple[str, str]]:
+    if not isinstance(question, str) or not question.strip():
+        return []
+    scopes: list[tuple[str, str]] = []
+    for clause in re.split(r"[,，、;；。.!?！？]+", question[:2_000]):
+        scope = clause.strip()
+        if not scope:
+            continue
+        if _ACQUISITION_OUTCOME_QUESTION.search(scope):
+            scopes.append(("acquisition", scope))
+        if _RECIPIENT_RESPONSE_QUESTION.search(scope):
+            scopes.append(("response", scope))
+    return scopes
+
+
 def complete_testimony_coverage(
     *,
     question: str,
@@ -130,6 +271,30 @@ def complete_testimony_coverage(
                 if row in linked else row for row in checklist
             ]}
     requests = _requested_facets(question, selection, original)
+    if (
+        original and asks_scoped_actor_outcome(question)
+        and not selection.get("declines")
+        and not selection.get("refused_facets")
+        and not _REFUSAL.search(original)
+    ):
+        recovered_outcome = _recover_scoped_actor_outcome(
+            question, selection, original, experience, speaker_name,
+        )
+        if recovered_outcome:
+            if is_unscoped_testimony_doubt(original):
+                return recovered_outcome
+            for request in requests:
+                if (
+                    request.facet in {"personal_action", "recipient_response"}
+                    and request.answer_kind == "uncertain"
+                    and request.answered_excerpt
+                    and _request_matches_outcome_scope(request, question)
+                ):
+                    corrected = _replace_scoped_uncertainty(
+                        request, original, recovered_outcome, requests,
+                    )
+                    if corrected is not None:
+                        return corrected
     if not requests:
         return original
     refusals = _scoped_refusals(selection.get("refused_facets"), question)
@@ -569,11 +734,12 @@ def _facet_sources_are_valid(
             return False
         return _source_matches_scope(scope, excerpt, rows)
     if facet == "personal_action":
-        return (
-            basis == "settled_action"
-            and all(row.get("semantic_type") == "settled_action" and row.get("basis") == "actor_action_receipt" for row in rows)
-            and _source_matches_scope(scope, excerpt, rows)
-        )
+        if basis != "settled_action" or not all(
+            _valid_actor_action_receipt(row) or _valid_settled_travel_journey(row)
+            for row in rows
+        ):
+            return False
+        return _source_matches_scope(scope, excerpt, rows)
     if facet in {"recipient_response", "recipient_attendance", "recipient_inspection"}:
         return all(_recipient_witness_matches(row, scope, question, speaker_id, listener_id) for row in rows)
     if facet == "recipient_attendance" and any(row.get("basis") == "pair_meeting_attendance" for row in rows):
@@ -619,26 +785,28 @@ def _best_scoped_actor_action(
     for row in rows:
         if not isinstance(row, Mapping):
             continue
-        reference, event_id, text = row.get("evidence_ref"), row.get("event_id"), row.get("text")
-        if (
-            row.get("semantic_type") != "settled_action"
-            or row.get("basis") != "actor_action_receipt"
-            or not isinstance(reference, str)
-            or not isinstance(event_id, str)
-            or not isinstance(text, str)
-            or not text.strip()
-            or type(row.get("at_tick")) is not int
-            or row["at_tick"] < 0
-        ):
+        reference, text = row.get("evidence_ref"), row.get("text")
+        if not isinstance(reference, str) or not isinstance(text, str) or not text.strip():
             continue
-        try:
-            if str(UUID(event_id)) != event_id:
-                continue
-        except (TypeError, ValueError):
+        valid_actor_receipt = _valid_actor_action_receipt(row)
+        valid_journey = request.facet == "personal_action" and _valid_settled_travel_journey(row)
+        if not (valid_actor_receipt or valid_journey):
             continue
-        if reference != f"event:{event_id}" or reference in seen_refs:
+        if reference in seen_refs:
             continue
         seen_refs.add(reference)
+        if (
+            valid_journey and request.facet == "personal_action"
+            and asks_open_personal_history(request.scope)
+        ):
+            # A broad request for one of the speaker's own activities can use
+            # a single checked journey without inventing a place-name match.
+            # Multiple candidate journeys remain ambiguous.
+            eligible_journeys = [candidate for candidate in rows
+                                 if isinstance(candidate, Mapping) and _valid_settled_travel_journey(candidate)]
+            if len(eligible_journeys) == 1:
+                return row
+            continue
         hits = _distinct_topic_hits(terms, text) if terms else ()
         action_overlap = _action_topic_overlap(scope_text, text)
         # One short overlap is not enough to choose between episodes. A long
@@ -671,6 +839,153 @@ def _best_scoped_actor_action(
         if best_score == runner_up or best_score - runner_up < 2:
             return None
     return best
+
+
+def _valid_actor_action_receipt(row: Mapping[str, Any]) -> bool:
+    reference, event_id, text = row.get("evidence_ref"), row.get("event_id"), row.get("text")
+    if (
+        row.get("semantic_type") != "settled_action"
+        or row.get("basis") != "actor_action_receipt"
+        or not isinstance(reference, str)
+        or not isinstance(event_id, str)
+        or not isinstance(text, str)
+        or not text.strip()
+        or type(row.get("at_tick")) is not int
+        or row["at_tick"] < 0
+    ):
+        return False
+    try:
+        return str(UUID(event_id)) == event_id and reference == f"event:{event_id}"
+    except (TypeError, ValueError):
+        return False
+
+
+def _valid_settled_travel_journey(row: Mapping[str, Any]) -> bool:
+    """Admit only a canonical, completed or interrupted own-journey receipt."""
+    reference, journey_id = row.get("evidence_ref"), row.get("journey_id")
+    if (
+        row.get("semantic_type") != "settled_action"
+        or row.get("basis") != "settled_travel_journey"
+        or row.get("event_id") is not None
+        or not isinstance(reference, str)
+        or not isinstance(journey_id, str)
+        or not isinstance(row.get("text"), str)
+        or not row["text"].strip()
+        or not isinstance(row.get("origin_name"), str)
+        or not row["origin_name"].strip()
+        or not isinstance(row.get("destination_name"), str)
+        or not row["destination_name"].strip()
+        or type(row.get("at_tick")) is not int
+        or row["at_tick"] < 0
+        or row.get("outcome") not in {"succeeded", "partial"}
+    ):
+        return False
+    try:
+        return str(UUID(journey_id)) == journey_id and reference == f"journey:{journey_id}"
+    except (TypeError, ValueError):
+        return False
+
+
+def _recover_scoped_actor_outcome(
+    question: str,
+    selection: Mapping[str, Any],
+    answer: str,
+    experience: Mapping[str, Any],
+    speaker_name: str,
+) -> str | None:
+    """Retell one direct, disclosure-safe self receipt for a scoped outcome query."""
+    scopes = _actor_outcome_question_scopes(question)
+    if not scopes:
+        return None
+
+    requests = selection.get("requested_facets")
+    if isinstance(requests, list) and any(
+        isinstance(item, Mapping) and item.get("answer_kind") == "refused"
+        for item in requests
+    ):
+        return None
+
+    source = _selected_scoped_actor_outcome_receipt(question, selection, experience, speaker_name)
+    if source is None:
+        return None
+    reference = str(source["evidence_ref"])
+
+    retelling = _retell_first_person(reference, experience, speaker_name, question)
+    if not retelling:
+        return None
+    for name in _speaker_name_forms(speaker_name):
+        retelling = retelling.replace(name, "我")
+    if _is_chinese(question):
+        retelling = re.sub(r"我[ \t]+(?=[\u3400-\u9fff])", "我", retelling)
+    return _date_actor_action(retelling, source, question)
+
+
+def _selected_scoped_actor_outcome_receipt(
+    question: str,
+    selection: Mapping[str, Any],
+    experience: Mapping[str, Any],
+    speaker_name: str,
+) -> Mapping[str, Any] | None:
+    if not _actor_outcome_question_scopes(question):
+        return None
+    hints = _outcome_hint_refs(selection)
+    if len(hints) != 1:
+        return None
+    source = _source_for_ref(next(iter(hints)), experience)
+    if source is None or not _valid_actor_action_receipt(source):
+        return None
+
+    text = str(source.get("text", ""))
+    scoped_terms = [
+        terms for _, scope in _actor_outcome_question_scopes(question)
+        if (terms := _outcome_topic_terms(scope, speaker_name))
+    ]
+    # The selector chooses which source says what happened. The server only
+    # checks that it is a safe own-action receipt with the requested topic.
+    if not scoped_terms or any(not _distinct_topic_hits(terms, text) for terms in scoped_terms):
+        return None
+    return source
+
+
+def _outcome_hint_refs(selection: Mapping[str, Any]) -> set[str]:
+    refs: set[str] = set()
+    direct_ref = selection.get("retell_event_ref")
+    if isinstance(direct_ref, str) and direct_ref.startswith("event:"):
+        return {direct_ref}
+    rows = selection.get("requested_facets")
+    if isinstance(rows, list):
+        for row in rows:
+            if not isinstance(row, Mapping):
+                continue
+            refs.update(ref for ref in row.get("evidence_refs", ())
+                        if isinstance(ref, str) and ref.startswith("event:"))
+    return refs
+
+
+def _request_matches_outcome_scope(request: _FacetRequest, question: str) -> bool:
+    return any(
+        request.scope in scope or scope in request.scope
+        for _kind, scope in _actor_outcome_question_scopes(question)
+    )
+
+
+def _outcome_topic_terms(text: str, speaker_name: str) -> set[str]:
+    cleaned = text
+    for name in _speaker_name_forms(speaker_name):
+        cleaned = re.sub(re.escape(name), " ", cleaned, flags=re.I)
+    cleaned = _OUTCOME_TOPIC_NOISE.sub(" ", cleaned)
+    return _topic_terms(cleaned)
+
+
+def _speaker_name_forms(speaker_name: str) -> tuple[str, ...]:
+    if not isinstance(speaker_name, str) or not speaker_name.strip():
+        return ()
+    forms = [speaker_name.strip(), *speaker_name.split()]
+    if len(speaker_name) >= 2:
+        forms.append(speaker_name[-2:])
+    return tuple(sorted(set(form for form in forms if form), key=len, reverse=True))
+
+
 
 
 def _owned_action_scope_text(scope: str, question: str, speaker_name: str = "") -> str:
@@ -1067,6 +1382,14 @@ def _render_facet(
                 return ""
             return _date_actor_action(retelling, source, question)
         source = _source_for_ref(reference, experience) if isinstance(reference, str) else None
+        if facet == "personal_action" and (
+            source is None
+            or not (_valid_actor_action_receipt(source) or _valid_settled_travel_journey(source))
+            or not _source_matches_scope(request.scope, "", [source])
+        ):
+            # Pair attendance and third-party witness receipts have their own
+            # facets; they are not a substitute for the speaker's activity.
+            return ""
         if facet == "invitation" and (not source or not _issued_request(str(source.get("text", "")))):
             # Use a dated self receipt when a recent, topically matching
             # summons was missed. An inquiry about a particular older episode

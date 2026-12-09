@@ -23,6 +23,7 @@ from world_engine.application.study_chat import MAX_SAFE_INTEGER
 from world_engine.application.work_chat import (
     FollowWorkRoutineIntent,
     QueueWorkIntent,
+    RoutineStudyScheduleRequest,
     WorkPurchaseTargetIntent,
     SavedWorkRoutineError,
     _explicitly_names_assignment,
@@ -33,6 +34,7 @@ from world_engine.application.work_chat import (
 )
 from world_engine.domain.components import (
     DailyRoutineComponent, DailyRoutineWindow, InventoryComponent, InventoryLot, LifeComponent, MarketComponent,
+    SkillsComponent,
     MarketOffer, ProductionQuotaPolicy, ScheduledEventRecord,
 )
 from world_engine.domain.errors import AccessDenied, InvalidLease
@@ -41,7 +43,7 @@ from world_engine.domain.models import (
     WorldEntity, WorldState,
 )
 from world_engine.domain.occupations import OccupationSource, WorkAssignment, WorkPosting, occupation_assignment_id
-from world_engine.domain.work_shift import WorkShiftTerms
+from world_engine.domain.work_shift import WorkShiftError, WorkShiftTerms
 from world_engine.runtime import build_application, local_identity
 from world_engine.application.worlds import WorldApplication
 from world_engine.rules.contracts import ACTION_INTENT_ADAPTER, RuleContext
@@ -132,7 +134,7 @@ def _world(*, day_seconds=DAY, shift_seconds=3_600, tick=0, posting_status="open
 
 
 def _action(assignment_id, *, amount=1, unit="day", first_shift_tick=0,
-            repeat_every_days=1, balance_target=None, purchase_target=None):
+            repeat_every_days=1, balance_target=None, purchase_target=None, study_schedule=None):
     return QueueWorkIntent(
         kind="queue_work",
         assignment_id=assignment_id,
@@ -142,6 +144,7 @@ def _action(assignment_id, *, amount=1, unit="day", first_shift_tick=0,
         unit=unit,
         balance_target=balance_target,
         purchase_target=purchase_target,
+        study_schedule=study_schedule,
     )
 
 
@@ -155,6 +158,16 @@ def _with_work_routine(state, *, windows=None):
         activity="work",
         place_id=WORKPLACE_ID,
     )]).model_dump(mode="json")
+    return WorldState.model_validate({
+        **state.model_dump(mode="python"),
+        "entities": state.entities | {ACTOR_ID: actor.model_copy(update={"components": components})},
+    })
+
+
+def _with_registered_skill(state, skill_id="alchemy"):
+    actor = state.entities[ACTOR_ID]
+    components = dict(actor.components)
+    components["skills"] = SkillsComponent(skills={skill_id: {}}).model_dump(mode="json")
     return WorldState.model_validate({
         **state.model_dump(mode="python"),
         "entities": state.entities | {ACTOR_ID: actor.model_copy(update={"components": components})},
@@ -367,6 +380,33 @@ def test_queue_work_intent_is_closed_strict_and_exact():
             assignment.assignment_id,
             balance_target="100",
             purchase_target={"listing_id": str(LISTING_ID), "quantity": "2"},
+        )
+
+
+def test_recurring_study_must_use_a_registered_skill_and_fit_between_shifts():
+    state, assignment = _world()
+    with_skill = _with_registered_skill(state)
+    with pytest.raises(WorkShiftError, match="registered"):
+        build_work_chat_plan(
+            state,
+            ACTOR_ID,
+            _action(
+                assignment.assignment_id,
+                study_schedule=RoutineStudyScheduleRequest(
+                    skill_id="alchemy", first_study_tick=5_400, duration_seconds=600,
+                ),
+            ),
+        )
+    with pytest.raises(WorkShiftError, match="must fit after a complete shift"):
+        build_work_chat_plan(
+            with_skill,
+            ACTOR_ID,
+            _action(
+                assignment.assignment_id,
+                study_schedule=RoutineStudyScheduleRequest(
+                    skill_id="alchemy", first_study_tick=3_500, duration_seconds=600,
+                ),
+            ),
         )
 
 
@@ -849,6 +889,91 @@ def test_saved_work_routine_message_reuses_unique_schedule_and_does_not_advance_
         after = repository.read_world(scope, created.world.world_id, created.branch.branch_id)
         assert after.state.current_tick == 0 and after.last_seq == 0
         assert models.calls == [RoleTask.INTENT, RoleTask.INTENT]
+    finally:
+        client.close()
+        database.dispose()
+
+
+def test_explicit_work_chat_and_api_plan_execute_a_paid_shift_and_registered_study_session(tmp_path):
+    state, assignment = _world()
+    state = _with_registered_skill(state)
+    study_schedule = RoutineStudyScheduleRequest(
+        skill_id="alchemy", first_study_tick=5_400, duration_seconds=600,
+    )
+    action = _action(
+        assignment.assignment_id, amount=1, unit="day", first_shift_tick=0,
+        repeat_every_days=1, study_schedule=study_schedule,
+    )
+    client, database, repository, scope, chat_world, models = _work_routine_api(
+        tmp_path, state, [{"action": action.model_dump(mode="json"), "clarification": ""}],
+    )
+    try:
+        with client:
+            chat = _post_message(
+                client, chat_world, request_id=uuid4(),
+                text="从现在起每天上班一小时，班后固定学炼金十分钟，连续一天。",
+            )
+            chat.raise_for_status()
+            assert chat.json()["kind"] == "action"
+            assert "另安排每 1 个世界日" in chat.json()["content"]
+            chat_job_id = UUID(chat.json()["job_id"])
+
+            panel_world = repository.create_world(scope, NewWorld(title="Shift and study", state=state))
+            panel_response = client.post(
+                f"/api/v1/worlds/{panel_world.world.world_id}/long-actions",
+                headers={"Idempotency-Key": "shift-with-study"},
+                json={
+                    "branch_id": str(panel_world.branch.branch_id),
+                    "expected_state_version": "0",
+                    "duration_seconds": DAY,
+                    "activity": "work",
+                    "work_schedule": {
+                        "assignment_id": str(assignment.assignment_id),
+                        "first_shift_tick": 0,
+                        "repeat_every_days": 1,
+                        "study_schedule": study_schedule.model_dump(mode="json"),
+                    },
+                },
+            )
+            panel_response.raise_for_status()
+            panel_job_id = UUID(panel_response.json()["job_id"])
+            chat_plan = LongActionPlan.model_validate(repository.read_job(scope, chat_job_id).payload["plan"])
+            panel_plan = LongActionPlan.model_validate(repository.read_job(scope, panel_job_id).payload["plan"])
+            assert chat_plan == panel_plan
+            assert panel_plan.routine_study_schedule is not None
+            assert panel_plan.routine_study_schedule.first_study_tick == 5_400
+
+            jobs = SimulationJobs(repository)
+            for created, job_id in ((chat_world, chat_job_id), (panel_world, panel_job_id)):
+                lease = repository.claim_job("shift-study-driver")
+                assert lease is not None and lease.job_id == job_id
+                for _ in range(12):
+                    jobs.advance(scope, lease)
+                    job = repository.read_job(scope, job_id)
+                    if job.status is JobStatus.SUCCEEDED:
+                        break
+                    assert job.status is JobStatus.RUNNING, job.result
+                else:
+                    pytest.fail("The combined work and study routine did not complete")
+                final = repository.read_world(scope, created.world.world_id, created.branch.branch_id)
+                skill = SkillsComponent.model_validate(final.state.entities[ACTOR_ID].components["skills"]).skills["alchemy"]
+                assert final.state.current_tick == DAY
+                assert skill.trained_ticks == 600 and skill.experience == 2
+                assert final.state.resources[WORKER_ACCOUNT_ID].balance == Decimal("17.50")
+                assert job.payload["work_progress"]["shifts_paid"] == 1
+                assert job.payload["routine_study_progress"]["completed_sessions"] == 1
+
+                public = client.get(f"/api/v1/jobs/{job_id}")
+                public.raise_for_status()
+                progress = public.json()["routine_study_progress"]
+                assert progress["planned_sessions"] == 1
+                assert progress["completed_sessions"] == 1
+                assert progress["missed_sessions"] == 0
+                assert progress["training_seconds"] == 600
+                assert progress["experience_gained"] == 2
+                assert progress["sessions"][0]["start_tick"] == "5400"
+                assert progress["sessions"][0]["end_tick"] == "6000"
+            assert models.calls == [RoleTask.INTENT]
     finally:
         client.close()
         database.dispose()

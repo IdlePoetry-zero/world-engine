@@ -9,11 +9,13 @@ from uuid import UUID
 
 from pydantic import Field, StrictInt, model_validator
 
-from world_engine.domain.components import DailyRoutineComponent, ExactDecimal, MarketComponent
+from world_engine.domain.components import DailyRoutineComponent, ExactDecimal, MarketComponent, SkillsComponent
 from world_engine.domain.models import AccessScope, CalendarConfig, ContractModel, JobRecord, JobStatus, WorldState
 from world_engine.domain.occupations import WorkAssignment, WorkPosting
 from world_engine.domain.work_shift import WorkShiftError, WorkShiftTerms, registered_work_shift_terms
-from world_engine.simulation.contracts import LongActionPlan, RoutineWorkSchedule, WorkPurchaseTarget
+from world_engine.simulation.contracts import (
+    LongActionPlan, RoutineStudySchedule, RoutineWorkSchedule, WorkPurchaseTarget,
+)
 from world_engine.simulation.work_purchase import observe_work_purchase_quote
 
 from .study_chat import MAX_SAFE_INTEGER, study_duration_seconds
@@ -34,6 +36,14 @@ class WorkPurchaseTargetIntent(WorkIntentModel):
     quantity: ExactDecimal = Field(gt=Decimal("0"))
 
 
+class RoutineStudyScheduleRequest(WorkIntentModel):
+    """A recurring, explicit training window that follows a paid-work cadence."""
+
+    skill_id: str = Field(min_length=1, max_length=160, pattern=r"^[a-zA-Z][a-zA-Z0-9_.-]*$")
+    first_study_tick: Annotated[StrictInt, Field(ge=_MIN_TICK, le=_MAX_TICK)]
+    duration_seconds: Annotated[StrictInt, Field(gt=0, le=8 * 60 * 60)]
+
+
 class RoutineWorkScheduleRequest(WorkIntentModel):
     """Recurring shift selections before resolving world-owned data."""
 
@@ -46,6 +56,7 @@ class RoutineWorkScheduleRequest(WorkIntentModel):
     purchase_target: WorkPurchaseTargetIntent | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
+    study_schedule: RoutineStudyScheduleRequest | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def one_savings_target(self) -> RoutineWorkScheduleRequest:
@@ -75,6 +86,7 @@ class FollowWorkRoutineIntent(WorkIntentModel):
     purchase_target: WorkPurchaseTargetIntent | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
+    study_schedule: RoutineStudyScheduleRequest | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def one_savings_target(self) -> FollowWorkRoutineIntent:
@@ -122,6 +134,15 @@ def work_queue_reply(request_id: UUID, job: JobRecord) -> dict:
             "达到所选商品的当前市场报价金额时提前结束；后续按当前报价重新核算，排队不会替你购买。"
         )
         references.append(str(purchase_target.listing_id))
+    study_schedule = plan.routine_study_schedule
+    study_note = ""
+    if study_schedule is not None:
+        study_note = (
+            f"另安排每 {schedule.repeat_every_days} 个世界日，从世界时刻 {study_schedule.first_study_tick} 起，"
+            f"学习 {study_schedule.skill_id}，每次 {study_schedule.duration_seconds} 秒。"
+            "只有在计划窗口内实际完成的训练才会计入练习；错过窗口不会补记经验。"
+        )
+        references.append(study_schedule.skill_id)
     timing = f"时限为 {duration:,} 秒，首班世界时刻为 {schedule.first_shift_tick}"
     if (calendar_data := job.payload.get("work_calendar")) is not None:
         calendar = CalendarConfig.model_validate(calendar_data)
@@ -133,7 +154,7 @@ def work_queue_reply(request_id: UUID, job: JobRecord) -> dict:
             f"反复出勤作业已排队，{timing}，"
             f"此后每 {schedule.repeat_every_days} 个世界日重复一次。"
             "月份单位按 30 个世界日折算。"
-            f"{target_note}本次排队没有推进世界时间。"
+            f"{target_note}{study_note}本次排队没有推进世界时间。"
         ),
         "world_effect": False,
         "action_status": "succeeded",
@@ -262,12 +283,36 @@ def build_routine_work_plan(
         balance_target=selection.balance_target,
         purchase_target=purchase_target,
     )
+    study_schedule = None
+    if selection.study_schedule is not None:
+        try:
+            skills_raw = actor.components.get("skills")
+            skills = SkillsComponent.model_validate(skills_raw) if skills_raw is not None else SkillsComponent()
+        except (TypeError, ValueError) as error:
+            raise WorkShiftError("routine_study_skill_unavailable", "Registered skills are unavailable.") from error
+        study = selection.study_schedule
+        if study.skill_id not in skills.skills:
+            raise WorkShiftError("routine_study_skill_unregistered", "The recurring study skill is not registered.")
+        study_end = study.first_study_tick + study.duration_seconds
+        next_shift_tick = selection.first_shift_tick + cadence_ticks
+        if (study.first_study_tick < shift_end or study_end > next_shift_tick
+                or study_end > target_tick):
+            raise WorkShiftError(
+                "routine_study_window_overlaps_work",
+                "The recurring study window must fit after a complete shift and before the next shift.",
+            )
+        study_schedule = RoutineStudySchedule(
+            skill_id=study.skill_id,
+            first_study_tick=study.first_study_tick,
+            duration_seconds=study.duration_seconds,
+        )
     return LongActionPlan(
         actor_id=actor_id,
         started_tick=state.current_tick,
         target_tick=target_tick,
         activity="work",
         work_schedule=schedule,
+        routine_study_schedule=study_schedule,
     )
 
 
@@ -368,6 +413,7 @@ def build_saved_work_routine_plan(
                         unit=action.unit,
                         balance_target=action.balance_target,
                         purchase_target=action.purchase_target,
+                        study_schedule=action.study_schedule,
                     ),
                     visible_market_offers=visible_market_offers,
                 )

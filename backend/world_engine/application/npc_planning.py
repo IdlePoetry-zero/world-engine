@@ -1238,11 +1238,21 @@ def _decision_context(
         safe_view["own_inner_state"] = own_inner_state
     # Keep known outcomes available after a proposal no longer needs an answer.
     # The participant projection already masks work completed out of sight.
-    past_requests = [
-        {key: row[key] for key in ("requester_id", "recipient_id", "status", "role", "task", "updated_tick")}
-        for row in projection.get("social_requests", [])
-        if row["status"] in {"deferred", "refused", "fulfilled", "failed", "accepted"} and row["task"] is not None
-    ]
+    own_goals = {str(goal.id): goal for goal in state.goals if goal.owner_id == actor.id}
+    past_requests = []
+    for row in projection.get("social_requests", []):
+        if row["status"] not in {"deferred", "refused", "fulfilled", "failed", "accepted"} or row["task"] is None:
+            continue
+        shared_work = {key: row[key] for key in (
+            "request_id", "requester_id", "recipient_id", "status", "role", "task", "updated_tick",
+        )}
+        # Only the participant who owns the linked goal can compare its
+        # current state with the undertaking. The other party needs news.
+        if linked_goal := own_goals.get(str(row.get("goal_id"))):
+            shared_work["own_linked_goal"] = {
+                "id": str(linked_goal.id), "title": linked_goal.title[:240], "status": linked_goal.status,
+            }
+        past_requests.append(shared_work)
     # Concrete world-clock anchors prevent confusing a reply window with the time to do the work.
     safe_view["dialogue_clock"] = {
         "now": state.current_tick,
@@ -2744,7 +2754,7 @@ def _model_request(
         "continuation_context 汇总本人目标当前条件核验、近期计划已执行的 steps_already_taken、尚未执行的 next_step_not_yet_taken 与受阻步骤。"
         "计划完成或仅移动不自动证明目标实质进展；依据 current_conditions.satisfied_now 区分现有进度与仍待证实的条件。"
         "conditions_truncated=true 时 current_conditions 仅是部分核对，不得把未列条件当成已满足或不重要。"
-        "continuation_context.own_relationships 与 own_organizations 只提供本人可知的关系、义务、成员身份、职务和本地公开组织动向；它们是可权衡的处境，不是强制行动或剧情指令。"
+        "continuation_context.own_relationships 与 own_organizations 只提供本人可知的关系、义务、成员身份、职务和本地公开组织动向；latest_authorized_effect 是本人的职权实际落实过的机构举措；可考虑对当事人后来选择的影响，发出机会不代表对方已接受。可延续、改变打算、搁置或继续过日常生活，均须符合眼前处境。"
         "对话回忆只证明曾经听说。own_action 是本人行动，witnessed_action 是目击他人，closure_note 是办结摘要；同一 source_action_id 只算一次，按 action_outcome 判断是否做成。自己问到别人一句话，只亲历了问答，话里的事仍属转述。自己的计划仍是打算。"
         "goal_progress_unverified=true 表示计划只证明了所列步骤；若只有移动，抵达本身不证明鉴定、试用、交谈或报告发生。goal_has_typed_conditions=false 时，标题和描述只是叙事目标，不能据此虚构操作、对象或预期结果。"
         "可以从当前已知地点、人物和已登记 capability 中选择有依据的下一步；若必要对象、授权或目标条件没有给出，先暂缓或等待新信息。"

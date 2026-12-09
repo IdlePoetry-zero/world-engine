@@ -1,0 +1,56 @@
+.life-arrangement {
+  display: grid;
+  gap: 9px;
+  min-width: 0;
+  padding: 11px;
+  color: var(--scene-ink, #26352e);
+  background: #f0e9d9;
+  border: 1px solid var(--scene-paper-line, #d8c9b1);
+  border-radius: 7px;
+}
+
+.life-arrangement-heading { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+.long-action-progress .life-arrangement .life-arrangement-heading h3,
+.long-action-progress .life-arrangement .life-arrangement-heading h3 svg { color: #21382f; }
+.life-arrangement-heading h3 { display: flex; align-items: center; gap: 6px; margin: 0; color: #21382f; font-size: 14px; }
+.life-arrangement-heading > span { padding: 2px 7px; color: var(--scene-green, #21483d); background: #e1e7d9; border-radius: 10px; font-size: 12px; }
+.life-arrangement-readback, .life-arrangement-editor { display: grid; gap: 8px; min-width: 0; }
+.life-arrangement-readback > p, .life-arrangement-readback > div > strong { margin: 0; font-size: 13px; line-height: 1.5; overflow-wrap: anywhere; }
+.life-arrangement-readback > p > strong, .life-arrangement-readback > div > strong { display: block; margin-bottom: 2px; color: var(--scene-green, #21483d); }
+.life-arrangement-readback ul { display: grid; gap: 3px; margin: 3px 0 0; padding-left: 19px; font-size: 13px; line-height: 1.45; overflow-wrap: anywhere; }
+.life-arrangement-source { font-size: 12px; }
+.life-arrangement-source summary { color: var(--scene-green, #21483d); cursor: pointer; }
+.life-arrangement-source p { margin: 6px 0 0; white-space: pre-line; overflow-wrap: anywhere; line-height: 1.5; }
+.life-arrangement-button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-height: 37px; width: fit-content; max-width: 100%; padding: 6px 10px; color: var(--scene-green, #21483d); background: #f9f3e7; border: 1px solid #c9bea9; border-radius: 5px; font: inherit; font-size: 12px; cursor: pointer; }
+.life-arrangement-button.primary { color: #fffaf0; background: #315f4e; border-color: #315f4e; }
+.life-arrangement-button:disabled { opacity: .65; cursor: not-allowed; }
+.life-arrangement-button:focus-visible, .life-arrangement-editor :is(textarea, input):focus-visible { outline: 2px solid #43675a; outline-offset: 2px; }
+.life-arrangement-editor > label { display: grid; gap: 4px; min-width: 0; font-size: 12px; font-weight: 600; }
+.life-arrangement-editor > label > span { display: flex; align-items: baseline; flex-wrap: wrap; gap: 3px 8px; color: var(--scene-green, #21483d); }
+.life-arrangement-editor > label small { color: var(--scene-muted, #625c51); font-size: 12px; font-weight: 400; }
+.life-arrangement-editor textarea { width: 100%; min-height: 54px; padding: 7px 8px; resize: vertical; color: var(--scene-ink, #26352e); background: #fcf8ef; border: 1px solid #cfc2aa; border-radius: 5px; font: inherit; font-size: 13px; font-weight: 400; line-height: 1.5; }
+.life-arrangement-interrupts { display: grid; gap: 7px; min-width: 0; margin: 2px 0 0; padding: 8px; border: 1px solid var(--scene-paper-line, #d8c9b1); border-radius: 5px; }
+.life-arrangement-interrupts legend { padding-inline: 4px; color: var(--scene-green, #21483d); font-size: 12px; font-weight: 600; }
+.life-arrangement-interrupts > small { color: var(--scene-muted, #625c51); font-size: 12px; line-height: 1.4; }
+.life-arrangement-interrupts label { display: flex; align-items: flex-start; gap: 7px; min-width: 0; font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
+.life-arrangement-interrupts input { flex: none; margin: 2px 0 0; accent-color: #315f4e; }
+.life-arrangement-contact { display: grid; gap: 5px; padding-top: 6px; border-top: 1px solid var(--scene-paper-line, #d8c9b1); }
+.life-arrangement-contact > strong { color: var(--scene-ink, #26352e); font-size: 12px; }
+.life-arrangement-stale { display: grid; gap: 6px; padding: 8px; background: #eee4d5; border-radius: 5px; }
+.life-arrangement-stale p { margin: 0; color: var(--scene-muted, #625c51); font-size: 12px; line-height: 1.45; }
+.life-arrangement-error, .life-arrangement-message { margin: 0; font-size: 12px; line-height: 1.45; }
+.life-arrangement-error { color: #8a3128; }
+.life-arrangement-message { color: #315f4e; }
+.life-arrangement-form-actions { display: flex; flex-wrap: wrap; gap: 7px; }
+.life-arrangement-report { display: grid; gap: 7px; padding-top: 8px; border-top: 1px solid var(--scene-paper-line, #d8c9b1); }
+.life-arrangement-report h4 { margin: 0; color: var(--scene-green, #21483d); font-size: 13px; }
+.life-arrangement-report > p { margin: 0; color: var(--scene-muted, #625c51); font-size: 12px; line-height: 1.45; }
+.life-arrangement-report article { display: grid; gap: 3px; padding: 7px 8px; background: #fcf7ea; border: 1px solid var(--scene-paper-line, #d8c9b1); border-radius: 5px; overflow-wrap: anywhere; }
+.life-arrangement-report article > strong { font-size: 12px; }
+.life-arrangement-report article > span { color: var(--scene-green, #21483d); font-size: 12px; }
+.life-arrangement-report article > small { color: var(--scene-muted, #625c51); font-size: 12px; line-height: 1.4; }
+
+@media (max-width: 480px) {
+  .life-arrangement { padding: 9px; }
+  .life-arrangement-form-actions > button { flex: 1 1 auto; }
+}
