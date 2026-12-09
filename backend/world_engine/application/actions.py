@@ -135,7 +135,7 @@ from .material_questions import (
     actual_refusals, material_answers, material_questions, material_reply, material_selection_schema,
     screen_selected_reports, selected_reports,
 )
-from .testimony_coverage import complete_testimony_coverage, drop_redundant_doubt
+from .testimony_coverage import complete_testimony_coverage, drop_redundant_doubt, is_unscoped_testimony_doubt
 from .testimony_voice import rephrase_repaired_testimony
 from .work_chat import (
     FollowWorkRoutineIntent, QueueWorkIntent, SavedWorkRoutineError,
@@ -2071,20 +2071,26 @@ class RulesActionDispatcher:
             # independently checks its boundaries, provenance and attribution.
             if matched_quote and not picked.get("report_ref"):
                 picked = {**picked, **matched_quote}
-            final_utterance = complete_testimony_coverage(
-                question=request.text,
-                selection=picked,
-                answer=final_utterance,
-                review=autobiography_review,
-                previously_cleared_action_refs=previously_cleared_action_refs,
-                experience=npc_experience,
-                speaker_id=target.id,
-                listener_id=actor.id,
-                speaker_name=target.name or "",
-            )
-        except ProviderError:
-            pass
-        return final_utterance
+        except ProviderError as error:
+            # Even if the optional selector truncates, an unambiguous owned
+            # receipt can still answer an explicit question. Leave refusals
+            # and already substantive replies untouched on this fallback.
+            if (error.code not in {ProviderErrorCode.TRUNCATED, ProviderErrorCode.INVALID_OUTPUT,
+                                   ProviderErrorCode.TIMEOUT, ProviderErrorCode.UNAVAILABLE}
+                    or not compound_question or not is_unscoped_testimony_doubt(final_utterance)):
+                return final_utterance
+            picked = {}
+        return complete_testimony_coverage(
+            question=request.text,
+            selection=picked,
+            answer=final_utterance,
+            review=autobiography_review,
+            previously_cleared_action_refs=previously_cleared_action_refs,
+            experience=npc_experience,
+            speaker_id=target.id,
+            listener_id=actor.id,
+            speaker_name=target.name or "",
+        )
 
     async def _dialogue(self, scope, view, request, version):
         response = ConversationApplication._response
@@ -2542,7 +2548,7 @@ class RulesActionDispatcher:
                     "玩家问你近期实际做过什么、尝试次数或结果时，只能回顾有可追溯来源且可向这位玩家透露的本人经历。"
                     "旧对白只证明当时说过这些话，不证明外部事情的结果；不得把性格、履历、志趣、技能或计划编成已经试过几次或取得了结果，也不得泄露只属于你的私事。"
                     "缺少可披露依据时，只对缺证的那一部分自然表达不确定，保留有证据的行动、拒绝、情绪和说话方式；缺证不代表相反结论，也不要为填满答案而编造后续。"
-                    "回复近期经历或追问旧说法时，每个具体行动、完成结果和物品变化分别用简短句说明。失败或部分完成按 settled_actions.outcome 原样区分。对 hearsay 明确保留‘听说/你曾告诉我’的来源，不得转成亲历或确证。没有清楚的行动回执时，不编尝试次数、陌生人物反应、因果副作用或物理环境改造。实物只有当前保管信息时，只谈谁在何时保管；不得据此说谁改了物件或改了地图。"
+                    "讲本人经历时，分清做了什么、用什么方法、得到什么读数或结论。检查成功只证明检查做了；有明确记载的发现才能作为回忆。对缺证的细节可以略过。玩家同时问旧事与后续的关系时，先用自己的话讲旧事，再点出哪一件后续说不准。两件都已指明时，不必追问玩家选哪件。失败或部分完成按 settled_actions.outcome 原样区分。对 hearsay 明确保留‘听说/你曾告诉我’的来源，不得转成亲历或确证。没有清楚的行动回执时，不编尝试次数、陌生人物反应、因果副作用或物理环境改造。实物只有当前保管信息时，只谈谁在何时保管；不得据此说谁改了物件或改了地图。"
                 )),
                 ChatMessage("user", json.dumps({
                     "speaker": asdict(target),
@@ -2630,7 +2636,7 @@ class RulesActionDispatcher:
                         ChatMessage("system", (
                             "你是独立的 NPC 经历核验器，只判断每句话里的自述是否与提供的分类型证据相符，不代写对白。"
                             "settled_actions 只证明 NPC 本人明确记录的行动和 outcome；不能由此推断额外副作用、因果、陌生人反应、动物或环境改变。heard_claims 记录当前玩家对 NPC 说过的话；玩家的陈述可以被引用为‘你告诉我/我听你说’，但它仍不证明外部事实。问题、请求、猜测、条件和引号中的设问前提，不能作为其中事实的证词；只可准确说玩家问过、猜过或请求过。混合发言只取明确陈述句，并保留发言人归属。intentions 只支持投影中的已披露或公共打算，不能支持完成、约定、日程或其他人同意。artifact_custody 只证明指定时点的当前保管者。artifact_description 可以支持双方眼前可见的外观或内容细节，但不能支持作者身份、何时改动、从未改动、物品来历或地图改造。"
-                            "本人做过一件事也不能佐证未写明的感官细节、用过或没用过的工具、对方反应或当时只有一次。若一个句子含多个事实，必须每一部分都被同一种 basis 的引用支持，否则 action=replace；不要让一条行动收据替无关细节背书。每个条目只能引用对应证据的 evidence_ref。情绪、拒绝、态度和当下个人愿望可用 basis=non_factual 且不引用；不要把新愿望写成已有计划或承诺。没有依据的回忆不要统一改成失忆，只替换没有依据的句子。严格按原句全局 index 输出所有 sentence，不输出解释。"
+                            "对有叙述文本的本人行动和亲眼见闻，按 candidate_sentence_spans 给出的 claim_spans 逐项提供 claim_support；其他类型或 replace 返回空列表。claim_text 逐字取该子句，evidence_ref 指向对应凭据，source_excerpt 逐字摘录凭据中支持它的最短连续原文。只写做过检查的凭据不能支持检查所得的结论。不要引用待审台词或玩家问题作为证据。没有相应原文就 replace，不为凑齐原文编造摘录。本人做过一件事也不能佐证未写明的感官细节、用过或没用过的工具、对方反应或当时只有一次。若一个句子含多个事实，必须每一部分都被同一种 basis 的引用支持，否则 action=replace；不要让一条行动收据替无关细节背书。每个条目只能引用对应证据的 evidence_ref。情绪、拒绝、态度和当下个人愿望可用 basis=non_factual 且不引用；不要把新愿望写成已有计划或承诺。没有依据的回忆不要统一改成失忆，只替换没有依据的句子。严格按原句全局 index 输出所有 sentence，不输出解释。"
                             "逐项核对谁提出、谁接受、谁实际行动；原话的主语和宾语互换时替换该分句。邀请、口头接受、当前打算、出席登记和物件检查是不同语义类别。接收者回应、到场、完成或检查须有同一事件中明确以该接收者为主体的独立来源；邀约、说过愿意或说话者自己的计划都不支持接收者已到场或完成。pair_meeting_attendance 只证明对应人物登记了该次出席，不证明地点、准时、交谈、物件检查或接受邀约。遇到缺失依据时只替换缺证分句；不要删掉同一回答中另有证据支持的正向结果。"
                         )),
                         ChatMessage("user", json.dumps({
@@ -2685,7 +2691,7 @@ class RulesActionDispatcher:
                     *reply_request.messages[:-1],
                     ChatMessage("system", (
                         "本轮重写只使用新的 evidence-only context。保留 previously_cleared_statements 的事实和说话语气，"
-                        "把已有凭据的本人行动放在独立句子中；另一次邀约和对方反应分别成句。没有依据的地方可以保留。"
+                        "保留有人物凭据的动作。逐项核对方法、感觉和结果，别从“已检查”推测“发现了什么”。对玩家问到的后续事件，若无法确认就点出他说的是哪个事件，只说一次；保留拒答、玩笑和个人态度。"
                         "不得补充外部结果、听闻内容或意图的后续，也不要复述先前未经核实的对白。"
                     )),
                     ChatMessage("user", json.dumps(retry_context, default=str, ensure_ascii=False)),

@@ -560,3 +560,78 @@ def test_actor_action_cited_as_supported_inspection_does_not_grow_an_eyewitness_
     assert _complete(question, {"requested_facets": requests, "retell_event_ref": row["evidence_ref"]},
                      answer, [_review(0, text, "settled_action", [row["evidence_ref"]])],
                      experience={"settled_actions": [row]}) == answer
+
+
+def test_other_occasion_doubt_is_bound_to_the_later_invitation_without_losing_firm_tone():
+    scope = "这与她最近邀请你回来复核水泵有什么关系？"
+    vague = "你要问的若是别的场合，我记不清就是记不清。"
+    answer = f"上回我检查过泵的密封圈。{vague}"
+    selection = {"requested_facets": [
+        # The selector can call this supported even though the selected text
+        # is only a vague uncertainty.
+        _facet("event_relation", scope, answer_kind="supported", answered_excerpt=vague),
+    ]}
+
+    result = _complete(scope, selection, answer)
+
+    assert result.startswith("上回我检查过泵的密封圈。")
+    assert "你问的那次邀约跟那回有没有关系" in result
+    assert "她最近邀请你回来" not in result
+    assert result.endswith("我就是记不清。")
+    assert "记不清就是记不清" not in result
+    assert result.count("记不清") == 1
+
+
+def test_missing_relation_slot_scopes_generic_doubt_to_a_non_invitation_event():
+    question = "这与维修完成后的复检有什么关系？"
+    answer = "你要问的若是别的场合，我记不清就是记不清。"
+
+    result = _complete(question, {"requested_facets": []}, answer)
+
+    assert "后来的复检跟那回有没有关系" in result
+    assert "邀请" not in result and "邀约" not in result
+    assert result.count("记不清") == 1
+
+
+def test_english_relation_doubt_names_the_later_invitation_not_this():
+    question = "How does this relate to the later invitation?"
+    answer = "If you mean some other occasion, I just can't remember."
+
+    result = _complete(question, {"requested_facets": []}, answer)
+
+    assert "the later invitation" in result
+    assert "whether this had anything" not in result
+    assert "I just can't recall." in result
+
+
+def test_generic_relation_doubt_with_a_mixed_refusal_is_preserved_verbatim():
+    scope = "这与她最近邀请你回来复核水泵有什么关系？"
+    answer = "你要问的若是别的场合，我不想谈，记不清就是记不清。"
+    selection = {
+        "requested_facets": [
+            _facet("event_relation", scope, answer_kind="uncertain", answered_excerpt=answer),
+        ],
+        "refused_facets": [_facet("event_relation", scope, answer_kind="refused")],
+    }
+
+    assert _complete(scope, selection, answer) == answer
+
+def test_open_question_about_own_work_is_not_a_second_eyewitness_question():
+    from world_engine.application.testimony_coverage import _scope_asks_facet
+
+    assert not _scope_asks_facet("first_hand_observation", "你能按先后说说自己亲自做过什么")
+    assert not _scope_asks_facet("first_hand_observation", "和维修员谈过什么")
+    assert _scope_asks_facet("first_hand_observation", "检修时你亲眼看到什么？")
+
+def test_one_generic_nonanswer_cannot_fill_both_the_inspection_and_invitation():
+    event = uuid4()
+    action = _actor_action(event, "工程师检查过水泵。", at_tick=100, days_before_current_date=2)
+    own, inspection, relation = "水泵那一回，你亲自做过什么？", "你是否检查过水泵？", "这与后来提出的邀请有什么关系？"
+    generic = "这事我说不准。"
+    selection = {"retell_event_ref": str(action["evidence_ref"]), "requested_facets": [
+        _facet(facet, text, answer_kind="uncertain", answered_excerpt=generic)
+        for facet, text in (("first_hand_observation", own), ("personal_action", inspection), ("event_relation", relation))
+    ]}
+    result = _complete(own + inspection + relation, selection, generic, experience={"settled_actions": [action]})
+    assert "检查过水泵" in result and "邀约" in result
+    assert "我亲眼见到什么" not in result

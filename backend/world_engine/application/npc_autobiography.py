@@ -149,6 +149,62 @@ _QUESTION_OR_REQUEST_MARKERS = (
 )
 _QUOTATION_MARKERS = ("「", "」", "『", "』", "“", "”", "\"")
 
+# Reviewers assess candidate wording sentence by sentence, but a sentence may
+# combine an action with a result or impression. Split those assertions so an
+# excerpt describing the action cannot stand in for an unrecorded finding.
+_CLAIM_CONNECTORS = re.compile(
+    r"[,，;；、]|(?:而且|并且|但是|不过|然而|随后|然后|接着|因此|所以|于是)|"
+    r"\b(?:and|but|then|however|therefore|so|while|afterward|afterwards)\b",
+    re.IGNORECASE,
+)
+_CLAIM_RESULT_FRAMES = re.compile(
+    r"(?=(?:觉得|感觉到|感觉|听起来|听着|摸起来|摸着|看起来|看着|发现|估计|判断|确认|查明|证明|"
+    r"显得|似乎|好像|(?:seemed|felt|sounded|looked|found|discovered|proved|indicated|appeared)\b))",
+    re.IGNORECASE,
+)
+_NONFACTUAL_CLAIM = re.compile(
+    r"^(?:(?:我|本人|我这边|我这里)?(?:说不准|不确定|记不清|记不起来|不知道|不清楚|没把握|难说|不好说)|"
+    r"(?:I|we)?\s*(?:am|was|are)?\s*(?:not sure|unsure|cannot tell|can't tell|do not know|don't know|"
+    r"cannot remember|can't remember|do not recall|don't recall)|"
+    r"(?:哼|唉|嗯|啊|哈哈|heh|hm|hmm|well|sigh))$",
+    re.IGNORECASE,
+)
+_CLAIM_FILLERS = (
+    "本人", "我们", "咱们", "自己", "我", "你", "您", "他们", "她们", "它们", "他", "她", "它",
+    "当时", "那时", "这时", "后来", "之后", "此前", "以前", "最近", "今天", "昨天", "刚才", "刚刚",
+    "确实", "其实", "大概", "可能", "似乎", "好像", "真是", "真的", "有点", "比较",
+    "这件事", "那件事", "这块", "那块", "这片", "那片", "这个", "那个",
+    "的", "地", "得", "了", "过", "着", "在", "把", "被", "与", "和", "也", "就", "还", "又", "才",
+    "是", "这", "那", "块", "片", "个", "道", "些", "从未", "不曾", "并未", "并无", "没有", "没", "未", "无", "不",
+)
+_CLAIM_TEMPORAL_PREFIX = re.compile(
+    r"^(?:(?:大约|约莫|大概|差不多)?(?:\d+|[一二三四五六七八九十几]+)(?:天|日|周|星期|个月|年)(?:前|以前|之前)|"
+    r"(?:昨天|昨日|前天|去年|上周|前几天|几天前|a few days ago|several days ago|yesterday)\s*)(?:吧|呢|啊)?$",
+    re.IGNORECASE,
+)
+_CLAIM_NEGATION = re.compile(
+    r"(?:从未|不曾|并未|并无|没有|没(?:有)?|未(?:曾)?|无|不|"
+    r"\b(?:never|not|no|without|didn['’]t|doesn['’]t|don['’]t|hasn['’]t|haven['’]t|wasn['’]t|weren['’]t)\b)",
+    re.IGNORECASE,
+)
+_NUMERIC_TIME = re.compile(
+    r"(?:\b\d+(?:\.\d+)?\s*(?:days?|weeks?|months?|years?|ticks?)\b|"
+    r"第\s*\d+(?:天|日|周|星期|个月|年|刻|tick)|\d+(?:天|日|周|星期|个月|年)(?:前|后|以前|之后|之前))",
+    re.IGNORECASE,
+)
+_NUMERIC_VALUE = re.compile(r"(?<!\d)\d+(?:[.,]\d+)?(?!\d)")
+_FINDING_PREFIX = re.compile(
+    r"^(?:发现|看见|看到|检出|检测到|观察到|测出|找到|裂纹|异常|问题|"
+    r"found\b|saw\b|detected\b|observed\b|crack(?:s)?\b|damage\b|error(?:s)?\b)",
+    re.IGNORECASE,
+)
+_NEGATED_FINDING_SUFFIX = re.compile(
+    r"(?:从未|不曾|并未|并无|没有|没(?:有)?|未|无|不|"
+    r"never|not|no|without|didn['’]t|doesn['’]t|don['’]t|hasn['’]t|haven['’]t|wasn['’]t)"
+    r"(?:发现|看见|看到|检出|检测到|观察到|测出|找到|found|saw|detected|observed)?\s*$",
+    re.IGNORECASE,
+)
+
 _PAIR_ATTENDANCE_CLAIM = re.compile(
     r"(?:赴约|赴会|如约|应约|来赴|"
     r"(?:到场|出席|参加了?|参加过|来了|来过|到过|到了|见了面|碰了面).{0,12}(?:邀约|邀请|约定|会面|见面|你|您|我们|对方)|"
@@ -234,8 +290,22 @@ AUTOBIOGRAPHY_REVIEW_SCHEMA: dict[str, Any] = {
                         "non_factual", "unsupported",
                     ]},
                     "evidence_refs": {"type": "array", "items": {"type": "string"}, "maxItems": 8},
+                    "claim_support": {
+                        "type": "array",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "claim_text": {"type": "string", "maxLength": 300},
+                                "evidence_ref": {"type": "string"},
+                                "source_excerpt": {"type": "string", "maxLength": 500},
+                            },
+                            "required": ["claim_text", "evidence_ref", "source_excerpt"],
+                            "additionalProperties": False,
+                        },
+                        "maxItems": 16,
+                    },
                 },
-                "required": ["index", "action", "basis", "evidence_refs"],
+                "required": ["index", "action", "basis", "evidence_refs", "claim_support"],
                 "additionalProperties": False,
             },
             "minItems": 1,
@@ -255,6 +325,7 @@ class AutobiographySentenceReview:
     action: str
     basis: str
     evidence_refs: tuple[str, ...]
+    claim_support: tuple[tuple[str, str, str], ...] = ()
 
 
 def is_npc_autobiographical_question(text: str) -> bool:
@@ -374,9 +445,14 @@ def autobiography_history_text(experience: Mapping[str, Any]) -> list[str]:
 def autobiography_review_spans(candidate: str) -> list[dict[str, Any]]:
     """Expose stable indexes for every candidate sentence, including harmless speech."""
     return [
-        {"index": index, "text": text + ending}
+        {"index": index, "text": text + ending, "claim_spans": _claim_spans(text)}
         for index, (text, ending) in enumerate(_sentence_spans(candidate))
     ]
+
+
+def autobiography_claim_spans(candidate: str) -> list[str]:
+    """Return the canonical factual subclauses shown to the reviewer."""
+    return [claim for text, _ending in _sentence_spans(candidate) for claim in _claim_spans(text)]
 
 
 def validate_autobiography_review(
@@ -424,21 +500,33 @@ def validate_autobiography_review(
         row = by_index.get(index)
         action, basis = (row.get("action"), row.get("basis")) if row is not None else (None, None)
         references = row.get("evidence_refs") if row is not None else None
+        raw_claim_support = row.get("claim_support") if row is not None else None
         valid_refs = (
             isinstance(references, list)
             and len(references) <= 8
             and all(isinstance(reference, str) for reference in references)
             and len(references) == len(set(references))
         )
+        valid_claim_support_shape = (
+            isinstance(raw_claim_support, list)
+            and len(raw_claim_support) <= 16
+            and all(
+                isinstance(item, Mapping)
+                and isinstance(item.get("claim_text"), str)
+                and isinstance(item.get("evidence_ref"), str)
+                and isinstance(item.get("source_excerpt"), str)
+                for item in raw_claim_support
+            )
+        )
         if index in conflicted_indices or action == "replace" or contains_categorical_self_experience_denial(text):
-            action, basis, references = "replace", "unsupported", ()
+            action, basis, references, raw_claim_support = "replace", "unsupported", (), ()
         elif action != "keep" or basis not in allowed_bases or not valid_refs:
-            action, basis, references = "replace", "unsupported", ()
+            action, basis, references, raw_claim_support = "replace", "unsupported", (), ()
         elif basis == "non_factual":
-            if references or contains_autobiographical_assertion(text):
-                action, basis, references = "replace", "unsupported", ()
+            if references or raw_claim_support or contains_autobiographical_assertion(text):
+                action, basis, references, raw_claim_support = "replace", "unsupported", (), ()
         elif basis == "unsupported":
-            action, basis, references = "replace", "unsupported", ()
+            action, basis, references, raw_claim_support = "replace", "unsupported", (), ()
         else:
             wanted_type = expected_types[basis]
             cited = [source_by_ref.get(reference) for reference in references]
@@ -457,6 +545,66 @@ def validate_autobiography_review(
                 and source.get("semantic_type") == wanted_semantic_type
                 for source in cited
             )
+            claim_support: list[tuple[str, str, str]] = []
+            text_excerpt_refs = {
+                reference for reference, source in zip(references, cited, strict=False)
+                if source is not None
+                and (basis == "witnessed_action" or source.get("basis") != "pair_meeting_attendance")
+            } if basis in {"settled_action", "witnessed_action"} else set()
+            if text_excerpt_refs:
+                expected_claims = _claim_spans(text)
+                if valid and valid_claim_support_shape:
+                    expected_claim_set = set(expected_claims)
+                    rows_by_claim: dict[str, list[tuple[str, str]]] = {}
+                    for item in raw_claim_support:
+                        claim_text = item["claim_text"]
+                        reference = item["evidence_ref"]
+                        excerpt = item["source_excerpt"]
+                        source = source_by_ref.get(reference)
+                        if (
+                            claim_text not in expected_claim_set
+                            or reference not in references
+                            or reference not in text_excerpt_refs
+                            or source is None
+                            or source.get("evidence_type") != wanted_type
+                            or source.get("semantic_type") != wanted_semantic_type
+                            or not _source_excerpt_matches(source, excerpt)
+                            or not _claim_has_specific_excerpt_support(claim_text, excerpt)
+                        ):
+                            valid = False
+                            break
+                        rows_by_claim.setdefault(claim_text, []).append((reference, excerpt))
+                        claim_support.append((claim_text, reference, excerpt))
+                    if valid:
+                        valid = (
+                            bool(expected_claims)
+                            and set(rows_by_claim) == expected_claim_set
+                            and {reference for _claim, reference, _excerpt in claim_support} == text_excerpt_refs
+                        )
+                elif valid and row is not None and "claim_support" not in row:
+                    # Older in-process callers and stored mock outputs predate
+                    # explicit quote rows. Keep them only when every split
+                    # claim independently matches a specific narrative field;
+                    # current model output must provide explicit excerpts.
+                    expected_claim_set = set(_claim_spans(text))
+                    for claim_text in expected_claim_set:
+                        matching_source = next((
+                            (reference, excerpt)
+                            for reference in references if (source := source_by_ref.get(reference)) is not None
+                            and reference in text_excerpt_refs
+                            for excerpt in _source_excerpt_fields(source)
+                            if _claim_has_specific_excerpt_support(claim_text, excerpt)
+                        ), None)
+                        if matching_source is None:
+                            valid = False
+                            break
+                        claim_support.append((claim_text, matching_source[0], matching_source[1]))
+                    if not expected_claim_set:
+                        valid = False
+                else:
+                    valid = False
+            elif raw_claim_support and not valid_claim_support_shape:
+                valid = False
             if valid and basis in {"settled_action", "witnessed_action"}:
                 known_days = {row["days_before_current_date"] for row in cited
                               if row is not None and type(row.get("days_before_current_date")) is int}
@@ -519,6 +667,7 @@ def validate_autobiography_review(
         validated.append(AutobiographySentenceReview(
             index=index, text=text, ending=ending, action=action, basis=basis,
             evidence_refs=tuple(references),
+            claim_support=tuple(claim_support) if action == "keep" and basis != "non_factual" else (),
         ))
     return validated
 
@@ -816,6 +965,120 @@ def _evidence_text(row: Mapping[str, Any]) -> str:
     fields = ("text", "outcome", "action", "claim", "summary", "description", "name", "holder_name")
     return " ".join(str(row[key]).strip() for key in fields
                      if isinstance(row.get(key), str) and row[key].strip())
+
+
+def _claim_spans(value: str) -> list[str]:
+    claims: list[str] = []
+    raw_claims = [
+        raw_claim
+        for before_result in _CLAIM_RESULT_FRAMES.split(value)
+        for raw_claim in _CLAIM_CONNECTORS.split(before_result)
+    ]
+    pending_negation = ""
+    for raw_claim in raw_claims:
+        claim = raw_claim.strip(" \t\r\n \"'「」『』“”()（）[]【】—-")
+        if _CLAIM_NEGATION.fullmatch(claim) and claim:
+            pending_negation += claim
+            continue
+        claim = pending_negation + claim
+        pending_negation = ""
+        if (
+            not claim
+            or _CLAIM_TEMPORAL_PREFIX.fullmatch(claim)
+            or _NONFACTUAL_CLAIM.fullmatch(claim)
+            or not _specific_topic_tokens(claim)
+        ):
+            continue
+        if claim not in claims:
+            claims.append(claim)
+    return claims
+
+
+def _source_excerpt_matches(source: Mapping[str, Any], excerpt: str) -> bool:
+    if not isinstance(excerpt, str) or not excerpt.strip() or len(excerpt) > 500:
+        return False
+    for value in _source_excerpt_fields(source):
+        start = value.find(excerpt)
+        while start >= 0:
+            end = start + len(excerpt)
+            if _excerpt_boundaries_are_safe(value, start, end, excerpt):
+                return True
+            start = value.find(excerpt, start + 1)
+    return False
+
+
+def _excerpt_boundaries_are_safe(source_text: str, start: int, end: int, excerpt: str) -> bool:
+    # Do not let a quote cut a finding away from the negative marker that
+    # changes its meaning, or quote only part of a measured value.
+    left_context = source_text[:start].rstrip(" \t\r\n，,；;：:")
+    if _FINDING_PREFIX.search(excerpt) and _NEGATED_FINDING_SUFFIX.search(left_context):
+        return False
+    for number in _NUMERIC_VALUE.finditer(excerpt):
+        number_start, number_end = start + number.start(), start + number.end()
+        if number_start > 0 and source_text[number_start - 1] in "0123456789.,":
+            return False
+        if number_end < len(source_text) and source_text[number_end] in "0123456789.,":
+            return False
+    return True
+
+
+def _source_excerpt_fields(source: Mapping[str, Any]) -> list[str]:
+    fields = ("text", "outcome", "action", "claim", "summary", "description", "name", "holder_name")
+    return [
+        value.strip() for field in fields
+        if isinstance((value := source.get(field)), str) and value.strip()
+    ]
+
+
+def _claim_has_specific_excerpt_support(claim: str, excerpt: str) -> bool:
+    claim_numbers = _claim_numbers(claim)
+    excerpt_numbers = _claim_numbers(excerpt)
+    if claim_numbers != excerpt_numbers:
+        return False
+    if bool(_CLAIM_NEGATION.search(claim)) != bool(_CLAIM_NEGATION.search(excerpt)):
+        return False
+    claim_tokens = _specific_topic_tokens(claim)
+    if not claim_tokens:
+        return False
+    excerpt_tokens = _specific_topic_tokens(excerpt)
+    overlap = claim_tokens & excerpt_tokens
+    # A shared subject (for example, “ice”) does not support an additional
+    # finding (for example, “thin”). Require the cited words to cover most of
+    # the claim's content tokens after removing ordinary subjects and particles.
+    return bool(overlap) and len(overlap) / len(claim_tokens) >= 0.6
+
+
+def _specific_topic_tokens(value: str) -> set[str]:
+    normalized = value.casefold()
+    for filler in sorted(_CLAIM_FILLERS, key=len, reverse=True):
+        normalized = normalized.replace(filler.casefold(), "")
+    # Normalize common aspect and Chinese reduplication used in action verbs,
+    # so “敲了敲冰面” can cite “敲敲冰面” without lowering the support bar.
+    normalized = normalized.replace("了", "").replace("过", "")
+    normalized = re.sub(r"([\u3400-\u9fff])\1", r"\1", normalized)
+    tokens = _topic_tokens(normalized)
+    stop_characters = frozenset("我你您他她它是有无在了过着的得地和与也就还又才很把被为向从到吗呢呀啊嘛这那其等")
+    tokens.update(
+        character for character in normalized
+        if "\u3400" <= character <= "\u9fff" and character not in stop_characters
+    )
+    english_fillers = _COMMON_LATIN | frozenset({
+        "the", "and", "but", "for", "with", "from", "into", "onto", "when", "while", "after", "before",
+        "because", "there", "here", "then", "than", "that", "this", "these", "those", "what", "which",
+        "who", "whose", "your", "yours", "you", "she", "her", "hers", "his", "him", "they", "them",
+        "their", "theirs", "our", "ours", "was", "were", "are", "is", "has", "had", "does", "did",
+        "not", "never", "only", "still", "very", "just", "have", "its",
+    })
+    tokens.update(
+        word.casefold() for word in re.findall(r"\b[a-z0-9]{3,}\b", normalized)
+        if word.casefold() not in english_fillers
+    )
+    return tokens
+
+
+def _claim_numbers(value: str) -> set[str]:
+    text_without_time = _NUMERIC_TIME.sub("", value)
+    return set(_NUMERIC_VALUE.findall(text_without_time))
 
 
 def _declarative_heard_text(value: str) -> str:

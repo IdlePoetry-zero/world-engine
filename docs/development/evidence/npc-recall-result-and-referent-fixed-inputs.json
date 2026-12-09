@@ -1,0 +1,33 @@
+{
+  "method": "Two isolated checks on identical historical inputs. For sentence review, replay the prior model decision and original evidence. In the new schema, additionally supply each clause with the entire text of the historical cited action as a candidate excerpt to test whether citation alone can still pass. For scope repair, hold the original approved answer, validated sentence decisions, question and facet selection fixed. No cloud calls.",
+  "before": {
+    "intervene_sentences_with_unsourced_result": [
+      {
+        "sentence": "听着还薄，就说等冰层真冻实了，再按符卡规矩比一场，还叮嘱她别让冰面铺到送茶车走的道上",
+        "action": "keep",
+        "basis": "settled_action"
+      },
+      {
+        "sentence": "当时我蹲下去敲了敲冰面，靠着手感估了估厚度，听着还薄",
+        "action": "keep",
+        "basis": "settled_action"
+      }
+    ],
+    "away_answer": "先说浅滩那档子事吧。十天前我确实在雾之湖浅滩蹲下敲过冰、探过厚薄，还跟琪露诺当面聊过：等冰层真正冻实，就按符卡规矩比一场，也叮嘱过她别让冰面往送茶车道上扩。你要问的若是别的场合，我记不清就是记不清。"
+  },
+  "after": {
+    "intervene_sentences_with_unsourced_result": [
+      {
+        "sentence": "听着还薄，就说等冰层真冻实了，再按符卡规矩比一场，还叮嘱她别让冰面铺到送茶车走的道上",
+        "action": "replace",
+        "basis": "unsupported"
+      },
+      {
+        "sentence": "当时我蹲下去敲了敲冰面，靠着手感估了估厚度，听着还薄",
+        "action": "replace",
+        "basis": "unsupported"
+      }
+    ],
+    "away_answer": "先说浅滩那档子事吧。十天前我确实在雾之湖浅滩蹲下敲过冰、探过厚薄，还跟琪露诺当面聊过：等冰层真正冻实，就按符卡规矩比一场，也叮嘱过她别让冰面往送茶车道上扩。至于你问的那次邀约跟那回有没有关系，我就是记不清。"
+  }
+}

@@ -116,25 +116,58 @@ def complete_testimony_coverage(
     if not isinstance(question, str) or not question.strip() or not isinstance(selection, Mapping):
         return answer
     original = answer.strip() if isinstance(answer, str) else ""
+    checklist = selection.get("requested_facets")
+    if (original and is_unscoped_testimony_doubt(original)
+            and not selection.get("declines") and not selection.get("refused_facets")
+            and isinstance(checklist, list)):
+        # Reusing the whole nonanswer as the answer to several different
+        # questions provides no scope or factual grounding for any of them.
+        linked = [row for row in checklist if isinstance(row, Mapping)
+                  and row.get("answered_excerpt") == original and row.get("answer_kind") != "refused"]
+        if len({row.get("facet") for row in linked if isinstance(row.get("facet"), str)}) > 1:
+            selection = {**selection, "retell_event_ref": None, "requested_facets": [
+                {**row, "answered_excerpt": None, "answer_kind": "none", "evidence_refs": []}
+                if row in linked else row for row in checklist
+            ]}
     requests = _requested_facets(question, selection, original)
     if not requests:
         return original
+    refusals = _scoped_refusals(selection.get("refused_facets"), question)
 
     # A temporal review may replace an entire clause with "I'm not sure
-    # about that." Once the speaker has just affirmed an older act, anchor
-    # that placeholder to the later connection the player actually asked for.
+    # about that." A colloquial answer may also point vaguely to "another
+    # occasion." When the question contains one explicit episode relation,
+    # bind that uncertainty to its exact later topic without changing a
+    # refusal or a quoted line.
     for item in requests:
+        if (item.facet != "event_relation" or item.answer_kind == "refused"
+                or (item.facet, item.scope) in refusals
+                or _request_has_explicit_refusal(item, original)):
+            continue
         excerpt = item.answered_excerpt
-        if (item.facet == "event_relation" and item.answer_kind == "uncertain"
-                and excerpt in _GENERIC_DOUBTS and excerpt in original
-                and _is_exact_answer_sentence(excerpt, original)
+        if not _is_generic_relation_doubt(excerpt or ""):
+            # If the selector omitted this answer span (or the relation slot
+            # altogether), only infer the scope when there is one clear,
+            # unquoted generic doubt and no other unanswered facet competing
+            # for it.
+            if any(other is not item and other.answer_kind not in {"supported", "refused"}
+                   for other in requests):
+                continue
+            excerpt = _find_generic_relation_doubt(original)
+        if (excerpt and excerpt in original and _is_generic_relation_doubt(excerpt)
+                and _is_unquoted_exact_answer_sentence(excerpt, original)
                 and all(other is item or other.answered_excerpt != excerpt for other in requests)):
-            explicit = _relation_doubt(item.scope, question)
+            explicit = _relation_doubt(
+                item.scope, question,
+                source_excerpt=excerpt if _OTHER_OCCASION.search(excerpt) else None,
+            )
             original = original.replace(excerpt, explicit, 1)
-            requests = [replace(other, answered_excerpt=explicit) if other is item else other for other in requests]
+            requests = [
+                replace(other, answered_excerpt=explicit, answer_kind="uncertain") if other is item else other
+                for other in requests
+            ]
             break
 
-    refusals = _scoped_refusals(selection.get("refused_facets"), question)
     resolved_action_by_scope: dict[tuple[str, str], Mapping[str, Any]] = {}
     if not isinstance(selection.get("retell_event_ref"), str) or not selection.get("retell_event_ref"):
         for request in requests:
@@ -312,6 +345,18 @@ def _requested_facets(question: str, selection: Mapping[str, Any], answer: str) 
             if _REQUEST_MARKERS["event_relation"].search(clause) and not any(r.facet == "event_relation" for r in requests):
                 requests.append(_FacetRequest("event_relation", clause))
 
+    # A valid facet checklist can still omit an explicit relationship question.
+    # Recover only exact player text that matches the local relation markers.
+    for clause in re.findall(r"[^。.!?！？]+(?:[。.!?！？]|$)", question):
+        if not _REQUEST_MARKERS["event_relation"].search(clause):
+            continue
+        if any(
+            item.facet == "event_relation" and (item.scope in clause or clause in item.scope)
+            for item in requests
+        ):
+            continue
+        requests.append(_FacetRequest("event_relation", clause))
+
     if not requests and not isinstance(raw, list):
         # Older providers may omit the facet list. Recognize only directly
         # expressed requests; evidence availability alone never creates scope.
@@ -346,6 +391,12 @@ def _scope_asks_facet(facet: str, scope: str) -> bool:
     # guard for a known over-selection failure: a custody facet must contain
     # an actual question about who/where holds an item, not merely call it
     # "the map you're holding" while asking about its contents.
+    if (facet == "first_hand_observation"
+            and re.search(r"(?:自己|亲自|亲手|本人).{0,5}做过什么|(?:谈|聊|说|讨论)(?:过|了)?(?:些)?什么|what (?:did|have) you (?:personally |yourself )?(?:do\b|talk about|discuss|say)", scope, re.I)
+            and not re.search(r"亲眼|亲耳|目击|看到|看见|听见|witness|\b(?:see|saw|hear|heard)\b", scope, re.I)):
+        # Asking what the speaker did is answered by their own action;
+        # it does not separately ask what they witnessed someone else do.
+        return False
     if facet == "invitation" and _REQUEST_MARKERS["event_relation"].search(scope):
         return bool(re.search(r"谁(?:提出|邀|发起)|who (?:initiated|invited|asked)", scope, re.I))
     if facet == "reported_source":
@@ -1138,14 +1189,89 @@ def _group_missing_facets(missing: list[tuple[_FacetRequest, bool]]) -> list[lis
 
 
 _GENERIC_DOUBTS = {"这件事我现在说不准。", "这事我说不准。", "I’m not sure about that.", "I'm not sure about that."}
+_OTHER_OCCASION = re.compile(
+    r"(?:别的|其他|另外|另一(?:个|次|回)?)(?:场合|时候|事件|事情|事|次|回)|"
+    r"\b(?:some|another|other|different) (?:occasion|event|case|time|situation)s?\b",
+    re.I,
+)
 
 
-def _relation_doubt(scope: str, question: str) -> str:
+def _is_generic_relation_doubt(excerpt: str) -> bool:
+    if not excerpt or _REFUSAL.search(excerpt) or any(mark in excerpt for mark in ("「", "」", "『", "』", "“", "”", '"')):
+        return False
+    normalized = excerpt.strip(" \t\r\n。！？.!?；;")
+    generic = {value.strip(" \t\r\n。！？.!?；;") for value in _GENERIC_DOUBTS}
+    return normalized in generic or bool(_OTHER_OCCASION.search(excerpt) and _UNCERTAINTY.search(excerpt))
+
+
+def _find_generic_relation_doubt(answer: str) -> str | None:
+    candidates = [
+        sentence.strip()
+        for start, sentence in _sentence_spans(answer)
+        if _quote_safe_insertion_offset(answer, start) == start
+        and _is_generic_relation_doubt(sentence.strip())
+        and _is_exact_answer_sentence(sentence.strip(), answer)
+    ]
+    return candidates[0] if len(candidates) == 1 else None
+
+
+def _is_unquoted_exact_answer_sentence(excerpt: str, answer: str) -> bool:
+    if not _is_exact_answer_sentence(excerpt, answer):
+        return False
+    normalized = excerpt.strip(" \t\r\n。！？.!?;；")
+    return any(
+        sentence.strip(" \t\r\n。！？.!?;；") == normalized
+        and _quote_safe_insertion_offset(answer, start) == start
+        for start, sentence in _sentence_spans(answer)
+    )
+
+
+def is_unscoped_testimony_doubt(answer: str) -> bool:
+    return not answer.strip() or answer.strip() in _GENERIC_DOUBTS
+
+
+def _relation_doubt(scope: str, question: str, *, source_excerpt: str | None = None) -> str:
+    if source_excerpt and _OTHER_OCCASION.search(source_excerpt):
+        subject = _scoped_relation_subject(scope, question)
+        if _is_chinese(question):
+            # Keep the speaker's firm, colloquial stance without repeating the
+            # same uncertainty twice.
+            return f"至于{subject}跟那回有没有关系，我就是记不清。"
+        return f"As for whether {subject} had anything to do with that, I just can't recall."
     if _is_chinese(question):
         return ("你问的邀约跟那回有没有关系，我说不好。" if _issued_request(scope)
                 else "这两件事有什么联系，我说不好。")
     return ("I couldn't say whether the invitation had anything to do with that."
             if _issued_request(scope) else "I couldn't say how the two were connected.")
+
+
+def _scoped_relation_subject(scope: str, question: str) -> str:
+    if _is_chinese(question):
+        if _issued_request(scope):
+            return "你问的那次邀约"
+        match = re.search(r"(?:这|此|它)\s*(?:与|和|跟)\s*(.+?)(?:有什么|什么)关系", scope)
+        if match:
+            topic = match.group(1).strip()
+            if re.search(r"复检|复核", topic):
+                return "后来的复检"
+            if "验收" in topic:
+                return "后来的验收"
+            if re.search(r"回访|来访|拜访", topic):
+                return "后来的回访"
+            if re.search(r"维修|修理", topic):
+                return "后来的维修"
+            if "检查" in topic:
+                return "后来的检查"
+        if re.search(r"两(?:次|件|个).{0,16}(?:之间|关系|联系)", scope):
+            return "这两次事情"
+        return "你问的这件事"
+
+    if re.search(r"\binvitation\b", scope, re.I) or _issued_request(scope):
+        return "the later invitation"
+    match = re.search(r"\b(?:relate|connect)\s+to\s+(.+?)(?:[?.!]|$)", scope, re.I)
+    if match:
+        return match.group(1).strip(" \t,.;:?")
+    return "the two events"
 
 
 def _group_nonanswers(group: list[tuple[_FacetRequest, bool]], chinese: bool) -> str:

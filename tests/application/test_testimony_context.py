@@ -69,10 +69,18 @@ def _autobiography_review(candidate, source, basis="settled_action"):
     )
 
     spans = autobiography_review_spans(candidate)
+    source_excerpt = next((
+        source[key] for key in ("text", "summary", "action", "claim", "description")
+        if isinstance(source.get(key), str) and source[key]
+    ), "")
     review = {
         "sentences": [
             {"index": row["index"], "action": "keep", "basis": basis,
-             "evidence_refs": [source["evidence_ref"]]}
+             "evidence_refs": [source["evidence_ref"]],
+             "claim_support": [
+                 {"claim_text": claim, "evidence_ref": source["evidence_ref"], "source_excerpt": source_excerpt}
+                 for claim in row["claim_spans"]
+             ]}
             for row in spans
         ],
     }

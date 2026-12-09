@@ -18,6 +18,7 @@ _QUOTE_PATTERN = re.compile(
 )
 _SOFT_PROVIDER_ERRORS = {
     ProviderErrorCode.INVALID_OUTPUT,
+    ProviderErrorCode.TRUNCATED,
     ProviderErrorCode.TIMEOUT,
     ProviderErrorCode.UNAVAILABLE,
 }
@@ -68,7 +69,7 @@ async def rephrase_repaired_testimony(
     proposal_prompt = (
         "你是已修复证词的有限润色器。只提出一条更符合说话者公开语气的表达，"
         "不得改动证词内容。approved_answer 是唯一事实来源；question 仅用于理解语境，"
-        "不能据此补答或推断事实；public_speech_style 只用于语气，不是事实来源。"
+        "不能据此补答或推断事实。保留每个不确定事项的所指，特别是后一次事件与较早亲历之间的区别；public_speech_style 只用于语气，不是事实来源。"
         "逐项保留原文的每个命题和限定，且不添加新命题。完整保留日期、先后、时长、"
         "人物、行动者、对象、地点、原因、范围、来源归属、引语、否定、条件、可能性、"
         "不确定、记不清、拒绝、态度及邀请/回应状态。不得把不确定改成肯定或否定，"
@@ -105,10 +106,10 @@ async def rephrase_repaired_testimony(
         "approved_answer 是唯一事实基准。question 仅帮助解析指代，不能为任一答案提供新事实。"
         "public_speech_style 只用于判断 proposed_reply 是否自然，不得作为事实。"
         "分别判断：no_omission 表示原文每个命题、细节、限定都保留；no_addition 表示改写没有"
-        "新增或暗示任何原文未支持的命题；same_roles_and_timing 表示人物、行动者、对象、日期、"
+        "新增或暗示任何原文未支持的命题；已知某人检查过，不得在润色中增添当时的读数、感觉或结论。same_roles_and_timing 表示人物、行动者、对象、日期、"
         "时间、顺序、时长和因果关系均未变；same_scope_and_attribution 表示范围、来源、引述者和"
         "归属均未变；same_uncertainty_and_stance 表示否定、条件、确信程度、未知/记不清、拒绝、"
-        "意愿、态度及邀请和回应状态完全一致；quotes_preserved 表示原有直接引语逐字保留；"
+        "意愿、态度及邀请和回应状态完全一致；原文点出在谈哪件事而改写只说别的时候或别的事，属于丢失所指；quotes_preserved 表示原有直接引语逐字保留；"
         "natural_voice 表示仅改变表达方式且符合提供的公开语气，不重复同一不确定性，也不在关键内容前"
         "过早结束；ambiguous 表示你无法确定所有上述"
         "项目均一致。必须双向检查：原文中的每项意思都在改写中，改写中的每项意思都能由原文支持。"

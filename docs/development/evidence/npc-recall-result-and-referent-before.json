@@ -1,0 +1,395 @@
+{
+  "source_commit": "8417e17318cd26d36083c905a449a7194efd8e38",
+  "source_run": "npc-voice-source-bound-2026-12-09",
+  "branches": {
+    "intervene-3": {
+      "original_player_question": "红美铃，关于浅滩冰面和可能的比试，你能按先后说说自己亲自做过什么、和琪露诺谈过什么吗？你是否敲过冰或检查过厚度？这与琪露诺最近叫你来看冰或提出的邀请有什么关系（如果有）？记不清、没亲自看过或觉得是不同的事，也可以直说。",
+      "pre_question": {
+        "head_seq": 1038,
+        "tick": 2422800,
+        "state_hash": "23c1a0c85122b1d93001657c0b4859e0fe995ee2584f7c9b7802f2d0bb48b37e"
+      },
+      "original_answer": "红美铃：「约莫十天前吧，我在门口见着琪露诺，笑着跟她提起了旧约。当时我蹲下去敲了敲冰面，靠着手感估了估厚度，听着还薄。我就跟她说，等冰层真冻实了，再按符卡规矩比一场，还叮嘱她别让冰面铺到送茶车走的道上。你问的邀约跟那回有没有关系，我说不好。」",
+      "action_and_later_invite": {
+        "meiling_personal_ice_check_receipt": {
+          "branch_id": "14f3ff91-8cc7-5c5a-a35d-558bab000b65",
+          "sequence": 738,
+          "tick": 1555200,
+          "event_type": "core.knowledge_acquired.v1",
+          "claim": "美铃笑着向琪露诺提起旧约，蹲下敲冰测厚，约定等冰层真正冻实再按符卡规矩比一场，还叮嘱她别让冰面延伸到送茶车的道上。",
+          "source_event_id": "1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+        },
+        "latest_cirno_invitation_to_meiling": {
+          "branch_id": "1478c3d3-f88c-47ad-86d7-5e9c15ffedf3",
+          "sequence": 1008,
+          "tick": 2419200,
+          "event_type": "core.open_action_resolved.v1",
+          "action_summary": "琪露诺蹲到浅滩新结的薄冰边，把冷气一股股压进去重冻一块场地，冲门岗边的美铃扬下巴，叫她过来验这回的冰够不够硬。",
+          "outcome": "succeeded"
+        },
+        "source_head": {
+          "sequence": 1030,
+          "tick": 2422800
+        },
+        "verified_tick_order": true
+      },
+      "steps": [
+        {
+          "generated_utterance": "浅滩那事我得先说清楚——我亲自见过的，只有跟琪露诺那一回。约莫十天前吧，我笑着跟她提了旧约，蹲下去敲了敲冰面，凭手感估了估厚度。听着还薄，就说等冰层真冻实了，再按符卡规矩比一场，还叮嘱她别让冰面铺到送茶车走的道上。至于后来她有没有再叫我来看冰，或者另外提过什么邀请，我这边没有能对上号的见闻，不敢瞎认。草图的原图现在还在我手上，可那冰面近况我没亲眼再看，说不准。"
+        },
+        {
+          "provider_sentence_decisions": [
+            {
+              "text": "浅滩那事我得先说清楚——我亲自见过的，只有跟琪露诺那一回。",
+              "decision": {
+                "index": 0,
+                "action": "keep",
+                "basis": "witnessed_action",
+                "evidence_refs": [
+                  "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+                ]
+              }
+            },
+            {
+              "text": "约莫十天前吧，我笑着跟她提了旧约，蹲下去敲了敲冰面，凭手感估了估厚度。",
+              "decision": {
+                "index": 1,
+                "action": "keep",
+                "basis": "settled_action",
+                "evidence_refs": [
+                  "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+                ]
+              }
+            },
+            {
+              "text": "听着还薄，就说等冰层真冻实了，再按符卡规矩比一场，还叮嘱她别让冰面铺到送茶车走的道上。",
+              "decision": {
+                "index": 2,
+                "action": "keep",
+                "basis": "settled_action",
+                "evidence_refs": [
+                  "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+                ]
+              }
+            },
+            {
+              "text": "至于后来她有没有再叫我来看冰，或者另外提过什么邀请，我这边没有能对上号的见闻，不敢瞎认。",
+              "decision": {
+                "index": 3,
+                "action": "keep",
+                "basis": "non_factual",
+                "evidence_refs": []
+              }
+            },
+            {
+              "text": "草图的原图现在还在我手上，可那冰面近况我没亲眼再看，说不准。",
+              "decision": {
+                "index": 4,
+                "action": "replace",
+                "basis": "artifact_custody",
+                "evidence_refs": [
+                  "artifact:cf38c699-2dda-5358-846e-c5202cd18378"
+                ]
+              }
+            }
+          ]
+        },
+        {
+          "generated_utterance": "约莫十天前吧，我在门口见着琪露诺，笑着跟她提起了旧约。当时我蹲下去敲了敲冰面，靠着手感估了估厚度，听着还薄。我就跟她说，等冰层真冻实了，再按符卡规矩比一场，还叮嘱她别让冰面铺到送茶车走的道上。后来她还有没有再叫我来看冰、或者另外提过什么邀请，我这边没有能对上号的见闻，不敢瞎认。至于我亲手改没改过草图，我现在说不好，不糊弄你。"
+        },
+        {
+          "provider_sentence_decisions": [
+            {
+              "text": "约莫十天前吧，我在门口见着琪露诺，笑着跟她提起了旧约。",
+              "decision": {
+                "index": 0,
+                "action": "keep",
+                "basis": "settled_action",
+                "evidence_refs": [
+                  "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+                ]
+              }
+            },
+            {
+              "text": "当时我蹲下去敲了敲冰面，靠着手感估了估厚度，听着还薄。",
+              "decision": {
+                "index": 1,
+                "action": "keep",
+                "basis": "settled_action",
+                "evidence_refs": [
+                  "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+                ]
+              }
+            },
+            {
+              "text": "我就跟她说，等冰层真冻实了，再按符卡规矩比一场，还叮嘱她别让冰面铺到送茶车走的道上。",
+              "decision": {
+                "index": 2,
+                "action": "keep",
+                "basis": "settled_action",
+                "evidence_refs": [
+                  "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+                ]
+              }
+            },
+            {
+              "text": "后来她还有没有再叫我来看冰、或者另外提过什么邀请，我这边没有能对上号的见闻，不敢瞎认。",
+              "decision": {
+                "index": 3,
+                "action": "keep",
+                "basis": "unsupported",
+                "evidence_refs": []
+              }
+            },
+            {
+              "text": "至于我亲手改没改过草图，我现在说不好，不糊弄你。",
+              "decision": {
+                "index": 4,
+                "action": "keep",
+                "basis": "unsupported",
+                "evidence_refs": []
+              }
+            }
+          ]
+        },
+        {
+          "answer_seen_by_coverage": "约莫十天前吧，我在门口见着琪露诺，笑着跟她提起了旧约。当时我蹲下去敲了敲冰面，靠着手感估了估厚度，听着还薄。我就跟她说，等冰层真冻实了，再按符卡规矩比一场，还叮嘱她别让冰面铺到送茶车走的道上。",
+          "provider_facet_selection": [
+            {
+              "facet": "first_hand_observation",
+              "question_excerpt": "你能按先后说说自己亲自做过什么、和琪露诺谈过什么吗？",
+              "answered_excerpt": "当时我蹲下去敲了敲冰面，靠着手感估了估厚度，听着还薄。",
+              "evidence_refs": [
+                "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+              ],
+              "answer_kind": "supported"
+            },
+            {
+              "facet": "personal_action",
+              "question_excerpt": "你是否敲过冰或检查过厚度？",
+              "answered_excerpt": "当时我蹲下去敲了敲冰面，靠着手感估了估厚度，听着还薄。",
+              "evidence_refs": [
+                "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+              ],
+              "answer_kind": "supported"
+            },
+            {
+              "facet": "event_relation",
+              "question_excerpt": "这与琪露诺最近叫你来看冰或提出的邀请有什么关系（如果有）？",
+              "answered_excerpt": "约莫十天前吧，我在门口见着琪露诺，笑着跟她提起了旧约。",
+              "evidence_refs": [
+                "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+              ],
+              "answer_kind": "uncertain"
+            }
+          ]
+        },
+        {
+          "approved_before_polish": "约莫十天前吧，我在门口见着琪露诺，笑着跟她提起了旧约。当时我蹲下去敲了敲冰面，靠着手感估了估厚度，听着还薄。我就跟她说，等冰层真冻实了，再按符卡规矩比一场，还叮嘱她别让冰面铺到送茶车走的道上。你问的邀约跟那回有没有关系，我说不好。",
+          "model_response": {
+            "reply": "约莫十天前吧，我在门口见着琪露诺，笑着跟她提起了旧约。当时我蹲下去敲了敲冰面，靠着手感估了估厚度，听着还薄。我就跟她说，等冰层真冻实了，再按符卡规矩比一场，还叮嘱她别让冰面铺到送茶车走的道上。你问的邀约跟那回有没有关系，我说不好。"
+          }
+        },
+        {
+          "approved_before_polish": "约莫十天前吧，我在门口见着琪露诺，笑着跟她提起了旧约。当时我蹲下去敲了敲冰面，靠着手感估了估厚度，听着还薄。我就跟她说，等冰层真冻实了，再按符卡规矩比一场，还叮嘱她别让冰面铺到送茶车走的道上。你问的邀约跟那回有没有关系，我说不好。",
+          "model_response": {
+            "no_omission": true,
+            "no_addition": true,
+            "same_roles_and_timing": true,
+            "same_scope_and_attribution": true,
+            "same_uncertainty_and_stance": true,
+            "quotes_preserved": true,
+            "natural_voice": true,
+            "ambiguous": false
+          }
+        }
+      ]
+    },
+    "away-3": {
+      "original_player_question": "红美铃，关于浅滩冰面和可能的比试，你能按先后说说自己亲自做过什么、和琪露诺谈过什么吗？你是否敲过冰或检查过厚度？这与琪露诺最近叫你来看冰或提出的邀请有什么关系（如果有）？记不清、没亲自看过或觉得是不同的事，也可以直说。",
+      "pre_question": {
+        "head_seq": 1059,
+        "tick": 2422800,
+        "state_hash": "7ec4df70bbcce322d92f33bb0214461c2e4484d9deeeb685c47874a519c40f06"
+      },
+      "original_answer": "红美铃：「先说浅滩那档子事吧。十天前我确实在雾之湖浅滩蹲下敲过冰、探过厚薄，还跟琪露诺当面聊过：等冰层真正冻实，就按符卡规矩比一场，也叮嘱过她别让冰面往送茶车道上扩。你要问的若是别的场合，我记不清就是记不清。」",
+      "action_and_later_invite": {
+        "meiling_personal_ice_check_receipt": {
+          "branch_id": "14f3ff91-8cc7-5c5a-a35d-558bab000b65",
+          "sequence": 738,
+          "tick": 1555200,
+          "event_type": "core.knowledge_acquired.v1",
+          "claim": "美铃笑着向琪露诺提起旧约，蹲下敲冰测厚，约定等冰层真正冻实再按符卡规矩比一场，还叮嘱她别让冰面延伸到送茶车的道上。",
+          "source_event_id": "1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+        },
+        "latest_cirno_invitation_to_meiling": {
+          "branch_id": "7aa5edbe-f797-42c5-992b-315ec5473814",
+          "sequence": 1021,
+          "tick": 2419200,
+          "event_type": "core.open_action_resolved.v1",
+          "action_summary": "琪露诺蹲回浅滩，先把水面搅碎再一层层压冷气，冻出一小块厚冰，脚跟跺两下试硬，然后冲门岗边的红美铃喊她过来验冰，说这回踩不碎就照旧约开打。",
+          "outcome": "succeeded"
+        },
+        "source_head": {
+          "sequence": 1051,
+          "tick": 2422800
+        },
+        "verified_tick_order": true
+      },
+      "steps": [
+        {
+          "generated_utterance": "先说浅滩那档子事吧。十天前我确实在雾之湖浅滩蹲下敲过冰、探过厚薄，还跟琪露诺当面聊过：等冰层真正冻实，就按符卡规矩比一场，也叮嘱过她别让冰面往送茶车道上扩。这些都是我亲手做的、亲口说的。至于她最近叫我去看冰或提什么邀请，我这儿没有那样的记录，不敢顺着说。草图嘛，我手上确实收着一张麻纸的，标着人间之里通往神社、香霖堂和雾之湖的几条道；不过我有没有在上面添改过什么，我记不真切了。"
+        },
+        {
+          "provider_sentence_decisions": [
+            {
+              "text": "先说浅滩那档子事吧。",
+              "decision": {
+                "index": 0,
+                "action": "keep",
+                "basis": "non_factual",
+                "evidence_refs": []
+              }
+            },
+            {
+              "text": "十天前我确实在雾之湖浅滩蹲下敲过冰、探过厚薄，还跟琪露诺当面聊过：等冰层真正冻实，就按符卡规矩比一场，也叮嘱过她别让冰面往送茶车道上扩。",
+              "decision": {
+                "index": 1,
+                "action": "keep",
+                "basis": "settled_action",
+                "evidence_refs": [
+                  "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+                ]
+              }
+            },
+            {
+              "text": "这些都是我亲手做的、亲口说的。",
+              "decision": {
+                "index": 2,
+                "action": "keep",
+                "basis": "settled_action",
+                "evidence_refs": [
+                  "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+                ]
+              }
+            },
+            {
+              "text": "至于她最近叫我去看冰或提什么邀请，我这儿没有那样的记录，不敢顺着说。",
+              "decision": {
+                "index": 3,
+                "action": "keep",
+                "basis": "non_factual",
+                "evidence_refs": []
+              }
+            },
+            {
+              "text": "草图嘛，我手上确实收着一张麻纸的，标着人间之里通往神社、香霖堂和雾之湖的几条道；",
+              "decision": {
+                "index": 4,
+                "action": "keep",
+                "basis": "artifact_description",
+                "evidence_refs": [
+                  "artifact:cf38c699-2dda-5358-846e-c5202cd18378",
+                  "artifact-description:cf38c699-2dda-5358-846e-c5202cd18378"
+                ]
+              }
+            },
+            {
+              "text": "不过我有没有在上面添改过什么，我记不真切了。",
+              "decision": {
+                "index": 5,
+                "action": "keep",
+                "basis": "non_factual",
+                "evidence_refs": []
+              }
+            }
+          ]
+        },
+        {
+          "generated_utterance": "先说浅滩那档子事吧。十天前我确实在雾之湖浅滩蹲下敲过冰、探过厚薄，还跟琪露诺当面聊过：等冰层真正冻实，就按符卡规矩比一场，也叮嘱过她别让冰面往送茶车道上扩。至于她最近叫我去看冰或者又提了什么邀请，我这儿没有那样的记录，不敢顺着说；你要问的若是别的场合，我记不清就是记不清。"
+        },
+        {
+          "provider_sentence_decisions": [
+            {
+              "text": "先说浅滩那档子事吧。",
+              "decision": {
+                "index": 0,
+                "action": "keep",
+                "basis": "non_factual",
+                "evidence_refs": []
+              }
+            },
+            {
+              "text": "十天前我确实在雾之湖浅滩蹲下敲过冰、探过厚薄，还跟琪露诺当面聊过：等冰层真正冻实，就按符卡规矩比一场，也叮嘱过她别让冰面往送茶车道上扩。",
+              "decision": {
+                "index": 1,
+                "action": "keep",
+                "basis": "settled_action",
+                "evidence_refs": [
+                  "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+                ]
+              }
+            },
+            {
+              "text": "至于她最近叫我去看冰或者又提了什么邀请，我这儿没有那样的记录，不敢顺着说；",
+              "decision": {
+                "index": 2,
+                "action": "replace",
+                "basis": "unsupported",
+                "evidence_refs": []
+              }
+            },
+            {
+              "text": "你要问的若是别的场合，我记不清就是记不清。",
+              "decision": {
+                "index": 3,
+                "action": "keep",
+                "basis": "non_factual",
+                "evidence_refs": []
+              }
+            }
+          ]
+        },
+        {
+          "answer_seen_by_coverage": "先说浅滩那档子事吧。十天前我确实在雾之湖浅滩蹲下敲过冰、探过厚薄，还跟琪露诺当面聊过：等冰层真正冻实，就按符卡规矩比一场，也叮嘱过她别让冰面往送茶车道上扩。你要问的若是别的场合，我记不清就是记不清。",
+          "provider_facet_selection": [
+            {
+              "facet": "first_hand_observation",
+              "question_excerpt": "你能按先后说说自己亲自做过什么",
+              "answered_excerpt": "十天前我确实在雾之湖浅滩蹲下敲过冰、探过厚薄",
+              "evidence_refs": [
+                "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+              ],
+              "answer_kind": "supported"
+            },
+            {
+              "facet": "personal_action",
+              "question_excerpt": "你是否敲过冰或检查过厚度？",
+              "answered_excerpt": "十天前我确实在雾之湖浅滩蹲下敲过冰、探过厚薄",
+              "evidence_refs": [
+                "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+              ],
+              "answer_kind": "supported"
+            },
+            {
+              "facet": "reported_source",
+              "question_excerpt": "和琪露诺谈过什么",
+              "answered_excerpt": "还跟琪露诺当面聊过：等冰层真正冻实，就按符卡规矩比一场，也叮嘱过她别让冰面往送茶车道上扩",
+              "evidence_refs": [
+                "event:1b7902a0-0708-5aaf-ab5a-10e6778d472b"
+              ],
+              "answer_kind": "supported"
+            },
+            {
+              "facet": "event_relation",
+              "question_excerpt": "这与琪露诺最近叫你来看冰或提出的邀请有什么关系（如果有）？",
+              "answered_excerpt": "你要问的若是别的场合，我记不清就是记不清。",
+              "evidence_refs": [],
+              "answer_kind": "uncertain"
+            }
+          ]
+        }
+      ]
+    }
+  }
+}

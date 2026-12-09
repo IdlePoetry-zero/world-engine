@@ -119,7 +119,7 @@ async def test_uncertain_attendance_cannot_be_rephrased_as_a_definite_absence():
 @pytest.mark.asyncio
 async def test_soft_provider_failures_fall_back_but_other_errors_propagate():
     approved = "I am not sure what happened."
-    for code in (ProviderErrorCode.INVALID_OUTPUT, ProviderErrorCode.TIMEOUT, ProviderErrorCode.UNAVAILABLE):
+    for code in (ProviderErrorCode.INVALID_OUTPUT, ProviderErrorCode.TRUNCATED, ProviderErrorCode.TIMEOUT, ProviderErrorCode.UNAVAILABLE):
         generator = SequenceGenerator(ProviderError(code, "temporary failure"))
         assert await rephrase_repaired_testimony(
             generator, approved, "What happened?", "Mara"

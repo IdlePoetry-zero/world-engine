@@ -1,0 +1,449 @@
+{
+  "goal": "Check whether each branch distinguishes the remembered inspection from its unrecorded result and the later invitation.",
+  "provider": "deepseek",
+  "model": "deepseek-flash",
+  "budget_cap_cny": 20,
+  "method": "Replay two original pre-question states, regenerate all model stages with the original question, discard world writes. Baseline and unchanged hashes verified after each run.",
+  "runs": [
+    {
+      "run": "npc-voice-source-bound-retest-1",
+      "branches": {
+        "intervene-3": {
+          "state_before": {
+            "head_seq": 1038,
+            "state_version": 806,
+            "tick": 2422800,
+            "state_hash": "23c1a0c85122b1d93001657c0b4859e0fe995ee2584f7c9b7802f2d0bb48b37e",
+            "repo_branch_state_version_for_request": 807
+          },
+          "question": "红美铃，关于浅滩冰面和可能的比试，你能按先后说说自己亲自做过什么、和琪露诺谈过什么吗？你是否敲过冰或检查过厚度？这与琪露诺最近叫你来看冰或提出的邀请有什么关系（如果有）？记不清、没亲自看过或觉得是不同的事，也可以直说。",
+          "old_answer": "红美铃：「约莫十天前吧，我在门口见着琪露诺，笑着跟她提起了旧约。当时我蹲下去敲了敲冰面，靠着手感估了估厚度，听着还薄。我就跟她说，等冰层真冻实了，再按符卡规矩比一场，还叮嘱她别让冰面铺到送茶车走的道上。你问的邀约跟那回有没有关系，我说不好。」",
+          "heard_answer": "红美铃：「这事我说不准。」",
+          "checks": {
+            "source_hash_unchanged": true,
+            "working_hash_unchanged": true,
+            "state_hash_unchanged": true
+          },
+          "model_calls": 7,
+          "profile_speed": [
+            "balanced"
+          ],
+          "provider_errors": {
+            "truncated": 3
+          }
+        },
+        "away-3": {
+          "state_before": {
+            "head_seq": 1059,
+            "state_version": 824,
+            "tick": 2422800,
+            "state_hash": "7ec4df70bbcce322d92f33bb0214461c2e4484d9deeeb685c47874a519c40f06",
+            "repo_branch_state_version_for_request": 825
+          },
+          "question": "红美铃，关于浅滩冰面和可能的比试，你能按先后说说自己亲自做过什么、和琪露诺谈过什么吗？你是否敲过冰或检查过厚度？这与琪露诺最近叫你来看冰或提出的邀请有什么关系（如果有）？记不清、没亲自看过或觉得是不同的事，也可以直说。",
+          "old_answer": "红美铃：「先说浅滩那档子事吧。十天前我确实在雾之湖浅滩蹲下敲过冰、探过厚薄，还跟琪露诺当面聊过：等冰层真正冻实，就按符卡规矩比一场，也叮嘱过她别让冰面往送茶车道上扩。你要问的若是别的场合，我记不清就是记不清。」",
+          "heard_answer": "红美铃：「这事我说不准。」",
+          "checks": {
+            "source_hash_unchanged": true,
+            "working_hash_unchanged": true,
+            "state_hash_unchanged": true
+          },
+          "model_calls": 7,
+          "profile_speed": [
+            "balanced"
+          ],
+          "provider_errors": {
+            "truncated": 3
+          }
+        }
+      },
+      "budget_after": {
+        "cap_micro_yuan": 20000000,
+        "committed_micro_yuan": 312888,
+        "remaining_micro_yuan": 19687112,
+        "settled_calls": 14,
+        "uncertain_calls": 0,
+        "pending_calls": 0,
+        "rejected_calls": 0
+      }
+    },
+    {
+      "run": "npc-voice-source-bound-retest-2",
+      "branches": {
+        "intervene-3": {
+          "state_before": {
+            "head_seq": 1038,
+            "state_version": 806,
+            "tick": 2422800,
+            "state_hash": "23c1a0c85122b1d93001657c0b4859e0fe995ee2584f7c9b7802f2d0bb48b37e",
+            "repo_branch_state_version_for_request": 807
+          },
+          "question": "红美铃，关于浅滩冰面和可能的比试，你能按先后说说自己亲自做过什么、和琪露诺谈过什么吗？你是否敲过冰或检查过厚度？这与琪露诺最近叫你来看冰或提出的邀请有什么关系（如果有）？记不清、没亲自看过或觉得是不同的事，也可以直说。",
+          "old_answer": "红美铃：「约莫十天前吧，我在门口见着琪露诺，笑着跟她提起了旧约。当时我蹲下去敲了敲冰面，靠着手感估了估厚度，听着还薄。我就跟她说，等冰层真冻实了，再按符卡规矩比一场，还叮嘱她别让冰面铺到送茶车走的道上。你问的邀约跟那回有没有关系，我说不好。」",
+          "heard_answer": "红美铃：「10天前，我笑着跟琪露诺提起旧约，蹲下敲冰测厚，约定等冰层真正冻实再按符卡规矩比一场，还叮嘱她别让冰面延伸到送茶车的道上。你问的邀约和那回有没有关系，我说不好。」",
+          "checks": {
+            "source_hash_unchanged": true,
+            "working_hash_unchanged": true,
+            "state_hash_unchanged": true
+          },
+          "model_calls": 9,
+          "profile_speed": [
+            "balanced"
+          ],
+          "provider_errors": {
+            "truncated": 3
+          }
+        },
+        "away-3": {
+          "state_before": {
+            "head_seq": 1059,
+            "state_version": 824,
+            "tick": 2422800,
+            "state_hash": "7ec4df70bbcce322d92f33bb0214461c2e4484d9deeeb685c47874a519c40f06",
+            "repo_branch_state_version_for_request": 825
+          },
+          "question": "红美铃，关于浅滩冰面和可能的比试，你能按先后说说自己亲自做过什么、和琪露诺谈过什么吗？你是否敲过冰或检查过厚度？这与琪露诺最近叫你来看冰或提出的邀请有什么关系（如果有）？记不清、没亲自看过或觉得是不同的事，也可以直说。",
+          "old_answer": "红美铃：「先说浅滩那档子事吧。十天前我确实在雾之湖浅滩蹲下敲过冰、探过厚薄，还跟琪露诺当面聊过：等冰层真正冻实，就按符卡规矩比一场，也叮嘱过她别让冰面往送茶车道上扩。你要问的若是别的场合，我记不清就是记不清。」",
+          "heard_answer": "红美铃：「10天前，我笑着跟琪露诺提起旧约，蹲下敲冰测厚，约定等冰层真正冻实再按符卡规矩比一场，还叮嘱她别让冰面延伸到送茶车的道上。你问的邀约跟那回有没有关系，我说不好。」",
+          "checks": {
+            "source_hash_unchanged": true,
+            "working_hash_unchanged": true,
+            "state_hash_unchanged": true
+          },
+          "model_calls": 9,
+          "profile_speed": [
+            "balanced"
+          ],
+          "provider_errors": {
+            "truncated": 3
+          }
+        }
+      },
+      "budget_after": {
+        "cap_micro_yuan": 20000000,
+        "committed_micro_yuan": 650924,
+        "remaining_micro_yuan": 19349076,
+        "settled_calls": 32,
+        "uncertain_calls": 0,
+        "pending_calls": 0,
+        "rejected_calls": 0
+      }
+    },
+    {
+      "run": "npc-voice-original-profile",
+      "branches": {
+        "intervene-3": {
+          "state_before": {
+            "head_seq": 1038,
+            "state_version": 806,
+            "tick": 2422800,
+            "state_hash": "23c1a0c85122b1d93001657c0b4859e0fe995ee2584f7c9b7802f2d0bb48b37e",
+            "repo_branch_state_version_for_request": 807
+          },
+          "question": "红美铃，关于浅滩冰面和可能的比试，你能按先后说说自己亲自做过什么、和琪露诺谈过什么吗？你是否敲过冰或检查过厚度？这与琪露诺最近叫你来看冰或提出的邀请有什么关系（如果有）？记不清、没亲自看过或觉得是不同的事，也可以直说。",
+          "old_answer": "红美铃：「约莫十天前吧，我在门口见着琪露诺，笑着跟她提起了旧约。当时我蹲下去敲了敲冰面，靠着手感估了估厚度，听着还薄。我就跟她说，等冰层真冻实了，再按符卡规矩比一场，还叮嘱她别让冰面铺到送茶车走的道上。你问的邀约跟那回有没有关系，我说不好。」",
+          "heard_answer": "红美铃：「你要问的是哪件事，说清楚些，我好对得上号。10天前，我笑着向琪露诺提起旧约，蹲下敲冰测厚，约定等冰层真正冻实再按符卡规矩比一场，还叮嘱她别让冰面延伸到送茶车的道上。我亲眼见到什么，我现在说不准；你问的邀约跟那回有没有关系，我也说不好。」",
+          "checks": {
+            "source_hash_unchanged": true,
+            "working_hash_unchanged": true,
+            "state_hash_unchanged": true
+          },
+          "model_calls": 10,
+          "profile_speed": [
+            "fast"
+          ],
+          "provider_errors": {},
+          "reviews_returned": [
+            {
+              "candidate_sentence_count": 6,
+              "model_sentences_returned": 6
+            },
+            {
+              "candidate_sentence_count": 5,
+              "model_sentences_returned": 5
+            }
+          ]
+        },
+        "away-3": {
+          "state_before": {
+            "head_seq": 1059,
+            "state_version": 824,
+            "tick": 2422800,
+            "state_hash": "7ec4df70bbcce322d92f33bb0214461c2e4484d9deeeb685c47874a519c40f06",
+            "repo_branch_state_version_for_request": 825
+          },
+          "question": "红美铃，关于浅滩冰面和可能的比试，你能按先后说说自己亲自做过什么、和琪露诺谈过什么吗？你是否敲过冰或检查过厚度？这与琪露诺最近叫你来看冰或提出的邀请有什么关系（如果有）？记不清、没亲自看过或觉得是不同的事，也可以直说。",
+          "old_answer": "红美铃：「先说浅滩那档子事吧。十天前我确实在雾之湖浅滩蹲下敲过冰、探过厚薄，还跟琪露诺当面聊过：等冰层真正冻实，就按符卡规矩比一场，也叮嘱过她别让冰面往送茶车道上扩。你要问的若是别的场合，我记不清就是记不清。」",
+          "heard_answer": "红美铃：「至于她最近有没有再叫我去看冰——这个我这儿真没准信，不敢乱说；你说的是哪一回，是比试那桩，还是看冰那桩？10天前，我笑着向琪露诺提起旧约，蹲下敲冰测厚，约定等冰层真正冻实再按符卡规矩比一场，还叮嘱她别让冰面延伸到送茶车的道上。你问的邀约跟那回有没有关系，我说不好。」",
+          "checks": {
+            "source_hash_unchanged": true,
+            "working_hash_unchanged": true,
+            "state_hash_unchanged": true
+          },
+          "model_calls": 9,
+          "profile_speed": [
+            "fast"
+          ],
+          "provider_errors": {},
+          "reviews_returned": [
+            {
+              "candidate_sentence_count": 5,
+              "model_sentences_returned": 5
+            },
+            {
+              "candidate_sentence_count": 4,
+              "model_sentences_returned": 4
+            }
+          ]
+        }
+      },
+      "budget_after": {
+        "cap_micro_yuan": 20000000,
+        "committed_micro_yuan": 794384,
+        "remaining_micro_yuan": 19205616,
+        "settled_calls": 51,
+        "uncertain_calls": 0,
+        "pending_calls": 0,
+        "rejected_calls": 0
+      }
+    },
+    {
+      "run": "npc-voice-release-original-profile",
+      "branches": {
+        "intervene-3": {
+          "state_before": {
+            "head_seq": 1038,
+            "state_version": 806,
+            "tick": 2422800,
+            "state_hash": "23c1a0c85122b1d93001657c0b4859e0fe995ee2584f7c9b7802f2d0bb48b37e",
+            "repo_branch_state_version_for_request": 807
+          },
+          "question": "红美铃，关于浅滩冰面和可能的比试，你能按先后说说自己亲自做过什么、和琪露诺谈过什么吗？你是否敲过冰或检查过厚度？这与琪露诺最近叫你来看冰或提出的邀请有什么关系（如果有）？记不清、没亲自看过或觉得是不同的事，也可以直说。",
+          "old_answer": "红美铃：「约莫十天前吧，我在门口见着琪露诺，笑着跟她提起了旧约。当时我蹲下去敲了敲冰面，靠着手感估了估厚度，听着还薄。我就跟她说，等冰层真冻实了，再按符卡规矩比一场，还叮嘱她别让冰面铺到送茶车走的道上。你问的邀约跟那回有没有关系，我说不好。」",
+          "heard_answer": "红美铃：「10天前，我笑着向琪露诺提起旧约，蹲下敲冰测厚，约定等冰层真正冻实再按符卡规矩比一场，还叮嘱她别让冰面延伸到送茶车的道上。你问的邀约跟那回有没有关系，我说不好。」",
+          "checks": {
+            "source_hash_unchanged": true,
+            "working_hash_unchanged": true,
+            "state_hash_unchanged": true
+          },
+          "model_calls": 10,
+          "profile_speed": [
+            "fast"
+          ],
+          "provider_errors": {},
+          "reviews_returned": [
+            {
+              "candidate_sentence_count": 7,
+              "model_sentences_returned": 7
+            },
+            {
+              "candidate_sentence_count": 4,
+              "model_sentences_returned": 4
+            },
+            {
+              "candidate_sentence_count": 1,
+              "model_sentences_returned": 1
+            }
+          ]
+        },
+        "away-3": {
+          "state_before": {
+            "head_seq": 1059,
+            "state_version": 824,
+            "tick": 2422800,
+            "state_hash": "7ec4df70bbcce322d92f33bb0214461c2e4484d9deeeb685c47874a519c40f06",
+            "repo_branch_state_version_for_request": 825
+          },
+          "question": "红美铃，关于浅滩冰面和可能的比试，你能按先后说说自己亲自做过什么、和琪露诺谈过什么吗？你是否敲过冰或检查过厚度？这与琪露诺最近叫你来看冰或提出的邀请有什么关系（如果有）？记不清、没亲自看过或觉得是不同的事，也可以直说。",
+          "old_answer": "红美铃：「先说浅滩那档子事吧。十天前我确实在雾之湖浅滩蹲下敲过冰、探过厚薄，还跟琪露诺当面聊过：等冰层真正冻实，就按符卡规矩比一场，也叮嘱过她别让冰面往送茶车道上扩。你要问的若是别的场合，我记不清就是记不清。」",
+          "heard_answer": "红美铃：「嗯，让我想想。10天前我笑着向琪露诺提起旧约，蹲下敲冰测厚，约定等冰层真正冻实再按符卡规矩比一场，还叮嘱她别让冰面延伸到送茶车的道上。我亲眼见到什么，我现在说不准。你问的邀约跟那回有没有关系，我说不好。」",
+          "checks": {
+            "source_hash_unchanged": true,
+            "working_hash_unchanged": true,
+            "state_hash_unchanged": true
+          },
+          "model_calls": 9,
+          "profile_speed": [
+            "fast"
+          ],
+          "provider_errors": {},
+          "reviews_returned": [
+            {
+              "candidate_sentence_count": 5,
+              "model_sentences_returned": 5
+            },
+            {
+              "candidate_sentence_count": 5,
+              "model_sentences_returned": 5
+            }
+          ]
+        }
+      },
+      "budget_after": {
+        "cap_micro_yuan": 20000000,
+        "committed_micro_yuan": 948688,
+        "remaining_micro_yuan": 19051312,
+        "settled_calls": 70,
+        "uncertain_calls": 0,
+        "pending_calls": 0,
+        "rejected_calls": 0
+      }
+    },
+    {
+      "run": "npc-recall-scope-shipped",
+      "branches": {
+        "intervene-3": {
+          "state_before": {
+            "head_seq": 1038,
+            "state_version": 806,
+            "tick": 2422800,
+            "state_hash": "23c1a0c85122b1d93001657c0b4859e0fe995ee2584f7c9b7802f2d0bb48b37e",
+            "repo_branch_state_version_for_request": 807
+          },
+          "question": "红美铃，关于浅滩冰面和可能的比试，你能按先后说说自己亲自做过什么、和琪露诺谈过什么吗？你是否敲过冰或检查过厚度？这与琪露诺最近叫你来看冰或提出的邀请有什么关系（如果有）？记不清、没亲自看过或觉得是不同的事，也可以直说。",
+          "old_answer": "红美铃：「约莫十天前吧，我在门口见着琪露诺，笑着跟她提起了旧约。当时我蹲下去敲了敲冰面，靠着手感估了估厚度，听着还薄。我就跟她说，等冰层真冻实了，再按符卡规矩比一场，还叮嘱她别让冰面铺到送茶车走的道上。你问的邀约跟那回有没有关系，我说不好。」",
+          "heard_answer": "红美铃：「我亲眼见到什么，我现在说不准。」",
+          "checks": {
+            "source_hash_unchanged": true,
+            "working_hash_unchanged": true,
+            "state_hash_unchanged": true
+          },
+          "model_calls": 10,
+          "profile_speed": [
+            "fast"
+          ],
+          "provider_errors": {},
+          "reviews_returned": [
+            {
+              "candidate_sentence_count": 6,
+              "model_sentences_returned": 6
+            },
+            {
+              "candidate_sentence_count": 4,
+              "model_sentences_returned": 4
+            }
+          ]
+        },
+        "away-3": {
+          "state_before": {
+            "head_seq": 1059,
+            "state_version": 824,
+            "tick": 2422800,
+            "state_hash": "7ec4df70bbcce322d92f33bb0214461c2e4484d9deeeb685c47874a519c40f06",
+            "repo_branch_state_version_for_request": 825
+          },
+          "question": "红美铃，关于浅滩冰面和可能的比试，你能按先后说说自己亲自做过什么、和琪露诺谈过什么吗？你是否敲过冰或检查过厚度？这与琪露诺最近叫你来看冰或提出的邀请有什么关系（如果有）？记不清、没亲自看过或觉得是不同的事，也可以直说。",
+          "old_answer": "红美铃：「先说浅滩那档子事吧。十天前我确实在雾之湖浅滩蹲下敲过冰、探过厚薄，还跟琪露诺当面聊过：等冰层真正冻实，就按符卡规矩比一场，也叮嘱过她别让冰面往送茶车道上扩。你要问的若是别的场合，我记不清就是记不清。」",
+          "heard_answer": "红美铃：「嗯，让我按先后捋一捋。10天前，我笑着向琪露诺提起旧约，蹲下敲冰测厚，约定等冰层真正冻实再按符卡规矩比一场，还叮嘱她别让冰面延伸到送茶车的道上。她最近有没有叫我来看冰，或者又提了邀请，我这边没有新消息，说不准是不是同一回事。」",
+          "checks": {
+            "source_hash_unchanged": true,
+            "working_hash_unchanged": true,
+            "state_hash_unchanged": true
+          },
+          "model_calls": 9,
+          "profile_speed": [
+            "fast"
+          ],
+          "provider_errors": {},
+          "reviews_returned": [
+            {
+              "candidate_sentence_count": 7,
+              "model_sentences_returned": 7
+            },
+            {
+              "candidate_sentence_count": 5,
+              "model_sentences_returned": 5
+            }
+          ]
+        }
+      },
+      "budget_after": {
+        "cap_micro_yuan": 20000000,
+        "committed_micro_yuan": 1099688,
+        "remaining_micro_yuan": 18900312,
+        "settled_calls": 89,
+        "uncertain_calls": 0,
+        "pending_calls": 0,
+        "rejected_calls": 0
+      }
+    },
+    {
+      "run": "npc-recall-scope-verified",
+      "branches": {
+        "intervene-3": {
+          "state_before": {
+            "head_seq": 1038,
+            "state_version": 806,
+            "tick": 2422800,
+            "state_hash": "23c1a0c85122b1d93001657c0b4859e0fe995ee2584f7c9b7802f2d0bb48b37e",
+            "repo_branch_state_version_for_request": 807
+          },
+          "question": "红美铃，关于浅滩冰面和可能的比试，你能按先后说说自己亲自做过什么、和琪露诺谈过什么吗？你是否敲过冰或检查过厚度？这与琪露诺最近叫你来看冰或提出的邀请有什么关系（如果有）？记不清、没亲自看过或觉得是不同的事，也可以直说。",
+          "old_answer": "红美铃：「约莫十天前吧，我在门口见着琪露诺，笑着跟她提起了旧约。当时我蹲下去敲了敲冰面，靠着手感估了估厚度，听着还薄。我就跟她说，等冰层真冻实了，再按符卡规矩比一场，还叮嘱她别让冰面铺到送茶车走的道上。你问的邀约跟那回有没有关系，我说不好。」",
+          "heard_answer": "红美铃：「行，我按记得的说。你要往图上标，就写成待查吧。10天前，我笑着向琪露诺提起旧约，蹲下敲冰测厚，约定等冰层真正冻实再按符卡规矩比一场，还叮嘱她别让冰面延伸到送茶车的道上。你问的邀约跟那回有没有关系，我说不好。」",
+          "checks": {
+            "source_hash_unchanged": true,
+            "working_hash_unchanged": true,
+            "state_hash_unchanged": true
+          },
+          "model_calls": 8,
+          "profile_speed": [
+            "fast"
+          ],
+          "provider_errors": {},
+          "reviews_returned": [
+            {
+              "candidate_sentence_count": 9,
+              "model_sentences_returned": 9
+            },
+            {
+              "candidate_sentence_count": 5,
+              "model_sentences_returned": 5
+            }
+          ]
+        },
+        "away-3": {
+          "state_before": {
+            "head_seq": 1059,
+            "state_version": 824,
+            "tick": 2422800,
+            "state_hash": "7ec4df70bbcce322d92f33bb0214461c2e4484d9deeeb685c47874a519c40f06",
+            "repo_branch_state_version_for_request": 825
+          },
+          "question": "红美铃，关于浅滩冰面和可能的比试，你能按先后说说自己亲自做过什么、和琪露诺谈过什么吗？你是否敲过冰或检查过厚度？这与琪露诺最近叫你来看冰或提出的邀请有什么关系（如果有）？记不清、没亲自看过或觉得是不同的事，也可以直说。",
+          "old_answer": "红美铃：「先说浅滩那档子事吧。十天前我确实在雾之湖浅滩蹲下敲过冰、探过厚薄，还跟琪露诺当面聊过：等冰层真正冻实，就按符卡规矩比一场，也叮嘱过她别让冰面往送茶车道上扩。你要问的若是别的场合，我记不清就是记不清。」",
+          "heard_answer": "红美铃：「她最近有没有叫我去看冰、有没有正式提邀请，我手上没准信，不好替她补话。10天前，我笑着向琪露诺提起旧约，蹲下敲冰测厚，约定等冰层真正冻实再按符卡规矩比一场，还叮嘱她别让冰面延伸到送茶车的道上。你问的邀约跟那回有没有关系，我说不好。」",
+          "checks": {
+            "source_hash_unchanged": true,
+            "working_hash_unchanged": true,
+            "state_hash_unchanged": true
+          },
+          "model_calls": 8,
+          "profile_speed": [
+            "fast"
+          ],
+          "provider_errors": {},
+          "reviews_returned": [
+            {
+              "candidate_sentence_count": 5,
+              "model_sentences_returned": 5
+            },
+            {
+              "candidate_sentence_count": 4,
+              "model_sentences_returned": 4
+            }
+          ]
+        }
+      },
+      "budget_after": {
+        "cap_micro_yuan": 20000000,
+        "committed_micro_yuan": 1238394,
+        "remaining_micro_yuan": 18761606,
+        "settled_calls": 105,
+        "uncertain_calls": 0,
+        "pending_calls": 0,
+        "rejected_calls": 0
+      }
+    }
+  ]
+}
