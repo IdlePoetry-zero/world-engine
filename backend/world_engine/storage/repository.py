@@ -383,6 +383,14 @@ MAX_SHIPMENT_RELIEF_HISTORY = 40
 MUTATING_ROLES = {MembershipRole.OWNER, MembershipRole.EDITOR, MembershipRole.PLAYER}
 AUTHOR_ROLES = {MembershipRole.OWNER, MembershipRole.EDITOR}
 MEDIA_JOB_TYPE = "media.generate"
+_MUTABLE_SIMULATION_JOB_PAYLOAD_KEYS = frozenset({
+    "simulation_progress",
+    "living_npc_beat_run_baseline",
+    "living_npc_prefetch_budget_remaining",
+    "living_npc_prefetch_calls_used",
+    "living_npc_prefetch_horizon_tick",
+    "living_npc_prefetch_reservation",
+})
 LEGACY_VACANCIES_COMMAND = "author.settle_legacy_occupation_vacancies"
 
 
@@ -1780,6 +1788,103 @@ class WorldRepository:
             job.payload_json = {**payload, "pending_decision": document}
             job.updated_at = utc_now()
             return "pending"
+
+    def update_job_progress(self, lease, progress):
+        """Persist typed public simulation progress under the active worker lease."""
+
+        from world_engine.simulation.contracts import SimulationJobProgress
+
+        parsed = SimulationJobProgress.model_validate(progress)
+        with self._transaction(write=True) as session:
+            job = self._validate_worker_lease(session, lease, lease.world_id, lease.branch_id)
+            if job.job_type not in {"simulation.world_advance", "simulation.long_action"}:
+                raise InvalidLease("Progress updates require a simulation job.")
+            if job.status != JobStatus.RUNNING.value:
+                raise InvalidLease("Progress can only be updated while the simulation job is running.")
+            job.payload_json = {
+                **job.payload_json,
+                "simulation_progress": parsed.model_dump(mode="json"),
+            }
+            job.updated_at = utc_now()
+            return self._job_record(job)
+
+    def reserve_living_npc_prefetch_budget(self, lease, requested: int) -> int:
+        """Reserve extra living-NPC calls under this job's active writer lease."""
+
+        if type(requested) is not int or not 1 <= requested <= 3:
+            raise ValueError("A living NPC prefetch reservation must request between 1 and 3 extra calls.")
+        with self._transaction(write=True) as session:
+            job = self._validate_worker_lease(session, lease, lease.world_id, lease.branch_id)
+            if job.job_type not in {"simulation.world_advance", "simulation.long_action"}:
+                raise InvalidLease("Prefetch budget reservations require a simulation job.")
+            if job.status != JobStatus.RUNNING.value:
+                raise InvalidLease("Prefetch budget reservations require a running job.")
+            payload = dict(job.payload_json)
+            if payload.get("living_npc_prefetch_reservation") is not None:
+                raise InvalidLease("This simulation job already has an active prefetch reservation.")
+            remaining = payload.get("living_npc_prefetch_budget_remaining", 0)
+            if type(remaining) is not int or remaining < 0:
+                raise InvalidLease("The saved living NPC prefetch budget is invalid.")
+            reserved = min(requested, remaining)
+            if reserved == 0:
+                return 0
+            payload["living_npc_prefetch_budget_remaining"] = remaining - reserved
+            payload["living_npc_prefetch_reservation"] = {
+                "fencing_token": lease.fencing_token,
+                "reserved": reserved,
+                "attempted": 0,
+            }
+            job.payload_json = payload
+            job.updated_at = utc_now()
+            return reserved
+
+    def mark_living_npc_prefetch_attempt(self, lease) -> None:
+        """Count one extra model dispatch before it leaves the worker process."""
+
+        with self._transaction(write=True) as session:
+            job = self._validate_worker_lease(session, lease, lease.world_id, lease.branch_id)
+            if job.status != JobStatus.RUNNING.value:
+                raise InvalidLease("Prefetch calls require a running job.")
+            payload = dict(job.payload_json)
+            reservation = payload.get("living_npc_prefetch_reservation")
+            if not isinstance(reservation, dict) or reservation.get("fencing_token") != lease.fencing_token:
+                raise InvalidLease("The living NPC prefetch reservation is no longer active.")
+            reserved = reservation.get("reserved")
+            attempted = reservation.get("attempted")
+            if type(reserved) is not int or type(attempted) is not int or attempted >= reserved:
+                raise InvalidLease("The living NPC prefetch reservation has no remaining dispatches.")
+            payload["living_npc_prefetch_reservation"] = {**reservation, "attempted": attempted + 1}
+            job.payload_json = payload
+            job.updated_at = utc_now()
+
+    def settle_living_npc_prefetch_budget(self, lease) -> int:
+        """Refund reserved calls that never reached a model dispatch."""
+
+        with self._transaction(write=True) as session:
+            job = self._validate_worker_lease(session, lease, lease.world_id, lease.branch_id)
+            if job.status != JobStatus.RUNNING.value:
+                raise InvalidLease("Prefetch budget settlement requires a running job.")
+            payload = dict(job.payload_json)
+            reservation = payload.get("living_npc_prefetch_reservation")
+            if not isinstance(reservation, dict) or reservation.get("fencing_token") != lease.fencing_token:
+                raise InvalidLease("The living NPC prefetch reservation is no longer active.")
+            reserved = reservation.get("reserved")
+            attempted = reservation.get("attempted")
+            if (
+                type(reserved) is not int or type(attempted) is not int
+                or not 0 <= attempted <= reserved
+            ):
+                raise InvalidLease("The living NPC prefetch reservation counters are invalid.")
+            remaining = payload.get("living_npc_prefetch_budget_remaining", 0)
+            used = payload.get("living_npc_prefetch_calls_used", 0)
+            if type(remaining) is not int or type(used) is not int:
+                raise InvalidLease("The saved living NPC prefetch counters are invalid.")
+            payload["living_npc_prefetch_budget_remaining"] = remaining + reserved - attempted
+            payload["living_npc_prefetch_calls_used"] = used + attempted
+            payload.pop("living_npc_prefetch_reservation", None)
+            job.payload_json = payload
+            job.updated_at = utc_now()
+            return attempted
 
     def _consume_commitment_proceed_decision(self, session, job, payload, document, response, existing_key):
         """Persist an explicitly authorized long-action release at its commitment boundary."""
@@ -4655,7 +4760,14 @@ class WorldRepository:
             "world_id": str(new_job.world_id),
             "branch_id": str(new_job.branch_id),
             "job_type": new_job.job_type,
-            "payload": new_job.payload,
+            "payload": (
+                {
+                    key: value for key, value in new_job.payload.items()
+                    if key not in _MUTABLE_SIMULATION_JOB_PAYLOAD_KEYS
+                }
+                if new_job.job_type in {"simulation.world_advance", "simulation.long_action"}
+                else new_job.payload
+            ),
         }
         request_hash = self._hash_json(request_payload)
         try:
@@ -4769,6 +4881,22 @@ class WorldRepository:
                         and normalize_datetime(current_lease.lease_expires_at) > effective_now):
                     continue
                 next_token = (current_lease.fencing_token if current_lease is not None else 0) + 1
+                payload = dict(job.payload_json)
+                reservation = payload.get("living_npc_prefetch_reservation")
+                if isinstance(reservation, dict) and reservation.get("fencing_token") != next_token:
+                    reserved = reservation.get("reserved")
+                    attempted = reservation.get("attempted")
+                    remaining = payload.get("living_npc_prefetch_budget_remaining", 0)
+                    used = payload.get("living_npc_prefetch_calls_used", 0)
+                    if (
+                        type(reserved) is int and type(attempted) is int
+                        and 0 <= attempted <= reserved
+                        and type(remaining) is int and type(used) is int
+                    ):
+                        payload["living_npc_prefetch_budget_remaining"] = remaining + reserved - attempted
+                        payload["living_npc_prefetch_calls_used"] = used + attempted
+                        payload.pop("living_npc_prefetch_reservation", None)
+                        job.payload_json = payload
                 job.status = JobStatus.RUNNING.value
                 job.worker_id = worker_id
                 job.lease_expires_at = expires_at

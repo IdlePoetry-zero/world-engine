@@ -30,6 +30,7 @@ from world_engine.domain.reducers import apply_event, state_hash
 from world_engine.rules.contracts import RuleContext, RuleOutcome, RuleResolution
 from ..contracts import DecisionRequest, Interruption, SimulationPlan, SimulationContext, SimulationResolution
 from .shared import StaleDecisionResponse
+from .parallel import living_npc_prefetch_requests
 
 class DecisionGates:
     def _decision_gate(
@@ -194,10 +195,16 @@ class DecisionGates:
                 and actor_id != state.player_id
                 and actor_id not in context.externally_controlled_actor_ids
             ):
-                return self._empty(
+                decision_required = self._empty(
                     state, context, outcome="decision_required", reason=request.reason_code,
                     decision_requests=(request,),
                 )
+                prefetched = living_npc_prefetch_requests(
+                    state, context, request, self._scheduled_decision_request,
+                )
+                if prefetched:
+                    return decision_required.model_copy(update={"prefetch_requests": prefetched})
+                return decision_required
         events = []
         rejection_receipt = None
 

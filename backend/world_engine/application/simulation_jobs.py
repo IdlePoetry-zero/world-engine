@@ -18,6 +18,10 @@ from world_engine.domain.waypoint_opportunity_events import (
     waypoint_opportunity_event_id, waypoint_opportunity_request_id, waypoint_opportunity_visibility,
 )
 from world_engine.domain.work_shift_events import WorkShiftPaidEvent
+from world_engine.application.simulation_progress import (
+    build_simulation_job_progress_for_target,
+    initial_living_beat_run_baseline,
+)
 from world_engine.simulation import (
     LongActionPlan,
     SimulationContext,
@@ -25,7 +29,10 @@ from world_engine.simulation import (
     SimulationResolution,
     WorldAdvancePlan,
 )
-from world_engine.simulation.contracts import DecisionOption, DecisionRequest, DecisionResponse, ResolutionMetrics
+from world_engine.simulation.contracts import (
+    DecisionOption, DecisionRequest, DecisionResponse, ResolutionMetrics, SimulationJobProgress,
+)
+from world_engine.simulation.prefetch import NpcBeatPrefetchPolicy
 
 
 _NPC_REFLECTION_SOURCE_TYPES = frozenset({
@@ -35,9 +42,10 @@ _NPC_REFLECTION_SOURCE_TYPES = frozenset({
 
 
 class SimulationJobs:
-    def __init__(self, repository, engine=None):
+    def __init__(self, repository, engine=None, *, prefetch_policy: NpcBeatPrefetchPolicy | None = None):
         self.repository = repository
         self.engine = engine if engine is not None else SimulationEngine()
+        self.prefetch_policy = prefetch_policy or NpcBeatPrefetchPolicy.from_environment()
         self._borrow_simulation_input = getattr(repository, "borrow_simulation_input", None) if engine is None else None
 
     def enqueue(self, scope, world_id, branch_id, plan, *, idempotency_key, speed, depth,
@@ -66,9 +74,52 @@ class SimulationJobs:
             job_type = "simulation.long_action"
         else:
             raise TypeError("SimulationJobs requires a validated LongActionPlan or WorldAdvancePlan.")
+        existing = self.repository.find_job_by_key(scope, world_id, branch_id, idempotency_key)
         payload = {"plan": plan.model_dump(mode="json"), "speed": speed, "depth": depth,
                    "initial_state_version": view.branch.state_version}
-        existing = self.repository.find_job_by_key(scope, world_id, branch_id, idempotency_key)
+        prefetch_eligible = (
+            self.prefetch_policy.enabled
+            and self.prefetch_policy.max_total_prefetch_calls > 0
+            and not plan.stop_conditions
+            and not (
+                isinstance(plan, LongActionPlan)
+                and (plan.travel_itinerary is not None or plan.exploration is not None)
+            )
+        )
+        payload["living_npc_prefetch_budget_remaining"] = (
+            self.prefetch_policy.max_total_prefetch_calls if prefetch_eligible else 0
+        )
+        payload["living_npc_prefetch_calls_used"] = 0
+        if prefetch_eligible and existing is None:
+            payload["living_npc_prefetch_horizon_tick"] = min(
+                plan.target_tick,
+                view.state.current_tick + self.prefetch_policy.max_window_days * view.state.calendar.day_seconds,
+            )
+        elif existing is not None:
+            payload["living_npc_prefetch_budget_remaining"] = existing.payload.get(
+                "living_npc_prefetch_budget_remaining", 0,
+            )
+            payload["living_npc_prefetch_calls_used"] = existing.payload.get(
+                "living_npc_prefetch_calls_used", 0,
+            )
+            if "living_npc_prefetch_horizon_tick" in existing.payload:
+                payload["living_npc_prefetch_horizon_tick"] = existing.payload[
+                    "living_npc_prefetch_horizon_tick"
+                ]
+            else:
+                payload.pop("living_npc_prefetch_horizon_tick", None)
+        if existing is None:
+            baseline = initial_living_beat_run_baseline(view.state)
+            payload["living_npc_beat_run_baseline"] = baseline
+            payload["simulation_progress"] = build_simulation_job_progress_for_target(
+                view.state, target_tick=plan.target_tick, stage="replaying", baseline=baseline,
+            ).model_dump(mode="json")
+        else:
+            for key in ("living_npc_beat_run_baseline", "simulation_progress"):
+                if key in existing.payload:
+                    payload[key] = existing.payload[key]
+                else:
+                    payload.pop(key, None)
         profile = execution_profile(SpeedProfile(speed), DepthProfile(depth)) if existing is None else None
         if profile is not None:
             payload["npc_reflection_mode"] = profile.reflection_mode
@@ -98,6 +149,46 @@ class SimulationJobs:
         if not isinstance(plan, WorldAdvancePlan):
             raise TypeError("enqueue_world_advance requires a WorldAdvancePlan.")
         return self.enqueue(scope, world_id, branch_id, plan, **kwargs)
+
+    def update_progress(self, scope, lease, *, stage: str):
+        """Persist a public progress checkpoint while the worker holds its lease."""
+
+        job = self.repository.read_job(scope, lease.job_id)
+        if job.job_type not in {"simulation.long_action", "simulation.world_advance"}:
+            raise Conflict("Progress updates require a simulation job.")
+        read_state = self._borrow_simulation_input or self.repository.read_world
+        view = read_state(scope, lease.world_id, lease.branch_id)
+        raw_plan = job.payload.get("plan", {})
+        target_tick = job.payload.get("effective_travel_target_tick", raw_plan.get("target_tick"))
+        if type(target_tick) is not int:
+            raise Conflict("The simulation job has no exact progress horizon.")
+        baseline = job.payload.get("living_npc_beat_run_baseline", {})
+        progress = build_simulation_job_progress_for_target(
+            view.state, target_tick=target_tick, stage=stage, baseline=baseline,
+        )
+        self.repository.update_job_progress(lease, progress)
+        return progress
+
+    def update_progress_stage(self, scope, lease, *, stage: str):
+        """Change only the visible worker phase, retaining the last exact counts."""
+
+        job = self.repository.read_job(scope, lease.job_id)
+        raw = job.payload.get("simulation_progress")
+        if raw is None:
+            return self.update_progress(scope, lease, stage=stage)
+        progress = SimulationJobProgress.model_validate(raw).model_copy(update={"stage": stage})
+        self.repository.update_job_progress(lease, progress)
+        return progress
+
+    def reserve_prefetch_budget(self, lease, *, requested: int) -> int:
+        """Atomically reserve only extra model calls from this job's remaining budget."""
+
+        return self.repository.reserve_living_npc_prefetch_budget(lease, requested)
+
+    def settle_prefetch_budget(self, lease) -> int:
+        """Record dispatched calls and return any unspent reservation to the job."""
+
+        return self.repository.settle_living_npc_prefetch_budget(lease)
 
     def advance(self, scope, lease, *, model_decision=None) -> SimulationResolution | JobRecord:
         job = self.repository.read_job(scope, lease.job_id)
@@ -336,6 +427,22 @@ class SimulationJobs:
             allow_npc_routine_mobility=view.world.owner_id == scope.user_id,
             work_job_id=job.job_id if isinstance(plan, LongActionPlan) and plan.work_schedule is not None else None,
             decision_responses=(decision,) if decision is not None else (),
+            living_npc_prefetch_limit=(
+                min(
+                    self.prefetch_policy.max_batch_size,
+                    max(0, job.payload.get("living_npc_prefetch_budget_remaining", 0)) + 1,
+                )
+                if self.prefetch_policy.enabled
+                and not plan.stop_conditions
+                and not (
+                    isinstance(plan, LongActionPlan)
+                    and (plan.travel_itinerary is not None or plan.exploration is not None)
+                )
+                and type(job.payload.get("living_npc_prefetch_budget_remaining", 0)) is int
+                and job.payload.get("living_npc_prefetch_budget_remaining", 0) > 0
+                else 0
+            ),
+            living_npc_prefetch_horizon_tick=job.payload.get("living_npc_prefetch_horizon_tick"),
             handled_commitment_ticks=frozenset(raw_handled_commitment_ticks),
             causal_death_event_ids=causal_deaths,
             journey_resolution_receipts=journey_receipts,
@@ -471,6 +578,15 @@ class SimulationJobs:
                 correlation_id=job.job_id,
                 payload=command_payload,
             ), resolution.events, **commit_kwargs)
+        progress = None
+        progress_stage = (
+            "waiting_player_authorization" if status is JobStatus.WAITING_INPUT else "replaying"
+        )
+        try:
+            progress = self.update_progress(scope, lease, stage=progress_stage)
+        except InvalidLease:
+            # Some established stop paths finish the job inside commit_command.
+            pass
         if status is JobStatus.SUCCEEDED and capture_npc_reflection:
             updated_job = self.repository.read_job(scope, job.job_id)
             if updated_job.payload.get("pending_npc_reflection") is not None:
@@ -495,6 +611,8 @@ class SimulationJobs:
                 return resolution.model_copy(update={"outcome": "advanced", "continuation": plan})
         if status is not None:
             result_fields = resolution.model_dump(mode="json", exclude={"events"})
+            if progress is not None:
+                result_fields["simulation_progress"] = progress.model_dump(mode="json")
             if status is JobStatus.PAUSED and resolution.interruption is not None:
                 result_fields["reason_code"] = resolution.interruption.reason_code
             if itinerary is not None and status is JobStatus.SUCCEEDED:

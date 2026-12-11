@@ -42,12 +42,15 @@ from world_engine.application.media_jobs import MediaJobWorker
 from world_engine.application.simulation_jobs import SimulationJobs
 from world_engine.domain.ambient_events import AMBIENT_EVENT_HANDLER
 from world_engine.domain.macro_evolution import MACRO_EVOLUTION_BEAT_HANDLER
-from world_engine.application.worker_lease import resolve_under_lease, safe_failure_trace
+from world_engine.application.worker_lease import (
+    resolve_many_under_lease, resolve_under_lease, safe_failure_trace,
+)
 from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER
 from world_engine.rules.contracts import ACTION_INTENT_ADAPTER, RuleContext
 from world_engine.rules.engine import RuleEngine
 from world_engine.domain.models import AccessScope
 from world_engine.domain.errors import Conflict, InvalidLease, StorageBusy
+from world_engine.simulation.windows.shared import StaleDecisionResponse
 from world_engine.domain.models import JobStatus
 from world_engine.storage.database import Database
 from world_engine.storage.repository import WorldRepository
@@ -261,6 +264,12 @@ def build_application(*, data_directory: Path | None = None, catalog=None, port:
                         pass
                     raise
 
+            async def resolve_prefetched_model_decision(lease, decision):
+                job = await asyncio.to_thread(worlds.repository.read_job, identity, lease.job_id)
+                return await _invoke_worker_model_decision(
+                    operations, worlds.repository, identity, lease, job, decision,
+                )
+
             async def advance_simulation(lease, *, model_decision=None):
                 while True:
                     try:
@@ -274,6 +283,237 @@ def build_application(*, data_directory: Path | None = None, catalog=None, port:
                             continue
                         raise
 
+            async def commit_prefetched_decisions(lease, first_outcome):
+                initial_requests = tuple(getattr(first_outcome, "decision_requests", ()))
+                extras = tuple(getattr(first_outcome, "prefetch_requests", ()))
+                if (
+                    len(initial_requests) != 1
+                    or initial_requests[0].kind != LIVING_NPC_BEAT_HANDLER
+                    or not extras
+                    or not jobs.prefetch_policy.enabled
+                ):
+                    return lease, first_outcome
+                requested_extras = extras[: jobs.prefetch_policy.max_batch_size - 1]
+                reserved = await asyncio.to_thread(
+                    jobs.reserve_prefetch_budget, lease, requested=len(requested_extras),
+                )
+                if reserved == 0:
+                    return lease, first_outcome
+                requests = (initial_requests[0], *requested_extras[:reserved])
+                await asyncio.to_thread(jobs.update_progress_stage, identity, lease, stage="waiting_model_decision")
+                lease_ref = [lease]
+                started = time.perf_counter()
+                try:
+                    lease, responses = await resolve_many_under_lease(
+                        lease,
+                        requests,
+                        resolve_prefetched_model_decision,
+                        worlds.repository.renew_job,
+                        concurrency=jobs.prefetch_policy.max_concurrency,
+                        seconds=120,
+                        deadline_seconds=jobs.prefetch_policy.deadline_seconds,
+                        on_renew=lambda renewed: lease_ref.__setitem__(0, renewed),
+                    )
+                except (StorageBusy, InvalidLease):
+                    lease = lease_ref[0]
+                    try:
+                        await asyncio.to_thread(jobs.settle_prefetch_budget, lease)
+                    except InvalidLease:
+                        pass
+                    raise
+                except StaleDecisionResponse:
+                    lease = lease_ref[0]
+                    attempted = await asyncio.to_thread(jobs.settle_prefetch_budget, lease)
+                    logging.getLogger(__name__).info(
+                        "Living NPC prefetch requests=%d attempts=%d hits=0 discarded=%d reason=stale_checkpoint elapsed_ms=%.0f",
+                        reserved, attempted, attempted, (time.perf_counter() - started) * 1000,
+                    )
+                    return lease, await advance_simulation(lease)
+                except Exception as error:
+                    lease = lease_ref[0]
+                    attempted = await asyncio.to_thread(jobs.settle_prefetch_budget, lease)
+                    logging.getLogger(__name__).info(
+                        "Living NPC prefetch requests=%d attempts=%d hits=0 discarded=%d reason=provider_error elapsed_ms=%.0f",
+                        reserved, attempted, attempted, (time.perf_counter() - started) * 1000,
+                    )
+                    timed_out = isinstance(error, TimeoutError) or (
+                        isinstance(error, ProviderError) and error.code is ProviderErrorCode.TIMEOUT
+                    )
+                    reason = "MODEL_DECISION_TIMEOUT" if timed_out else "MODEL_DECISION_UNAVAILABLE"
+                    try:
+                        await asyncio.to_thread(
+                            worlds.repository.finish_job,
+                            lease,
+                            JobStatus.PAUSED,
+                            result={
+                                "error": reason,
+                                "request_ids": [str(request.request_id) for request in requests],
+                            },
+                        )
+                    except InvalidLease:
+                        pass
+                    raise
+
+                attempted = await asyncio.to_thread(jobs.settle_prefetch_budget, lease)
+                outcome = first_outcome
+                hits = 0
+                context_misses = 0
+                reason = "completed"
+                for index, (requested, answer) in enumerate(zip(requests, responses, strict=True)):
+                    invalid_answer = isinstance(answer, BaseException)
+                    if not invalid_answer and (
+                        answer.request_id != requested.request_id
+                        or answer.state_version != requested.state_version
+                        or answer.at_tick != requested.at_tick
+                    ):
+                        invalid_answer = True
+                    if index == 0 and invalid_answer:
+                        logging.getLogger(__name__).info(
+                            "Living NPC prefetch requests=%d attempts=%d hits=0 discarded=%d reason=current_request_fallback elapsed_ms=%.0f",
+                            reserved, attempted, attempted, (time.perf_counter() - started) * 1000,
+                        )
+                        await asyncio.to_thread(
+                            jobs.update_progress_stage, identity, lease, stage="waiting_model_decision",
+                        )
+                        lease, serial_answer = await resolve_under_lease(
+                            lease, initial_requests[0], resolve_model_decision,
+                            worlds.repository.renew_job,
+                        )
+                        await asyncio.to_thread(
+                            jobs.update_progress_stage, identity, lease, stage="replaying",
+                        )
+                        return lease, await advance_simulation(lease, model_decision=serial_answer)
+                    if index:
+                        previous_checkpoint = None
+                        while True:
+                            outcome = await advance_simulation(lease)
+                            if getattr(outcome, "decision_requests", ()):
+                                break
+                            if getattr(outcome, "outcome", None) != "advanced":
+                                logging.getLogger(__name__).info(
+                                    "Living NPC prefetch requests=%d attempts=%d hits=%d discarded=%d context_misses=%d reason=job_stopped elapsed_ms=%.0f",
+                                    reserved, attempted, hits, attempted - hits, context_misses,
+                                    (time.perf_counter() - started) * 1000,
+                                )
+                                return lease, outcome
+                            projected_view = await asyncio.to_thread(
+                                worlds.repository.borrow_simulation_input,
+                                identity, lease.world_id, lease.branch_id,
+                            )
+                            projected_schedule = next(
+                                (row for row in projected_view.state.scheduled_events
+                                 if row.id == requested.causal_subject_id),
+                                None,
+                            )
+                            if (
+                                projected_view.state.current_tick > requested.at_tick
+                                or projected_schedule is None
+                                or projected_schedule.status != "queued"
+                                or projected_schedule.due_tick != requested.at_tick
+                            ):
+                                logging.getLogger(__name__).info(
+                                    "Living NPC prefetch requests=%d attempts=%d hits=%d discarded=%d context_misses=%d reason=boundary_passed elapsed_ms=%.0f",
+                                    reserved, attempted, hits, attempted - hits, context_misses,
+                                    (time.perf_counter() - started) * 1000,
+                                )
+                                return lease, outcome
+                            checkpoint = (projected_view.branch.state_version, projected_view.state.current_tick)
+                            if checkpoint == previous_checkpoint:
+                                logging.getLogger(__name__).info(
+                                    "Living NPC prefetch requests=%d attempts=%d hits=%d discarded=%d context_misses=%d reason=boundary_not_progressing elapsed_ms=%.0f",
+                                    reserved, attempted, hits, attempted - hits, context_misses,
+                                    (time.perf_counter() - started) * 1000,
+                                )
+                                return lease, outcome
+                            previous_checkpoint = checkpoint
+                        current_request = outcome.decision_requests[0]
+                        if (
+                            invalid_answer
+                            or current_request.kind != LIVING_NPC_BEAT_HANDLER
+                            or current_request.causal_subject_id != requested.causal_subject_id
+                            or current_request.actor_id != requested.actor_id
+                            or current_request.at_tick != requested.at_tick
+                        ):
+                            if current_request.decision_owner == "model" and current_request.options:
+                                if invalid_answer:
+                                    reason = "prefetch_error_fallback"
+                                await asyncio.to_thread(
+                                    jobs.update_progress_stage, identity, lease, stage="waiting_model_decision",
+                                )
+                                lease, serial_answer = await resolve_under_lease(
+                                    lease, current_request, resolve_model_decision,
+                                    worlds.repository.renew_job,
+                                )
+                                await asyncio.to_thread(
+                                    jobs.update_progress_stage, identity, lease, stage="replaying",
+                                )
+                                logging.getLogger(__name__).info(
+                                    "Living NPC prefetch requests=%d attempts=%d hits=%d discarded=%d context_misses=%d reason=%s elapsed_ms=%.0f",
+                                    reserved, attempted, hits, attempted - hits, context_misses, reason,
+                                    (time.perf_counter() - started) * 1000,
+                                )
+                                return lease, await advance_simulation(lease, model_decision=serial_answer)
+                            return lease, outcome
+
+                        view, controlled = await asyncio.gather(
+                            asyncio.to_thread(
+                                worlds.repository.read_world, identity, lease.world_id, lease.branch_id,
+                            ),
+                            asyncio.to_thread(
+                                worlds.repository.world_actor_control_ids, identity, lease.world_id,
+                            ),
+                        )
+                        schedule_id = requested.causal_subject_id
+                        schedule = next(
+                            (row for row in view.state.scheduled_events if row.id == schedule_id), None,
+                        )
+                        from world_engine.application.living_world_host import living_npc_prefetch_is_compatible
+
+                        if schedule is None or not living_npc_prefetch_is_compatible(
+                            view.state, schedule, controlled, answer,
+                        ):
+                            # Discard the rest of this snapshot's results and recalculate serially.
+                            context_misses += 1
+                            await asyncio.to_thread(
+                                jobs.update_progress_stage, identity, lease, stage="waiting_model_decision",
+                            )
+                            lease, serial_answer = await resolve_under_lease(
+                                lease, current_request, resolve_model_decision,
+                                worlds.repository.renew_job,
+                            )
+                            await asyncio.to_thread(
+                                jobs.update_progress_stage, identity, lease, stage="replaying",
+                            )
+                            logging.getLogger(__name__).info(
+                                "Living NPC prefetch requests=%d attempts=%d hits=%d discarded=%d context_misses=%d reason=context_changed elapsed_ms=%.0f",
+                                reserved, attempted, hits, attempted - hits, context_misses,
+                                (time.perf_counter() - started) * 1000,
+                            )
+                            return lease, await advance_simulation(lease, model_decision=serial_answer)
+                        answer = answer.model_copy(update={
+                            "request_id": current_request.request_id,
+                            "state_version": current_request.state_version,
+                            "at_tick": current_request.at_tick,
+                            "living_npc_state_hash": view.state_hash,
+                        })
+                        hits += 1
+
+                    await asyncio.to_thread(jobs.update_progress_stage, identity, lease, stage="replaying")
+                    outcome = await advance_simulation(lease, model_decision=answer)
+                    if getattr(outcome, "outcome", None) != "advanced":
+                        logging.getLogger(__name__).info(
+                            "Living NPC prefetch requests=%d attempts=%d hits=%d discarded=%d context_misses=%d reason=job_stopped elapsed_ms=%.0f",
+                            reserved, attempted, hits, attempted - hits, context_misses,
+                            (time.perf_counter() - started) * 1000,
+                        )
+                        return lease, outcome
+                logging.getLogger(__name__).info(
+                    "Living NPC prefetch requests=%d attempts=%d hits=%d discarded=%d context_misses=%d reason=completed elapsed_ms=%.0f",
+                    reserved, attempted, hits, attempted - hits, context_misses,
+                    (time.perf_counter() - started) * 1000,
+                )
+                return lease, outcome
+
             async def run_jobs():
                 while not stop.is_set():
                     lease = None
@@ -283,21 +523,52 @@ def build_application(*, data_directory: Path | None = None, catalog=None, port:
                             job_types=("simulation.long_action", "simulation.world_advance"), lease_seconds=120,
                         )
                         renew_at = time.monotonic() + 60 if lease is not None else None
+                        progress_initialized = False
                         while lease is not None and not stop.is_set():
                             if renew_at is not None and time.monotonic() >= renew_at:
                                 lease = await asyncio.to_thread(worlds.repository.renew_job, lease, lease_seconds=120)
                                 renew_at = time.monotonic() + 60
+                            if not progress_initialized:
+                                await asyncio.to_thread(jobs.update_progress, identity, lease, stage="replaying")
+                                progress_initialized = True
                             outcome = await advance_simulation(lease)
                             pending = getattr(outcome, "decision_requests", ())
                             if (len(pending) == 1 and not outcome.events
                                 and pending[0].decision_owner == "model"
                                 and (pending[0].kind == "npc.plan_review" or pending[0].options)):
-                                lease = await asyncio.to_thread(worlds.repository.renew_job, lease, lease_seconds=120)
-                                renew_at = time.monotonic() + 60
-                                lease, answer = await resolve_under_lease(
-                                    lease, pending[0], resolve_model_decision, worlds.repository.renew_job,
-                                )
-                                outcome = await advance_simulation(lease, model_decision=answer)
+                                if (
+                                    pending[0].kind == LIVING_NPC_BEAT_HANDLER
+                                    and getattr(outcome, "prefetch_requests", ())
+                                    and jobs.prefetch_policy.enabled
+                                ):
+                                    lease, outcome = await commit_prefetched_decisions(lease, outcome)
+                                pending_after_prefetch = getattr(outcome, "decision_requests", ())
+                                if (
+                                    len(pending_after_prefetch) == 1
+                                    and not getattr(outcome, "events", ())
+                                    and pending_after_prefetch[0].decision_owner == "model"
+                                    and pending_after_prefetch[0].options
+                                ):
+                                    await asyncio.to_thread(
+                                        jobs.update_progress_stage, identity, lease, stage="waiting_model_decision",
+                                    )
+                                    lease = await asyncio.to_thread(
+                                        worlds.repository.renew_job, lease, lease_seconds=120,
+                                    )
+                                    renew_at = time.monotonic() + 60
+                                    lease, answer = await resolve_under_lease(
+                                        lease, pending_after_prefetch[0], resolve_model_decision, worlds.repository.renew_job,
+                                    )
+                                    await asyncio.to_thread(
+                                        jobs.update_progress_stage, identity, lease, stage="replaying",
+                                    )
+                                    outcome = await advance_simulation(lease, model_decision=answer)
+                            if (
+                                getattr(outcome, "outcome", None) == "decision_required"
+                                and len(getattr(outcome, "decision_requests", ())) == 1
+                                and outcome.decision_requests[0].decision_owner == "model"
+                            ):
+                                continue
                             if getattr(outcome, "outcome", None) != "advanced":
                                 break
                     except InvalidLease:

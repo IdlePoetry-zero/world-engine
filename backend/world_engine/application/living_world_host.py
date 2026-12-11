@@ -10,6 +10,7 @@ Both hosts mirror `ambient_event_host.py`:
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import json
 import logging
 from typing import Any, Literal
@@ -22,6 +23,7 @@ from world_engine.application.open_action_adjudicator import (
     OpenActionAdjudicator,
     build_open_action_context,
 )
+from world_engine.application.npc_continuation_context import build_npc_continuation_context
 from world_engine.application.worker_lease import safe_failure_trace
 from world_engine.domain.macro_evolution import (
     MACRO_EVOLUTION_BEAT_HANDLER,
@@ -35,7 +37,9 @@ from world_engine.domain.macro_evolution import (
     RumorNote,
     WorldPulseNote,
 )
-from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER
+from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER, LIVING_NPC_BEAT_VERSION
+from world_engine.domain.reducers import state_hash
+from world_engine.simulation.windows.shared import _PHASE_ORDER
 from world_engine.domain.world_constraints import read_world_constraints
 from world_engine.simulation.contracts import DecisionResponse
 from world_engine.simulation.engine import StaleDecisionResponse
@@ -87,26 +91,65 @@ _MACRO_DIRECTOR_SYSTEM_PROMPT = (
 
 
 async def invoke_living_npc_beat(operations, repository, scope, lease, job, decision) -> DecisionResponse:
+    is_prefetch = getattr(decision, "is_living_npc_prefetch", False) is True
     view, controlled = await asyncio.gather(
         asyncio.to_thread(repository.read_world, scope, lease.world_id, lease.branch_id),
         asyncio.to_thread(repository.world_actor_control_ids, scope, lease.world_id),
     )
+    schedule = next((row for row in view.state.scheduled_events if row.id == decision.causal_subject_id), None)
     if (
         view.world.owner_id != scope.user_id
         or job.job_id != lease.job_id
         or decision.kind != LIVING_NPC_BEAT_HANDLER
-        or (view.branch.state_version, view.state.current_tick) != (decision.state_version, decision.at_tick)
+        or view.branch.state_version != decision.state_version
+        or (
+            view.state.current_tick != decision.at_tick
+            and not is_prefetch
+        )
     ):
         raise StaleDecisionResponse("The living NPC beat no longer matches its authorized checkpoint.")
-    schedule = next((row for row in view.state.scheduled_events if row.id == decision.causal_subject_id), None)
-    if schedule is None or schedule.handler_id != LIVING_NPC_BEAT_HANDLER or schedule.due_tick != decision.at_tick:
+    if (
+        schedule is None or schedule.status != "queued"
+        or schedule.handler_id != LIVING_NPC_BEAT_HANDLER
+        or schedule.due_tick != decision.at_tick
+    ):
         raise StaleDecisionResponse("The living NPC beat has no current schedule.")
+
+    decision_state = view.state
+    if is_prefetch:
+        saved_plan = job.payload.get("plan", {})
+        horizon = job.payload.get("living_npc_prefetch_horizon_tick")
+        if (
+            view.state.current_tick > decision.at_tick
+            or type(horizon) is not int
+            or decision.at_tick > horizon
+            or not isinstance(saved_plan, dict)
+            or saved_plan.get("stop_conditions")
+            or not _living_npc_prefetch_boundary_is_safe(
+                view.state, schedule, controlled, decision.at_tick,
+            )
+        ):
+            return DecisionResponse(
+                request_id=decision.request_id,
+                state_version=decision.state_version,
+                at_tick=decision.at_tick,
+                source="policy",
+                option_id="living_npc",
+                explanation="Future living NPC prefetch was no longer eligible.",
+                living_npc_decision="defer",
+                living_npc_state_hash=view.state_hash,
+            )
+        if decision.at_tick > view.state.current_tick:
+            decision_state = view.state.model_copy(update={"current_tick": decision.at_tick})
+    elif view.state.current_tick != decision.at_tick:
+        raise StaleDecisionResponse("The living NPC beat no longer matches its authorized checkpoint.")
+
     actor_id = UUID(str(schedule.payload["actor_id"]))
-    actor = view.state.entities.get(actor_id)
+    actor = decision_state.entities.get(actor_id)
     if (
         actor is None
         or actor.status != "active"
-        or actor_id == view.state.player_id
+        or actor_id == decision_state.player_id
         or actor_id in controlled
     ):
         return DecisionResponse(
@@ -117,14 +160,19 @@ async def invoke_living_npc_beat(operations, repository, scope, lease, job, deci
             option_id="living_npc",
             explanation="Actor unavailable or user-controlled.",
             living_npc_decision="defer",
-            living_npc_state_hash=view.state_hash,
+            living_npc_state_hash=state_hash(decision_state),
         )
 
-    context = build_open_action_context(view.state, actor_id)
+    context = build_open_action_context(decision_state, actor_id)
     allow_group = bool(schedule.payload.get("allow_group_scene", True))
-    controlled_ids = {str(value) for value in (*controlled, view.state.player_id)}
+    controlled_ids = {str(value) for value in (*controlled, decision_state.player_id)}
     use_group_scene = allow_group and any(person["id"] not in controlled_ids for person in context["co_located_people"])
+    context_hash = _living_npc_context_hash(
+        decision_state, actor_id, context, use_group_scene, schedule=schedule,
+    )
     adjudicator = OpenActionAdjudicator(operations)
+    if is_prefetch:
+        await asyncio.to_thread(repository.mark_living_npc_prefetch_attempt, lease)
     try:
         trace = TraceContext(
             request_id=str(decision.request_id),
@@ -134,17 +182,19 @@ async def invoke_living_npc_beat(operations, repository, scope, lease, job, deci
         )
         if use_group_scene:
             envelope = await adjudicator.propose_group_scene_action(
-                scope, view.state, actor_id, trace=trace, prepared_context=context,
+                scope, decision_state, actor_id, trace=trace, prepared_context=context,
             )
         else:
             envelope = await adjudicator.propose_key_npc_action(
-                scope, view.state, actor_id, trace=trace, prepared_context=context,
+                scope, decision_state, actor_id, trace=trace, prepared_context=context,
             )
     except Exception as error:
         logging.getLogger(__name__).warning(
             "Deferred world decision kind=%s request=%s job=%s type=%s frames=%s",
             decision.kind, decision.request_id, lease.job_id, type(error).__name__, safe_failure_trace(error),
         )
+        if is_prefetch:
+            raise
         return DecisionResponse(
             request_id=decision.request_id,
             state_version=decision.state_version,
@@ -153,7 +203,8 @@ async def invoke_living_npc_beat(operations, repository, scope, lease, job, deci
             option_id="living_npc",
             explanation="Model unavailable for living NPC beat; deferred safely.",
             living_npc_decision="defer",
-            living_npc_state_hash=view.state_hash,
+            living_npc_state_hash=state_hash(decision_state),
+            living_npc_context_hash=context_hash,
         )
 
     if envelope.decision == "travel":
@@ -168,7 +219,8 @@ async def invoke_living_npc_beat(operations, repository, scope, lease, job, deci
                 option_id="living_npc",
                 explanation="Travel destination not directly reachable; deferred safely.",
                 living_npc_decision="defer",
-                living_npc_state_hash=view.state_hash,
+                living_npc_state_hash=state_hash(decision_state),
+                living_npc_context_hash=context_hash,
             )
         source_rows = ((context.get("location") or {}).get("macro_atmosphere") or {}).get(
             "carried_rumor_sources", [],
@@ -189,14 +241,16 @@ async def invoke_living_npc_beat(operations, repository, scope, lease, job, deci
             living_npc_carried_rumor_source_id=(
                 envelope.carried_rumor_source_id if source is not None else None
             ),
-            living_npc_state_hash=view.state_hash,
+            living_npc_state_hash=state_hash(decision_state),
+            living_npc_context_hash=context_hash,
         )
 
     if envelope.intent and any(str(value) in controlled_ids for value in envelope.intent.participant_ids):
         return DecisionResponse(
             request_id=decision.request_id, state_version=decision.state_version, at_tick=decision.at_tick,
             source="policy", option_id="living_npc", explanation="A player-controlled participant must choose to join.",
-            living_npc_decision="defer", living_npc_state_hash=view.state_hash,
+            living_npc_decision="defer", living_npc_state_hash=state_hash(decision_state),
+            living_npc_context_hash=context_hash,
         )
     return DecisionResponse(
         request_id=decision.request_id,
@@ -211,8 +265,118 @@ async def invoke_living_npc_beat(operations, repository, scope, lease, job, deci
             if envelope.decision == "execute" and envelope.intent is not None
             else None
         ),
-        living_npc_state_hash=view.state_hash,
+        living_npc_state_hash=state_hash(decision_state),
+        living_npc_context_hash=context_hash,
     )
+
+
+def living_npc_prefetch_is_compatible(state, schedule, controlled_ids, response) -> bool:
+    """Check whether a same-snapshot result still sees identical decision inputs."""
+
+    if (
+        response.living_npc_context_hash is None
+        or schedule.status != "queued"
+        or schedule.handler_id != LIVING_NPC_BEAT_HANDLER
+        or schedule.due_tick != state.current_tick
+    ):
+        return False
+    try:
+        actor_id = UUID(str(schedule.payload["actor_id"]))
+    except (KeyError, TypeError, ValueError):
+        return False
+    actor = state.entities.get(actor_id)
+    if (
+        actor is None
+        or actor.status != "active"
+        or actor.id == state.player_id
+        or actor.id in controlled_ids
+        or actor.location_id is None
+    ):
+        return False
+    place = state.entities.get(actor.location_id)
+    if place is None or place.kind not in {"place", "location"} or place.status != "active":
+        return False
+    raw_life = actor.components.get("life")
+    if isinstance(raw_life, dict) and raw_life.get("lifespan_ticks") is not None:
+        try:
+            expires_tick = int(raw_life["birth_tick"]) + int(raw_life["lifespan_ticks"])
+        except (KeyError, TypeError, ValueError):
+            return False
+        if expires_tick < state.current_tick:
+            return False
+    context = build_open_action_context(state, actor_id)
+    allow_group = bool(schedule.payload.get("allow_group_scene", True))
+    controlled = {str(value) for value in (*controlled_ids, state.player_id)}
+    use_group_scene = allow_group and any(person["id"] not in controlled for person in context["co_located_people"])
+    return response.living_npc_context_hash == _living_npc_context_hash(
+        state, actor_id, context, use_group_scene, schedule=schedule,
+    )
+
+
+def _living_npc_prefetch_boundary_is_safe(state, candidate, controlled_ids, at_tick: int) -> bool:
+    """Verify no queued non-beat boundary or controlled actor precedes a forecast."""
+
+    queued = sorted(
+        (
+            row for row in state.scheduled_events
+            if row.status == "queued" and state.current_tick <= row.due_tick <= at_tick
+        ),
+        key=lambda row: (row.due_tick, _PHASE_ORDER[row.phase], row.priority, str(row.id)),
+    )
+    candidate_index = next((index for index, row in enumerate(queued) if row.id == candidate.id), None)
+    if candidate_index is None:
+        return False
+    actors: set[UUID] = set()
+    places: set[UUID] = set()
+    for row in queued[:candidate_index + 1]:
+        if (
+            row.handler_id != LIVING_NPC_BEAT_HANDLER
+            or row.handler_version != LIVING_NPC_BEAT_VERSION
+            or row.phase != "decision"
+            or row.dependencies
+        ):
+            return False
+        try:
+            actor_id = UUID(str(row.payload["actor_id"]))
+        except (KeyError, TypeError, ValueError):
+            return False
+        actor = state.entities.get(actor_id)
+        if (
+            actor is None or actor.kind not in {"character", "person"}
+            or actor.status != "active" or actor.id == state.player_id
+            or actor.id in controlled_ids or actor.location_id is None
+        ):
+            return False
+        place = state.entities.get(actor.location_id)
+        if (
+            place is None or place.kind not in {"place", "location"}
+            or place.status != "active" or actor.id in actors or place.id in places
+        ):
+            return False
+        raw_life = actor.components.get("life")
+        if isinstance(raw_life, dict) and raw_life.get("lifespan_ticks") is not None:
+            try:
+                expires_tick = int(raw_life["birth_tick"]) + int(raw_life["lifespan_ticks"])
+            except (KeyError, TypeError, ValueError):
+                return False
+            if expires_tick < at_tick:
+                return False
+        actors.add(actor.id)
+        places.add(place.id)
+    return True
+
+
+def _living_npc_context_hash(
+    state, actor_id: UUID, context: dict[str, Any], use_group_scene: bool, *, schedule=None,
+) -> str:
+    payload = {
+        "decision_mode": "group_scene" if use_group_scene else "key_npc",
+        "scene_context": context,
+        "continuation_context": build_npc_continuation_context(state, actor_id),
+        "schedule_checkpoint": schedule.model_dump(mode="json") if schedule is not None else None,
+    }
+    canonical = json.dumps(payload, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
+    return hashlib.sha256(canonical.encode("utf-8")).hexdigest()
 
 
 async def invoke_macro_evolution_beat(operations, repository, scope, lease, job, decision) -> DecisionResponse:

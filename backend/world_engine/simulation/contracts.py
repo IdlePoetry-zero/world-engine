@@ -299,6 +299,7 @@ class DecisionRequest(FrozenModel):
     reason_code: str = Field(min_length=1, max_length=120)
     options: tuple[DecisionOption, ...] = Field(default=(), max_length=64)
     evidence_ids: tuple[UUID, ...] = Field(default=(), max_length=1000)
+    is_living_npc_prefetch: StrictBool = Field(default=False, exclude=True)
 
 
 class DecisionResponse(FrozenModel):
@@ -341,6 +342,9 @@ class DecisionResponse(FrozenModel):
     )
     living_npc_carried_rumor_source_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     living_npc_state_hash: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda value: value is None)
+    living_npc_context_hash: str | None = Field(
+        default=None, pattern=r"^[0-9a-f]{64}$", exclude_if=lambda value: value is None,
+    )
     macro_evolution_decision: Literal["record", "defer"] | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
@@ -458,6 +462,10 @@ class SimulationContext(FrozenModel):
         default=None, ge=1, le=2**31 - 1, exclude_if=lambda value: value is None,
     )
     decision_responses: tuple[DecisionResponse, ...] = Field(default=(), max_length=64)
+    living_npc_prefetch_limit: StrictInt = Field(default=0, ge=0, le=4, exclude=True)
+    living_npc_prefetch_horizon_tick: StrictInt | None = Field(
+        default=None, ge=-(2**63), le=2**63 - 1, exclude=True,
+    )
     handled_commitment_ticks: frozenset[StrictInt] = Field(
         default_factory=frozenset, exclude_if=lambda value: not value,
     )
@@ -520,12 +528,23 @@ class ResolutionMetrics(FrozenModel):
     )
 
 
+class SimulationJobProgress(FrozenModel):
+    current_tick: str = Field(pattern=r"^-?(0|[1-9][0-9]*)$")
+    current_date: str = Field(min_length=1, max_length=120)
+    processed_beats: StrictInt = Field(ge=0)
+    pending_beats: StrictInt = Field(ge=0)
+    stage: Literal[
+        "waiting_model_decision", "replaying", "waiting_player_authorization",
+    ]
+
+
 class SimulationResolution(FrozenModel):
     outcome: Literal["advanced", "completed", "stopped", "decision_required", "rule_required"]
     events: tuple[DomainEvent, ...]
     next_tick: int
     interruption: Interruption | None = None
     decision_requests: tuple[DecisionRequest, ...] = ()
+    prefetch_requests: tuple[DecisionRequest, ...] = Field(default=(), max_length=3, exclude=True)
     accepted_decisions: tuple[DecisionResponse, ...] = ()
     continuation: SimulationPlan | None = None
     rule_resolution: RuleResolution | None = None

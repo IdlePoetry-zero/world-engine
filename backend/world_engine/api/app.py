@@ -73,7 +73,9 @@ from .contracts import (
 from world_engine.application.simulation_jobs import SimulationJobs
 from world_engine.application.study_chat import study_safety_stop
 from world_engine.simulation import LongActionPlan
-from world_engine.simulation.contracts import RoutineStudySchedule, RoutineWorkSchedule, WorldAdvancePlan
+from world_engine.simulation.contracts import (
+    RoutineStudySchedule, RoutineWorkSchedule, SimulationJobProgress, WorldAdvancePlan,
+)
 from .security import IdentityProvider, LocalSession, LocalSessionMiddleware
 from .serialization import wire
 from .world_packs import world_pack_router
@@ -428,6 +430,14 @@ def create_app(
                 committed_version = job.payload.get("initial_state_version")
             if type(committed_version) is int and 0 <= committed_version <= 2**63 - 1:
                 view["committed_state_version"] = str(committed_version)
+            raw_progress = result.get("simulation_progress") or job.payload.get("simulation_progress")
+            if isinstance(raw_progress, dict):
+                try:
+                    view["simulation_progress"] = SimulationJobProgress.model_validate(
+                        raw_progress,
+                    ).model_dump(mode="json")
+                except (TypeError, ValueError):
+                    pass
         if (job.job_type == "simulation.long_action" and access is not None
                 and job.payload.get("submitted_by") == str(access.user_id)):
             try:
