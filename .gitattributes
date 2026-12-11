@@ -1,0 +1,12 @@
+# Intermediate playtest artifacts. Offline milestones below stay in ordinary Git.
+docs/development/evidence/**/*.json.gz filter=lfs diff=lfs merge=lfs -text
+docs/development/evidence/npc-compound-followup-*.json filter=lfs diff=lfs merge=lfs -text
+docs/development/evidence/living-world-v3/city-tuned.json.gz -filter -diff -merge -text
+docs/development/evidence/living-world-v3/cultivation-tuned.json.gz -filter -diff -merge -text
+docs/development/evidence/living-world-v3/station-tuned.json.gz -filter -diff -merge -text
+docs/development/evidence/living-world-v4/city-65d.json.gz -filter -diff -merge -text
+docs/development/evidence/living-world-v4/v4-artifact-registered-replay-1.json.gz -filter -diff -merge -text
+docs/development/evidence/living-world-v4/v4-letter-normal-beats-followup-replay-1.json.gz -filter -diff -merge -text
+docs/development/evidence/gensokyo-pack-playtest/replay-a.json.gz -filter -diff -merge -text
+docs/development/evidence/gensokyo-pack-playtest/replay-b.json.gz -filter -diff -merge -text
+docs/development/evidence/gensokyo-pack-playtest/replay-c.json.gz -filter -diff -merge -text
