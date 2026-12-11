@@ -1,0 +1,116 @@
+/* Keep decorative color behind the scene. Text on each layer has its own ink. */
+.app-shell[data-theme] .scene-play {
+  --scene-paper: var(--surface);
+  --scene-paper-line: var(--line-strong);
+  --scene-paper-dim: var(--surface-2);
+  --scene-ink: var(--text);
+  --scene-muted: var(--muted);
+  --scene-green: var(--accent-bright);
+}
+.app-shell[data-theme] :is(.sidebar, .topbar, .conversation-panel, .world-card, .scene-tools, .timeline-panel, .branch-panel) {
+  backdrop-filter: blur(12px);
+}
+.app-shell[data-theme] :is(.play-topline, .operations-heading, .editor-heading, .history-heading, .library-heading) h1 {
+  font-size: clamp(23px, 2.1vw, 32px);
+  font-weight: 600;
+  letter-spacing: .04em;
+  color: var(--text);
+}
+.app-shell[data-theme] :is(.author-revision-panel, .long-action-panel, .settings-panel, .provider-panel, .scene-tools, .library-restore-drawer, .world-constraints-panel) {
+  color: var(--text); background: var(--glass); border-color: var(--line); border-radius: var(--radius-card);
+}
+.app-shell[data-theme] :is(.recommended-world-panel, .world-card, .play-scene-card, .scene-story) {
+  border-radius: 16px; border-color: var(--line); box-shadow: var(--shadow-card);
+}
+.app-shell[data-theme] .recommended-world-panel {
+  background: radial-gradient(circle at 81% 10%, color-mix(in srgb, var(--blossom) 10%, transparent), transparent 33%),
+              linear-gradient(110deg, var(--wash), var(--surface));
+  margin-block: 24px;
+}
+.app-shell[data-theme] .recommended-world-kicker { color: var(--blossom); font-weight: 600; }
+.app-shell[data-theme] .recommended-world-copy h2 { color: var(--text); font-weight: 600; font-size: 24px; }
+.app-shell[data-theme] .recommended-world-copy :is(p,small,.recommended-world-status,.recommended-world-version) { color: var(--muted); }
+.library-pack-openings .world-card { display: grid; gap: 8px; padding: 18px; text-align: left; }
+.library-pack-openings .world-card span { color: var(--muted); font-size: 13px; }
+.library-pack-openings h2 { margin-bottom: 12px; }
+.app-shell[data-theme] .world-card-art { background: linear-gradient(160deg, #768ad4, #c3d9ff 50%, #ffd4d5); }
+.app-shell[data-theme] .card-land { inset: auto -5% -20%; width: 110%; height: 84%; border: 0; border-radius: 0; box-shadow: none; transform: none; background: linear-gradient(#657bc1, #394b88); clip-path: polygon(0 45%, 20% 18%, 30% 30%, 39% 26%, 60% 50%, 82% 13%, 100% 31%, 100% 100%, 0 100%); }
+.app-shell[data-theme] .card-moon { background: #fff8e0; box-shadow: 0 0 32px #fff8df; }
+.app-shell[data-theme] .card-open { background: #283461; color: white; }
+.app-shell[data-theme] .play-scene-landscape::before {
+  background: radial-gradient(circle at 76% 40%, #fffbe4 0 7%, #fff0c9a6 7.5%, transparent 19%),
+              linear-gradient(155deg, #778fdc, #b1cafa 46%, #ffd5dc 78%);
+}
+.app-shell[data-theme='dark'] .play-scene-landscape::before {
+  background: radial-gradient(circle at 76% 40%, #ffedd6 0 7%, #fff0c938 7.5%, transparent 24%),
+              radial-gradient(ellipse at 15% 85%, #bd7c9f, transparent 68%),
+              linear-gradient(150deg,#18214d, #485592);
+}
+.app-shell[data-theme] .play-scene-ridge { inset: 42% -6% -2%; background: #616da1; box-shadow: none; }
+.app-shell[data-theme] .play-scene-landscape::after {
+  background: linear-gradient(180deg, transparent 20%, #202c5e25 36%, #142044e8 70%, #131a3afa);
+}
+.app-shell[data-theme] .play-scene-hero-caption h2 { color: #fff; font-size: clamp(21px, 6cqw, 26px); letter-spacing: .01em; }
+.app-shell[data-theme] .play-scene-location-label { color: #f5f5ff; letter-spacing: .08em; }
+.app-shell[data-theme] .play-scene-stage figure { opacity: 1; }
+.app-shell[data-theme] .play-scene-stage-initial { color: #253466; background: #f8faffed; border: 2px solid white; box-shadow: 0 3px 15px #29325a29; font-weight: 600; }
+.app-shell[data-theme] .play-scene-stage figure:nth-child(2) .play-scene-stage-initial { color: #873b63; background: #ffe7f0; }
+.app-shell[data-theme] .play-scene-stage figcaption { color: #1b2a58; background: #fffc; border: 0; border-radius: 10px; padding: 4px 6px; font-size: 12px; }
+.app-shell[data-theme] .play-scene-stage figcaption small { color: #384373; }
+.app-shell[data-theme] .play-scene-person { border-radius: 10px; padding: 10px 8px; transition: background .2s ease, transform .2s ease; }
+.app-shell[data-theme] .play-scene-person:hover { background: var(--wash); transform: translateY(-1px); }
+.app-shell[data-theme] .play-scene-person-row { display: grid; grid-template-columns: 34px minmax(0,1fr); gap: 8px; }
+.app-shell[data-theme] .play-scene-person-actions { grid-column: 2; justify-content: flex-start; }
+.app-shell[data-theme] .play-scene-person-mood { width: fit-content; border-radius: 20px; padding: 2px 8px; background: var(--wash); color: var(--accent-bright); }
+.app-shell[data-theme] .play-scene-letter { padding: 14px; border-left: 3px solid var(--blossom); background: linear-gradient(115deg,color-mix(in srgb,var(--blossom) 5%,var(--surface)),var(--surface)); }
+.app-shell[data-theme] .scene-story .message-content { max-width: 68ch; }
+.app-shell[data-theme] .scene-story .message-content p { line-height: 1.82; font-size: 15px; letter-spacing: .015em; }
+.app-shell[data-theme] .scene-story .message-row { animation: reading-in .26s ease-out; }
+.app-shell[data-theme] .scene-story [data-kind='dialogue'] .message-content { border-inline-start: 3px solid var(--blossom); }
+.app-shell[data-theme] .scene-story [data-kind='dialogue'] .message-meta strong { color: var(--blossom); }
+.app-shell[data-theme] .scene-story [data-kind='gm_answer'] .message-content { background: transparent; border-color: transparent; }
+.app-shell[data-theme] .scene-story .message-meta :is(small,span) { color: var(--text-soft); padding: 2px 7px; border-radius: 12px; background: var(--surface-3); }
+.app-shell[data-theme] .scene-story :is(.scene-journey-link, .mode-option.selected, kbd, .profile-chip, .blank-symbol),
+.app-shell[data-theme] .play-scene-card :is(.play-scene-observe, .play-scene-person-actions button, .play-scene-layer-nav button span),
+.app-shell[data-theme] :is(.status-tag, .nav-item.active) { color: var(--accent-bright); background: var(--wash); border-color: var(--line); }
+.app-shell[data-theme] :is(input:not([type='checkbox'],[type='radio']), textarea, select) { color: var(--text); background-color: var(--surface); border-color: var(--line-strong); color-scheme: inherit; }
+.app-shell[data-theme] :is(input, textarea)::placeholder { color: var(--muted); opacity: 1; }
+.app-shell[data-theme] .button-primary, .app-shell[data-theme] .scene-story .send-button { background: #4055c2; color: #fff; border: 1px solid transparent; }
+.app-shell[data-theme] .button-primary:hover:not(:disabled) { background: #3349b6; }
+.app-shell[data-theme] button:active:not(:disabled) { transform: translateY(1px); }
+.app-shell[data-theme] :is(.mode-option, .play-scene-layer-nav button) { transition: background-color .18s ease, color .18s ease; }
+@keyframes reading-in { from { opacity: 0; transform: translateY(5px); } to { opacity: 1; transform: translateY(0); } }
+@media (max-width: 760px) {
+  .app-shell[data-theme] .play-scene-card { max-height: 53svh; overflow-y: auto; }
+  .app-shell[data-theme] .play-scene-hero { padding: 12px 15px 16px; }
+  .app-shell[data-theme] .play-scene-stage { margin-bottom: 9px; }
+  .app-shell[data-theme] .scene-story .conversation-head { flex-wrap: wrap; gap: 8px; padding: 12px; }
+  .app-shell[data-theme] .scene-story .conversation-head h2 { font-size: 16px; }
+  .app-shell[data-theme] .scene-story .scene-story-actions { flex-wrap: wrap; }
+  .app-shell[data-theme] .play-scene-person-actions button { min-height: 36px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .app-shell[data-theme] .scene-story .message-row { animation: none; }
+  .app-shell[data-theme] .play-scene-person:hover { transform: none; }
+}
+
+.history-tools {
+  margin: 0 0 18px;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  color: var(--text-soft);
+  background: var(--surface);
+}
+.history-tools summary { padding: 13px 16px; cursor: pointer; font-size: 13px; }
+.history-tools-body { padding: 0 16px 16px; display: grid; gap: 12px; min-width: 0; }
+.history-tools-body > a { justify-self: start; }
+.history-tools-body input { max-width: 100%; }
+.history-actions .button, .theme-toggle, .breadcrumb strong { white-space: nowrap; }
+@media (max-width: 560px) {
+  .app-shell .topbar .breadcrumb > :is(span, svg) { display: none; }
+  .app-shell .topbar .breadcrumb strong { max-width: 26vw; overflow: hidden; text-overflow: ellipsis; }
+  .app-shell .topbar .context-pill { max-width: 27vw; }
+  .app-shell .history-actions .branch-select { min-width: 0; flex: 1; }
+  .app-shell .history-actions .button { flex: none; }
+  .app-shell .history-actions { flex-wrap: wrap; gap: 8px; }
+}

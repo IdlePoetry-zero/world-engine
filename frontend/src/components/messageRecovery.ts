@@ -26,3 +26,10 @@ export function canEditFailedMessage(delivery: string | undefined, hasUncertainR
 export function isBranchBusyConflict(error: unknown): error is ApiError {
   return error instanceof ApiError && error.status === 409 && error.code === 'BRANCH_BUSY'
 }
+
+/** Restore text only for a definitive model failure, never for a lost receipt. */
+export function canRestoreModelDraft(error: unknown): boolean {
+  if (!(error instanceof ApiError) || error.committed_through_tick != null) return false
+  if (error.code === 'INVALID_DIALOGUE_REPLY') return true
+  return error.status === 502 && ['invalid_output', 'truncated', 'server', 'context_limit'].includes(error.code ?? '')
+}

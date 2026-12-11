@@ -10,7 +10,7 @@
   gap: 9px;
   min-width: 0;
   padding: 10px;
-  background: #fcf7ea;
+  background: var(--surface-2);
   border: 1px solid var(--scene-paper-line);
   border-radius: 7px;
 }
@@ -21,14 +21,14 @@
   gap: 2px;
   min-width: 0;
   padding: 8px 10px;
-  border: 1px solid #c8cbb9;
+  border: 1px solid var(--line-strong);
   border-radius: 6px;
   overflow-wrap: anywhere;
 }
 
 .scene-world-place strong { color: var(--scene-ink); font-size: 13px; }
 .scene-world-place span, .scene-world-place small { color: var(--scene-muted); font-size: 13px; }
-.scene-world-origin { background: #e6e9dc; border-color: #b9c4ae; }
+.scene-world-origin { background: var(--surface-2); border-color: var(--line-strong); }
 
 .scene-world-route-list,
 .scene-world-relation-list {
@@ -47,7 +47,7 @@
   gap: 7px;
   min-width: 0;
   padding: 7px;
-  border: 1px solid #e2d8c7;
+  border: 1px solid var(--line-strong);
   border-radius: 6px;
 }
 
@@ -59,17 +59,17 @@
   text-align: center;
 }
 
-.scene-world-destination { min-height: 44px; background: #fffdf7; }
+.scene-world-destination { min-height: 44px; background: var(--surface); }
 .scene-world-route .play-scene-observe { min-height: 36px; white-space: nowrap; }
 
 .scene-world-relation-note { margin: 0 0 8px; color: var(--scene-muted); font-size: 13px; line-height: 1.5; }
-.scene-world-relation { min-width: 0; padding: 8px; background: #fcf7ea; border: 1px solid var(--scene-paper-line); border-radius: 6px; }
+.scene-world-relation { min-width: 0; padding: 8px; background: var(--surface-2); border: 1px solid var(--scene-paper-line); border-radius: 6px; }
 .scene-world-relation-edge { display: flex; align-items: center; gap: 7px; min-width: 0; }
-.scene-world-relation-person { min-width: 0; padding: 5px 8px; color: var(--scene-ink); background: #e7e7d9; border: 1px solid #d4d3c2; border-radius: 5px; font-size: 12px; overflow-wrap: anywhere; }
-.scene-world-relation-person:last-child { background: #fffdf7; }
+.scene-world-relation-person { min-width: 0; padding: 5px 8px; color: var(--scene-ink); background: var(--surface-2); border: 1px solid var(--line-strong); border-radius: 5px; font-size: 12px; overflow-wrap: anywhere; }
+.scene-world-relation-person:last-child { background: var(--surface); }
 .scene-world-relation-values { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 7px; }
 .scene-world-relation-label,
-.scene-world-relation-value { max-width: 100%; padding: 3px 6px; color: var(--scene-muted); background: #ede7d8; border-radius: 4px; font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
+.scene-world-relation-value { max-width: 100%; padding: 3px 6px; color: var(--scene-muted); background: var(--surface-2); border-radius: 4px; font-size: 12px; line-height: 1.4; overflow-wrap: anywhere; }
 
 @container (max-width: 410px) {
   .scene-world-route { grid-template-columns: 18px minmax(0, 1fr); }

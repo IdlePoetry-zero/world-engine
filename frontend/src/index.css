@@ -1,36 +1,63 @@
 :root {
   font-family: 'Microsoft YaHei UI', 'Noto Sans SC', 'PingFang SC', system-ui, sans-serif;
-  color: #e7eeea;
-  background: #0b1716;
+  color: #1e2433;
+  background: #f7f8fb;
   font-synthesis: none;
   text-rendering: optimizeLegibility;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   font-optical-sizing: auto;
   font-weight: 400;
-  color-scheme: dark;
-  --bg: #0b1716;
-  --surface: #101f1e;
-  --surface-2: #152523;
-  --surface-3: #1a2c29;
-  --line: rgba(209, 225, 216, .09);
-  --line-strong: rgba(209, 225, 216, .14);
-  --text: #e6eeea;
-  --text-soft: #bbc9c3;
-  --muted: #879993;
-  --dim: #61736e;
-  --accent: #a7d1b7;
-  --accent-bright: #c7e3d0;
-  --accent-dark: #224d41;
-  --gold: #d7bf8a;
-  --danger: #df9287;
+  color-scheme: light;
+  --bg: #f7f8fb;
+  --surface: #ffffff;
+  --surface-2: #f1f4fa;
+  --surface-3: #e9edf6;
+  --line: rgb(50 62 91 / 12%);
+  --line-strong: rgb(50 62 91 / 20%);
+  --text: #1e2433;
+  --text-soft: #394356;
+  --muted: #536078;
+  --dim: #536078;
+  --accent: #4359c7;
+  --accent-bright: #374eae;
+  --accent-dark: #e7ebff;
+  --gold: #805e26;
+  --danger: #a63743;
   --mono: 'Cascadia Code', 'SFMono-Regular', Consolas, monospace;
-  font-synthesis: none;
+  --radius-card: 12px;
+  --wash: #edf0ff;
+  --blossom: #a53863;
+  --glass: rgb(255 255 255 / 90%);
+  --shadow-card: 0 12px 32px rgb(42 56 91 / 8%);
+}
+
+:root[data-theme='dark'] {
+  color-scheme: dark;
+  --bg: #131724;
+  --surface: #1b2133;
+  --surface-2: #222a3d;
+  --surface-3: #2a334a;
+  --line: rgb(225 231 245 / 11%);
+  --line-strong: rgb(225 231 245 / 19%);
+  --text: #edf0f8;
+  --text-soft: #c9d0e0;
+  --muted: #a6b0c5;
+  --dim: #abb6cf;
+  --accent: #b9c7ff;
+  --accent-bright: #d4ddff;
+  --accent-dark: #333d63;
+  --gold: #e0c58b;
+  --danger: #efaaa5;
+  --wash: #303959;
+  --blossom: #ffb1cd;
+  --glass: rgb(27 33 51 / 94%);
+  --shadow-card: 0 14px 36px rgb(0 0 0 / 23%);
 }
 
 * { box-sizing: border-box; }
 html { min-width: 320px; background: var(--bg); }
-body { min-width: 320px; min-height: 100vh; margin: 0; }
+body { min-width: 320px; min-height: 100vh; margin: 0; color: var(--text); background: var(--bg); }
 button, input, textarea, select { font: inherit; }
 button { color: inherit; }
 button:focus-visible, input:focus-visible, textarea:focus-visible, select:focus-visible, summary:focus-visible { outline: 2px solid rgba(167, 209, 183, .78); outline-offset: 2px; }

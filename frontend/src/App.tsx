@@ -9,6 +9,8 @@ import { parseAppLocation, serializeAppLocation, type AppPage } from './appLocat
 import { RenderErrorBoundary } from './components/RenderErrorBoundary'
 import { errorMessage, toError, initials } from './utils'
 import './App.css'
+import './theme.css'
+import './reading.css'
 
 export type Page = AppPage
 export type Notice = { kind: 'success' | 'error' | 'info'; text: string }
@@ -25,6 +27,14 @@ const navigation: { page: Page; label: string; icon: IconName }[] = [
 ]
 
 export default function App() {
+  const [theme, setTheme] = useState<'light' | 'dark'>(() => {
+    try {
+      const saved = window.localStorage.getItem('world-engine-theme') === 'dark' ? 'dark' : 'light'
+      document.documentElement.dataset.theme = saved
+      return saved
+    }
+    catch { return 'light' }
+  })
   const [initialLocation] = useState(() => parseAppLocation(window.location.search))
   const [page, setPage] = useState<Page>(initialLocation.page)
   const [drawerOpen, setDrawerOpen] = useState(false)
@@ -106,6 +116,11 @@ export default function App() {
     query.addEventListener('change', onChange)
     return () => query.removeEventListener('change', onChange)
   }, [])
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme
+    try { window.localStorage.setItem('world-engine-theme', theme) } catch { /* use this session's selected theme */ }
+  }, [theme])
 
   const selectedWorld = worlds.find((world) => world.world_id === selectedWorldId) ?? null
   const selectedBranches = branchList?.worldId === selectedWorldId ? branchList : null
@@ -276,7 +291,7 @@ export default function App() {
   const selectedPage = navigation.find((item) => item.page === page)?.label ?? '模型与运行'
 
   return (
-    <div className="app-shell">
+    <div className="app-shell" data-theme={theme}>
       <div className={`mobile-scrim ${mobileDrawerOpen ? 'visible' : ''}`} onClick={() => setDrawerOpen(false)} />
       <aside ref={drawerRef} id="workspace-navigation" tabIndex={-1} inert={mobile && !mobileDrawerOpen}
         className={`sidebar ${mobileDrawerOpen ? 'open' : ''}`} aria-label="主导航"
@@ -290,7 +305,7 @@ export default function App() {
       </aside>
 
       <main className="main-column" inert={mobileDrawerOpen}>
-        <header className="topbar"><div className="topbar-leading"><button className="icon-button mobile-menu" aria-label="打开导航" aria-controls="workspace-navigation" aria-expanded={mobileDrawerOpen} onClick={() => setDrawerOpen(true)}><Icon name="menu" /></button><div className="breadcrumb"><span>世界引擎</span><Icon name="chevron" size={13} /><strong>{selectedPage}</strong></div></div><div className="topbar-actions">{selectedWorld && <button className="context-pill" onClick={() => setPage('play')}><span className="context-led" />{selectedWorld.title}<Icon name="chevron" size={13} /></button>}<span className={`api-status ${connected ? 'online' : 'offline'}`}><i />{connectionLabel}</span><button className="avatar-button" title={session?.principal.display_name ?? '本地身份'}>{initials(session?.principal.display_name ?? 'W E')}</button></div></header>
+        <header className="topbar"><div className="topbar-leading"><button className="icon-button mobile-menu" aria-label="打开导航" aria-controls="workspace-navigation" aria-expanded={mobileDrawerOpen} onClick={() => setDrawerOpen(true)}><Icon name="menu" /></button><div className="breadcrumb"><span>世界引擎</span><Icon name="chevron" size={13} /><strong>{selectedPage}</strong></div></div><div className="topbar-actions">{selectedWorld && <button className="context-pill" onClick={() => setPage('play')}><span className="context-led" />{selectedWorld.title}<Icon name="chevron" size={13} /></button>}<span className={`api-status ${connected ? 'online' : 'offline'}`}><i />{connectionLabel}</span><button type="button" className="theme-toggle" aria-label={theme === 'light' ? '切换到星夜主题' : '切换到清透主题'} aria-pressed={theme === 'dark'} onClick={() => setTheme((current) => current === 'light' ? 'dark' : 'light')}><span className="theme-toggle-glyph" aria-hidden="true">{theme === 'light' ? '☾' : '☀'}</span>{theme === 'light' ? '夜色' : '晴空'}</button><button className="avatar-button" title={session?.principal.display_name ?? '本地身份'}>{initials(session?.principal.display_name ?? 'W E')}</button></div></header>
         <div className="page-frame">
           {(page === 'play' || page === 'history') && selectedBranches?.failed &&
             <div className="inline-error" role="status"><span>未能读取当前世界的分支。</span><button onClick={() => { setBranchList(null); setBranchRefresh((value) => value + 1) }}>重试分支</button></div>}

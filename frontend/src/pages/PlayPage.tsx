@@ -1,11 +1,14 @@
 import { sceneObservationFocusId, type SceneDraftSource } from '../sceneDraft'
 import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
-import type { KeyboardEvent, RefObject } from 'react'
-import type { DraftControl, JobStatusRecord, SceneCreditAction, SceneRecordAction } from '../api/client'
+import type { KeyboardEvent } from 'react'
+import type { DraftControl, JobStatusRecord, SceneCreditAction, SceneRecordAction, SimulationProgress } from '../api/client'
+import { NarrativeRewriteText } from '../components/NarrativeRewriteText'
+import { narrativeRewriteSource } from '../narrativeRewriteSource'
 import { NarrativeText } from '../components/NarrativeText'
-import { api, ApiError, type Branch, type CharacterEntity, type Conversation, type ConversationItem, type GameMessage, type MarketOfferQuote, type MessageRequest, type NarrativeRewrites, type NarrativeRewriteStyle, type OwnLeadershipBallot, type OwnMembership, type OwnPromise, type OwnSafeConductTreaty, type OwnShipment, type PlayerContinuationOption, type PlayerContinuationOptions, type SafeConductProposalOption, type Settings, type World, type WorldState, type WorldView } from '../api/client'
+import { api, ApiError, type Branch, type CharacterEntity, type Conversation, type ConversationItem, type GameMessage, type MarketOfferQuote, type MessageRequest, type OwnLeadershipBallot, type OwnMembership, type OwnPromise, type OwnSafeConductTreaty, type PlayerContinuationOption, type PlayerContinuationOptions, type SafeConductProposalOption, type Settings, type World, type WorldView } from '../api/client'
 import { InlineState, PageEmpty } from '../components/States'
 import { Icon } from '../components/Icon'
+import { MessageReferences } from '../components/MessageReferences'
 import { ChallengesPanel } from '../components/ChallengesPanel'
 import { ContestsPanel } from '../components/ContestsPanel'
 import { InvestigationJournal } from '../components/InvestigationJournal'
@@ -21,21 +24,21 @@ import { RelationshipInvitationsPanel } from '../components/RelationshipInvitati
 import { RelationshipPartnershipsPanel } from '../components/RelationshipPartnershipsPanel'
 import { SafeConductPanel } from '../components/SafeConductPanel'
 import { ShipmentReliefPanel } from '../components/ShipmentReliefPanel'
-import { canEditFailedMessage, canRetryFailedMessageFromReceipt, conversationErrorCode, isBranchBusyConflict, MESSAGE_RECEIPT_AUTO_POLL_LIMIT, shouldContinueMessageReceiptPolling } from '../components/messageRecovery'
+import { PrivateGiftsPanel } from '../components/PrivateGiftsPanel'
+import { ShipmentsPanel } from '../components/ShipmentsPanel'
+import { SimulationProgressCard } from '../components/SimulationProgressCard'
+import { WorldConstraintsPanel } from '../components/WorldConstraintsPanel'
+import { canRestoreModelDraft, canEditFailedMessage, canRetryFailedMessageFromReceipt, conversationErrorCode, isBranchBusyConflict, MESSAGE_RECEIPT_AUTO_POLL_LIMIT, shouldContinueMessageReceiptPolling } from '../components/messageRecovery'
 import type { Notice, Page } from '../App'
 import { errorMessage, FOREGROUND_STATUS_POLL_INTERVAL_MS, jobReasonLabel } from '../utils'
 import { formatWorldDuration, formatWorldRelativeTick } from '../worldTime'
 import { investigationRecordElementId } from '../investigationLinks'
-import { exactRevisionText } from '../revision'
 
 const CombatTrucePanel = lazy(() => import('../components/CombatTrucePanel').then((module) => ({ default: module.CombatTrucePanel })))
 const CultivationBreakthroughPanel = lazy(() => import('../components/CultivationBreakthroughPanel').then((module) => ({ default: module.CultivationBreakthroughPanel })))
 
 type Mode = ComposerMode
 const CONTINUATION_SEARCH_THRESHOLD = 20
-const rewriteStyles = ['concise', 'literary'] as const
-const rewriteStyleLabels: Record<NarrativeRewriteStyle, string> = { concise: '简洁', literary: '文学' }
-const rewritableMessageKinds = new Set(['query', 'hypothetical', 'action', 'dialogue'])
 type PlayChatJob = {
   commandId?: string
   jobId?: string
@@ -44,23 +47,7 @@ type PlayChatJob = {
   branchId: string
   actorId: string
   refreshLongActionList: boolean
-}
-type OwnPrivateGiftView = {
-  gift_id: string
-  giver_id: string
-  recipient_id: string
-  place_id: string
-  resource_id: string
-  quantity: string
-  offered_tick: string | number
-  expires_at_tick: string | number
-  revision: string | number
-  status: 'pending' | 'accepted' | 'declined' | 'withdrawn'
-  resolved_tick: string | number | null
-  can_accept: boolean
-  can_decline: boolean
-  can_withdraw: boolean
-  can_request_reply: boolean
+  simulationProgress?: SimulationProgress | null
 }
 
 export function PlayPage({ world, view, viewError, branches, branchId, loading, sceneStage, draftText, onDraftTextChange, onSelectWorld, onOpenHistory, onBranchChange, onNotice, onRefresh }: { world: World | null; view: WorldView | null; viewError: string | null; branches: Branch[]; branchId: string | null; loading: boolean; sceneStage?: PlaySceneStage; draftText: string; onDraftTextChange: (value: string | ((current: string) => string)) => void; onSelectWorld: () => void; onOpenHistory: () => void; onBranchChange: (id: string) => void; onNotice: (notice: Notice) => void; onRefresh: () => void }) {
@@ -336,8 +323,10 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
       pending = true
       try {
         const result = await api.jobStatus(jobId)
-        if (!active || result.status === job.status) return
-        setJob((current) => current?.jobId === jobId ? { ...current, status: result.status } : current)
+        if (!active) return
+        setJob((current) => current?.jobId === jobId
+          ? { ...current, status: result.status, simulationProgress: result.simulation_progress ?? current.simulationProgress }
+          : current)
         if (['paused', 'waiting_input', 'succeeded', 'failed', 'cancelled'].includes(result.status)) {
           const readback = describeLongAction(result, view?.state.calendar?.day_seconds, view?.state.calendar?.year_days)
           const id = `job-${jobId}-readback`
@@ -424,7 +413,7 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
       }
       const invalidDialogueReply = reason instanceof ApiError && reason.code === 'INVALID_DIALOGUE_REPLY'
       const branchBusy = isBranchBusyConflict(reason)
-      if (invalidDialogueReply) {
+      if (canRestoreModelDraft(reason)) {
         setFailedRequest(null)
         setInput((current) => current || request.text)
       } else {
@@ -698,7 +687,7 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
           {!loading && !conversationLoading && conversationError && <InlineState icon="cloud-off" title="无法读取对话记录" description={conversationError} action={<button className="button button-secondary button-small" onClick={() => setConversationAttempt((attempt) => attempt + 1)}>重新读取</button>} />}
           {!loading && !viewError && !conversationLoading && !conversationError && messages.length === 0 && <div className="conversation-blank"><span className="blank-symbol"><Icon name="message" size={22} /></span><strong>{playerDead ? '旧旅程留在这里。' : '这一页，留给即将发生的事。'}</strong><span>{playerDead ? '你仍可向 GM 查询这个分支的历史；行动和角色对话已停用。' : '输入一句话开始。尚未发送的内容不会推进世界时间。'}</span><div className="starter-prompts"><button type="button" disabled={!canPrepareQuery || !canPrepareSceneDraft} onClick={() => prepareGmQueryDraft('我现在身处哪里？')}>我现在身处哪里？</button>{characterCanAct && <button type="button" disabled={!canPrepareAction || !canPrepareSceneDraft} onClick={() => prepareActionDraft('看看周围有什么线索。')}>看看周围有什么线索</button>}</div></div>}
           {messages.map((message) => (
-            <article key={message.id} className={`message-row message-${message.role}`}>
+            <article key={message.id} data-kind={message.kind} className={`message-row message-${message.role}`}>
               <div className="message-avatar">
                 {message.role === 'player' ? <Icon name="user" size={15} /> : message.role === 'gm' ? <Icon name="spark" size={15} /> : <Icon name="alert" size={15} />}
               </div>
@@ -753,7 +742,9 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
             : receiptRecovery?.key === receiptRecoveryKey && receiptRecovery.status === 'stalled'
               ? <>请求仍在处理中，自动核对已暂停。<button type="button" className="text-button" onClick={() => setReceiptAttempt((current) => current + 1)}>手动核对状态</button></>
               : `正在核对上次发送的消息（${receiptRecovery?.key === receiptRecoveryKey ? receiptRecovery.polls : 0}/${MESSAGE_RECEIPT_AUTO_POLL_LIMIT}），收到回执后会更新此处。`}</div>}
-          {job && <div className="job-strip"><span className="job-pulse" /><span>后台任务 {job.jobId?.slice(0, 8) ?? job.commandId?.slice(0, 8) ?? ''}</span><strong>{jobStatusLabel(job.status)}</strong></div>}
+          {job && <div className="job-strip"><span className="job-pulse" /><span>后台任务 {job.jobId?.slice(0, 8) ?? job.commandId?.slice(0, 8) ?? ''}</span><strong>{jobStatusLabel(job.status)}</strong>
+            {job.simulationProgress && <SimulationProgressCard progress={job.simulationProgress} compact />}
+          </div>}
         </div>
         <PlayComposer
           mode={modeForActor}
@@ -789,6 +780,7 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
       </section>
     </div>
     <PlayContextTools elementRef={journeyTools} summary={loading ? '正在读取当前角色可用的选项' : `${contextGroupCount} 类工具 · 按当前情境显示`}>
+        {worldId && (branchId ?? view?.branch.branch_id) && <WorldConstraintsPanel worldId={worldId} branchId={branchId ?? view!.branch.branch_id} onUpdated={onRefresh} />}
         {departureHeld && <p className="scene-receipt-status" role="status">{hasUnsentSpeech ? '对话框里还有待发送的话。发送或清空后即可出发。' : '请先等候或核对当前消息的回执，再出发。'}</p>}
         <section className="scene-tool-group" aria-labelledby="scene-tools-journey">
           <h3 id="scene-tools-journey">行动与调查</h3>
@@ -1209,314 +1201,8 @@ function MarketQuotesPanel({ offers, currencyResourceId, canPrepareQuery, onAsk 
   </details>
 }
 
-function MessageReferences({ knowledge, references, entities, promises, marketOffers }: {
-  knowledge: WorldState['knowledge']
-  references?: string[]
-  entities: Record<string, CharacterEntity>
-  promises: OwnPromise[]
-  marketOffers: MarketOfferQuote[]
-}) {
-  if (!Array.isArray(references)) return null
-  const promiseIds = new Set(promises.flatMap((promise) =>
-    typeof promise.promise_id === 'string' && promise.promise_id ? [promise.promise_id] : [],
-  ))
-  const marketById = new Map(marketOffers.map((offer) => [offer.listing_id, offer]))
-  const chips: { id: string; kind: 'entity' | 'promise' | 'market' | 'memory'; label: string }[] = []
-  for (const id of references) {
-    if (typeof id !== 'string' || !id) continue
-    const entity = entities[id]
-    if (entity) chips.push({ id, kind: 'entity', label: entity.name || `实体 ${id.slice(0, 8)}` })
-    else if (promiseIds.has(id)) chips.push({ id, kind: 'promise', label: '归还承诺' })
-    else {
-      const offer = marketById.get(id)
-      if (offer) chips.push({ id, kind: 'market', label: `市场挂牌 · ${offer.resource_id}` })
-      else {
-        const record = knowledge.find(item => item.id === id)
-        if (record) chips.push({ id, kind: 'memory', label: record.summary || record.claim })
-      }
-    }
-  }
-  if (!chips.length) return null
-  const hasEntity = chips.some((chip) => chip.kind === 'entity')
-  const nonEntityKinds = new Set(chips.filter((chip) => chip.kind !== 'entity').map((chip) => chip.kind))
-  const groupLabel = nonEntityKinds.size > 1 || hasEntity && nonEntityKinds.size > 0
-    ? '关联记录'
-    : chips[0].kind === 'promise' ? '归还承诺' : chips[0].kind === 'market' ? '市场挂牌' : chips[0].kind === 'memory' ? '已知来源' : '关联实体'
-  return <details className="message-receipt"><summary>{groupLabel} · {chips.length}</summary>
-    <div className="message-references" role="group" aria-label={groupLabel}>
-    {chips.map((chip) => <span className="message-reference" key={`${chip.kind}-${chip.id}`}>
-      <Icon name={chip.kind === 'entity' ? 'users' : chip.kind === 'market' ? 'box' : 'book'} size={11} />{chip.label}
-    </span>)}
-    </div>
-  </details>
-}
-
 function promiseStatusLabel(status?: string) {
   return ({ active: '待履行', fulfilled: '已履行', breached: '未按期履行', released: '已解除' } as Record<string, string>)[status ?? ''] ?? '状态未提供'
-}
-
-function ShipmentsPanel({ shipments, entities, playerName, projectionAvailable, loading, viewError, canPrepareAction, onReceive }: {
-  shipments: OwnShipment[]
-  entities: Record<string, CharacterEntity>
-  playerName: string
-  projectionAvailable: boolean
-  loading: boolean
-  viewError: string | null
-  canPrepareAction: boolean
-  onReceive: (shipmentId: string) => void
-}) {
-  return <details className="shipment-panel" aria-label="角色货运状态">
-    <summary className="shipment-panel-summary">
-      <span><Icon name="box" size={14} />货运状态</span>
-      <small>{shipments.length ? `关联运单 ${shipments.length} 笔` : '展开查看运单'}</small>
-    </summary>
-    {loading && <p className="shipment-empty" role="status">正在读取货运投影…</p>}
-    {!loading && viewError && <p className="shipment-empty" role="status">无法读取当前分支的货运状态。</p>}
-    {!loading && !viewError && !projectionAvailable && <p className="shipment-empty">当前角色的世界投影尚未载入。</p>}
-    {!loading && !viewError && projectionAvailable && shipments.length === 0 && <p className="shipment-empty">目前没有与你的角色关联的运单。</p>}
-    {!loading && !viewError && projectionAvailable && shipments.length > 0 && <div className="shipment-list" aria-live="polite">
-      {shipments.map((shipment) => {
-        const spoiled = shipment.status === 'spoiled' || shipment.spoiled === true
-        const senderName = shipment.role === 'sender'
-          ? playerName
-          : shipment.sender_id ? entities[shipment.sender_id]?.name ?? '发货方' : '发货方（身份未提供）'
-        const origin = shipment.origin_place_name || entities[shipment.origin_place_id]?.name || '未显示地点'
-        const destinationName = shipment.destination_place_name || entities[shipment.destination_place_id]?.name
-        const destination = destinationName ?? '未显示地点'
-        const receiverName = shipment.role === 'receiver'
-          ? playerName
-          : shipment.receiving_custody === 'place_depot' ? `${destinationName ?? '目的地'}仓点`
-            : shipment.receiver_id ? entities[shipment.receiver_id]?.name ?? '收货方' : '收货方（身份未提供）'
-        const canReceive = shipment.can_receive && shipment.role === 'receiver'
-        const arrived = shipment.arrived_tick !== undefined && shipment.arrived_tick !== null
-        return <article className="shipment-card" key={shipment.shipment_id}>
-          <header className="shipment-card-heading">
-            <span className={`shipment-status ${spoiled ? 'shipment-status-spoiled' : ''}`}>{shipmentStatusLabel(shipment.status, spoiled)}</span>
-            <small>{shipment.role === 'sender' ? '你的角色：发货方' : shipment.role === 'receiver' ? '你的角色：收货方' : '货运参与方'}</small>
-          </header>
-          <p className="shipment-route" aria-label={`路线：${origin} 至 ${destination}`}>
-            <span>{origin}</span><span aria-hidden="true">→</span><span>{destination}</span>
-          </p>
-          <dl className="shipment-parties">
-            <div><dt>发货方</dt><dd>{senderName}</dd></div>
-            <div><dt>收货方</dt><dd>{receiverName}</dd></div>
-          </dl>
-          <div className="shipment-cargo" aria-label="货物清单">
-            {shipment.cargo.map((line) => <div className="shipment-cargo-row" key={line.resource_id}>
-              <span>{line.resource_id}</span>
-              <strong>{line.remaining_quantity !== undefined && line.remaining_quantity !== null
-                ? `${String(line.remaining_quantity)} / ${String(line.quantity)}`
-                : spoiled ? `原始 ${String(line.quantity)} · 余量未提供` : String(line.quantity)}</strong>
-              {line.spoiled_quantity !== undefined && line.spoiled_quantity !== null && <small>变质 {String(line.spoiled_quantity)}</small>}
-              {line.delivered_quantity !== undefined && line.delivered_quantity !== null && <small>已交付 {String(line.delivered_quantity)}</small>}
-            </div>)}
-          </div>
-          {shipment.remaining_quantity !== undefined && shipment.remaining_quantity !== null && <p className="shipment-remaining">剩余总量：{String(shipment.remaining_quantity)}</p>}
-          <p className="shipment-arrival">{arrived ? `已抵达 · tick ${String(shipment.arrived_tick)}` : `预计抵达 · tick ${String(shipment.arrival_tick)}`}</p>
-          {shipment.status === 'awaiting_receipt' && !canReceive && shipment.role === 'receiver' && <p className="shipment-receive-note">到达收货地点后即可领取。</p>}
-          {canReceive && <button
-            className="button button-secondary button-small shipment-receive-button"
-            onClick={() => onReceive(shipment.shipment_id)}
-            disabled={!canPrepareAction}
-            aria-label={`预览接收运单 ${shipment.shipment_id.slice(0, 8)}`}
-            title={canPrepareAction ? '核对运单后预览接收操作' : '清空待处理草稿或等待当前请求完成后再操作'}
-          >准备领取</button>}
-        </article>
-      })}
-    </div>}
-  </details>
-}
-
-function shipmentStatusLabel(status: string, spoiled: boolean) {
-  if (spoiled) return '货物已变质'
-  return ({ in_transit: '运输中', awaiting_receipt: '等待收货', delivered: '已交付' } as Record<string, string>)[status] ?? `状态：${status}`
-}
-
-const privateGiftStatusLabels: Record<OwnPrivateGiftView['status'] | 'expired', string> = {
-  pending: '等待回应',
-  expired: '已过期限',
-  accepted: '已接受并交付',
-  declined: '已拒绝',
-  withdrawn: '已撤回',
-}
-
-function PrivateGiftsPanel({ gifts: rawGifts, entities, playerId, currentTick, projectionAvailable, loading, viewError, canPrepareAction, onPrepareAction }: {
-  gifts: unknown
-  entities: Record<string, CharacterEntity>
-  playerId?: string
-  currentTick: string | number
-  projectionAvailable: boolean
-  loading: boolean
-  viewError: string | null
-  canPrepareAction: boolean
-  onPrepareAction: (text: string, action?: SceneRecordAction) => void
-}) {
-  const dataAvailable = Array.isArray(rawGifts)
-  const gifts = dataAvailable ? rawGifts.filter(isOwnPrivateGift) : []
-  const invalidCount = dataAvailable ? rawGifts.length - gifts.length : 0
-  const currentTickValue = parsePrivateGiftTick(currentTick)
-  const pendingCount = gifts.filter((gift) => gift.status === 'pending'
-    && !(currentTickValue !== null && parsePrivateGiftTick(gift.expires_at_tick) !== null
-      && currentTickValue >= parsePrivateGiftTick(gift.expires_at_tick)!)).length
-
-  return <details className="shipment-panel promise-panel" aria-label="我的私人赠与">
-    <summary className="shipment-panel-summary">
-      <span><Icon name="box" size={14} />私人赠与</span>
-      <small>{loading ? '读取中' : !projectionAvailable ? '角色投影未载入' : !dataAvailable ? '赠与投影未提供' : `${gifts.length} 条记录 · ${pendingCount} 条待回应`}</small>
-    </summary>
-    {loading && <p className="shipment-empty" role="status">正在读取私人赠与记录…</p>}
-    {!loading && viewError && <p className="shipment-empty" role="status">无法读取当前分支的私人赠与记录。</p>}
-    {!loading && !viewError && !projectionAvailable && <p className="shipment-empty">当前角色的世界投影尚未载入。</p>}
-    {!loading && !viewError && projectionAvailable && !dataAvailable && <p className="shipment-empty">当前投影未提供私人赠与记录。</p>}
-    {!loading && !viewError && projectionAvailable && dataAvailable && gifts.length === 0 && <p className="shipment-empty">目前没有与你相关的私人赠与。</p>}
-    {!loading && !viewError && projectionAvailable && dataAvailable && gifts.length > 0 && <div className="shipment-list" aria-live="polite">
-      {invalidCount > 0 && <p className="shipment-empty" role="alert">有 {invalidCount} 条赠与记录无法读取，已隐藏。</p>}
-      {gifts.map((gift) => {
-        const isGiver = gift.giver_id === playerId
-        const counterpartId = isGiver ? gift.recipient_id : gift.giver_id
-        const counterpartName = entities[counterpartId]?.name?.trim() || '对方（角色资料未载入）'
-        const status = gift.status === 'pending' && currentTickValue !== null
-          && (parsePrivateGiftTick(gift.expires_at_tick) ?? BigInt(-1)) <= currentTickValue
-          ? 'expired'
-          : gift.status
-        const revision = exactRevisionText(gift.revision)
-        const actionAllowed = canPrepareAction && Boolean(gift.gift_id) && revision !== null
-        return <article className="shipment-card promise-card" key={gift.gift_id}>
-          <header className="shipment-card-heading">
-            <span className={`shipment-status ${status === 'declined' || status === 'withdrawn' || status === 'expired' ? 'shipment-status-spoiled' : ''}`}>{privateGiftStatusLabels[status]}</span>
-            <small>{isGiver ? '你提出的赠与' : '向你提出的赠与'}</small>
-          </header>
-          <dl className="shipment-parties">
-            <div><dt>送礼人</dt><dd>{isGiver ? '你' : counterpartName}</dd></div>
-            <div><dt>收礼人</dt><dd>{isGiver ? counterpartName : '你'}</dd></div>
-            <div><dt>礼物</dt><dd>{gift.resource_id} · {gift.quantity}</dd></div>
-            <div><dt>提出 tick</dt><dd>{formatPrivateGiftTick(gift.offered_tick)}</dd></div>
-            <div><dt>回应期限</dt><dd>{formatPrivateGiftTick(gift.expires_at_tick)}</dd></div>
-            {gift.resolved_tick !== null && <div><dt>回应 tick</dt><dd>{formatPrivateGiftTick(gift.resolved_tick)}</dd></div>}
-          </dl>
-          <p className="occupation-id">赠与记录 · {gift.gift_id}</p>
-          {gift.can_accept && status === 'pending' && <div className="promise-actions">
-            <button type="button" className="button button-secondary button-small" onClick={() => onPrepareAction(`接受与 ${counterpartName} 的私人赠与`, { kind: 'resolve_private_gift', gift_id: gift.gift_id, expected_revision: revision!, operation: 'accept' })} disabled={!actionAllowed} aria-label={`预览接受 ${counterpartName} 提出的私人赠与`} title={canPrepareAction ? '核对赠与版本与物资后预览' : '清空待处理草稿或等待当前请求完成后再操作'}>准备接受</button>
-          </div>}
-          {gift.can_decline && status === 'pending' && <div className="promise-actions">
-            <button type="button" className="button button-secondary button-small" onClick={() => onPrepareAction(`拒绝与 ${counterpartName} 的私人赠与`, { kind: 'resolve_private_gift', gift_id: gift.gift_id, expected_revision: revision!, operation: 'decline' })} disabled={!actionAllowed} aria-label={`预览拒绝 ${counterpartName} 提出的私人赠与`} title={canPrepareAction ? '核对赠与版本后预览' : '清空待处理草稿或等待当前请求完成后再操作'}>准备拒绝</button>
-          </div>}
-          {gift.can_withdraw && status === 'pending' && <div className="promise-actions">
-            <button type="button" className="button button-secondary button-small" onClick={() => onPrepareAction(`撤回与 ${counterpartName} 的私人赠与`, { kind: 'resolve_private_gift', gift_id: gift.gift_id, expected_revision: revision!, operation: 'withdraw' })} disabled={!actionAllowed} aria-label={`预览撤回给 ${counterpartName} 的私人赠与`} title={canPrepareAction ? '核对赠与版本后预览' : '清空待处理草稿或等待当前请求完成后再操作'}>准备撤回</button>
-          </div>}
-          {gift.can_request_reply && status === 'pending' && <div className="promise-actions">
-            <button type="button" className="button button-secondary button-small" onClick={() => onPrepareAction('请求收礼人自行决定是否回应私人赠与', { kind: 'request_private_gift_reply', gift_id: gift.gift_id, expected_revision: revision! })} disabled={!actionAllowed} aria-label={`预览请求 ${counterpartName} 自行回应私人赠与`} title={canPrepareAction ? '预览请求；收礼人自行决定' : '清空待处理草稿或等待当前请求完成后再操作'}>请求对方自行回应</button>
-          </div>}
-        </article>
-      })}
-    </div>}
-    {!loading && !viewError && projectionAvailable && dataAvailable && gifts.length > 0 && <p className="shipment-empty">按钮会生成包含当前版本的结构化预览；由你确认后才处理。</p>}
-  </details>
-}
-
-function isOwnPrivateGift(value: unknown): value is OwnPrivateGiftView {
-  if (typeof value !== 'object' || value === null || Array.isArray(value)) return false
-  const gift = value as Partial<OwnPrivateGiftView>
-  return typeof gift.gift_id === 'string' && gift.gift_id.trim().length > 0
-    && typeof gift.giver_id === 'string' && gift.giver_id.trim().length > 0
-    && typeof gift.recipient_id === 'string' && gift.recipient_id.trim().length > 0
-    && typeof gift.place_id === 'string' && gift.place_id.trim().length > 0
-    && typeof gift.resource_id === 'string' && gift.resource_id.trim().length > 0
-    && typeof gift.quantity === 'string' && isPositiveDecimalText(gift.quantity)
-    && parsePrivateGiftTick(gift.offered_tick) !== null
-    && parsePrivateGiftTick(gift.expires_at_tick) !== null
-    && (typeof gift.revision === 'number' || typeof gift.revision === 'string') && exactRevisionText(gift.revision) !== null
-    && (gift.status === 'pending' || gift.status === 'accepted' || gift.status === 'declined' || gift.status === 'withdrawn')
-    && (gift.resolved_tick === null || parsePrivateGiftTick(gift.resolved_tick) !== null)
-    && typeof gift.can_accept === 'boolean' && typeof gift.can_decline === 'boolean'
-    && typeof gift.can_withdraw === 'boolean' && typeof gift.can_request_reply === 'boolean'
-}
-
-function parsePrivateGiftTick(value: unknown): bigint | null {
-  if (typeof value === 'number') {
-    if (!Number.isSafeInteger(value)) return null
-    return BigInt(value)
-  }
-  if (typeof value !== 'string' || !/^-?(?:0|[1-9]\d*)$/.test(value)) return null
-  try {
-    const parsed = BigInt(value)
-    return parsed >= -(2n ** 63n) && parsed <= (2n ** 63n) - 1n ? parsed : null
-  } catch {
-    return null
-  }
-}
-
-function formatPrivateGiftTick(value: string | number): string {
-  const parsed = parsePrivateGiftTick(value)
-  return parsed === null ? '无法精确读取' : parsed.toString()
-}
-
-function isPositiveDecimalText(value: string): boolean {
-  return /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(value) && /[1-9]/.test(value)
-}
-
-function narrativeRewriteSource(requestId: string, kind?: string, rewrites?: NarrativeRewrites): GameMessage['rewriteSource'] {
-  return requestId && kind && rewritableMessageKinds.has(kind) ? { requestId, rewrites } : undefined
-}
-
-function NarrativeRewriteText({ worldId, source, original, scopeRevision }: {
-  worldId: string
-  source: NonNullable<GameMessage['rewriteSource']>
-  original: string
-  scopeRevision: RefObject<number>
-}) {
-  const [rewrites, setRewrites] = useState<NarrativeRewrites>({})
-  const [selectedStyle, setSelectedStyle] = useState<NarrativeRewriteStyle | null>(null)
-  const [pending, setPending] = useState(false)
-  const [error, setError] = useState<string | null>(null)
-  const inFlight = useRef(false)
-  const available = { ...source.rewrites, ...rewrites }
-
-  const chooseStyle = async (style: NarrativeRewriteStyle) => {
-    if (inFlight.current) return
-    setError(null)
-    if (available[style]) {
-      setSelectedStyle(style)
-      return
-    }
-
-    const scope = scopeRevision.current
-    inFlight.current = true
-    setPending(true)
-    try {
-      const result = await api.rewriteNarrative(worldId, source.requestId, style)
-      if (scope !== scopeRevision.current) return
-      if (result.narrative_id !== source.requestId || result.style !== style || result.world_effect !== false || !result.content.trim()) {
-        throw new Error('服务器返回的改写结果与请求不一致。')
-      }
-      setRewrites((current) => ({ ...current, [style]: result.content }))
-      setSelectedStyle(style)
-    } catch (reason) {
-      if (scope === scopeRevision.current) setError(errorMessage(reason))
-    } finally {
-      inFlight.current = false
-      if (scope === scopeRevision.current) setPending(false)
-    }
-  }
-
-  return (
-    <>
-      {selectedStyle && <div className="message-meta"><span>{rewriteStyleLabels[selectedStyle]}改写</span></div>}
-      <NarrativeText text={(selectedStyle ? available[selectedStyle] : original) ?? original} />
-      <div className="message-references" role="group" aria-label="回复改写">
-        {rewriteStyles.some((style) => available[style]) && (
-          <button type="button" className="text-button" aria-pressed={selectedStyle === null} disabled={pending} onClick={() => { setSelectedStyle(null); setError(null) }}>查看原文</button>
-        )}
-        {rewriteStyles.map((style) => (
-          <button key={style} type="button" className="text-button" aria-pressed={selectedStyle === style} disabled={pending} onClick={() => { void chooseStyle(style) }}>
-            {available[style] ? '查看' : ''}{rewriteStyleLabels[style]}改写
-          </button>
-        ))}
-        {pending && <span role="status">正在改写…</span>}
-      </div>
-      {error && <p role="alert">改写失败。{error}</p>}
-    </>
-  )
 }
 
 function messagesFromConversation(items: ConversationItem[]): GameMessage[] {

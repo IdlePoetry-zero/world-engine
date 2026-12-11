@@ -16,7 +16,7 @@ const server = await createServer({
 after(() => server.close())
 
 const { ApiError } = await server.ssrLoadModule('/src/api/client.ts')
-const { canEditFailedMessage, canRetryFailedMessageFromReceipt, conversationErrorCode, isBranchBusyConflict, MESSAGE_RECEIPT_AUTO_POLL_LIMIT, shouldContinueMessageReceiptPolling } = await server.ssrLoadModule('/src/components/messageRecovery.ts')
+const { canRestoreModelDraft, canEditFailedMessage, canRetryFailedMessageFromReceipt, conversationErrorCode, isBranchBusyConflict, MESSAGE_RECEIPT_AUTO_POLL_LIMIT, shouldContinueMessageReceiptPolling } = await server.ssrLoadModule('/src/components/messageRecovery.ts')
 const { RuntimeProfileStatus } = await server.ssrLoadModule('/src/components/RuntimeProfileStatus.tsx')
 const { renderToStaticMarkup } = frontendRequire('react-dom/server')
 
@@ -61,4 +61,14 @@ test('runtime profile failure renders a page-local retry action', () => {
   assert.match(markup, /settings unavailable/)
   assert.match(markup, /重试配置读取/)
   assert.match(markup, /role="status"/)
+})
+
+test('model failure restores the draft without unlocking an uncertain or committed turn', () => {
+  for (const code of ['server', 'invalid_output', 'truncated', 'context_limit']) {
+    assert.equal(canRestoreModelDraft(new ApiError(502, { code })), true)
+  }
+  assert.equal(canRestoreModelDraft(new ApiError(502, { code: 'server', committed_through_tick: '0' })), false)
+  assert.equal(canRestoreModelDraft(new ApiError(502, { code: 'timeout' })), false)
+  assert.equal(canRestoreModelDraft(new ApiError(409, { code: 'REQUEST_IN_PROGRESS' })), false)
+  assert.equal(canRestoreModelDraft(new Error('disconnected')), false)
 })

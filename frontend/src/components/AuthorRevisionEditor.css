@@ -1,4 +1,4 @@
-.author-edit-state { margin: 12px 0 9px; padding: 8px 10px; border: 1px solid rgba(197, 220, 204, .1); border-radius: 4px; color: #a5b8aa; background: rgba(205, 225, 210, .025); font-size: 12px; line-height: 1.5; }
-.author-edit-state-dirty, .author-edit-state-stale { color: #dfc985; border-color: rgba(215, 187, 113, .22); background: rgba(194, 161, 84, .055); }
-.author-edit-state-ready { color: #bfe0c2; border-color: rgba(142, 199, 151, .25); background: rgba(143, 192, 154, .065); }
-.author-edit-state-working { color: #bfd0e0; border-color: rgba(142, 172, 199, .2); }
+.author-edit-state { margin: 12px 0 9px; padding: 8px 10px; border: 1px solid var(--line-strong); border-radius: 4px; color: var(--text-soft); background: var(--surface-2); font-size: 12px; line-height: 1.5; }
+.author-edit-state-dirty, .author-edit-state-stale { color: var(--gold); border-color: var(--line-strong); background: var(--surface-2); }
+.author-edit-state-ready { color: var(--accent-bright); border-color: var(--line-strong); background: var(--surface-2); }
+.author-edit-state-working { color: var(--text); border-color: var(--line-strong); }

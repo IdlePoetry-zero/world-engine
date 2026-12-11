@@ -1,3 +1,4 @@
+import { classifyHistoryEvent, type HistoryTrustKind } from '../historyTrust'
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import type { HistoryEvent, World, Branch, RestorePreview, MediaManifest, JobStatusRecord } from '../api/client'
 import { api, ApiError, confirmRestore, previewRestore } from '../api/client'
@@ -136,6 +137,13 @@ export function BackupPreview() {
 type ForkPoint = { branchId: string; sequence: string; source: string }
 type ForkRequestBody = { branch_id: string; sequence: string; label: string }
 type ForkAttempt = { body: ForkRequestBody; key: string }
+const historyTrustLabels: Record<HistoryTrustKind, string> = {
+  fact: '已落盘事实', contract: '正式约定', transfer: '物件交接', inference: '传闻 / 推测', authoring: '作者修订',
+}
+const historyTrustFilters: { id: 'all' | HistoryTrustKind; label: string }[] = [
+  { id: 'all', label: '全部' }, { id: 'fact', label: '事实' }, { id: 'contract', label: '约定' },
+  { id: 'transfer', label: '交接' }, { id: 'inference', label: '传闻 / 推测' }, { id: 'authoring', label: '作者修订' },
+]
 
 export function HistoryPage({ world, branches, branchId, onBranchChange, onBranchCreated }: { world: World | null; branches: Branch[]; branchId: string | null; onBranchChange: (id: string) => void; onBranchCreated: (worldId: string, branchId: string, label: string, sourceBranchId: string) => Promise<void> }) {
   const [historyLoad, setHistoryLoad] = useState<{ key: string; attempt: number; items: HistoryEvent[]; cursor: string | null; mode?: 'author' | 'player'; hasSourcePack?: boolean; loading: boolean; error?: string } | null>(null)
@@ -152,6 +160,7 @@ export function HistoryPage({ world, branches, branchId, onBranchChange, onBranc
   const [mediaManifests, setMediaManifests] = useState<MediaManifest[] | null>(null)
   const [mediaManifestError, setMediaManifestError] = useState('')
   const [branchJobLoad, setBranchJobLoad] = useState<{ key: string; items: JobStatusRecord[]; error?: string } | null>(null)
+  const [eventFilter, setEventFilter] = useState<'all' | HistoryTrustKind>('all')
   const scopeEpoch = useRef(0)
 
   const worldId = world?.world_id
@@ -159,6 +168,7 @@ export function HistoryPage({ world, branches, branchId, onBranchChange, onBranc
   const visibleHistory = historyLoad?.key === scopeKey && historyLoad.attempt === reloadAttempt ? historyLoad : null
   const canManageHistory = visibleHistory?.mode === 'author'
   const events = visibleHistory?.items ?? []
+  const visibleEvents = eventFilter === 'all' ? events : events.filter((event) => classifyHistoryEvent(event) === eventFilter)
   const visibleJobLoad = canManageHistory && branchJobLoad?.key === scopeKey ? branchJobLoad : null
   const visibleJobs = visibleJobLoad?.items ?? []
   const cursor = visibleHistory?.cursor ?? null
@@ -319,7 +329,19 @@ export function HistoryPage({ world, branches, branchId, onBranchChange, onBranc
   if (!world) return <PageEmpty eyebrow="历史档案" title="选择一个世界以查看历史。" body="事件与分支只会在后端返回后显示。" />
   const canForkHead = Boolean(currentBranch && /^(0|[1-9]\d*)$/.test(currentBranch.head_seq))
   return <section className="history-page page-enter">
-    {canManageHistory && <>
+    <div className="history-heading">
+      <div><div className="eyebrow"><span className="eyebrow-line" />时间留下的痕迹</div><h1>历史与分支</h1><p>每条记录来自当前世界分支的事件日志。</p></div>
+      <div className="history-actions">
+        <select className="branch-select" aria-label="选择历史分支" value={branchId ?? ''} onChange={(event) => onBranchChange(event.target.value)}>{branches.length ? branches.map((branch) => <option key={branch.branch_id} value={branch.branch_id}>{branch.label || branch.branch_id.slice(0, 8)}</option>) : <option value="">暂无分支</option>}</select>
+        {currentBranch && visibleHistory?.mode && <a className="button button-secondary button-small"
+          href={`/api/v1/worlds/${encodeURIComponent(world.world_id)}/player-report?branch_id=${encodeURIComponent(currentBranch.branch_id)}`} download>
+          <Icon name="download" size={15} />下载玩家报告
+        </a>}
+      </div>
+    </div>
+    {canManageHistory && <details className="history-tools">
+      <summary>备份、世界包与自主运行统计</summary>
+      <div className="history-tools-body">
       <a className="button button-secondary button-small" href={`/api/v1/worlds/${encodeURIComponent(world.world_id)}/backup?format_version=2.0`} download>
         <Icon name="download" size={15} />下载世界备份
       </a>
@@ -333,24 +355,20 @@ export function HistoryPage({ world, branches, branchId, onBranchChange, onBranc
       {currentBranch && worldId && branchId && <AutonomyCoveragePanel key={scopeKey} scopeKey={scopeKey}
         worldId={worldId} branchId={branchId} branchHeadSequence={currentBranch.head_seq} />}
       <BackupPreview />
-    </>}
-    <div className="history-heading">
-      <div><div className="eyebrow"><span className="eyebrow-line" />时间留下的痕迹</div><h1>历史与分支</h1><p>每条记录来自当前世界分支的事件日志。</p></div>
-      <div className="history-actions">
-        <select className="branch-select" aria-label="选择历史分支" value={branchId ?? ''} onChange={(event) => onBranchChange(event.target.value)}>{branches.length ? branches.map((branch) => <option key={branch.branch_id} value={branch.branch_id}>{branch.label || branch.branch_id.slice(0, 8)}</option>) : <option value="">暂无分支</option>}</select>
-        {currentBranch && visibleHistory?.mode && <a className="button button-secondary button-small"
-          href={`/api/v1/worlds/${encodeURIComponent(world.world_id)}/player-report?branch_id=${encodeURIComponent(currentBranch.branch_id)}`} download>
-          <Icon name="download" size={15} />下载玩家报告
-        </a>}
       </div>
-    </div>
+    </details>}
     <div className="history-layout">
       <div className="timeline-panel">
-        <div className="timeline-panel-head"><div><span className="panel-overline">EVENT LEDGER</span><h2>事件记录</h2></div><span className="history-count" role="status" aria-live="polite">{loading ? '同步中' : `${events.length} 条记录`}</span></div>
+        <div className="timeline-panel-head"><div><span className="panel-overline">EVENT LEDGER</span><h2>事件记录</h2></div><span className="history-count" role="status" aria-live="polite">{loading ? '同步中' : eventFilter === 'all' ? `${events.length} 条记录` : `${visibleEvents.length} / ${events.length} 条`}</span></div>
+        {!loading && events.length > 0 && <div className="history-trust-filters" role="group" aria-label="按记录性质筛选">
+          {historyTrustFilters.map((filter) => <button type="button" key={filter.id} aria-pressed={eventFilter === filter.id}
+            className={eventFilter === filter.id ? 'selected' : ''} onClick={() => setEventFilter(filter.id)}>{filter.label}</button>)}
+        </div>}
         {canManageHistory && mediaManifestError && <div className="history-media-capability-note" role="status">媒体插件状态暂时无法读取；未提交任何媒体任务。</div>}
         {canManageHistory && visibleJobLoad?.error && <div className="history-media-capability-note" role="status">旧媒体任务状态无法读取：{visibleJobLoad.error}</div>}
         {canManageHistory && !mediaManifestError && mediaManifests && events.length > 0 && !hasMatchingMediaSubscription && <div className="history-media-capability-note" role="status">当前显示的事件没有匹配的已安装媒体插件。配置并启用对应插件后，可在支持的事件上制作音频或图片。</div>}
-        {error ? <InlineState icon="alert" title="无法读取历史" description={error} action={<button className="button button-secondary button-small" onClick={retry}>重试</button>} /> : loading ? <div className="event-loading" role="status" aria-live="polite"><Icon name="spinner" />正在读取事件日志…</div> : events.length ? <div className="timeline-list">{events.map((event) => {
+        {error ? <InlineState icon="alert" title="无法读取历史" description={error} action={<button className="button button-secondary button-small" onClick={retry}>重试</button>} /> : loading ? <div className="event-loading" role="status" aria-live="polite"><Icon name="spinner" />正在读取事件日志…</div> : events.length ? <div className="timeline-list">{visibleEvents.length === 0 ? <div className="history-empty-filter">此类别没有记录。选择“全部”查看完整时间线。</div> : visibleEvents.map((event) => {
+            const trustKind = classifyHistoryEvent(event)
             const matchingMedia = mediaManifests?.some((manifest) =>
               manifest.subscriptions.some((subscription) => subscription.event_type === event.type)) ?? false
             const restoredMediaJob = visibleJobs.find((item) => item.job_type === 'media.generate'
@@ -358,7 +376,7 @@ export function HistoryPage({ world, branches, branchId, onBranchChange, onBranc
             return <article className="timeline-event" key={`${branchId ?? 'none'}:${event.event_id}`}>
             <div className="timeline-rail"><span className="timeline-dot" /></div>
             <div className="timeline-event-body">
-              <div className="event-meta"><span className="event-seq">#{event.sequence}</span><span className="event-time">{event.tick} tick</span><span className="event-kind">{event.type}</span>
+              <div className="event-meta"><span className="event-seq">#{event.sequence}</span><span className="event-time">{event.tick} tick</span><span className="event-kind">{event.type}</span><span className={`history-trust-badge trust-${trustKind}`}>{historyTrustLabels[trustKind]}</span>
                 {canManageHistory && event.can_fork && branchId && <button type="button" className="event-fork-button" onClick={() => beginFork(branchId, event.sequence, `第 ${event.sequence} 条提交 · ${event.tick} tick`)} disabled={forkBusy || Boolean(acceptedFork)}><Icon name="branch" size={12} />从此处分支</button>}
               </div>
               <h3>{eventTitle(event.type)}</h3><p>{eventSummary(event.type, event.payload)}</p>
@@ -392,7 +410,7 @@ export function HistoryPage({ world, branches, branchId, onBranchChange, onBranc
 }
 
 const knownEventTitles: Record<string, string> = {
-  author_component_revised: '作者修订组件', world_created: '创建世界', branch_created: '创建分支',
+  author_component_revised: '作者修订组件', world_constraints_revised: '修订世界铁律', world_created: '创建世界', branch_created: '创建分支',
   entity_created: '创建实体', character_created: '创建人物', resource_produced: '增加资源',
   resource_consumed: '消耗资源', goal_created: '创建目标', relationship_established: '建立关系',
   relation_established: '建立关系', relation_dimension_changed: '调整关系数值',

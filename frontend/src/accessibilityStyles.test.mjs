@@ -5,18 +5,20 @@ import { fileURLToPath } from 'node:url'
 
 const sourceDirectory = fileURLToPath(new URL('.', import.meta.url))
 const appCss = readFileSync(new URL('./App.css', import.meta.url), 'utf8')
+const indexCss = readFileSync(new URL('./index.css', import.meta.url), 'utf8')
+
+function tokensFrom(selector) {
+  const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  const match = indexCss.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))
+  assert.ok(match, `theme token block ${selector} exists`)
+  return Object.fromEntries([...match[1].matchAll(/--([\w-]+):\s*(#[0-9a-f]{6})\s*;/gi)]
+    .map(([, name, value]) => [name, value]))
+}
 
 function declarationsFor(selector) {
   const escaped = selector.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
   const match = appCss.match(new RegExp(`${escaped}\\s*\\{([^}]*)\\}`))
   assert.ok(match, `CSS selector ${selector} exists`)
-  return match[1]
-}
-
-function colorFor(selector) {
-  const declarations = declarationsFor(selector)
-  const match = declarations.match(/(?:^|;)\s*color:\s*(#[0-9a-f]{6})\b/i)
-  assert.ok(match, `${selector} declares a hex text color`)
   return match[1]
 }
 
@@ -32,10 +34,27 @@ function contrast(first, second) {
 }
 
 test('sidebar semantic text colors meet 4.5:1 on the sidebar background', () => {
-  const background = '#0d1a19'
   for (const selector of ['.brand-caption', '.nav-section-label', '.sidebar-footer']) {
-    const ratio = contrast(colorFor(selector), background)
-    assert.ok(ratio >= 4.5, `${selector} contrast ratio is ${ratio.toFixed(2)}:1`)
+    const token = declarationsFor(selector).match(/color:\s*var\(--([\w-]+)\)/)?.[1]
+    assert.ok(token, selector)
+    for (const theme of [':root', ":root[data-theme='dark']"]) {
+      const palette = tokensFrom(theme)
+      assert.ok(contrast(palette[token], palette.surface) >= 4.5, selector)
+    }
+  }
+})
+
+test('light and dark theme text tokens meet WCAG AA against their main surfaces', () => {
+  const palettes = [
+    { name: 'light', tokens: tokensFrom(':root'), surface: '--surface' },
+    { name: 'dark', tokens: tokensFrom(":root[data-theme='dark']"), surface: '--surface' },
+  ]
+  for (const { name, tokens, surface } of palettes) {
+    for (const token of ['text', 'text-soft', 'muted', 'dim', 'accent', 'accent-bright', 'gold', 'danger', 'blossom']) {
+      assert.ok(tokens[token], `${name} theme defines --${token}`)
+      const ratio = contrast(tokens[token], tokens[surface.slice(2)])
+      assert.ok(ratio >= 4.5, `${name} --${token} contrast ratio is ${ratio.toFixed(2)}:1`)
+    }
   }
 })
 

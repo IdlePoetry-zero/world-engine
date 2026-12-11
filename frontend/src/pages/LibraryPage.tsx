@@ -33,7 +33,11 @@ export function LibraryPage({ worlds, packs, loading, error, onSelect, onCreate,
       setRecommendedLoading(false)
     }
   }, [])
-  useEffect(() => { void loadRecommended() }, [loadRecommended])
+  useEffect(() => {
+    let active = true
+    void Promise.resolve().then(() => { if (active) void loadRecommended() })
+    return () => { active = false }
+  }, [loadRecommended])
 
   return (
     <section className="library-page page-enter">

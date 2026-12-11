@@ -1,13 +1,13 @@
 .template-update-panel {
   margin-bottom: 12px;
-  color: #a8b9ad;
+  color: var(--text-soft);
   font-size: 12px;
   line-height: 1.6;
   overflow-wrap: anywhere;
 }
 
 .template-update-panel summary {
-  color: #d3e0d6;
+  color: var(--text);
   cursor: pointer;
   font-size: 14px;
   font-weight: 600;
@@ -41,11 +41,11 @@
 }
 
 .template-update-changes strong {
-  color: #c2d6c5;
+  color: var(--text);
 }
 
 .template-update-changes :is([data-status='conflict'], [data-status='unsupported']) strong {
-  color: #e2c794;
+  color: var(--gold);
 }
 
 .template-update-changes p {
