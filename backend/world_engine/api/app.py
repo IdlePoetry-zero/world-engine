@@ -209,7 +209,11 @@ def create_app(
 
     @app.exception_handler(ProviderError)
     async def provider_error(request: Request, error: ProviderError):
-        if error.code is ProviderErrorCode.TRUNCATED:
+        if error.code is ProviderErrorCode.INVALID_OUTPUT:
+            message = "模型没能给出可核实的结果。请保留原文，补充目标或时长后再试。"
+        elif error.code is ProviderErrorCode.SERVER:
+            message = "模型服务暂时不可用，请稍后重试。"
+        elif error.code is ProviderErrorCode.TRUNCATED:
             message = MODEL_OUTPUT_TRUNCATED_MESSAGE
         elif error.code is ProviderErrorCode.CONTEXT_LIMIT:
             message = OLLAMA_CONTEXT_LIMIT_MESSAGE

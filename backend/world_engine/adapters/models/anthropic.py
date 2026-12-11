@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 
+from .structured import transport_schema
 from .base import (
     ProviderAdapter,
     RawModelResult,
@@ -197,7 +198,7 @@ class AnthropicMessagesAdapter(ProviderAdapter):
         if request.temperature is not None:
             payload["temperature"] = request.temperature
         if request.output_schema is not None:
-            payload["output_config"] = {"format": {"type": "json_schema", "schema": dict(request.output_schema)}}
+            payload["output_config"] = {"format": {"type": "json_schema", "schema": transport_schema(request.output_schema)}}
         # Model-specific thinking/effort is applied only after the Models API or
         # an operator override establishes support. A depth profile by itself is
         # never translated into an unsupported provider parameter.

@@ -7,6 +7,7 @@ from typing import Any
 
 import httpx
 
+from .structured import transport_schema, strict_compatible
 from .base import (
     ProviderAdapter,
     RawModelResult,
@@ -66,10 +67,12 @@ class ChatCompletionsAdapter(ProviderAdapter):
             payload["max_tokens"] = request.profile.max_output_tokens
         caps = self.capabilities_for(config, model)
         if request.output_schema is not None:
-            if caps.state(Capability.JSON_SCHEMA) is CapabilityState.SUPPORTED:
+            strict = strict_compatible(request.output_schema)
+            if (caps.state(Capability.JSON_SCHEMA) is CapabilityState.SUPPORTED
+                    and (strict or caps.state(Capability.JSON_MODE) is not CapabilityState.SUPPORTED)):
                 payload["response_format"] = {
                     "type": "json_schema",
-                    "json_schema": {"name": "model_result", "strict": True, "schema": dict(request.output_schema)},
+                    "json_schema": {"name": "model_result", "strict": strict, "schema": transport_schema(request.output_schema)},
                 }
             elif caps.state(Capability.JSON_MODE) is CapabilityState.SUPPORTED:
                 payload["response_format"] = {"type": "json_object"}

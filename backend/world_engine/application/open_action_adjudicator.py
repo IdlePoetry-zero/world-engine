@@ -50,7 +50,11 @@ from world_engine.domain.async_letters import (
     known_letter_recipient_ids,
     letter_delivery_settings,
 )
-from world_engine.application.mail_context import mail_check_opportunities, npc_private_letter_context
+from world_engine.application.mail_context import (
+    mail_check_opportunities,
+    npc_private_letter_context,
+    pending_mail_hints,
+)
 from world_engine.agents.knowledge import memory_perspective
 from world_engine.application.npc_continuation_context import build_npc_continuation_context
 from world_engine.domain.remote_contact import remote_contacts
@@ -117,6 +121,7 @@ _EFFECT_GUIDANCE = (
     "private_letters 只含自己的往来信件；投给你的未读来信在私人上下文中只显示信封信息，只有明确阅读后才会在后续回合出现正文。"
     "can_pickup=true 只表示当前地点有一封封好的信可领取；领取、阅读、回信是不同选择，均可搁置。"
     "mail_check_opportunities 只来自自己以前写出的本地信；它表示可选的地址核对机会，reply_status=unknown_until_checked，不能推断或声称已有回信。"
+    "pending_mail_hint 只向收件人本人提供，是封口信的可选提示，不含信件正文或寄件人身份，也不能说明那里有回信。可以忽略、继续眼前安排或自行决定是否出发；不要向在场其他人透露这条私人提示，也不要强迫改行程。"
     "选择是否查看时结合本人动机、当下任务、已有日常行程和当前可走路线；可以等候、忙别的事或不去，不能为了信件强行离开眼前事务。"
     "制成可辨认实物时，在实际制成的结果分支用 create_artifact；当面交接既有实物用 transfer_artifact。"
     "inventory 是账面持有量；若另列 consumable_inventory，resource_costs 只能使用其中实际可消耗的数量。"
@@ -670,6 +675,9 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
     context["mail_check_opportunities"] = mail_check_opportunities(
         state, actor, context["private_letters"],
     )
+    pending_mail = pending_mail_hints(state, actor)
+    if pending_mail:
+        context["pending_mail_hint"] = pending_mail
     delivery_mode, pickup_place_id = letter_delivery_settings(state.metadata)
     pickup_place = state.entities.get(pickup_place_id) if pickup_place_id is not None else None
     context["letter_delivery_rules"] = {
@@ -732,6 +740,7 @@ class OpenActionAdjudicator:
                 ),
             ],
             output_schema=OPEN_ACTION_ADJUDICATION_SCHEMA,
+            validate_structure=OpenActionAdjudicationEnvelope.model_validate,
             trace_context=trace or TraceContext(),
         )
         response = await self.models.generate(scope, request)
@@ -767,6 +776,7 @@ class OpenActionAdjudicator:
                 ),
             ],
             output_schema=OPEN_ACTION_ADJUDICATION_SCHEMA,
+            validate_structure=OpenActionAdjudicationEnvelope.model_validate,
             timeout_policy=_OPEN_ACTION_NPC_TIMEOUT,
             trace_context=trace or TraceContext(),
         )
@@ -802,6 +812,7 @@ class OpenActionAdjudicator:
                 ),
             ],
             output_schema=OPEN_ACTION_ADJUDICATION_SCHEMA,
+            validate_structure=OpenActionAdjudicationEnvelope.model_validate,
             profile=GenerationProfile(speed=SpeedProfile.FAST),
             timeout_policy=_OPEN_ACTION_GROUP_TIMEOUT,
             trace_context=trace or TraceContext(),

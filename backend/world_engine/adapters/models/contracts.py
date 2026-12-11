@@ -193,6 +193,11 @@ class ModelRequest:
     temperature: float | None = None
     refresh_data_policy: Callable[[], DataPolicy] | None = field(default=None, repr=False, compare=False)
 
+    # Callers with a domain-specific correction loop own the retry allowance.
+    repair_managed_externally: bool = False
+    validate_structure: Callable[[Any], Any] | None = field(default=None, repr=False, compare=False)
+    reserve_repair: Callable[[ModelRequest], bool] | None = field(default=None, repr=False, compare=False)
+
     def current_data_policy(self) -> DataPolicy:
         if self.data_policy is DataPolicy.LOCAL_ONLY or self.refresh_data_policy is None:
             return self.data_policy

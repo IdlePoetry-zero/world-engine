@@ -305,6 +305,7 @@ async def invoke_macro_evolution_beat(operations, repository, scope, lease, job,
                 ChatMessage("user", json.dumps(prompt_payload, ensure_ascii=False)),
             ],
             output_schema=_MACRO_PROPOSAL_SCHEMA,
+            validate_structure=_MacroProposalEnvelope.model_validate,
             timeout_policy=TimeoutPolicy(
                 connect_seconds=10.0,
                 read_seconds=60.0,

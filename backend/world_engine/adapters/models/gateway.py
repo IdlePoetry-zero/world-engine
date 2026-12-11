@@ -15,6 +15,9 @@ from typing import Any
 import httpx
 from jsonschema import Draft202012Validator, SchemaError, ValidationError, validators
 
+from pydantic import ValidationError as DomainValidationError
+
+from .structured import invalid_structure, safe_field_path
 from .anthropic import AnthropicMessagesAdapter
 from .base import ProviderAdapter, RawModelResult, RawStreamEvent, usage_from_openai
 from .chat_completions import ChatCompletionsAdapter, DeepSeekAdapter
@@ -498,7 +501,11 @@ class ModelGateway:
 
     def _validate_output(self, raw: RawModelResult, request: ModelRequest) -> tuple[Any, Mapping[str, Any]]:
         if raw.finish_reason is FinishReason.LENGTH:
-            raise ProviderError(ProviderErrorCode.TRUNCATED, "Provider stopped at its output limit", possibly_billed=True, provider_request_id=raw.provider_request_id)
+            error = ProviderError(ProviderErrorCode.TRUNCATED, "Provider stopped at its output limit",
+                                  possibly_billed=True, provider_request_id=raw.provider_request_id)
+            if request.output_schema is not None:
+                error.repair_hint = "$ (output_limit: 缩短自由文本，保留所有必填字段)"
+            raise error
         if raw.finish_reason in {FinishReason.FILTERED, FinishReason.ABORTED}:
             raise ProviderError(ProviderErrorCode.INVALID_OUTPUT, "Provider did not return a usable response", possibly_billed=True, provider_request_id=raw.provider_request_id)
         if not raw.text or not raw.text.strip():
@@ -508,7 +515,7 @@ class ModelGateway:
         try:
             parsed = json.loads(raw.text)
         except (json.JSONDecodeError, TypeError):
-            raise ProviderError(ProviderErrorCode.INVALID_OUTPUT, "Provider response was not valid JSON", possibly_billed=True, provider_request_id=raw.provider_request_id) from None
+            raise invalid_structure(raw.provider_request_id, "$", "json_invalid") from None
         schema = dict(request.output_schema)
         try:
             validator_type = validators.validator_for(schema)
@@ -516,8 +523,29 @@ class ModelGateway:
             validator_type(schema).validate(parsed)
         except SchemaError:
             raise ProviderError(ProviderErrorCode.CLIENT, "Configured JSON Schema is invalid") from None
-        except ValidationError:
-            raise ProviderError(ProviderErrorCode.INVALID_OUTPUT, "Provider JSON did not match the configured schema", possibly_billed=True, provider_request_id=raw.provider_request_id) from None
+        except ValidationError as error:
+            while error.context:
+                error = min(error.context, key=lambda item: (
+                    item.validator in {"const", "enum"}, -len(item.absolute_path),
+                ))
+            path = list(error.absolute_path)
+            if isinstance(error.instance, dict) and error.validator == "additionalProperties":
+                extra = set(error.instance) - set(error.schema.get("properties", {}))
+                if extra:
+                    path.append(sorted(extra)[0])
+            if isinstance(error.instance, dict) and error.validator == "required":
+                missing = set(error.validator_value) - set(error.instance)
+                if missing:
+                    path.append(sorted(missing)[0])
+            raise invalid_structure(raw.provider_request_id, safe_field_path(path),
+                                    str(error.validator)) from None
+        if request.validate_structure is not None:
+            try:
+                request.validate_structure(parsed)
+            except DomainValidationError as error:
+                first = error.errors(include_input=False, include_context=False, include_url=False)[0]
+                raise invalid_structure(raw.provider_request_id, safe_field_path(first["loc"]),
+                                        first["type"]) from None
         return parsed, {"requested": True, "valid": True, "schema_ref": request.schema_ref, "validator": "jsonschema"}
 
     def _cost(self, config: ProviderConfig, requested_model: str, reported_model: str | None,

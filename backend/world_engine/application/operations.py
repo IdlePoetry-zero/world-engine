@@ -22,6 +22,7 @@ from world_engine.adapters.models.contracts import (
 from world_engine.adapters.models.errors import ProviderError, ProviderErrorCode, TransportFailureKind
 from world_engine.domain.errors import Conflict, NotFound
 from world_engine.domain.models import AccessScope
+from world_engine.adapters.models.structured import correction_request
 from .errors import ApplicationFailure
 from .model_scheduler import DEFAULT_ADMISSION_SCHEDULER, EndpointAdmissionScheduler
 from .narrative_stream import generate_with_progress, stream_progress
@@ -356,11 +357,14 @@ class ModelOperations:
         # the absolute process-local deadline so queues, provider retries, and
         # cross-provider fallbacks all spend the same allowance.
         request_started = perf_counter()
+        deadline = request_started + request.timeout_policy.deadline_seconds
+        if request.timeout_policy.deadline_at is not None:
+            deadline = min(deadline, request.timeout_policy.deadline_at)
         request = replace(
             request,
             timeout_policy=replace(
                 request.timeout_policy,
-                deadline_at=request_started + request.timeout_policy.deadline_seconds,
+                deadline_at=deadline,
             ),
         )
         settings = self.store.settings(scope)
@@ -428,6 +432,17 @@ class ModelOperations:
             try:
                 return await self._generate_target(scope, target_request, config)
             except ProviderError as error:
+                hint = getattr(error, "repair_hint", None)
+                attempts = len(error.call_trace.attempts) if error.call_trace else 0
+                if (hint and target_request.output_schema is not None and not target_request.repair_managed_externally
+                        and 0 < attempts <= config.max_retries
+                        and perf_counter() < target_request.timeout_policy.deadline_at):
+                    repair = correction_request(target_request, hint)
+                    if repair.reserve_repair is not None and not repair.reserve_repair(repair):
+                        raise
+                    # Both attempts enter the scheduler and are costed independently.
+                    # A failed correction exhausts this request, including fallback.
+                    return await self._generate_target(scope, repair, replace(config, max_retries=0))
                 if index + 1 >= len(eligible) or not self._allows_cross_provider_fallback(error):
                     raise
         # The list is non-empty and every call either returns or raises at its

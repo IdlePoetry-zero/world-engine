@@ -9,6 +9,7 @@ from typing import Any
 
 import httpx
 
+from .structured import transport_schema
 from .base import (
     ProviderAdapter,
     RawModelResult,
@@ -266,7 +267,7 @@ class OllamaAdapter(ProviderAdapter):
             "stream": stream,
         }
         if request.output_schema is not None and self.capabilities_for(config, model).state(Capability.JSON_SCHEMA) is CapabilityState.SUPPORTED:
-            payload["format"] = dict(request.output_schema)
+            payload["format"] = transport_schema(request.output_schema)
         options: dict[str, Any] = {}
         if config.ollama_context_tokens is not None:
             options["num_ctx"] = config.ollama_context_tokens

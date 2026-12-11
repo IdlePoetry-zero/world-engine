@@ -65,3 +65,17 @@ def test_final_report_reads_bounded_trigger_receipts_after_resume_and_completion
     assert receipt["entries"][0]["matches"][0]["contact_name"] == "Beatriz Davis"
     assert receipt["entries"][1]["outcome"] == "no_verified_receipt"
     assert "此作业没有相应可核实回执" in receipt["entries"][1]["summary"]
+
+
+def test_structural_repair_preserves_explicit_end_report_without_changing_authority():
+    from world_engine.application.dispatch.proposal import _restore_report_topic
+    from world_engine.application.life_arrangements import PlayerArrangementIntent
+
+    intent = PlayerArrangementIntent(goal_text="在原地等两天")
+    text = "在原地等两天。结束时我想知道有没有收到信。现在开始。"
+    amended = _restore_report_topic(intent, text)
+    assert amended.report_topics == ("有没有收到信",)
+    assert amended.interrupt_when == ()
+    assert _restore_report_topic(amended, "结束后请汇报收到的包裹。") == amended
+    assert _restore_report_topic(None, text) is None
+    assert _restore_report_topic(intent, "结束后不需要汇报。") == intent

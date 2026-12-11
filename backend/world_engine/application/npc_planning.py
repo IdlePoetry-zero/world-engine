@@ -2922,6 +2922,7 @@ def _model_request(
         )
     return ModelRequest(
         role_task=RoleTask.NPC_DECISION,
+        repair_managed_externally=getattr(request, "repair_managed_externally", False),
         messages=(
             ChatMessage("system", system_content),
             ChatMessage("user", json.dumps(context, ensure_ascii=False, separators=(",", ":"))),

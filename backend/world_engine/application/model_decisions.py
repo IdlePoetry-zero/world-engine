@@ -160,6 +160,7 @@ async def invoke_npc_planning(operations, repository, scope, lease, job, decisio
     try:
         planner = NpcPlanningApplication(operations, registry=registry)
         allow_repair = view.state.metadata.get("npc_proposal_repair_v1") is True
+        request.repair_managed_externally = allow_repair
         # One error correction shares the original time budget and the same
         # read-only state. A voluntary deferral never triggers another call.
         async with asyncio.timeout(MODEL_DECISION_TIMEOUT_SECONDS):
@@ -177,6 +178,7 @@ async def invoke_npc_planning(operations, repository, scope, lease, job, decisio
                             or monotonic() >= review_deadline):
                         raise
                     request.repair_reason = "invalid_npc_plan_output"
+                    request.repair_detail = getattr(error, "repair_hint", None)
                     continue
                 if (not allow_repair or attempt or proposal.status != "invalid"
                         or proposal.error_code not in {
@@ -467,6 +469,7 @@ async def invoke_model_decision(
             ),
         ),
         output_schema=schema,
+        repair_managed_externally=True,  # This decision has its own length escalation below.
         profile=GenerationProfile(
             speed=SpeedProfile(job.payload["speed"]),
             depth=DepthProfile(job.payload["depth"]),
