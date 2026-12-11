@@ -9,7 +9,6 @@ from ..market_pricing import PRICE_REVIEW_HANDLER_ID
 from ..gameplay_events import ScheduledEventCompletedEvent
 from ..components import CapabilitiesComponent, ScheduledEventRecord, GovernanceComponent
 from ..models import WorldState
-from . import _validated_state
 
 def _story_resolution_updates(
     state: WorldState, event: StoryMilestoneResolvedEvent, scheduled_events: list[ScheduledEventRecord],

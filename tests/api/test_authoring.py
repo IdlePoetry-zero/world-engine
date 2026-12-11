@@ -786,3 +786,97 @@ def test_author_ballot_maintenance_route_checks_version_and_does_not_create_a_mi
         assert client.post(path, json=body | {"expected_state_version": "1"}).status_code == 409
         assert client.post(path, json=body | {"expected_ballot_revision": "1"}).status_code == 422
     assert repository.read_world(scope, world, branch).state_hash == before.state_hash
+
+
+def test_branch_constraint_edit_is_author_only_idempotent_and_replayable(authoring):
+    from world_engine.domain.world_constraints import actor_has_hard_guard, applicable_constraints_for_actor
+
+    scope, repository, author, world, branch, player = authoring
+    endpoint = f"/api/v1/worlds/{world}/constraints?branch_id={branch}"
+    origin = "http://testserver"
+
+    def client_for(user_id):
+        session = LocalSession(str(user_id), str(scope.tenant_id), frozenset({origin}))
+        return TestClient(create_app(WorldApplication(repository, SimpleNamespace(list_packs=lambda: [])),
+                                     session, authoring=author), headers={"Origin": origin})
+
+    with client_for(scope.user_id) as client:
+        client.get("/api/v1/session").raise_for_status()
+        initial = client.get(endpoint).raise_for_status().json()
+        assert initial["rules"] == []
+        assert initial["targets"] == [{"id": str(player), "name": "Writer"}]
+        rule = {"constraint_id": str(uuid4()), "scope": "entity", "target_entity_id": str(player),
+                "text": "当事人只愿保持朋友关系。", "hard_guards": ["no_romance"]}
+        body = {"expected_version": initial["state_version"], "command_id": str(uuid4()), "rules": [rule]}
+        for invalid in ([rule, rule], [rule | {"target_entity_id": str(uuid4())}], [rule | {"target_tier": "core"}]):
+            assert client.put(endpoint, json=body | {"rules": invalid}).status_code == 422
+        result = client.put(endpoint, json=body).raise_for_status().json()
+        assert client.put(endpoint, json=body).raise_for_status().json() == result
+        assert client.put(endpoint, json=body | {"command_id": str(uuid4())}).status_code == 409
+        view = repository.read_world(scope, world, branch)
+        assert view.state.current_tick == 0
+        assert actor_has_hard_guard(view.state, player, "no_romance")
+        assert applicable_constraints_for_actor(view.state, player)[0].text == rule["text"]
+        assert repository.replay(scope, world, branch, from_genesis=True).state_hash == view.state_hash
+        assert repository.list_events(scope, world, branch).events[-1].visibility == {"policy": "author_only"}
+        clear = {"expected_version": result["state_version"], "command_id": str(uuid4()), "rules": []}
+        assert client.put(endpoint, json=clear).raise_for_status().json()["rules"] == []
+        assert not actor_has_hard_guard(repository.read_world(scope, world, branch).state, player, "no_romance")
+
+    visitor = uuid4()
+    repository.grant_membership(scope, world, visitor, MembershipRole.PLAYER)
+    with client_for(visitor) as client:
+        client.get("/api/v1/session").raise_for_status()
+        assert client.get(endpoint).status_code == 403
+        assert client.put(endpoint, json=body).status_code == 403
+
+
+def test_legacy_constraint_draft_receives_stable_editor_defaults_without_mutation(authoring):
+    scope, repository, author, previous_world, previous_branch, player = authoring
+    base = repository.read_world(scope, previous_world, previous_branch)
+    initial = base.state.model_copy(update={"metadata": {"world_constraints": [{"text": "遵守当地约定。"}]}})
+    created = repository.create_world(scope, NewWorld(title="Old opening", state=initial))
+    world = created.world.world_id
+    branch = created.branch.branch_id
+    origin = "http://testserver"
+    endpoint = f"/api/v1/worlds/{world}/constraints?branch_id={branch}"
+    session = LocalSession(str(scope.user_id), str(scope.tenant_id), frozenset({origin}))
+    with TestClient(create_app(WorldApplication(repository, SimpleNamespace(list_packs=lambda: [])),
+                               session, authoring=author), headers={"Origin": origin}) as client:
+        client.get("/api/v1/session").raise_for_status()
+        snapshot = repository.read_world(scope, world, branch)
+        result = client.get(endpoint).raise_for_status().json()
+        assert result == client.get(endpoint).raise_for_status().json()
+        assert repository.read_world(scope, world, branch).state_hash == snapshot.state_hash
+        rule = result["rules"][0]
+        assert rule["scope"] == "global" and rule["active"] and rule["hard_guards"] == []
+        assert str(UUID(rule["constraint_id"])) == rule["constraint_id"]
+        payload = {"expected_version": result["state_version"], "command_id": str(uuid4()),
+                   "rules": [rule | {"scope": "tier", "target_tier": "core"}]}
+        assert client.put(endpoint, json=payload).raise_for_status().json()["rules"] == payload["rules"]
+        assert repository.replay(scope, world, branch, from_genesis=True).state_hash == repository.read_world(
+            scope, world, branch,
+        ).state_hash
+
+
+def test_constraint_revision_must_match_the_signed_in_authors_request(authoring):
+    from world_engine.domain.constraint_events import CONSTRAINT_COMMAND, ConstraintsRevisedEvent
+    from world_engine.domain.errors import InvalidEvent
+    from world_engine.domain.models import CommandEnvelope
+    from world_engine.domain.world_constraints import WorldConstraint
+    from uuid import uuid5
+
+    scope, repository, _, world, branch, _ = authoring
+    before = repository.read_world(scope, world, branch)
+    command = CommandEnvelope(
+        command_id=uuid4(), actor_id=scope.user_id, command_type=CONSTRAINT_COMMAND,
+        expected_state_version=before.branch.state_version, idempotency_key="clear-rules", payload={"rules": []},
+    )
+    for event in (
+        ConstraintsRevisedEvent(event_id=uuid4(), rules=()),
+        ConstraintsRevisedEvent(event_id=uuid5(command.command_id, CONSTRAINT_COMMAND),
+                                rules=(WorldConstraint(text="不得额外追加的规则"),)),
+    ):
+        with pytest.raises(InvalidEvent, match="does not match"):
+            repository.commit_command(scope, world, branch, command, [event])
+    assert repository.read_world(scope, world, branch).state_hash == before.state_hash

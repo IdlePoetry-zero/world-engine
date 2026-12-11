@@ -14,6 +14,7 @@ from .adjudication import (
     historical_evidence_digest,
     source_text_digest,
 )
+from .constraint_events import CONSTRAINT_EVENT, ConstraintsRevisedEvent
 from .ambient_events import AMBIENT_EVENT_RESOLVED, AmbientEventResolvedEvent
 from .async_letters import (
     ASYNC_LETTER_CHANGED_EVENT_TYPE,
@@ -163,6 +164,7 @@ EVENT_TYPES: dict[str, type] = {
     "core.component_replaced.v1": ComponentReplacedEvent,
     MACRO_EVOLUTION_EVENT_TYPE: MacroEvolutionRecordedEvent,
     OPEN_ACTION_EVENT_TYPE: OpenActionResolvedEvent,
+    CONSTRAINT_EVENT: ConstraintsRevisedEvent,
     NPC_SIMULATION_TIER_PROMOTED_EVENT_TYPE: NpcSimulationTierPromotedEvent,
     "core.author_component_revised.v1": AuthorComponentRevisedEvent,
     "core.kinship_link_recorded.v1": KinshipLinkRecordedEvent,

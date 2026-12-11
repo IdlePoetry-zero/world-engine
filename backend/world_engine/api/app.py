@@ -255,6 +255,9 @@ def create_app(
     def list_packs(request: Request):
         return wire(worlds.list_packs())
 
+    from .world_constraints import constraints_router
+    if worlds is not None:
+        app.include_router(constraints_router(worlds.repository, scope))
     app.include_router(world_pack_router(WorldPackApplication(worlds), scope, authoring))
 
     @app.get("/api/v1/extensions")

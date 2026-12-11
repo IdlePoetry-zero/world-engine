@@ -642,7 +642,23 @@ from ._knowledge import reduce_knowledge
 from ._investigations import reduce_investigations
 from ._resources import reduce_resources
 
+from ..constraint_events import ConstraintsRevisedEvent
+from ..world_constraints import WORLD_CONSTRAINTS_METADATA_KEY
+
+
+def _revise_constraints(state: WorldState, event: ConstraintsRevisedEvent) -> WorldState:
+    for rule in event.rules:
+        if rule.scope == "entity":
+            target = state.entities.get(rule.target_entity_id)
+            if target is None or target.kind not in {"character", "person", "npc", "player"}:
+                raise InvalidEvent("铁律的指定角色不在此分支中。")
+    metadata = dict(state.metadata)
+    metadata[WORLD_CONSTRAINTS_METADATA_KEY] = [rule.model_dump(mode="json") for rule in event.rules]
+    return _validated_state(state, {"metadata": metadata})
+
+
 _EVENT_HANDLERS = {
+    ConstraintsRevisedEvent: _revise_constraints,
     WorldBookImportedEvent: reduce_institutional,
     OccupationAppointedEvent: reduce_institutional,
     OccupationResignedEvent: reduce_institutional,

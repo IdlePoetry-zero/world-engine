@@ -2951,7 +2951,7 @@ class WorldRepository:
                     actor_id=command.actor_id, ruleset_version=world.ruleset_version,
                     command_type=command.command_type, command_payload=command.payload,
                 )
-                self._authorize_author_events(scope, role, command.command_type, command.actor_id, typed_events)
+                self._authorize_author_events(scope, role, command, typed_events)
                 if _template_fork is not None:
                     target = self._prepare_template_fork(
                         session, world_id, branch_id, _template_fork, command, request_hash,
@@ -5773,10 +5773,22 @@ class WorldRepository:
         self,
         scope: AccessScope,
         role: MembershipRole,
-        command_type: str,
-        actor_id: UUID,
+        command: CommandEnvelope,
         events: Sequence[DomainEvent],
     ) -> None:
+        from world_engine.domain.constraint_events import CONSTRAINT_COMMAND, ConstraintsRevisedEvent
+
+        command_type, actor_id = command.command_type, command.actor_id
+        if command_type == CONSTRAINT_COMMAND or any(isinstance(e, ConstraintsRevisedEvent) for e in events):
+            if command_type != CONSTRAINT_COMMAND or role not in AUTHOR_ROLES or actor_id != scope.user_id:
+                raise AccessDenied("Only the authenticated author may edit world constraints.")
+            if len(events) != 1 or not isinstance(events[0], ConstraintsRevisedEvent):
+                raise InvalidEvent("Constraint edits must be a single author event.")
+            revision = events[0]
+            if (revision.event_id != uuid5(command.command_id, CONSTRAINT_COMMAND)
+                    or revision.model_dump(mode="json", include={"rules"}) != command.payload):
+                raise InvalidEvent("Constraint revision does not match the author command.")
+            return
         book_events = [event for event in events if isinstance(event, WorldBookImportedEvent)]
         if book_events or command_type == "author.import_world_book":
             if command_type != "author.import_world_book" or role not in AUTHOR_ROLES or actor_id != scope.user_id:
