@@ -2,6 +2,8 @@
 
 每轮保留可独立理解的结论、复现入口、用量、失败样本与证据边界。完整的本地数据库、凭据、个人对白和未清洗请求留在受控的运行目录。提交前只导出合成测试世界中获准公开的最小记录。
 
+本轮见 [GitHub #1–#10 改造、实测与界面截图](issues-01-10.md) 和 [七天预取基准](living-npc-prefetch-acceptance.md)。
+
 ## 离线核对
 
 在仓库根目录运行 `.runtime/venv313/Scripts/python scripts/verify-milestone-evidence.py`。它逐份核对 [基准清单](evidence/milestones.json) 的 SHA-256，再复用原有回放程序检查创世状态、事件次序和终态哈希。普通 Git 检出即可核验九份基准。
