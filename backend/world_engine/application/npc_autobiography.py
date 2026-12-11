@@ -20,6 +20,12 @@ _CHINESE_SELF_ACTION_QUESTION = re.compile(
     r"[^。！？?？]{0,18}(?:吗|呢|没有|还是|[?？])",
     re.IGNORECASE,
 )
+_CHINESE_OPEN_PERSONAL_HISTORY_QUESTION = re.compile(
+    r"(?:(?:最近|这几天|这阵子|近来)[^。！？?？]{0,16}(?:你|您)|(?:你|您)[^。！？?？]{0,16}(?:最近|这几天|这阵子|近来))"
+    r"[^。！？?？]{0,20}(?:忙(?:了)?些(?:什么|哪些)|尝试过什么|试过哪些|最近试了什么|"
+    r"做了些什么|做过哪些事|这几天做了什么)[^。！？?？]{0,12}(?:吗|呢|？|\?)?",
+    re.IGNORECASE,
+)
 _CHINESE_SELF_ACTION_WITH_OBJECT_QUESTION = re.compile(
     r"(?:你|您)[^。！？?？]{0,42}(?:做过|试过|听说过|改过|修过|动过|移动过|换过|计划|打算|准备|"
     r"请过|邀请过|邀过|叫过|要求过|拜托过|请求过|请|邀请|邀|叫|要求|拜托|托|请求|"
@@ -337,7 +343,8 @@ def is_npc_autobiographical_question(text: str) -> bool:
         pattern.search(clause)
         for clause in re.split(r"[；;。！？!?]", text)
         for pattern in (
-            _CHINESE_SELF_ACTION_QUESTION, _CHINESE_SELF_ACTION_WITH_OBJECT_QUESTION,
+            _CHINESE_SELF_ACTION_QUESTION, _CHINESE_OPEN_PERSONAL_HISTORY_QUESTION,
+            _CHINESE_SELF_ACTION_WITH_OBJECT_QUESTION,
             _CHINESE_SELF_ACTION_QUESTION_ALT, _ENGLISH_SELF_ACTION_QUESTION,
         )
     )

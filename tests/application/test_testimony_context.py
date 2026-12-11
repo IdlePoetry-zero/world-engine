@@ -1,4 +1,14 @@
-from world_engine.application.testimony_context import ground_testimony_context
+from world_engine.application.testimony_context import asks_open_personal_history, ground_testimony_context
+
+
+def test_broad_recent_activity_question_is_recognized_as_personal_history():
+    question = "这几天你自己忙了些什么事？"
+    assert asks_open_personal_history(question)
+
+    from world_engine.application.npc_autobiography import is_npc_autobiographical_question
+
+    assert is_npc_autobiographical_question(question)
+    assert is_npc_autobiographical_question("最近你尝试过什么？")
 
 
 def test_repetition_across_dialogue_and_cards_does_not_become_evidence():

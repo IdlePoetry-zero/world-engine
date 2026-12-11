@@ -298,7 +298,7 @@ def _validate_dialogue_navigation(
     return {"kind": "unknown"}
 
 
-def _render_dialogue_navigation(guidance, navigation_intent="none"):
+def _render_dialogue_navigation(guidance, navigation_intent="none", *, route_check=None):
     """Build the complete navigation reply from validated scene references."""
     if guidance is None:
         return ""
@@ -307,7 +307,14 @@ def _render_dialogue_navigation(guidance, navigation_intent="none"):
     if guidance["kind"] == "person":
         return f"现在在场、可以当面询问的人是{guidance['person_name']}。"
     if guidance["kind"] == "rumor":
-        return f"我听过一条传闻：{guidance['text']}。这条消息尚未核实，路线和现状也不确定。"
+        rumor = guidance["text"].rstrip("。")
+        if not rumor.startswith(("听说", "据说", "有人说", "传言")):
+            rumor = f"听说{rumor}"
+        matches = (route_check or {}).get("matched_places", [])
+        if matches and route_check.get("status") == "reachable_public_destination_match":
+            place = matches[0]["place_name"]
+            return f"{rumor}。我只知道有路去{place}，传闻里的事尚未核实。"
+        return f"{rumor}。这消息尚未核实，眼下我也指不出一条能走的路。"
     unknown_by_intent = {
         "lodging": "住宿这件事，我暂时无法确认哪里能提供，也不确定该问谁。",
         "service": "你要找的服务，我暂时无法确认哪里能提供，也不确定该问谁。",

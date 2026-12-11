@@ -8,12 +8,13 @@ from uuid import UUID, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, StrictInt, model_validator
 
-from .components import ScheduledEventRecord
+from .components import KnowledgeRecord, ProvenanceReference, ScheduledEventRecord
 from .investigation import entity_visible_to_actor
 from .remote_contact import remote_contacts
 from .world_constraints import recommended_beat_interval_days
 
 if TYPE_CHECKING:
+    from .gameplay_events import KnowledgeAcquiredEvent
     from .models import WorldState
 
 
@@ -24,6 +25,7 @@ ASYNC_LETTER_FOLLOWUP_EVENT_TYPE = "core.async_letter_followup_opportunity_sched
 ASYNC_LETTER_FOLLOWUP_POLICY = "async_letter_followup.v1"
 ASYNC_LETTER_FOLLOWUP_HANDLER = "world.living_npc_beat"
 ASYNC_LETTER_FOLLOWUP_HANDLER_VERSION = "1.0.0"
+ASYNC_LETTER_DELIVERY_NOTICE_SUMMARY = "async_letter_delivery_notice.v1"
 LIVING_WORLD_TIER_PROMOTION_POLICY = "living_world_tiers.v1"
 AsyncLetterOperation = Literal["send", "read", "pickup"]
 
@@ -475,13 +477,15 @@ def plan_async_letter_arrival_opportunities(
     branch_id: UUID,
     command_id: UUID,
     ruleset_version: str,
-) -> list[AsyncLetterFollowupOpportunityScheduledEvent]:
-    """Plan pair-private one-time beats for letters newly delivered by this arrival."""
+) -> list[KnowledgeAcquiredEvent | AsyncLetterFollowupOpportunityScheduledEvent]:
+    """Record a recipient-private arrival notice and plan an optional normal beat."""
+    from .gameplay_events import KnowledgeAcquiredEvent
+
     delivered = deliver_letters_for_actor(
         state.async_letters, actor_id=actor_id, place_id=place_id, tick=tick, event_id=delivery_event_id,
     )
     before = {row.letter_id: row for row in state.async_letters}
-    planned: list[AsyncLetterFollowupOpportunityScheduledEvent] = []
+    planned: list[KnowledgeAcquiredEvent | AsyncLetterFollowupOpportunityScheduledEvent] = []
     actors_with_opportunity = {
         row.payload.get("actor_id") for row in state.scheduled_events
         if row.handler_id == ASYNC_LETTER_FOLLOWUP_HANDLER and row.status in {"queued", "running"}
@@ -490,6 +494,40 @@ def plan_async_letter_arrival_opportunities(
         previous = before.get(letter.letter_id)
         if previous is None or previous.delivered_tick is not None or letter.delivered_tick is None:
             continue
+        # Arrival at the physical pickup point is the event that makes an
+        # undelivered letter recipient-known. Keep a body-free private receipt
+        # keyed to that exact arrival event for later, source-checked reminders.
+        place = state.entities.get(place_id)
+        place_name = place.name if place is not None and place.name else "这里"
+        notice_id = uuid5(
+            delivery_event_id,
+            f"{ASYNC_LETTER_DELIVERY_NOTICE_SUMMARY}:record:{letter.letter_id}",
+        )
+        notice_event_id = uuid5(
+            delivery_event_id,
+            f"{ASYNC_LETTER_DELIVERY_NOTICE_SUMMARY}:event:{letter.letter_id}",
+        )
+        notice = KnowledgeRecord(
+            id=notice_id,
+            owner_id=actor_id,
+            subject_id=place_id,
+            claim=f"我在{place_name}收到一封封好的本地信，尚未阅读正文。",
+            summary=ASYNC_LETTER_DELIVERY_NOTICE_SUMMARY,
+            source_event_id=delivery_event_id,
+            provenance=[ProvenanceReference(
+                kind="event",
+                reference_id=str(delivery_event_id),
+                notes="A sealed local letter was physically delivered at the recipient's current place.",
+            )],
+            received_tick=tick,
+            kind="memory",
+            visibility={"policy": "private"},
+        )
+        planned.append(KnowledgeAcquiredEvent(
+            event_id=notice_event_id,
+            record=notice,
+            visibility={"policy": "private"},
+        ))
         if str(letter.recipient_id) in actors_with_opportunity:
             continue
         event = plan_async_letter_followup_opportunity(

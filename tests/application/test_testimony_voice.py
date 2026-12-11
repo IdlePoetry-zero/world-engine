@@ -54,6 +54,11 @@ async def test_approved_rewrite_uses_public_voice_and_independent_bidirectional_
     assert proposal_payload["public_speech_style"].startswith("Measured")
     assert audit_payload["approved_answer"] == approved
     assert audit_payload["proposed_reply"] == reply
+    assert "第一人称‘我’" in generator.calls[0][0]
+    assert "第三人称" in generator.calls[0][0]
+    assert "第一人称‘我’" in generator.calls[1][0]
+    assert "第三人称" in generator.calls[1][0]
+    assert "同一件事的不确定只表达一次" in generator.calls[0][0]
     assert "双向检查" in generator.calls[1][0]
     assert generator.calls[0][2]["additionalProperties"] is False
     assert generator.calls[1][2]["required"] == [

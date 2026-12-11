@@ -7,6 +7,7 @@ from collections.abc import Mapping
 from world_engine.adapters.models import ChatMessage, RoleTask
 from world_engine.adapters.models.errors import ProviderError, ProviderErrorCode
 from ..conversation import ConversationApplication
+from ..episode_recall import restore_episode_anchor
 from ..testimony_context import (
     READBACK_PROMPT,
     READBACK_SCHEMA,
@@ -194,7 +195,7 @@ class TestimonyHandlers:
                         ):
                             picked = candidate_selection
         picked = bind_selected_outcome_uncertainty(request.text, picked, final_utterance)
-        return complete_testimony_coverage(
+        completed = complete_testimony_coverage(
             question=request.text,
             selection=picked,
             answer=final_utterance,
@@ -204,4 +205,10 @@ class TestimonyHandlers:
             speaker_id=target.id,
             listener_id=actor.id,
             speaker_name=target.name or "",
+        )
+        if not compound_question or navigation_requested:
+            return completed
+        return restore_episode_anchor(
+            request.text, completed, experience_for_selection, target.name or "", picked,
+            previously_cleared_action_refs,
         )

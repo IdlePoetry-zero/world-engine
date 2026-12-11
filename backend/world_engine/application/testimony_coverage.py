@@ -355,7 +355,18 @@ def complete_testimony_coverage(
     factual_additions: list[tuple[str, str]] = []
     nonanswer_additions: list[tuple[str, str]] = []
     supplied_personal_action = False
+    rendered_actor_actions: dict[str, str] = {}
     for request in requests:
+        if request.facet == "first_hand_observation":
+            already_rendered_action = next((
+                (reference, rendered)
+                for reference, rendered in rendered_actor_actions.items()
+                if rendered in original or any(text == rendered for text, _anchor in factual_additions)
+            ), None)
+            if already_rendered_action is not None:
+                source = _source_for_ref(already_rendered_action[0], experience)
+                if source is not None and _speaker_action_receipt_covers(request, source):
+                    continue
         # A receipt can cover two acts (e.g. a discussion and an inspection).
         # Verifying the former must not turn the latter into generic amnesia.
         if (
@@ -433,6 +444,10 @@ def complete_testimony_coverage(
                 corrected = _replace_scoped_uncertainty(request, original, rendered, requests)
                 if corrected is not None:
                     original = corrected
+                    supplied_personal_action = True
+                    reference = selection.get("retell_event_ref")
+                    if isinstance(reference, str):
+                        rendered_actor_actions[reference] = rendered
             continue
         rendered = "" if refused else _render_facet(
             request, question, selection, experience, speaker_id, listener_id, speaker_name,
@@ -443,6 +458,12 @@ def complete_testimony_coverage(
             if request.facet in {"personal_action", "invitation"} and _issued_request(rendered):
                 supplied_personal_action = True
             factual_additions.append((rendered, _group_nonanswers([(request, False)], _is_chinese(question))))
+            if request.facet == "personal_action":
+                reference = selection.get("retell_event_ref")
+                source = _source_for_ref(reference, experience) if isinstance(reference, str) else None
+                if source is not None:
+                    rendered_actor_actions[reference] = rendered
+                supplied_personal_action = True
         else:
             missing.append((request, refused))
 
@@ -1149,16 +1170,10 @@ def _replace_scoped_uncertainty(
         or _REFUSAL.search(excerpt)
     ):
         return None
-    if any(
-        other is not request
-        and other.facet not in {"personal_action", "first_hand_observation"}
-        and other.answered_excerpt
-        and (other.answered_excerpt in excerpt or excerpt in other.answered_excerpt)
-        for other in requests
-    ):
-        return None
     # The selected excerpt must be a complete answer clause. This avoids
-    # deleting a supported neighboring fact or part of a quoted refusal.
+    # deleting a supported neighboring fact or part of a quoted refusal. Any
+    # other facets that reused this uncertainty are handled in their own turn
+    # below after this exact span has been replaced.
     if not _is_exact_answer_sentence(excerpt, answer):
         return None
     return answer.replace(excerpt, rendered, 1)
@@ -1294,6 +1309,11 @@ def _has_scoped_nonanswer(request: _FacetRequest, answer: str) -> bool:
                 return True
     if request.answer_kind in {"uncertain", "refused"} and request.answered_excerpt:
         excerpt = request.answered_excerpt
+        if excerpt not in answer:
+            excerpt = None
+    else:
+        excerpt = None
+    if request.answer_kind in {"uncertain", "refused"} and excerpt:
         marker = _REFUSAL if request.answer_kind == "refused" else _UNCERTAINTY
         # The selector binds this exact, verbatim answer excerpt to this
         # exact, verbatim question span. Don't require matching vocabulary:
@@ -1511,7 +1531,16 @@ def _group_missing_facets(missing: list[tuple[_FacetRequest, bool]]) -> list[lis
     return list(groups.values())
 
 
-_GENERIC_DOUBTS = {"这件事我现在说不准。", "这事我说不准。", "I’m not sure about that.", "I'm not sure about that."}
+_GENERIC_DOUBTS = {
+    "这件事我现在说不准。", "这事我说不准。",
+    "关于这件事，我目前还不能确认它现在的情况。",
+    "这我可说不准，手上没新消息。",
+    "I’m not sure about that.", "I'm not sure about that.",
+}
+_GENERIC_DOUBT_FALLBACK = re.compile(
+    r"^(?:关于)?这(?:件)?事.{0,12}(?:我(?:目前|现在|这会儿)?)(?:还)?(?:不能|无法|没法)确认(?:它)?(?:现在)?(?:的情况)?$",
+    re.I,
+)
 _OTHER_OCCASION = re.compile(
     r"(?:别的|其他|另外|另一(?:个|次|回)?)(?:场合|时候|事件|事情|事|次|回)|"
     r"\b(?:some|another|other|different) (?:occasion|event|case|time|situation)s?\b",
@@ -1550,7 +1579,7 @@ def _is_unquoted_exact_answer_sentence(excerpt: str, answer: str) -> bool:
 
 
 def is_unscoped_testimony_doubt(answer: str) -> bool:
-    return not answer.strip() or answer.strip() in _GENERIC_DOUBTS
+    return not answer.strip() or _is_generic_doubt(answer)
 
 
 def _relation_doubt(scope: str, question: str, *, source_excerpt: str | None = None) -> str:
@@ -1693,19 +1722,34 @@ def _compose_testimony_reply(
 
 
 def drop_redundant_doubt(existing: str) -> str:
-    # A generic temporal-review placeholder adds no further information
-    # when the speaker already states the specific remaining uncertainty.
+    # A generic temporal-review placeholder adds no further information when
+    # the speaker already states the specific remaining uncertainty. Collapse
+    # repeated generic placeholders too, including older formal variants.
     spans = [(match.start(), match.group()) for match in
              re.finditer(r"[^。！？.!?；;]+(?:[。！？.!?；;]+|$)", existing)]
-    if any(line.strip() not in _GENERIC_DOUBTS and _UNCERTAINTY.search(line) and
-           _quote_safe_insertion_offset(existing, start) == start for start, line in spans):
-        for start, line in reversed(spans):
-            if line.strip() in _GENERIC_DOUBTS and _quote_safe_insertion_offset(existing, start) == start:
-                prefix = existing[:start]
-                if prefix.endswith(("；", ";")):
-                    prefix = prefix[:-1] + ("。" if prefix.endswith("；") else ".")
-                existing = prefix + existing[start + len(line):]
+    generic_indices = [
+        index for index, (start, line) in enumerate(spans)
+        if _is_generic_doubt(line) and _quote_safe_insertion_offset(existing, start) == start
+    ]
+    has_specific_uncertainty = any(
+        not _is_generic_doubt(line) and _UNCERTAINTY.search(line)
+        and _quote_safe_insertion_offset(existing, start) == start
+        for start, line in spans
+    )
+    remove_indices = set(generic_indices if has_specific_uncertainty else generic_indices[1:])
+    for index in sorted(remove_indices, reverse=True):
+        start, line = spans[index]
+        prefix = existing[:start]
+        if prefix.endswith(("；", ";")):
+            prefix = prefix[:-1] + ("。" if prefix.endswith("；") else ".")
+        existing = prefix + existing[start + len(line):]
     return existing
+
+
+def _is_generic_doubt(line: str) -> bool:
+    normalized = line.strip().strip("。！？.!?；;")
+    generic = {value.strip(" \t\r\n。！？.!?；;") for value in _GENERIC_DOUBTS}
+    return normalized in generic or bool(_GENERIC_DOUBT_FALLBACK.fullmatch(normalized))
 
 
 def _insert_parts(

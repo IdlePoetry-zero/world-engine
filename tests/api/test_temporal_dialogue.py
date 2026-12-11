@@ -53,7 +53,8 @@ def _make_dialogue_world(tmp_path):
             components={"personality": {"traits": [_C_RED_MIST_HISTORY], "locked_fields": ["traits"]}},
         ),
     }
-    state = WorldState(player_id=player_id, entities=entities)
+    from world_engine.domain.story_nodes import STORY_OPENING_METADATA
+    state = WorldState(player_id=player_id, entities=entities, metadata={STORY_OPENING_METADATA: "winter"})
     database = Database(f"sqlite:///{(tmp_path / 'temporal-dialogue.db').as_posix()}")
     database.create_schema()
     repository = WorldRepository(database)
@@ -102,6 +103,10 @@ async def test_c_red_mist_history_is_removed_without_losing_rule_or_invitation_r
     try:
         result = await dispatcher._dialogue(scope, view, request, int(view.branch.state_version))
         content = result["content"]
+        dialogue = json.loads(model.requests[1].messages[-1].content)
+        opening = dialogue["temporal_context"]["temporal_context"]["current_chapter_incident"]
+        assert opening["opening_id"] == "winter"
+        assert "红雾" not in str(opening["current_public_evidence"])
         assert "同分就算和局" in content
         assert "眼下" not in content and "红雾" not in content and "没消停" not in content
         assert "别把我算成答应了" in content

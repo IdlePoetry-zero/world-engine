@@ -222,8 +222,10 @@ def include_explicit_edit_question(selection: dict, question: str) -> dict:
 def asks_open_personal_history(question: str) -> bool:
     """A request for an example of the speaker's own activities, without naming an outcome."""
     return bool(re.search(
-        r"忙些?什么|忙些什么|(?:自己|本人|亲自|亲手).{0,12}(?:试过什么|做过什么|亲自做过的|亲手试过|做过的)|"
+        r"忙(?:了)?些?(?:什么|哪些)|(?:最近|这几天|这阵子|近来).{0,24}(?:忙|尝试|试过|做过)|"
+        r"(?:自己|本人|亲自|亲手).{0,12}(?:试过什么|做过什么|亲自做过的|亲手试过|做过的)|"
         r"哪些是已经.{0,5}做过的|你.{0,16}(?:做了什么|试过什么|干过什么)|"
+        r"(?:你|您).{0,12}(?:尝试过什么|最近试了什么|这几天试了什么)|"
         r"what (?:have|did|were) you.{0,25}(?:doing|do|working on|try)|what have you been up to",
         question, re.IGNORECASE,
     ))

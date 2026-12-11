@@ -687,7 +687,10 @@ def test_question_reply_projection_uses_owned_record_and_exact_answer_anchor():
             "dialogue_clock": {"now": 4_000, "one_day_later": 4_864},
         },
         "known_records": [{"id": question_id, "claim": original}],
-        "private_reply_options": [{"memory_id": question_id, "speaker_id": speaker_id}],
+        "replyable_private_messages": [{
+            "reply_to_message_id": question_id, "sender_id": speaker_id, "sender_name": "Questioner",
+        }],
+        "own_observations": [],
     })
     semantic = projected[0]["conversation_semantics"]
     assert semantic["incoming_question"] == {
@@ -706,3 +709,44 @@ def test_question_reply_projection_uses_owned_record_and_exact_answer_anchor():
         "task_terms": None,
     }
     assert semantic["incoming_message"] is None
+    assert semantic["reply_reference_type"] == "replyable_private_message"
+
+
+@pytest.mark.asyncio
+async def test_own_observation_cannot_be_reviewed_as_a_private_reply_anchor():
+    actor_id, speaker_id, observation_id = (str(uuid4()) for _ in range(3))
+    observation = {
+        "observation_id": observation_id,
+        "observer_id": actor_id,
+        "claim": "The actor inspected the lock.",
+        "observed_at_tick": 100,
+        "not_a_private_reply_target": True,
+        "reply_to_message_id_allowed": False,
+    }
+    step = NpcPlanStep(
+        capability_id="world.action.speak.v1",
+        arguments={
+            "target_ids": [speaker_id],
+            "utterance": "I inspected the lock.",
+            "reply_to_memory_id": observation_id,
+        },
+    )
+    projected = _semantic_review_steps([step], {
+        "actor": {"id": actor_id, "name": "Answerer"},
+        "known_view": {"entities": {speaker_id: {"name": "Questioner"}}},
+        "replyable_private_messages": [],
+        "own_observations": [observation],
+    })
+    models = StubModels([{"verdict": "approve"}])
+
+    result = await review_npc_plan(
+        models, _scope(), proposal_request=_proposal_request(),
+        selected_goals=[{"id": "goal-1"}], steps=projected, rationale="Reply to the question.",
+        replyable_private_messages=[], own_observations=[observation], rounds=1, timeout_seconds=2,
+    )
+
+    assert projected[0]["conversation_semantics"]["reply_reference_type"] == (
+        "actor_owned_observation_not_a_private_reply_target"
+    )
+    assert result == "rejected"
+    assert models.requests == []

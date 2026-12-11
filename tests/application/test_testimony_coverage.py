@@ -646,11 +646,59 @@ def test_unqualified_that_after_an_affirmation_is_bound_to_the_unresolved_connec
     assert vague not in result
 
 
+def test_shared_compound_doubt_does_not_drop_the_selected_own_action_receipt():
+    event_id = uuid4()
+    row = _actor_action(
+        event_id,
+        "美铃笑着向琪露诺提起旧约，蹲下敲冰测厚，约定等冰层真正冻实再按符卡规矩比一场，"
+        "还叮嘱她别让冰面延伸到送茶车的道上。",
+        at_tick=100,
+        days_before_current_date=10,
+    )
+    question = (
+        "你能按先后说说自己亲自做过什么、和琪露诺谈过什么吗？"
+        "你是否敲过冰或检查过厚度？这与琪露诺最近叫你来看冰或提出的邀请有什么关系（如果有）？"
+    )
+    generic = "这我可说不准，手上没新消息。"
+    selection = {
+        "retell_event_ref": row["evidence_ref"],
+        "requested_facets": [
+            _facet("personal_action", "你能按先后说说自己亲自做过什么", answer_kind="uncertain",
+                   answered_excerpt=generic, evidence_refs=[row["evidence_ref"]]),
+            _facet("first_hand_observation", "你是否敲过冰或检查过厚度？", answer_kind="uncertain",
+                   answered_excerpt=generic, evidence_refs=[row["evidence_ref"]]),
+            _facet("event_relation", "这与琪露诺最近叫你来看冰或提出的邀请有什么关系（如果有）？",
+                   answer_kind="uncertain", answered_excerpt=generic),
+        ],
+    }
+
+    result = _complete(
+        question, selection, generic, experience={"settled_actions": [row]},
+    )
+
+    assert "敲冰测厚" in result
+    assert result.count("敲冰测厚") == 1
+    assert "邀约跟那回有没有关系" in result
+    assert generic not in result
+
+
 def test_generic_doubt_after_semicolon_adds_nothing_to_specific_doubt():
-    from world_engine.application.testimony_coverage import drop_redundant_doubt
+    from world_engine.application.testimony_coverage import (
+        drop_redundant_doubt,
+        is_unscoped_testimony_doubt,
+    )
     assert drop_redundant_doubt("我检查过。至于新订单，我说不准；这件事我现在说不准。") == (
         "我检查过。至于新订单，我说不准。"
     )
+    assert drop_redundant_doubt(
+        "我检查过。新订单我说不准。关于这件事，我目前还不能确认它现在的情况。"
+    ) == "我检查过。新订单我说不准。"
+    assert drop_redundant_doubt("我检查过。这件事我现在说不准。这件事我现在说不准。") == (
+        "我检查过。这件事我现在说不准。"
+    )
+    assert is_unscoped_testimony_doubt("这我可说不准，手上没新消息。")
+    assert is_unscoped_testimony_doubt("关于这件事，我目前还不能确认它现在的情况。")
+    assert not is_unscoped_testimony_doubt("新订单我说不准。")
     quoted = "他告诉我：『没有盖章；这件事我现在说不准。』至于后来的邀请，我说不准。"
     assert drop_redundant_doubt(quoted) == quoted
 

@@ -251,7 +251,7 @@ async def test_only_a_shared_registered_non_directive_rumor_can_be_repeated_as_a
     )
     database, scope, repository, view, player_id, npc_id, *_ = _dialogue_fixture(tmp_path, rumor=rumor)
     try:
-        request, result, _ = await _send_dialogue(
+        request, result, model = await _send_dialogue(
             repository, scope, view, player_id, npc_id,
             text="你听过什么可能的去处吗？", navigation_intent="destination",
             reply={
@@ -259,7 +259,14 @@ async def test_only_a_shared_registered_non_directive_rumor_can_be_repeated_as_a
                 "navigation": _navigation("rumor", rumor_record_id=str(rumor_id)),
             },
         )
+        prompt = json.loads(model.requests[1].messages[-1].content)
+        clue, = prompt["known_rumors"]
+        assert clue["route_checkability"] == {
+            "status": "rumor_only_no_current_public_route", "matched_places": [],
+        }
         assert "听说河边有家小客栈" in result["content"]
+        assert result["content"].count("听说") == 1
+        assert "指不出" in result["content"]
         assert "尚未核实" in result["content"]
         assert "甲乙街" not in result["content"]
         assert result["navigation_guidance"] == {

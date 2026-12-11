@@ -420,6 +420,9 @@ async def test_ready_plan_uses_only_the_npc_knowledge_and_returns_snapshot_bound
     assert "world_start_description" in temporal["temporal_context"]
     own_memory = next(row for row in context["known_records"]
                       if row["claim"] == "OWN_KNOWN_FACT_SENTINEL")
+    assert isinstance(context["replyable_private_messages"], list)
+    assert isinstance(context["own_observations"], list)
+    assert all(row["not_a_private_reply_target"] for row in context["own_observations"])
     assert own_memory["source_type"] == "prior_dialogue_or_memory"
     assert "world_start_description 是起始背景" in model_request.messages[0].content
     continuity = context["continuation_context"]["goals"]
@@ -1229,14 +1232,26 @@ async def test_invalid_private_reply_anchor_is_rejected_even_when_preflight_fail
             "reason": "Report the inspection to the person who asked.",
         }
 
-    bad_proposal = await NpcPlanningApplication(FakeModels(plan_for(observation_id))).propose(
+    bad_models = FakeModels(plan_for(observation_id))
+    bad_proposal = await NpcPlanningApplication(bad_models).propose(
         _scope(), _request(actor.id), state, actor.id, state_version=7,
     )
     assert bad_proposal.status == "invalid"
     assert bad_proposal.error_code == "npc_plan_first_step_unavailable"
     assert bad_proposal.plan is None
     assert "omit reply_to_memory_id" in bad_proposal.message
+    assert "own observation is not an incoming private message" in bad_proposal.message
+    assert "reply_to_message_id from replyable_private_messages" in bad_proposal.message
     assert "The recipient privately asked" not in bad_proposal.message
+    bad_context = json.loads(bad_models.calls[0][1].messages[1].content)
+    observation_row, = [row for row in bad_context["own_observations"]
+                        if row["observation_id"] == str(observation_id)]
+    assert observation_row["not_a_private_reply_target"] is True
+    assert observation_row["reply_to_message_id_allowed"] is False
+    reply_row, = [row for row in bad_context["replyable_private_messages"]
+                  if row["reply_to_message_id"] == str(reply_id)]
+    assert reply_row["sender_id"] == str(recipient.id)
+    assert reply_row["sender_name"] == recipient.name
 
     valid_reply_proposal = await NpcPlanningApplication(FakeModels(plan_for(reply_id))).propose(
         _scope(), _request(actor.id), state, actor.id, state_version=7,

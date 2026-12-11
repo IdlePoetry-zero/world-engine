@@ -3,6 +3,7 @@ from __future__ import annotations
 from uuid import uuid4
 
 from world_engine.domain.async_letters import (
+    ASYNC_LETTER_DELIVERY_NOTICE_SUMMARY,
     ASYNC_LETTER_FOLLOWUP_HANDLER,
     AsyncLetterRecord,
     async_letter_followup_schedule_id,
@@ -11,7 +12,7 @@ from world_engine.domain.async_letters import (
     plan_async_letter_followup_opportunity,
     project_async_letters_for_actor,
 )
-from world_engine.application.mail_context import npc_private_letter_context
+from world_engine.application.mail_context import npc_private_letter_context, pending_mail_hints
 from world_engine.application.open_action_adjudicator import build_open_action_context
 from world_engine.domain.components import (
     DailyRoutineComponent,
@@ -118,6 +119,17 @@ def test_npc_arrival_schedules_one_private_followup_at_normal_tier_cadence():
     assert schedule.payload == {"actor_id": str(recipient_id), "allow_group_scene": False}
     assert schedule.due_tick == replayed.current_tick + replayed.calendar.day_seconds * 30
     assert schedule.due_tick > replayed.current_tick
+    notice, = [record for record in replayed.knowledge
+               if record.summary == ASYNC_LETTER_DELIVERY_NOTICE_SUMMARY]
+    assert notice.owner_id == recipient_id and notice.holder_id is None
+    assert notice.visibility.policy == "private"
+    assert notice.source_event_id == next(
+        event.event_id for event in result.events if isinstance(event, MovementCompletedEvent)
+    )
+    assert notice.provenance[0].reference_id == str(notice.source_event_id)
+    assert notice.subject_id == place_a
+    assert state.async_letters[0].text not in notice.claim
+    assert state.async_letters[0].sender_name not in notice.claim
     assert state_hash(replayed) == state_hash(_replay(state, result.events))
 
 
@@ -164,6 +176,12 @@ def test_pending_letter_is_a_sealed_pickup_notice_only_at_its_real_place():
     _, _, state, recipient_id, place_a, *_ = _world()
     assert project_async_letters_for_actor(state, recipient_id) == []
 
+    older_state = state.model_copy(update={
+        "current_tick": state.current_tick + 8 * state.calendar.day_seconds,
+    })
+    assert pending_mail_hints(older_state, older_state.entities[recipient_id]) == []
+    assert "pending_mail_hint" not in build_open_action_context(older_state, recipient_id)
+
     entities = dict(state.entities)
     entities[recipient_id] = entities[recipient_id].model_copy(update={"location_id": place_a})
     present = state.model_copy(update={"entities": entities})
@@ -177,6 +195,138 @@ def test_pending_letter_is_a_sealed_pickup_notice_only_at_its_real_place():
     assert context["letter_id"] == envelope["letter_id"]
     assert context["sealed"] is True
     assert "text" not in context
+
+
+def test_old_mail_hint_uses_only_actor_known_correspondence_and_a_reachable_parallel_route():
+    _, _, state, actor_id, place_a, _, _, hidden_incoming_id = _world()
+    actor = state.entities[actor_id]
+    place_b_id = actor.location_id
+    assert place_b_id is not None
+    old_sent = AsyncLetterRecord(
+        letter_id=uuid4(), sender_id=actor_id, sender_name=actor.name or "安寧",
+        recipient_id=state.async_letters[0].sender_id,
+        origin_place_id=place_a, delivery_method="local_pickup", delivery_place_id=place_a,
+        text="一封由本人写出的旧信。", sent_tick=100, last_event_id=uuid4(),
+    )
+
+    entities = dict(state.entities)
+    place_b = entities[place_b_id]
+    place_component = PlaceComponent.model_validate(place_b.components["place"])
+    blocked = PlaceRoute(
+        route_id=uuid4(), from_place_id=place_b_id, to_place_id=place_a,
+        travel_ticks=1, is_open=False,
+    )
+    entities[place_b_id] = place_b.model_copy(update={
+        "components": {
+            **place_b.components,
+            "place": PlaceComponent(routes=[blocked, *place_component.routes]).model_dump(mode="json"),
+        },
+    })
+    actor = entities[actor_id]
+    entities[actor_id] = actor.model_copy(update={
+        "components": {
+            **actor.components,
+            "capabilities": {"grants": ["world.travel"], "restrictions": []},
+        },
+    })
+    old_tick = 100 + 8 * state.calendar.day_seconds
+    updated = state.model_copy(update={
+        "current_tick": old_tick,
+        "entities": entities,
+        "metadata": metadata_with_async_letters(state.metadata, [state.async_letters[0], old_sent]),
+    })
+
+    hint, = pending_mail_hints(updated, updated.entities[actor_id])
+
+    assert hint["basis"] == "own_older_local_letter"
+    assert hint["known_place_id"] == str(place_a)
+    assert hint["next_step"]["route_id"] == str(place_component.routes[0].route_id)
+    assert "不知道" in hint["message"]
+    assert "letter_id" not in hint and "days_waiting" not in hint
+    assert str(hidden_incoming_id) not in str(hint)
+    assert updated.async_letters[0].sender_name not in str(hint)
+
+    player_context = build_open_action_context(updated, updated.player_id)
+    assert "pending_mail_hint" not in player_context
+
+
+def test_overdue_mail_hint_requires_the_recipient_private_delivery_event_and_stays_body_free():
+    world_id, branch_id, state, recipient_id, place_a, route_id, _, letter_id = _world()
+    place_b_id = state.entities[recipient_id].location_id
+    assert place_b_id is not None
+    return_route_id = uuid4()
+    entities = dict(state.entities)
+    place_a_entity = entities[place_a]
+    entities[place_a] = place_a_entity.model_copy(update={
+        "components": {
+            **place_a_entity.components,
+            "place": PlaceComponent(routes=[PlaceRoute(
+                route_id=return_route_id, from_place_id=place_a,
+                to_place_id=place_b_id, travel_ticks=600,
+            )]).model_dump(mode="json"),
+        },
+    })
+    state = state.model_copy(update={"entities": entities})
+
+    arrival = RuleEngine().evaluate(
+        state,
+        MoveIntent(destination_id=place_a, route_id=route_id),
+        RuleContext(
+            world_id=world_id, branch_id=branch_id, actor_id=recipient_id,
+            command_id=uuid4(), ruleset_version="1.0.0",
+        ),
+    )
+    at_pickup = _replay(state, arrival.events)
+    notice, = [record for record in at_pickup.knowledge
+               if record.summary == ASYNC_LETTER_DELIVERY_NOTICE_SUMMARY]
+    delivery = next(event for event in arrival.events if isinstance(event, MovementCompletedEvent))
+    assert notice.source_event_id == delivery.event_id
+    assert notice.provenance[0].reference_id == str(delivery.event_id)
+    assert not pending_mail_hints(at_pickup, at_pickup.entities[recipient_id])
+
+    before_seven_days = apply_event(at_pickup, TimeAdvancedEvent(
+        to_tick=at_pickup.current_tick + 7 * at_pickup.calendar.day_seconds - 600,
+    ))
+    leave = RuleEngine().evaluate(
+        before_seven_days,
+        MoveIntent(destination_id=place_b_id, route_id=return_route_id),
+        RuleContext(
+            world_id=world_id, branch_id=branch_id, actor_id=recipient_id,
+            command_id=uuid4(), ruleset_version="1.0.0",
+        ),
+    )
+    away = _replay(before_seven_days, leave.events)
+    assert away.current_tick - at_pickup.async_letters[0].delivered_tick == 7 * away.calendar.day_seconds
+    assert "pending_mail_hint" not in build_open_action_context(away, recipient_id)
+
+    overdue = apply_event(away, TimeAdvancedEvent(to_tick=away.current_tick + 1))
+    hint, = build_open_action_context(overdue, recipient_id)["pending_mail_hint"]
+    assert hint["basis"] == "recipient_private_delivery_notice"
+    assert hint["known_place_id"] == str(place_a)
+    assert "封好的本地信" in hint["message"]
+    assert "letter_id" not in hint and "days_waiting" not in hint
+    assert str(letter_id) not in str(hint)
+    assert state.async_letters[0].sender_name not in str(hint)
+    assert state.async_letters[0].text not in str(hint)
+
+    bystander_context = build_open_action_context(overdue, overdue.player_id)
+    assert "pending_mail_hint" not in bystander_context
+    assert not any(
+        row.get("summary") == ASYNC_LETTER_DELIVERY_NOTICE_SUMMARY
+        for row in bystander_context["recent_memories"]
+    )
+
+    read = RuleEngine().evaluate(
+        overdue,
+        AsyncLetterIntent(operation="read", letter_id=letter_id),
+        RuleContext(
+            world_id=world_id, branch_id=branch_id, actor_id=recipient_id,
+            command_id=uuid4(), ruleset_version="1.0.0",
+        ),
+    )
+    assert read.outcome.status == "succeeded"
+    read_state = _replay(overdue, read.events)
+    assert pending_mail_hints(read_state, read_state.entities[recipient_id]) == []
 
 
 def test_pickup_on_an_existing_place_delivers_without_reading_or_moving_and_replays():
@@ -384,3 +534,23 @@ def _replay(state: WorldState, events):
     for event in events:
         replayed = apply_event(replayed, event)
     return replayed
+
+def test_addressed_pickup_service_can_signal_an_uncollected_envelope_without_delivering_it():
+    _, _, state, recipient, point, _, _, letter_id = _world()
+    posted = state.model_copy(update={
+        "current_tick": state.async_letters[0].sent_tick + 7 * state.calendar.day_seconds,
+        "metadata": {**state.metadata, "async_letter_delivery": {
+            "mode": "local_pickup", "pickup_place_id": str(point), "recipient_pickup_notices": True,
+        }},
+    })
+    assert not pending_mail_hints(posted, posted.entities[recipient])
+    later = posted.model_copy(update={"current_tick": posted.current_tick + 1})
+    hint, = build_open_action_context(later, recipient)["pending_mail_hint"]
+    assert hint["basis"] == "addressed_pickup_notice"
+    assert hint["known_place_id"] == str(point)
+    assert str(letter_id) not in str(hint)
+    assert later.async_letters[0].sender_name not in str(hint)
+    assert later.async_letters[0].text not in str(hint)
+    assert "pending_mail_hint" not in build_open_action_context(later, later.player_id)
+    assert project_async_letters_for_actor(later, recipient) == []
+    assert later.async_letters[0].delivered_tick is None

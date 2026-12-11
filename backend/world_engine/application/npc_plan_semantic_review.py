@@ -59,6 +59,14 @@ _NEED_SUPPLY_REVIEW = (
     "cannot be matched from the supplied actor-safe evidence. "
 )
 
+_PRIVATE_REPLY_REFERENCE_REVIEW = (
+    "For any speak step with reply_to_memory_id, compare it with replyable_private_messages. "
+    "The only valid private-reply target is an exact reply_to_message_id in that list, and the sole recipient "
+    "must match its sender_id. own_observations are the actor's own records; an observation_id is explicitly "
+    "not a private message or reply target and must never be used as reply_to_memory_id. Reject such a step and "
+    "tell the planner to select a listed replyable message or omit the reply anchor. "
+)
+
 _REVIEW_LENSES = (
     (
         "goal_step_alignment",
@@ -103,6 +111,8 @@ async def review_npc_plan(
     steps: list[dict[str, Any]],
     rationale: str,
     prior_progress: list[dict[str, Any]] | None = None,
+    replyable_private_messages: list[dict[str, Any]] | None = None,
+    own_observations: list[dict[str, Any]] | None = None,
     rounds: int,
     timeout_seconds: float,
 ) -> ReviewResult:
@@ -131,8 +141,26 @@ async def review_npc_plan(
         or not isinstance(steps, list) or not 1 <= len(steps) <= 8
         or not all(isinstance(item, dict) for item in steps)
         or not isinstance(rationale, str) or not rationale.strip() or len(rationale) > 1200
+        or replyable_private_messages is not None
+        and (not isinstance(replyable_private_messages, list) or len(replyable_private_messages) > 12
+             or not all(isinstance(item, dict) for item in replyable_private_messages))
+        or own_observations is not None
+        and (not isinstance(own_observations, list) or len(own_observations) > 12
+             or not all(isinstance(item, dict) for item in own_observations))
     ):
         return "unavailable"
+
+    own_observation_ids = {
+        row.get("observation_id") for row in (own_observations or [])
+        if isinstance(row.get("observation_id"), str)
+    }
+    if own_observation_ids and any(
+        step.get("capability_id") == "world.action.speak.v1"
+        and isinstance(step.get("arguments"), dict)
+        and step["arguments"].get("reply_to_memory_id") in own_observation_ids
+        for step in steps
+    ):
+        return "rejected"
 
     prior_progress = [] if prior_progress is None else prior_progress
     selected_goal_ids = {item.get("id") for item in selected_goals}
@@ -142,14 +170,19 @@ async def review_npc_plan(
     ):
         return "unavailable"
 
+    review_input = {
+        "selected_goals": selected_goals,
+        "steps": steps,
+        "rationale": rationale,
+        "prior_progress": prior_progress,
+    }
+    if replyable_private_messages is not None:
+        review_input["replyable_private_messages"] = replyable_private_messages
+    if own_observations is not None:
+        review_input["own_observations"] = own_observations
     try:
         input_json = json.dumps(
-            {
-                "selected_goals": selected_goals,
-                "steps": steps,
-                "rationale": rationale,
-                "prior_progress": prior_progress,
-            },
+            review_input,
             ensure_ascii=False,
             sort_keys=True,
             separators=(",", ":"),
@@ -186,7 +219,8 @@ async def review_npc_plan(
                     "system",
                     lens_prompt
                     + (_MATERIAL_HELP_REVIEW if material_response else "")
-                    + (_NEED_SUPPLY_REVIEW if need_supply_question else ""),
+                    + (_NEED_SUPPLY_REVIEW if need_supply_question else "")
+                    + _PRIVATE_REPLY_REFERENCE_REVIEW,
                 ),
                 ChatMessage("user", input_json),
             ),

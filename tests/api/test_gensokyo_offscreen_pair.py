@@ -49,7 +49,11 @@ async def test_scarlet_mansion_npcs_exchange_private_words_while_player_is_away(
         if actor == remilia:
             memory, = [row for row in context["known_records"] if proposal in row["claim"]]
             assert memory["kind"] == "memory"
-            assert {"memory_id": memory["id"], "speaker_id": str(counterpart)} in context["private_reply_options"]
+            replyable = next(row for row in context["replyable_private_messages"]
+                             if row["reply_to_message_id"] == memory["id"])
+            assert replyable["sender_id"] == str(counterpart)
+            assert replyable["sender_name"] == context["known_view"]["entities"][str(counterpart)]["name"]
+            assert all(row["observation_id"] != memory["id"] for row in context["own_observations"])
             proposal_memory_ids.append(UUID(memory["id"]))
             arguments["reply_to_memory_id"] = memory["id"]
         return SimpleNamespace(normalized_output={
