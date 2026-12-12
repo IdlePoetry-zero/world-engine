@@ -214,6 +214,7 @@ def _validate_review_batch(
                 source=review.source,
                 option_id="plan",
                 npc_planning_status=review.outcome,
+                npc_retryable_failure=review.retryable_failure,
                 npc_planning_rejection=review.reason if review.reason in NPC_PLANNING_REJECTIONS else None,
                 npc_planning_policy_reason=(
                     review.reason
@@ -229,6 +230,10 @@ def _validate_review_batch(
             )
             if context.decision_responses and (
                 len(context.decision_responses) != 1
+                # The scheduler persists a retry only for a targeted private
+                # response. Ordinary planning failures have no retry lifecycle.
+                or (schedule.payload.get("social_request_id") is not None
+                    and context.decision_responses[0].npc_retryable_failure != review.retryable_failure)
                 or not _response_matches_review(context.decision_responses[0], response)
             ):
                 raise InvalidEvent("Supplied decision response differs from the typed review event batch.")
@@ -406,6 +411,14 @@ def _action_command(
     events: tuple[DomainEvent, ...],
     actor_id: UUID,
 ) -> tuple[str | None, JsonObject | None]:
+    from world_engine.domain.occupation_events import OCCUPATION_EVENTS, OccupationAppointedEvent
+
+    if any(isinstance(row, OCCUPATION_EVENTS) for row in events):
+        if len(events) != 1 or not isinstance(events[0], OccupationAppointedEvent) or events[0].actor_id != actor_id:
+            raise InvalidEvent("NPC appointment must be one direct application by the planned actor.")
+        # The exact proposal and its plan revision were independently recomputed
+        # above. Validate its one core action under the same contract as a player.
+        return "action.take_job", {"kind": "take_job", "posting_id": str(events[0].posting_id)}
     gifts = [event for event in events if isinstance(event, PrivateGiftChangedEvent)]
     if gifts:
         companions = [event for event in events if isinstance(event, GoalUpdatedEvent)]

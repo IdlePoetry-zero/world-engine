@@ -9,8 +9,7 @@ from uuid import UUID, uuid5
 
 from .components import HealthComponent, GoalCondition, GoalRecord
 from .health_concerns import needs_health_response_choice
-from .relationship_policy import relationship_dimensions_for_holder
-from .social_contact_settlement import SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY
+from .relationship_policy import relationship_observation_for_viewer
 
 if TYPE_CHECKING:
     from .models import WorldState
@@ -298,17 +297,9 @@ def goal_condition_met(
             and condition.threshold is not None
             and any(
                 row.from_id == owner_id and row.to_id == condition.target_id
-                and (row.visibility.policy in {"public", "private"} or (
-                    row.visibility.policy == "subject_ids" and owner_id in row.visibility.subject_ids
-                ))
-                and condition.dimension in relationship_dimensions_for_holder(
-                    row, owner_id,
-                    additive_private_dimensions=state.metadata.get(SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY) is True,
-                )
-                and relationship_dimensions_for_holder(
-                    row, owner_id,
-                    additive_private_dimensions=state.metadata.get(SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY) is True,
-                )[condition.dimension] >= condition.threshold
+                and (observation := relationship_observation_for_viewer(state, row, owner_id)) is not None
+                and condition.dimension in observation.perceived_dimensions
+                and observation.perceived_dimensions[condition.dimension] >= condition.threshold
                 for row in state.relations
             )
         )

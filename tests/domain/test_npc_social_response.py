@@ -26,12 +26,21 @@ from world_engine.domain.gameplay_events import MovementCompletedEvent
 from world_engine.domain.npc_plan_events import NpcPlanCreatedEvent, npc_plan_event_id
 from world_engine.domain.npc_plan_review import (
     NPC_CURRENT_RESPONSE_SCHEDULE_POLICY,
+    NPC_REVIEW_DISPATCH_POLICY,
+    NPC_SOCIAL_RESPONSE_RETRY_POLICY,
+    NPC_MODEL_UNAVAILABLE_REASON,
     NPC_RECORD_PREFLIGHT_FAILURE_POLICY,
     build_npc_plan_review_schedule,
     reconcile_npc_social_request_reviews,
     schedule_npc_social_request_response,
+    npc_plan_review_request_id,
     npc_social_request_review_schedule_id,
     validate_npc_plan_review_schedule,
+)
+from world_engine.domain.npc_plan_review_events import (
+    NpcPlanReviewResolvedEvent,
+    apply_npc_plan_review_resolved,
+    npc_plan_review_event_id,
 )
 from world_engine.domain.private_gifts import PrivateGiftChangedEvent
 from world_engine.domain.npc_social_response import (
@@ -1053,3 +1062,174 @@ def test_gift_semantic_review_gets_exact_question_people_and_readable_owned_reso
         "responder_available_quantity": "2",
         "proposed_quantity": "1",
     }
+
+
+
+def _technical_response_failure(state, world_id, responder_id, schedule, *, retryable):
+    command_id = uuid4()
+    ruleset = "1.0.0"
+    return NpcPlanReviewResolvedEvent(
+        event_id=npc_plan_review_event_id(command_id, ruleset, schedule.id, schedule.revision),
+        world_id=world_id, branch_id=uuid4(), command_id=command_id, ruleset_version=ruleset,
+        scheduled_event_id=schedule.id, expected_schedule_revision=schedule.revision,
+        actor_id=responder_id, at_tick=state.current_tick,
+        decision_request_id=npc_plan_review_request_id(command_id, ruleset, schedule),
+        based_on_state_version=0, source="policy", outcome="defer",
+        reason=NPC_MODEL_UNAVAILABLE_REASON, retryable_failure=retryable,
+    )
+
+
+def test_v1_technical_failure_keeps_same_private_request_and_queues_one_bounded_retry():
+    state, responder_id, _requester_id, request = _question_state("Could you answer my question?")
+    state = state.model_copy(update={"metadata": state.metadata | {NPC_REVIEW_DISPATCH_POLICY: {"version": 1}}})
+    world_id = uuid4()
+    schedule = schedule_npc_social_request_response(state, world_id, request)
+    assert schedule is not None and schedule.due_tick == state.current_tick
+    state = state.model_copy(update={"scheduled_events": [schedule]})
+
+    updated = apply_npc_plan_review_resolved(
+        state, _technical_response_failure(state, world_id, responder_id, schedule, retryable=True),
+    )
+    retried_request, = updated.social_requests
+    wake, = [row for row in updated.scheduled_events if row.status == "queued"]
+
+    assert retried_request.request_id == request.request_id
+    assert retried_request.revision == request.revision
+    assert retried_request.status == "pending"
+    assert retried_request.response_owner_id == responder_id
+    assert retried_request.due_tick == request.due_tick
+    assert retried_request.technical_retry_count == 1
+    assert retried_request.retry_policy_version == 1
+    assert wake.id == schedule.id
+    assert wake.due_tick == state.current_tick + 3_600
+    assert wake.payload["social_request_id"] == str(request.request_id)
+    assert wake.payload["social_request_revision"] == request.revision
+    assert wake.payload["retry_policy_version"] == 1
+    assert wake.payload["retry_count"] == 1
+    assert len([row for row in updated.scheduled_events if row.status == "queued"]) == 1
+    assert updated.resources == state.resources
+    assert updated.relations == state.relations
+    assert updated.goals == state.goals
+    with pytest.raises(InvalidEvent):
+        apply_npc_plan_review_resolved(
+            updated, _technical_response_failure(state, world_id, responder_id, schedule, retryable=True),
+        )
+
+
+def test_unmarked_legacy_social_failure_keeps_its_historical_terminal_result():
+    state, responder_id, _requester_id, request = _question_state("Could you answer my question?")
+    world_id = uuid4()
+    schedule = schedule_npc_social_request_response(state, world_id, request)
+    assert schedule is not None
+    state = state.model_copy(update={"scheduled_events": [schedule]})
+
+    updated = apply_npc_plan_review_resolved(
+        state, _technical_response_failure(state, world_id, responder_id, schedule, retryable=False),
+    )
+
+    result, = updated.social_requests
+    assert result.request_id == request.request_id
+    assert result.status == "unable_to_reply"
+    assert result.unavailable_reason == "no_response_decision"
+    assert result.response_owner_id is None
+    assert result.technical_retry_count == 0
+
+
+def test_retry_budget_exhaustion_waits_for_deadline_then_records_expiry_without_a_model_request():
+    state, responder_id, _requester_id, request = _question_state("Could you answer my question?")
+    state = state.model_copy(update={"metadata": state.metadata | {
+        NPC_REVIEW_DISPATCH_POLICY: {"version": 1},
+        NPC_SOCIAL_RESPONSE_RETRY_POLICY: {"version": 1, "max_retries": 0},
+    }})
+    world_id, branch_id = uuid4(), uuid4()
+    schedule = schedule_npc_social_request_response(state, world_id, request)
+    assert schedule is not None
+    state = state.model_copy(update={"scheduled_events": [schedule]})
+    waiting = apply_npc_plan_review_resolved(
+        state, _technical_response_failure(state, world_id, responder_id, schedule, retryable=True),
+    )
+    retry_request, = waiting.social_requests
+    deadline_wake, = [row for row in waiting.scheduled_events if row.status == "queued"]
+    assert retry_request.status == "pending"
+    assert deadline_wake.due_tick == request.due_tick
+    assert deadline_wake.payload["retry_exhausted"] is True
+
+    expired_state = waiting.model_copy(update={
+        "current_tick": request.due_tick,
+        "scheduled_events": [deadline_wake.model_copy(update={"due_tick": request.due_tick})],
+    })
+    context = SimulationContext(
+        world_id=world_id, branch_id=branch_id, command_id=uuid4(), state_version=2,
+        world_seed="retry-deadline-only",
+    )
+    result = SimulationEngine().plan_window(
+        expired_state,
+        WorldAdvancePlan(started_tick=request.due_tick, target_tick=request.due_tick),
+        context,
+    )
+    assert result.decision_requests == ()
+    expiry, = [event for event in result.events if isinstance(event, NpcPlanReviewResolvedEvent)]
+    assert expiry.reason == "npc_social_response_retry_exhausted"
+    closed = apply_event(expired_state, expiry)
+    result_request, = closed.social_requests
+    assert result_request.status == "unable_to_reply"
+    assert result_request.unavailable_reason == "response_expired"
+    assert result_request.response_owner_id is None
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("send_remote", [True, False])
+async def test_private_question_off_scene_advertises_channel_without_rewriting_proposal(send_remote):
+    state, actor, other, message = _question_state("I have 4 of 9 samples. Can we talk?")
+    place = uuid4()
+    entities = dict(state.entities)
+    entities[place] = entities[entities[actor].location_id].model_copy(
+        update={"id": place, "name": "Private destination"}
+    )
+    entities[other] = entities[other].model_copy(update={"location_id": place})
+    state = state.model_copy(update={
+        "entities": entities,
+        "metadata": {
+            **state.metadata, "npc_remote_social_response_v1": True,
+            "remote_contact_channel": "telephone", "remote_contact_pairs": [[str(actor), str(other)]],
+        },
+    })
+    world = uuid4()
+    schedule = schedule_npc_social_request_response(state, world, message)
+    assert schedule is not None
+    state = state.model_copy(update={"scheduled_events": [schedule]})
+    request = SimpleNamespace(
+        request_id=uuid4(), world_id=world, branch_id=uuid4(), causal_subject_id=schedule.id,
+        actor_id=actor, expected_state_version=0, profile=SimpleNamespace(speed="fast", depth="standard"),
+    )
+
+    class Models:
+        async def generate(self, _scope, model_request):
+            if model_request.role_task is RoleTask.NPC_PLAN_REVIEW:
+                assert "inconsistent arithmetic" in model_request.messages[0].content
+                assert "I have 4 of 9" in model_request.messages[1].content
+                return SimpleNamespace(normalized_output={"verdict": "approve"})
+            assert "差额" in model_request.messages[0].content
+            assert '"channel":"remote"' in model_request.messages[0].content
+            payload = model_request.messages[1].content
+            assert "Private destination" not in payload and str(place) not in payload
+            target = json.loads(payload)["known_view"]["targeted_social_response"]
+            assert target["required_speak_channel"] == "remote"
+            choice = next(c for c in target["response_goal_choices"] if c["mode"] == "reply_to_memory_id")
+            return SimpleNamespace(normalized_output={
+                "kind": "plan", "goal_ids": [choice["goal_id"]], "reason": "Reply privately.",
+                "steps": [{"capability_id": "world.action.speak.v1", "arguments": {
+                    "target_ids": [str(other)], "reply_to_memory_id": str(message.question_memory_id),
+                    "utterance": "You said you had 4 already. I would rather not discuss this.",
+                    **({"channel": "remote"} if send_remote else {}),
+                }}],
+            })
+
+    result = await NpcPlanningApplication(Models()).propose(
+        AccessScope(tenant_id=uuid4(), user_id=uuid4()), request, state, actor,
+        state_version=0, semantic_review_deadline=monotonic() + 10,
+    )
+    if send_remote:
+        assert result.status == "ready", (result.error_code, result.message)
+    else:
+        assert result.status == "invalid"
+        assert result.error_code == "invalid_npc_plan_steps"

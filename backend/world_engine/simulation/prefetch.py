@@ -11,7 +11,7 @@ class NpcBeatPrefetchPolicy:
     """Production defaults parallelize only engine-approved living-beat batches."""
 
     enabled: bool = True
-    max_concurrency: int = 3
+    max_concurrency: int = 4
     max_batch_size: int = 4
     max_window_days: int = 7
     max_total_prefetch_calls: int = 12
@@ -35,7 +35,7 @@ class NpcBeatPrefetchPolicy:
     def from_environment(cls) -> NpcBeatPrefetchPolicy:
         enabled_value = os.environ.get("WORLD_ENGINE_LIVING_NPC_PREFETCH", "on").strip().lower()
         enabled = enabled_value not in {"0", "false", "no", "off", "disabled"}
-        concurrency = int(os.environ.get("WORLD_ENGINE_LIVING_NPC_PREFETCH_CONCURRENCY", "3"))
+        concurrency = int(os.environ.get("WORLD_ENGINE_LIVING_NPC_PREFETCH_CONCURRENCY", "4"))
         batch_size = int(os.environ.get("WORLD_ENGINE_LIVING_NPC_PREFETCH_BATCH_SIZE", "4"))
         window_days = int(os.environ.get("WORLD_ENGINE_LIVING_NPC_PREFETCH_WINDOW_DAYS", "7"))
         total_budget = int(os.environ.get("WORLD_ENGINE_LIVING_NPC_PREFETCH_TOTAL_BUDGET", "12"))

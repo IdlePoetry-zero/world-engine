@@ -28,7 +28,7 @@ from ..components import (
 from ..needs import advance_passive_needs, next_deprivation_damage_tick, resource_matches_need
 from ..deprivation import resolve_due_deprivation
 from ..inventory import FifoLotAllocation, allocate_fifo_lots, reduce_fifo_inventory
-from ..background_routine import advance_background_routine
+from ..background_routine import advance_background_routine, background_consumption_sinks
 from ..models import ResourceAccount, WorldEntity, WorldState
 from . import _validated_state
 
@@ -209,6 +209,7 @@ def _apply_background_routine_advanced(state: WorldState, event: BackgroundRouti
     computed_accounts: dict[UUID, ResourceAccount] = {}
     account_deltas: dict[UUID, Decimal] = {}
     occupied = occupied_npc_ids(state, event.from_tick)
+    consumption_sinks = background_consumption_sinks(state.resources)
     for entity, expected in zip(agents, event.expected_agents, strict=True):
         try:
             needs = NeedsComponent.model_validate(entity.components.get("needs"))
@@ -235,6 +236,7 @@ def _apply_background_routine_advanced(state: WorldState, event: BackgroundRouti
                 needs,
                 inventory=inventory,
                 resources=state.resources,
+                consumption_sinks=consumption_sinks,
                 metadata=state.metadata,
                 routine=None if entity.id in occupied else routine,
                 pressure=pressure,

@@ -327,3 +327,24 @@ def test_typed_npc_receipt_optional_fields_round_trip_and_are_immutable(tmp_path
     finally:
         database.dispose()
 
+
+def test_decision_pin_reads_branch_metadata_and_leaves_projection_to_commit(tmp_path):
+    from sqlalchemy import event
+
+    case = _succession_case(tmp_path / "pin.sqlite")
+    database = case["database"]
+    queries = []
+
+    @event.listens_for(database.engine, "before_cursor_execute")
+    def collect(_c, _cu, statement, *_):
+        if "from world_branches" in statement.lower():
+            queries.append(statement.lower())
+
+    try:
+        assert case["repository"].record_model_decision(
+            case["lease"], case["response"], case["decision"].state_version,
+        ) == "pending"
+        assert queries and all("state_json" not in sql for sql in queries)
+        assert any("current_tick" in sql and "state_version" in sql for sql in queries)
+    finally:
+        database.dispose()

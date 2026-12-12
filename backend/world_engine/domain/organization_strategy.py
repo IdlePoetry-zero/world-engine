@@ -9,6 +9,7 @@ receipts are recomputed by the event reducer.
 
 from __future__ import annotations
 
+from dataclasses import dataclass
 from decimal import Decimal, InvalidOperation, localcontext
 from typing import TYPE_CHECKING, Annotated, Literal
 from uuid import UUID, uuid5
@@ -83,6 +84,10 @@ def _exact_decimal(value: object) -> Decimal:
 
 
 StrategyDecimal = Annotated[Decimal, BeforeValidator(_exact_decimal)]
+StrategyReviewFeedback = Literal[
+    "action_executed", "no_action", "no_previous_review", "organization_inactive",
+    "no_current_authority", "no_conditions_met", "insufficient_resources", "action_unavailable",
+]
 
 
 class StrategyCondition(StrategyModel):
@@ -98,6 +103,7 @@ class StrategyCondition(StrategyModel):
         "work_posting_status_is",
         "local_service_demand_exists",
         "strategy_action_need_exists",
+        "previous_review_action_feedback_is",
     ]
     account_id: UUID | None = None
     threshold: StrategyDecimal | None = None
@@ -109,6 +115,7 @@ class StrategyCondition(StrategyModel):
     resource_id: ResourceName | None = Field(default=None, exclude_if=lambda value: value is None)
     need_name: Literal["food", "water"] | None = Field(default=None, exclude_if=lambda value: value is None)
     maximum_recipient_stock: StrategyDecimal | None = Field(default=None, exclude_if=lambda value: value is None)
+    expected_feedback: StrategyReviewFeedback | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def condition_shape_matches_kind(self) -> StrategyCondition:
@@ -160,9 +167,16 @@ class StrategyCondition(StrategyModel):
         elif self.kind == "strategy_action_need_exists":
             if any(value is not None for value in (
                 self.account_id, self.threshold, self.expected_status, self.office_id, self.posting_id,
-                self.region_id, self.service_site_id, self.need_name, self.maximum_recipient_stock,
+                self.region_id, self.service_site_id, self.need_name, self.maximum_recipient_stock, self.expected_feedback,
             )):
                 raise ValueError("strategy action need conditions may only select a resource")
+        elif self.kind == "previous_review_action_feedback_is":
+            if (self.expected_feedback is None or any(value is not None for value in (
+                self.account_id, self.threshold, self.expected_status, self.office_id, self.posting_id,
+                self.region_id, self.service_site_id, self.resource_id, self.need_name,
+                self.maximum_recipient_stock,
+            ))):
+                raise ValueError("previous-review feedback conditions require expected_feedback only")
         elif (
             self.account_id is not None or self.threshold is not None or self.expected_status is not None
             or self.office_id is not None or self.posting_id is not None or self.region_id is None
@@ -288,7 +302,7 @@ class OrganizationalStrategy(StrategyModel):
     mission: str = Field(min_length=1, max_length=2000)
     charter_clause_id: ResourceName
     authority_tag: ResourceName
-    rules_version: Literal["organization_strategy.v1", "organization_strategy.v2", "organization_strategy.v3"] = Field(
+    rules_version: Literal["organization_strategy.v1", "organization_strategy.v2", "organization_strategy.v3", "organization_strategy.v4"] = Field(
         default="organization_strategy.v1",
         exclude_if=lambda value: value == "organization_strategy.v1",
     )
@@ -314,6 +328,11 @@ class OrganizationalStrategy(StrategyModel):
             for goal in self.goals
         ):
             raise ValueError("organization strategy v2 does not support registered opportunity offers")
+        if self.rules_version != "organization_strategy.v4" and any(
+            condition.kind == "previous_review_action_feedback_is"
+            for goal in self.goals for condition in goal.conditions
+        ):
+            raise ValueError("previous-review feedback conditions require organization strategy v4")
         return self
 
 
@@ -330,6 +349,7 @@ class StrategyConditionEvaluation(StrategyModel):
         "work_posting_status_is",
         "local_service_demand_exists",
         "strategy_action_need_exists",
+        "previous_review_action_feedback_is",
     ]
     account_id: UUID | None = None
     threshold: StrategyDecimal | None = None
@@ -349,6 +369,14 @@ class StrategyConditionEvaluation(StrategyModel):
     resource_id: ResourceName | None = Field(default=None, exclude_if=lambda value: value is None)
     need_name: Literal["food", "water"] | None = Field(default=None, exclude_if=lambda value: value is None)
     maximum_recipient_stock: StrategyDecimal | None = Field(default=None, exclude_if=lambda value: value is None)
+    expected_feedback: StrategyReviewFeedback | None = Field(default=None, exclude_if=lambda value: value is None)
+    observed_previous_review_index: StrictInt | None = Field(default=None, ge=1, exclude_if=lambda value: value is None)
+    observed_previous_review_selected_goal_id: ResourceName | None = Field(default=None, exclude_if=lambda value: value is None)
+    observed_previous_review_reason: Literal[
+        "action_executed", "organization_inactive", "no_current_authority", "no_conditions_met",
+        "insufficient_resources", "action_unavailable",
+    ] | None = Field(default=None, exclude_if=lambda value: value is None)
+    observed_previous_review_feedback: StrategyReviewFeedback | None = Field(default=None, exclude_if=lambda value: value is None)
     observed_service_recipient_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     observed_need_value: StrictInt | None = Field(default=None, ge=0, le=100, exclude_if=lambda value: value is None)
     observed_inventory_quantity: StrategyDecimal | None = Field(default=None, ge=Decimal("0"), exclude_if=lambda value: value is None)
@@ -882,13 +910,13 @@ def validate_strategy_profile_state(state: WorldState, strategy: OrganizationalS
                 if condition.kind == "work_posting_status_is" and condition.posting_id == action.posting_id
             ]
             if (
-                strategy.rules_version != "organization_strategy.v3"
+                strategy.rules_version not in {"organization_strategy.v3", "organization_strategy.v4"}
                 or posting is None
                 or posting.employer_id != organization.id
                 or len(offer_conditions) != 1
                 or offer_conditions[0].expected_status != "open"
             ):
-                raise ValueError("work-application offers require v3 and an employer-owned open posting condition")
+                raise ValueError("work-application offers require v3/v4 and an employer-owned open posting condition")
         elif isinstance(action, StrategyServiceProvisionAction):
             source = state.resources.get(action.from_account_id)
             region = state.entities.get(action.region_id)
@@ -930,11 +958,13 @@ def validate_strategy_profile_state(state: WorldState, strategy: OrganizationalS
             ):
                 raise ValueError("service demand condition must exactly match its provision action")
         elif isinstance(action, StrategySkillDevelopmentAction):
-            if strategy.rules_version != "organization_strategy.v3":
-                raise ValueError("registered skill-development offers require organization strategy v3")
+            if strategy.rules_version not in {"organization_strategy.v3", "organization_strategy.v4"}:
+                raise ValueError("registered skill-development offers require organization strategy v3 or v4")
             if any(condition.kind == "strategy_action_need_exists" for condition in goal.conditions):
                 raise ValueError("skill-development offers cannot be gated on reserve-transfer demand")
         for condition in goal.conditions:
+            if condition.kind == "previous_review_action_feedback_is" and strategy.rules_version != "organization_strategy.v4":
+                raise ValueError("previous-review feedback conditions require organization strategy v4")
             if condition.kind == "strategy_action_need_exists":
                 if not isinstance(action, StrategyTransferAction):
                     raise ValueError("strategy action need conditions may gate only reserve transfers")
@@ -974,18 +1004,24 @@ def validate_strategy_profile_state(state: WorldState, strategy: OrganizationalS
                 raise ValueError("strategy account conditions must reference existing holder accounts owned by the organization")
 
 
-def evaluate_organizational_strategy_review(
+@dataclass(frozen=True)
+class OrganizationalStrategyCurrentAssessment:
+    """Read-only authority and actionability facts evaluated from today's state."""
+
+    organization_active: bool
+    governance: GovernanceComponent | None
+    governance_revision: int | None
+    charter_clause_present: bool
+    organization_authority_present: bool
+    authorized_actor_id: UUID | None
+    goal_evaluations: tuple[StrategyGoalEvaluation, ...]
+
+
+def evaluate_organizational_strategy_current_state(
     state: WorldState,
     strategy: OrganizationalStrategy,
-    review_index: int,
-) -> OrganizationalStrategyReviewRecord:
-    """Recompute live authority, conditions and the one permitted transfer."""
-
-    if type(review_index) is not int or not 1 <= review_index <= strategy.max_reviews:
-        raise ValueError("strategy review index is outside its configured finite series")
-    expected_tick = strategy.first_review_tick + (review_index - 1) * strategy.review_interval_ticks
-    if state.current_tick != expected_tick:
-        raise ValueError("strategy reviews resolve only at their exact scheduled world-time boundary")
+) -> OrganizationalStrategyCurrentAssessment:
+    """Evaluate current conditions and action availability without selecting or applying an action."""
 
     organization = state.entities.get(strategy.organization_id)
     governance: GovernanceComponent | None = None
@@ -1109,6 +1145,39 @@ def evaluate_organizational_strategy_review(
                 "observed_opportunity_candidate_id": candidate[0],
             } if action_kind == "offer_work_application" and candidate is not None else {}),
         ))
+
+    return OrganizationalStrategyCurrentAssessment(
+        organization_active=organization is not None and organization.status == "active",
+        governance=governance,
+        governance_revision=governance_revision,
+        charter_clause_present=clause_present,
+        organization_authority_present=organization_authority_present,
+        authorized_actor_id=authorized_actor_id,
+        goal_evaluations=tuple(evaluations),
+    )
+
+
+def evaluate_organizational_strategy_review(
+    state: WorldState,
+    strategy: OrganizationalStrategy,
+    review_index: int,
+) -> OrganizationalStrategyReviewRecord:
+    """Recompute live authority, conditions and the one permitted transfer."""
+
+    if type(review_index) is not int or not 1 <= review_index <= strategy.max_reviews:
+        raise ValueError("strategy review index is outside its configured finite series")
+    expected_tick = strategy.first_review_tick + (review_index - 1) * strategy.review_interval_ticks
+    if state.current_tick != expected_tick:
+        raise ValueError("strategy reviews resolve only at their exact scheduled world-time boundary")
+
+    organization = state.entities.get(strategy.organization_id)
+    assessment = evaluate_organizational_strategy_current_state(state, strategy)
+    governance = assessment.governance
+    governance_revision = assessment.governance_revision
+    clause_present = assessment.charter_clause_present
+    organization_authority_present = assessment.organization_authority_present
+    authorized_actor_id = assessment.authorized_actor_id
+    evaluations = list(assessment.goal_evaluations)
 
     reason: Literal[
         "action_executed",
@@ -1380,7 +1449,32 @@ def _evaluate_strategy_condition(
         "resource_id": condition.resource_id,
         "need_name": condition.need_name,
         "maximum_recipient_stock": condition.maximum_recipient_stock,
+        "expected_feedback": condition.expected_feedback,
     }
+    if condition.kind == "previous_review_action_feedback_is":
+        previous_raw = state.organizational_strategy_reviews.get(strategy.organization_id)
+        previous = (
+            OrganizationalStrategyReviewRecord.model_validate(previous_raw.model_dump(mode="python"))
+            if previous_raw is not None else None
+        )
+        if previous is None:
+            feedback: StrategyReviewFeedback = "no_previous_review"
+        elif previous.reason == "action_executed":
+            feedback = "action_executed"
+        elif condition.expected_feedback in {"no_action", "action_executed", "no_previous_review"}:
+            # Keep the original v4 aggregate feedback values stable. A rule
+            # must opt into a concrete review reason to observe that detail.
+            feedback = "no_action"
+        else:
+            feedback = previous.reason
+        return StrategyConditionEvaluation(
+            **common,
+            observed_previous_review_index=previous.review_index if previous is not None else None,
+            observed_previous_review_selected_goal_id=previous.selected_goal_id if previous is not None else None,
+            observed_previous_review_reason=previous.reason if previous is not None else None,
+            observed_previous_review_feedback=feedback,
+            satisfied=feedback == condition.expected_feedback,
+        )
     if condition.kind in {"account_balance_at_least", "account_balance_below"}:
         account = state.resources.get(condition.account_id)
         observed_balance = account.balance if account is not None else None
@@ -2174,12 +2268,13 @@ def _action_unavailable_review(
     )
 
 
-def validate_organization_strategy_state(state: WorldState) -> None:
+def validate_organization_strategy_state(state: WorldState, *, _typed_records: bool = False) -> None:
     """Validate profiles, repeating schedules, and latest review projections."""
 
     strategy_by_schedule: dict[UUID, OrganizationalStrategy] = {}
     for organization_id, raw_strategy in state.organizational_strategies.items():
-        strategy = OrganizationalStrategy.model_validate(raw_strategy.model_dump(mode="python"))
+        strategy = (raw_strategy if _typed_records else
+                    OrganizationalStrategy.model_validate(raw_strategy.model_dump(mode="python")))
         if organization_id != strategy.organization_id:
             raise ValueError("strategy map key must match its organization ID")
         validate_strategy_profile_state(state, strategy)
@@ -2213,10 +2308,9 @@ def validate_organization_strategy_state(state: WorldState) -> None:
         ):
             raise ValueError("strategy schedule does not match its profile and committed review count")
         latest_raw = state.organizational_strategy_reviews.get(strategy.organization_id)
-        latest = (
-            OrganizationalStrategyReviewRecord.model_validate(latest_raw.model_dump(mode="python"))
-            if latest_raw is not None else None
-        )
+        latest = latest_raw
+        if latest_raw is not None and not _typed_records:
+            latest = OrganizationalStrategyReviewRecord.model_validate(latest_raw.model_dump(mode="python"))
         if schedule.completed_runs == 0:
             if latest is not None:
                 raise ValueError("an unreviewed strategy cannot have a latest review receipt")

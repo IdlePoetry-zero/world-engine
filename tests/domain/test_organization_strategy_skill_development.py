@@ -439,6 +439,41 @@ def test_society_218_profiles_map_existing_nonmedical_capabilities(pack_id: str)
     assert any(action.skill_id != "skill.care" for action in skill_actions)
 
 
+@pytest.mark.parametrize("pack_id", ["modern_city", "low_magic_feudal", "long_life_cultivation"])
+def test_society_219_enables_v4_review_feedback_for_all_shared_world_packs(pack_id: str):
+    state = ContentCatalog().build_world(pack_id, "Institution review feedback", "Traveler", seed=25,
+                                         pack_version="2.19.0").state
+    assert state.metadata["pack_version"] == "2.19.0"
+    assert len(state.organizational_strategies) == 48
+    assert all(row.rules_version == "organization_strategy.v4"
+               for row in state.organizational_strategies.values())
+    feedback_goals = [
+        goal for strategy in state.organizational_strategies.values() for goal in strategy.goals
+        if goal.goal_id == "institution.followup_work_application"
+    ]
+    assert feedback_goals
+    assert all(any(condition.kind == "previous_review_action_feedback_is"
+                   and condition.expected_feedback == "action_executed"
+                   for condition in goal.conditions) for goal in feedback_goals)
+
+
+def test_gensokyo_default_111_enables_v4_while_explicit_110_keeps_v3():
+    default = WorldState.model_validate(build_opening(CHAPTERS[0], causal_world=True)["scenario"])
+    historic = WorldState.model_validate(build_opening(
+        CHAPTERS[0], causal_world=True, pack_version="1.10.0",
+    )["scenario"])
+    assert default.metadata["pack_version"] == "1.11.0"
+    assert any(row.rules_version == "organization_strategy.v4"
+               for row in default.organizational_strategies.values())
+    assert all(row.rules_version != "organization_strategy.v4"
+               for row in historic.organizational_strategies.values())
+    assert any(row.rules_version == "organization_strategy.v3"
+               for row in historic.organizational_strategies.values())
+    for key in ("npc_choice_context_v2", "npc_standing_reviews_v1"):
+        assert key not in historic.metadata
+        assert default.metadata[key] is True
+
+
 def test_gensokyo_110_inherits_19_daily_and_night_rules_without_upgrading_19():
     older = WorldState.model_validate(build_opening(
         CHAPTERS[0], causal_world=True, pack_version="1.9.0",

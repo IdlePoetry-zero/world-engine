@@ -1,0 +1,1666 @@
+{
+  "ticks": [
+    0,
+    604800
+  ],
+  "day_seconds": 86400,
+  "event_types": {
+    "time_advanced": 97,
+    "background_routine_advanced": 97,
+    "social_contact_settled": 14,
+    "travel_journey_changed": 26,
+    "relation_established": 3,
+    "open_action_resolved": 12,
+    "relation_dimension_changed": 43,
+    "knowledge_acquired": 128,
+    "scheduled_event_completed": 17,
+    "component_replaced": 66,
+    "resource_consumed": 1,
+    "npc_plan_created": 69,
+    "npc_plan_review_resolved": 79,
+    "npc_plan_revised": 154,
+    "goal_created": 36,
+    "social_request_changed": 22,
+    "organization_strategy_review_resolved": 18,
+    "ambient_event_resolved": 11,
+    "resource_produced": 1,
+    "private_gift_changed": 8,
+    "goal_updated": 2
+  },
+  "people": 272,
+  "institutions": 48,
+  "inactive_reviews": {},
+  "residents_with_review_or_open_action": 70,
+  "residents_with_plan": 57,
+  "evidence_changed_location": 6,
+  "person_component_changes": {
+    "public_role": 0,
+    "open_state_tags": 0,
+    "appearance": 0,
+    "health": 0,
+    "skills": 33
+  },
+  "mood_changed": 5,
+  "private_modifier_changes": 218,
+  "active_organizations_reviewed": 18,
+  "relation_dimensions_changed": 181,
+  "new_relations": 163,
+  "goal_created_or_status_changed": 88,
+  "new_items": 0,
+  "changed_asset_accounts": 554,
+  "linked_recollections": [
+    {
+      "actor": "Caleb Wilson",
+      "recalled": 0,
+      "acted": 28,
+      "observed": 31,
+      "source_kind": "rumor",
+      "result": "succeeded"
+    },
+    {
+      "actor": "Anika Castillo",
+      "recalled": 0,
+      "acted": 78,
+      "observed": 82,
+      "source_kind": "memory",
+      "result": "succeeded"
+    },
+    {
+      "actor": "Caleb Wilson",
+      "recalled": 31,
+      "acted": 445,
+      "observed": 449,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "Caleb Wilson",
+      "recalled": 0,
+      "acted": 445,
+      "observed": 449,
+      "source_kind": "rumor",
+      "result": "succeeded"
+    },
+    {
+      "actor": "Camila Davis",
+      "recalled": 450,
+      "acted": 469,
+      "observed": 472,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "Abena Ito",
+      "recalled": 48,
+      "acted": 477,
+      "observed": 482,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "Caleb Johnson",
+      "recalled": 57,
+      "acted": 487,
+      "observed": 491,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "Aiko Ueda",
+      "recalled": 72,
+      "acted": 499,
+      "observed": 502,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "Anika Castillo",
+      "recalled": 82,
+      "acted": 507,
+      "observed": 511,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "Caleb Wilson",
+      "recalled": 473,
+      "acted": 897,
+      "observed": 901,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "Caleb Wilson",
+      "recalled": 449,
+      "acted": 897,
+      "observed": 901,
+      "source_kind": "observation",
+      "result": "succeeded"
+    }
+  ],
+  "organizations": [
+    {
+      "name": "Harbor Federation",
+      "next_tick": 2764800,
+      "first_due_at_opening": 172800,
+      "reviews": [
+        {
+          "offer": {
+            "kind": "skill_development_offer",
+            "recipient": "Rina Ward",
+            "status": "succeeded",
+            "related_plans": [
+              165
+            ]
+          },
+          "event": 162,
+          "tick": 172800,
+          "reason": "action_executed",
+          "selected": "institution.skill_development.navigation",
+          "transfer": false,
+          "unmet": [
+            "account_balance_at_least",
+            "strategy_action_need_exists"
+          ],
+          "feasible": [
+            "institution.skill_development.navigation"
+          ],
+          "prior_feedback": [],
+          "recipient_key": "e5cc6e10b63f6a8edacda1a6",
+          "index": 1,
+          "path": {
+            "deadline": 2764800,
+            "reviews_after_offer": [
+              166
+            ],
+            "chosen_any": [
+              166
+            ],
+            "matched": [
+              {
+                "created": 165,
+                "last": 181,
+                "tick": 176402,
+                "status": "completed",
+                "completed_steps": 1,
+                "blocked": null
+              }
+            ],
+            "proof_of_goal": [
+              181
+            ],
+            "next_due": [
+              1382402
+            ],
+            "skill": "skill.navigation",
+            "level_at_offer": "26",
+            "level_at_stop": "26.12",
+            "trained_at_offer": 0,
+            "trained_at_stop": 3600
+          }
+        }
+      ],
+      "key": "eb3c597ea7ff238a8c773554",
+      "differences": {}
+    },
+    {
+      "name": "North Transit Authority",
+      "next_tick": 2851200,
+      "first_due_at_opening": 259200,
+      "reviews": [
+        {
+          "offer": {
+            "kind": "skill_development_offer",
+            "recipient": "Darius Green",
+            "status": "succeeded",
+            "related_plans": [
+              279
+            ]
+          },
+          "event": 275,
+          "tick": 259200,
+          "reason": "action_executed",
+          "selected": "institution.skill_development.mediation",
+          "transfer": false,
+          "unmet": [
+            "account_balance_at_least",
+            "strategy_action_need_exists"
+          ],
+          "feasible": [
+            "institution.skill_development.mediation"
+          ],
+          "prior_feedback": [],
+          "recipient_key": "91fe4f30c2594229158f7330",
+          "index": 1,
+          "path": {
+            "deadline": 2851200,
+            "reviews_after_offer": [
+              280
+            ],
+            "chosen_any": [
+              280
+            ],
+            "matched": [
+              {
+                "created": 279,
+                "last": 286,
+                "tick": 262802,
+                "status": "completed",
+                "completed_steps": 1,
+                "blocked": null
+              }
+            ],
+            "proof_of_goal": [
+              286
+            ],
+            "next_due": [
+              1468802
+            ],
+            "skill": "skill.mediation",
+            "level_at_offer": "48",
+            "level_at_stop": "48.12",
+            "trained_at_offer": 0,
+            "trained_at_stop": 3600
+          }
+        }
+      ],
+      "key": "5d5b96da88d9ab51ebaed7fa",
+      "differences": {}
+    },
+    {
+      "name": "Old Town Municipality",
+      "next_tick": 2937600,
+      "first_due_at_opening": 345600,
+      "reviews": [
+        {
+          "offer": null,
+          "event": 442,
+          "tick": 345600,
+          "reason": "action_unavailable",
+          "selected": null,
+          "transfer": false,
+          "unmet": [
+            "strategy_action_need_exists"
+          ],
+          "feasible": [],
+          "prior_feedback": [],
+          "index": 1
+        }
+      ],
+      "key": "6daf62e3e9d0c3ce5fa4b02d",
+      "differences": {}
+    },
+    {
+      "name": "University Quarter District",
+      "next_tick": 3024000,
+      "first_due_at_opening": 432000,
+      "reviews": [
+        {
+          "offer": null,
+          "event": 648,
+          "tick": 432000,
+          "reason": "action_unavailable",
+          "selected": null,
+          "transfer": false,
+          "unmet": [
+            "account_balance_at_least",
+            "strategy_action_need_exists"
+          ],
+          "feasible": [],
+          "prior_feedback": [],
+          "index": 1
+        }
+      ],
+      "key": "f491e9cc2501f846048a570f",
+      "differences": {}
+    },
+    {
+      "name": "East Works Borough",
+      "next_tick": 3110400,
+      "first_due_at_opening": 518400,
+      "reviews": [
+        {
+          "offer": {
+            "kind": "skill_development_offer",
+            "recipient": "Ellis Carter",
+            "status": "succeeded",
+            "related_plans": [
+              749
+            ]
+          },
+          "event": 744,
+          "tick": 518400,
+          "reason": "action_executed",
+          "selected": "institution.skill_development.navigation",
+          "transfer": false,
+          "unmet": [
+            "account_balance_at_least",
+            "strategy_action_need_exists"
+          ],
+          "feasible": [
+            "institution.skill_development.navigation"
+          ],
+          "prior_feedback": [],
+          "recipient_key": "f7c4442fd016ea708dbe968a",
+          "index": 1,
+          "path": {
+            "deadline": 3110400,
+            "reviews_after_offer": [
+              750
+            ],
+            "chosen_any": [
+              750
+            ],
+            "matched": [
+              {
+                "created": 749,
+                "last": 757,
+                "tick": 522002,
+                "status": "completed",
+                "completed_steps": 1,
+                "blocked": null
+              }
+            ],
+            "proof_of_goal": [
+              757
+            ],
+            "next_due": [
+              1728002
+            ],
+            "skill": "skill.navigation",
+            "level_at_offer": "26",
+            "level_at_stop": "26.12",
+            "trained_at_offer": 0,
+            "trained_at_stop": 3600
+          }
+        }
+      ],
+      "key": "3262e71d8580b8e45d9ae413",
+      "differences": {}
+    },
+    {
+      "name": "Civic Center City",
+      "next_tick": 3196800,
+      "first_due_at_opening": 604800,
+      "reviews": [
+        {
+          "offer": null,
+          "event": 894,
+          "tick": 604800,
+          "reason": "action_unavailable",
+          "selected": null,
+          "transfer": false,
+          "unmet": [
+            "account_balance_at_least",
+            "strategy_action_need_exists"
+          ],
+          "feasible": [],
+          "prior_feedback": [],
+          "index": 1
+        }
+      ],
+      "key": "2b8d3a71fb7458af70dd0006",
+      "differences": {}
+    },
+    {
+      "name": "South Gardens Borough",
+      "next_tick": 691200,
+      "first_due_at_opening": 691200,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "482bbaa3555281243c7fea7f",
+      "differences": {}
+    },
+    {
+      "name": "West Exchange State",
+      "next_tick": 777600,
+      "first_due_at_opening": 777600,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "6f93ad4f75f05d923ea8123b",
+      "differences": {}
+    },
+    {
+      "name": "Riverline District",
+      "next_tick": 864000,
+      "first_due_at_opening": 864000,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "c439283ef5928ec0bf5c1422",
+      "differences": {}
+    },
+    {
+      "name": "Hillview Borough",
+      "next_tick": 950400,
+      "first_due_at_opening": 950400,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "651a46fe346d194d7579c9aa",
+      "differences": {}
+    },
+    {
+      "name": "Airport Loop Authority",
+      "next_tick": 1036800,
+      "first_due_at_opening": 1036800,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "9e678fcc5316e04e723db68a",
+      "differences": {}
+    },
+    {
+      "name": "South Market Municipality",
+      "next_tick": 1123200,
+      "first_due_at_opening": 1123200,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "cd5edc4b5af8cec949d4cf80",
+      "differences": {}
+    },
+    {
+      "name": "North Coast State",
+      "next_tick": 1209600,
+      "first_due_at_opening": 1209600,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "e12edfa8abbcb61ef88cb630",
+      "differences": {}
+    },
+    {
+      "name": "Midline Republic",
+      "next_tick": 1296000,
+      "first_due_at_opening": 1296000,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "2eee321df028ca314858e7b4",
+      "differences": {}
+    },
+    {
+      "name": "Lake District Government",
+      "next_tick": 1382400,
+      "first_due_at_opening": 1382400,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "d74c443de348ef76dc4e7328",
+      "differences": {}
+    },
+    {
+      "name": "Central Counties",
+      "next_tick": 1468800,
+      "first_due_at_opening": 1468800,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "eb687baf3ddffeb313e724b6",
+      "differences": {}
+    },
+    {
+      "name": "Riverside Republic",
+      "next_tick": 1555200,
+      "first_due_at_opening": 1555200,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "87ae88f5a70fdc954b067da6",
+      "differences": {}
+    },
+    {
+      "name": "Greenbelt Region",
+      "next_tick": 1641600,
+      "first_due_at_opening": 1641600,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "3f5c824478dcd56609e62054",
+      "differences": {}
+    },
+    {
+      "name": "Port Union",
+      "next_tick": 1728000,
+      "first_due_at_opening": 1728000,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "16cd987f20b83a4862424b94",
+      "differences": {}
+    },
+    {
+      "name": "Industrial Compact",
+      "next_tick": 1814400,
+      "first_due_at_opening": 1814400,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "2dd5cd8b65e50d9efa90dac4",
+      "differences": {}
+    },
+    {
+      "name": "Upper Valley State",
+      "next_tick": 1900800,
+      "first_due_at_opening": 1900800,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "19cdc43b8fa493e660d3ec8b",
+      "differences": {}
+    },
+    {
+      "name": "South Coast Republic",
+      "next_tick": 2764800,
+      "first_due_at_opening": 172800,
+      "reviews": [
+        {
+          "offer": null,
+          "event": 160,
+          "tick": 172800,
+          "reason": "action_unavailable",
+          "selected": null,
+          "transfer": false,
+          "unmet": [
+            "strategy_action_need_exists"
+          ],
+          "feasible": [],
+          "prior_feedback": [],
+          "index": 1
+        }
+      ],
+      "key": "f1cf36bc222cea8559054131",
+      "differences": {}
+    },
+    {
+      "name": "Highland District",
+      "next_tick": 2851200,
+      "first_due_at_opening": 259200,
+      "reviews": [
+        {
+          "offer": null,
+          "event": 276,
+          "tick": 259200,
+          "reason": "action_unavailable",
+          "selected": null,
+          "transfer": false,
+          "unmet": [
+            "strategy_action_need_exists"
+          ],
+          "feasible": [],
+          "prior_feedback": [],
+          "index": 1
+        }
+      ],
+      "key": "f7c085b72f9649a1d4c26532",
+      "differences": {}
+    },
+    {
+      "name": "Market Belt Federation",
+      "next_tick": 2937600,
+      "first_due_at_opening": 345600,
+      "reviews": [
+        {
+          "offer": {
+            "kind": "skill_development_offer",
+            "recipient": "Jonah Bell",
+            "status": "succeeded",
+            "related_plans": [
+              454
+            ]
+          },
+          "event": 443,
+          "tick": 345600,
+          "reason": "action_executed",
+          "selected": "institution.skill_development.mediation",
+          "transfer": false,
+          "unmet": [
+            "strategy_action_need_exists"
+          ],
+          "feasible": [
+            "institution.skill_development.mediation"
+          ],
+          "prior_feedback": [],
+          "recipient_key": "13b57aa58b24ac21aaa69458",
+          "index": 1,
+          "path": {
+            "deadline": 2937600,
+            "reviews_after_offer": [
+              455
+            ],
+            "chosen_any": [
+              455
+            ],
+            "matched": [
+              {
+                "created": 454,
+                "last": 465,
+                "tick": 349202,
+                "status": "completed",
+                "completed_steps": 1,
+                "blocked": null
+              }
+            ],
+            "proof_of_goal": [
+              465
+            ],
+            "next_due": [
+              1555202
+            ],
+            "skill": "skill.mediation",
+            "level_at_offer": "35",
+            "level_at_stop": "35.12",
+            "trained_at_offer": 0,
+            "trained_at_stop": 3600
+          }
+        }
+      ],
+      "key": "21ce6f7edc3bc40274efd2ef",
+      "differences": {}
+    },
+    {
+      "name": "Harbor Mutual Aid Network",
+      "next_tick": 3024000,
+      "first_due_at_opening": 432000,
+      "reviews": [
+        {
+          "offer": {
+            "kind": "work_application_offer",
+            "recipient": "Beatriz Davis",
+            "status": "active",
+            "related_plans": []
+          },
+          "event": 650,
+          "tick": 432000,
+          "reason": "action_executed",
+          "selected": "institution.offer_work_application",
+          "transfer": false,
+          "unmet": [
+            "account_balance_below",
+            "strategy_action_need_exists",
+            "work_posting_status_is"
+          ],
+          "feasible": [
+            "institution.offer_work_application"
+          ],
+          "prior_feedback": [],
+          "recipient_key": "16da220a4d0f5327162b7130",
+          "index": 1,
+          "path": {
+            "deadline": 3024000,
+            "reviews_after_offer": [
+              654
+            ],
+            "chosen_any": [
+              654
+            ],
+            "matched": [],
+            "proof_of_goal": [],
+            "next_due": [
+              608400
+            ],
+            "posting": "80beb3c4008ad7db8eecf121",
+            "hires": []
+          }
+        }
+      ],
+      "key": "d856a97e43c0275453fcf5ff",
+      "differences": {}
+    },
+    {
+      "name": "Night Rail Workers Union",
+      "next_tick": 3110400,
+      "first_due_at_opening": 518400,
+      "reviews": [
+        {
+          "offer": null,
+          "event": 742,
+          "tick": 518400,
+          "reason": "action_unavailable",
+          "selected": null,
+          "transfer": false,
+          "unmet": [
+            "strategy_action_need_exists"
+          ],
+          "feasible": [],
+          "prior_feedback": [],
+          "index": 1
+        }
+      ],
+      "key": "45567c45fb8d4493ad872fd8",
+      "differences": {}
+    },
+    {
+      "name": "Old Town Tenants' Assembly",
+      "next_tick": 3196800,
+      "first_due_at_opening": 604800,
+      "reviews": [
+        {
+          "offer": {
+            "kind": "work_application_offer",
+            "recipient": "Andres Ortiz",
+            "status": "active",
+            "related_plans": []
+          },
+          "event": 896,
+          "tick": 604800,
+          "reason": "action_executed",
+          "selected": "institution.offer_work_application",
+          "transfer": false,
+          "unmet": [
+            "account_balance_below",
+            "strategy_action_need_exists",
+            "work_posting_status_is"
+          ],
+          "feasible": [
+            "institution.offer_work_application",
+            "institution.skill_development.mediation"
+          ],
+          "prior_feedback": [],
+          "recipient_key": "9da9e3f6aedf07b89ba5cf68",
+          "index": 1,
+          "path": {
+            "deadline": 3196800,
+            "reviews_after_offer": [],
+            "chosen_any": [],
+            "matched": [],
+            "proof_of_goal": [],
+            "next_due": [
+              604802
+            ],
+            "posting": "7aef7784d5df9fdc486157ef",
+            "hires": []
+          }
+        }
+      ],
+      "key": "b399714dad800eac049da353",
+      "differences": {}
+    },
+    {
+      "name": "Campus Clinic Cooperative",
+      "next_tick": 691200,
+      "first_due_at_opening": 691200,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "f0ee04d6e080da824c0e7d21",
+      "differences": {}
+    },
+    {
+      "name": "East Works Repair Collective",
+      "next_tick": 777600,
+      "first_due_at_opening": 777600,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "75ac1fb4915e540b4fec19a6",
+      "differences": {}
+    },
+    {
+      "name": "Civic Records Watch",
+      "next_tick": 864000,
+      "first_due_at_opening": 864000,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "6f7c62482f7a1a822340c0bf",
+      "differences": {}
+    },
+    {
+      "name": "South Gardens Food Hub",
+      "next_tick": 950400,
+      "first_due_at_opening": 950400,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "8295ebc1011532b57f636908",
+      "differences": {}
+    },
+    {
+      "name": "West Exchange Credit Union",
+      "next_tick": 1036800,
+      "first_due_at_opening": 1036800,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "8b40b4e60e53c7751b003986",
+      "differences": {}
+    },
+    {
+      "name": "Riverline Ferry Service",
+      "next_tick": 1123200,
+      "first_due_at_opening": 1123200,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "51f546b66d1203d1cf1d392d",
+      "differences": {}
+    },
+    {
+      "name": "Hillview Caregivers Network",
+      "next_tick": 1209600,
+      "first_due_at_opening": 1209600,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "7853dea0dcd88cce30c9ea3a",
+      "differences": {}
+    },
+    {
+      "name": "Airport Loop Logistics Union",
+      "next_tick": 1296000,
+      "first_due_at_opening": 1296000,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "5a21d39dfbf329ec486d2361",
+      "differences": {}
+    },
+    {
+      "name": "South Market Vendor Council",
+      "next_tick": 1382400,
+      "first_due_at_opening": 1382400,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "6d9090ce8bf890f3c0d4a880",
+      "differences": {}
+    },
+    {
+      "name": "Public Water Lab",
+      "next_tick": 1468800,
+      "first_due_at_opening": 1468800,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "e17f5e5f4027d58fd516401e",
+      "differences": {}
+    },
+    {
+      "name": "Midline Transit Riders",
+      "next_tick": 1555200,
+      "first_due_at_opening": 1555200,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "f2ddc9226de252e186c5eeb7",
+      "differences": {}
+    },
+    {
+      "name": "Lake District Energy Co-op",
+      "next_tick": 1641600,
+      "first_due_at_opening": 1641600,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "58fe7f00aa16b6444fc23a8f",
+      "differences": {}
+    },
+    {
+      "name": "Central Counties Clinic Exchange",
+      "next_tick": 1728000,
+      "first_due_at_opening": 1728000,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "416080b12c03fd7b67a29982",
+      "differences": {}
+    },
+    {
+      "name": "Riverside Legal Aid Desk",
+      "next_tick": 1814400,
+      "first_due_at_opening": 1814400,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "cb85078432f4c5f3e0c4c757",
+      "differences": {}
+    },
+    {
+      "name": "Greenbelt Trail Stewards",
+      "next_tick": 1900800,
+      "first_due_at_opening": 1900800,
+      "reviews": [],
+      "no_review": "not_yet_due",
+      "key": "86896f59e564eeac8f33e2a4",
+      "differences": {}
+    },
+    {
+      "name": "Port Union Freight Cooperative",
+      "next_tick": 2764800,
+      "first_due_at_opening": 172800,
+      "reviews": [
+        {
+          "offer": {
+            "kind": "work_application_offer",
+            "recipient": "Adrian Lin",
+            "status": "active",
+            "related_plans": []
+          },
+          "event": 161,
+          "tick": 172800,
+          "reason": "action_executed",
+          "selected": "institution.offer_work_application",
+          "transfer": false,
+          "unmet": [
+            "account_balance_below",
+            "strategy_action_need_exists",
+            "work_posting_status_is"
+          ],
+          "feasible": [
+            "institution.offer_work_application"
+          ],
+          "prior_feedback": [],
+          "recipient_key": "077d527cffdf288abb6d2a1a",
+          "index": 1,
+          "path": {
+            "deadline": 2764800,
+            "reviews_after_offer": [
+              169
+            ],
+            "chosen_any": [
+              169
+            ],
+            "matched": [],
+            "proof_of_goal": [],
+            "next_due": [
+              1382402
+            ],
+            "posting": "53a97ad3122c0e4225fd6c3b",
+            "hires": []
+          }
+        }
+      ],
+      "key": "aaaa1e0c0e3b5a36004458ec",
+      "differences": {}
+    },
+    {
+      "name": "Industrial Air Monitor Team",
+      "next_tick": 2851200,
+      "first_due_at_opening": 259200,
+      "reviews": [
+        {
+          "offer": null,
+          "event": 274,
+          "tick": 259200,
+          "reason": "action_unavailable",
+          "selected": null,
+          "transfer": false,
+          "unmet": [
+            "strategy_action_need_exists"
+          ],
+          "feasible": [],
+          "prior_feedback": [],
+          "index": 1
+        }
+      ],
+      "key": "fefa5ff82f295b64d02969d1",
+      "differences": {}
+    },
+    {
+      "name": "Upper Valley Repair Bank",
+      "next_tick": 2937600,
+      "first_due_at_opening": 345600,
+      "reviews": [
+        {
+          "offer": {
+            "kind": "work_application_offer",
+            "recipient": "Milo Washington",
+            "status": "active",
+            "related_plans": []
+          },
+          "event": 444,
+          "tick": 345600,
+          "reason": "action_executed",
+          "selected": "institution.offer_work_application",
+          "transfer": false,
+          "unmet": [
+            "account_balance_below",
+            "strategy_action_need_exists",
+            "work_posting_status_is"
+          ],
+          "feasible": [
+            "institution.offer_work_application"
+          ],
+          "prior_feedback": [],
+          "recipient_key": "57ec8fece820798fac96d4f5",
+          "index": 1,
+          "path": {
+            "deadline": 2937600,
+            "reviews_after_offer": [
+              456
+            ],
+            "chosen_any": [],
+            "matched": [],
+            "proof_of_goal": [],
+            "next_due": [
+              1555202
+            ],
+            "posting": "7acadc06a5011345d93c6751",
+            "hires": []
+          }
+        }
+      ],
+      "key": "8485474220eb58798bdf5c5e",
+      "differences": {}
+    },
+    {
+      "name": "South Coast Evacuation Volunteers",
+      "next_tick": 3024000,
+      "first_due_at_opening": 432000,
+      "reviews": [
+        {
+          "offer": null,
+          "event": 649,
+          "tick": 432000,
+          "reason": "action_unavailable",
+          "selected": null,
+          "transfer": false,
+          "unmet": [
+            "strategy_action_need_exists"
+          ],
+          "feasible": [],
+          "prior_feedback": [],
+          "index": 1
+        }
+      ],
+      "key": "8c1b6b20a09605b1c9313a6f",
+      "differences": {}
+    },
+    {
+      "name": "Highland Access Coalition",
+      "next_tick": 3110400,
+      "first_due_at_opening": 518400,
+      "reviews": [
+        {
+          "offer": {
+            "kind": "work_application_offer",
+            "recipient": "Beatriz Ito",
+            "status": "active",
+            "related_plans": []
+          },
+          "event": 743,
+          "tick": 518400,
+          "reason": "action_executed",
+          "selected": "institution.offer_work_application",
+          "transfer": false,
+          "unmet": [
+            "account_balance_below",
+            "strategy_action_need_exists",
+            "work_posting_status_is"
+          ],
+          "feasible": [
+            "institution.offer_work_application"
+          ],
+          "prior_feedback": [],
+          "recipient_key": "465719264c24a5a8eef204f0",
+          "index": 1,
+          "path": {
+            "deadline": 3110400,
+            "reviews_after_offer": [
+              748
+            ],
+            "chosen_any": [
+              748
+            ],
+            "matched": [],
+            "proof_of_goal": [],
+            "next_due": [
+              1728002
+            ],
+            "posting": "df5159fe283c11fc6b0d0e69",
+            "hires": []
+          }
+        }
+      ],
+      "key": "2cae3ea5d08beac47085f1f0",
+      "differences": {}
+    },
+    {
+      "name": "Market Belt Small Suppliers",
+      "next_tick": 3196800,
+      "first_due_at_opening": 604800,
+      "reviews": [
+        {
+          "offer": null,
+          "event": 895,
+          "tick": 604800,
+          "reason": "action_unavailable",
+          "selected": null,
+          "transfer": false,
+          "unmet": [
+            "strategy_action_need_exists"
+          ],
+          "feasible": [],
+          "prior_feedback": [],
+          "index": 1
+        }
+      ],
+      "key": "b0cec3eb0d48010d60505c8a",
+      "differences": {}
+    }
+  ],
+  "effective_people": 66,
+  "effective_gap_seconds": {
+    "p50": 604800,
+    "p95": 604800,
+    "p100": 604800
+  },
+  "first_opportunity_tick": {
+    "p50": 309600,
+    "p95": 572400,
+    "p100": 576000
+  },
+  "no_effective": {
+    "not_yet_due": 202,
+    "policy_defer": 1,
+    "technical": 3
+  },
+  "review_types": {
+    "planned": 69,
+    "model_wait": 4,
+    "technical": 5,
+    "policy_defer": 1
+  },
+  "reviewed_organizations_twice": 0,
+  "role_groups": 56,
+  "omitted_from_activity": {},
+  "assignments": [],
+  "questions": [
+    {
+      "sender": "42e5956d0c3b4e17cd60eb1a",
+      "recipient": "df7914539a83d0f5fc665ca1",
+      "status": "unable_to_reply",
+      "reason": "no_response_decision",
+      "issued": 140400,
+      "last": 140400,
+      "deadline": 745200,
+      "events": [
+        [
+          134,
+          140400,
+          "question"
+        ]
+      ],
+      "recipient_reviews_at_last_tick": [
+        [
+          136,
+          "invalid_npc_plan_steps"
+        ]
+      ],
+      "technical_failures": 0,
+      "next_scheduled": []
+    },
+    {
+      "sender": "077d527cffdf288abb6d2a1a",
+      "recipient": "a43da72cb1d9fbe59bac2a37",
+      "status": "unable_to_reply",
+      "reason": "no_response_decision",
+      "issued": 172802,
+      "last": 172802,
+      "deadline": 777602,
+      "events": [
+        [
+          173,
+          172802,
+          "question"
+        ]
+      ],
+      "recipient_reviews_at_last_tick": [
+        [
+          176,
+          "invalid_npc_plan_steps"
+        ]
+      ],
+      "technical_failures": 0,
+      "next_scheduled": []
+    },
+    {
+      "sender": "d836fd51aca1ca76c142124c",
+      "recipient": "7a8c9992f697f92ad60b7975",
+      "status": "answered",
+      "reason": null,
+      "issued": 234000,
+      "last": 234000,
+      "deadline": 838800,
+      "events": [
+        [
+          252,
+          234000,
+          "question"
+        ],
+        [
+          264,
+          234000,
+          "answer_question"
+        ]
+      ],
+      "recipient_reviews_at_last_tick": [
+        [
+          256,
+          "npc_planning_ready"
+        ]
+      ],
+      "technical_failures": 0,
+      "next_scheduled": []
+    },
+    {
+      "sender": "c8ebbcbdf132fcd54dff093d",
+      "recipient": "45e245c04b107dd0f9644d2d",
+      "status": "answered",
+      "reason": null,
+      "issued": 295200,
+      "last": 313200,
+      "deadline": 918000,
+      "events": [
+        [
+          313,
+          295200,
+          "question"
+        ],
+        [
+          400,
+          313200,
+          "answer_question"
+        ]
+      ],
+      "recipient_reviews_at_last_tick": [
+        [
+          397,
+          "npc_planning_ready"
+        ]
+      ],
+      "technical_failures": 0,
+      "next_scheduled": []
+    },
+    {
+      "sender": "f35731f292bfb34cf9320906",
+      "recipient": "13d2135c4ca7e49f10ef8f35",
+      "status": "answered",
+      "reason": null,
+      "issued": 306000,
+      "last": 309600,
+      "deadline": 914400,
+      "events": [
+        [
+          346,
+          306000,
+          "question"
+        ],
+        [
+          383,
+          309600,
+          "answer_question"
+        ]
+      ],
+      "recipient_reviews_at_last_tick": [
+        [
+          361,
+          "npc_planning_ready"
+        ],
+        [
+          377,
+          "npc_planning_ready"
+        ]
+      ],
+      "technical_failures": 0,
+      "next_scheduled": []
+    },
+    {
+      "sender": "acca754e4897bcaabfcf39fa",
+      "recipient": "aca9a20241372ca281e22c0f",
+      "status": "answered",
+      "reason": null,
+      "issued": 320400,
+      "last": 320400,
+      "deadline": 925200,
+      "events": [
+        [
+          420,
+          320400,
+          "question"
+        ],
+        [
+          427,
+          320400,
+          "answer_question"
+        ]
+      ],
+      "recipient_reviews_at_last_tick": [
+        [
+          424,
+          "npc_planning_ready"
+        ]
+      ],
+      "technical_failures": 0,
+      "next_scheduled": []
+    },
+    {
+      "sender": "a22f6c73249c26144f37e09b",
+      "recipient": "65dca6b38111e2c991b33b7f",
+      "status": "answered",
+      "reason": null,
+      "issued": 374400,
+      "last": 396000,
+      "deadline": 1000800,
+      "events": [
+        [
+          524,
+          374400,
+          "question"
+        ],
+        [
+          603,
+          396000,
+          "answer_question"
+        ]
+      ],
+      "recipient_reviews_at_last_tick": [
+        [
+          576,
+          "npc_planning_ready"
+        ],
+        [
+          597,
+          "npc_planning_ready"
+        ]
+      ],
+      "technical_failures": 0,
+      "next_scheduled": []
+    },
+    {
+      "sender": "d3f6299050ce1fbbb6ed652c",
+      "recipient": "6d68f68498871d6ffee980ae",
+      "status": "answered",
+      "reason": null,
+      "issued": 388800,
+      "last": 396000,
+      "deadline": 1000800,
+      "events": [
+        [
+          561,
+          388800,
+          "question"
+        ],
+        [
+          586,
+          396000,
+          "answer_question"
+        ]
+      ],
+      "recipient_reviews_at_last_tick": [
+        [
+          579,
+          "npc_planning_ready"
+        ]
+      ],
+      "technical_failures": 0,
+      "next_scheduled": []
+    },
+    {
+      "sender": "465719264c24a5a8eef204f0",
+      "recipient": "2e8345ceabf94ee46ccbc801",
+      "status": "unable_to_reply",
+      "reason": "no_response_decision",
+      "issued": 392400,
+      "last": 399600,
+      "deadline": 1004400,
+      "events": [
+        [
+          570,
+          392400,
+          "question"
+        ]
+      ],
+      "recipient_reviews_at_last_tick": [
+        [
+          620,
+          "invalid_npc_plan_steps"
+        ]
+      ],
+      "technical_failures": 0,
+      "next_scheduled": []
+    },
+    {
+      "sender": "aca9a20241372ca281e22c0f",
+      "recipient": "507aaeffe50afd5f279373f6",
+      "status": "answered",
+      "reason": null,
+      "issued": 475200,
+      "last": 482400,
+      "deadline": 1087200,
+      "events": [
+        [
+          688,
+          475200,
+          "question"
+        ],
+        [
+          711,
+          482400,
+          "answer_question"
+        ]
+      ],
+      "recipient_reviews_at_last_tick": [
+        [
+          704,
+          "npc_planning_ready"
+        ]
+      ],
+      "technical_failures": 0,
+      "next_scheduled": []
+    },
+    {
+      "sender": "7fa77c6914c9f505a8bdf7ee",
+      "recipient": "f859024f71775acc6cb4dfce",
+      "status": "unable_to_reply",
+      "reason": "no_response_decision",
+      "issued": 482400,
+      "last": 482400,
+      "deadline": 1087200,
+      "events": [
+        [
+          723,
+          482400,
+          "question"
+        ]
+      ],
+      "recipient_reviews_at_last_tick": [
+        [
+          725,
+          "invalid_npc_plan_steps"
+        ]
+      ],
+      "technical_failures": 0,
+      "next_scheduled": []
+    },
+    {
+      "sender": "d56e374d63aa5e60c597936e",
+      "recipient": "e98e1984fd09acad7e6a572a",
+      "status": "answered",
+      "reason": null,
+      "issued": 554400,
+      "last": 568800,
+      "deadline": 1173600,
+      "events": [
+        [
+          783,
+          554400,
+          "question"
+        ],
+        [
+          822,
+          568800,
+          "answer_question"
+        ]
+      ],
+      "recipient_reviews_at_last_tick": [
+        [
+          809,
+          "npc_planning_ready"
+        ],
+        [
+          819,
+          "npc_planning_ready"
+        ]
+      ],
+      "technical_failures": 0,
+      "next_scheduled": []
+    },
+    {
+      "sender": "13945cd225572103b6a0cb7f",
+      "recipient": "7b262f52427fe4131bd5a453",
+      "status": "answered",
+      "reason": null,
+      "issued": 576000,
+      "last": 576000,
+      "deadline": 1180800,
+      "events": [
+        [
+          856,
+          576000,
+          "question"
+        ],
+        [
+          874,
+          576000,
+          "answer_question"
+        ]
+      ],
+      "recipient_reviews_at_last_tick": [
+        [
+          861,
+          "npc_planning_ready"
+        ],
+        [
+          868,
+          "npc_planning_ready"
+        ]
+      ],
+      "technical_failures": 0,
+      "next_scheduled": []
+    }
+  ],
+  "net_changed_people": 272,
+  "net_changed_institutions": 0,
+  "changes_beyond_restricted_relations": 272,
+  "completed_plan_people": 57,
+  "first_review_including_rejections": {
+    "p50": 313200,
+    "p95": 572400,
+    "p100": 576000
+  },
+  "timings": {
+    "windows": 367,
+    "events": 838,
+    "read_ns": 14861935000,
+    "prepare_ns": 16407117600,
+    "resolve_ns": 530121687100,
+    "commit_ns": 886444709200
+  },
+  "economics": {
+    "by_currency": {
+      "USD": {
+        "calls": 12,
+        "states": {
+          "received": 12
+        },
+        "provider_times_ms": {
+          "p50": 2564,
+          "p95": 3323,
+          "p100": 3323
+        },
+        "known_upper": 0.0043522,
+        "with_holds": 0.0043522,
+        "pending_or_unknown": 0.0,
+        "prompt": 32510,
+        "cached": 20523,
+        "output": 1808
+      }
+    },
+    "store_reserve_ms": {
+      "p50": 3.844,
+      "p95": 5.278,
+      "p100": 5.278
+    },
+    "gateway_states": {
+      "completed": 12
+    },
+    "physical_attempts": 12,
+    "blocked_before_transport": 0,
+    "logical_count": 10
+  },
+  "label": "voice-five-modern-stay",
+  "pre_interview": 904,
+  "genesis_verified": {
+    "904": "93b65434ce29e903315b044f777fe09092de8c8942d3aa7c013af816b696e8c5",
+    "913": "c53c9977af921ed2dd95af4ce34a418ab2774398f05c7d3598b02dc529d0d561"
+  },
+  "segments": [
+    {
+      "from": 0,
+      "through": 904,
+      "hash": "93b65434ce29e903315b044f777fe09092de8c8942d3aa7c013af816b696e8c5",
+      "from_hash": "49d5b76b2d0bca75883e383800f0897084af8a47baacb2bfb560eb16498eaaae",
+      "prefix": "5077ed80b65d7aa05054c46dc7bd6bf5af0d4d5e7508ba9853804bc32a08232c",
+      "replay_s": 211.399
+    }
+  ],
+  "starting_hash": "49d5b76b2d0bca75883e383800f0897084af8a47baacb2bfb560eb16498eaaae",
+  "version": "2.18.0",
+  "windows": [
+    {
+      "name": "daily_life",
+      "seconds": 2442.524,
+      "tick": 604800,
+      "status": "succeeded",
+      "head": 904
+    }
+  ],
+  "interviews": [
+    {
+      "seq": [
+        904,
+        909
+      ],
+      "person": "913e3b65222fdeccd4f91372",
+      "status": "dialogue"
+    },
+    {
+      "seq": [
+        909,
+        913
+      ],
+      "person": "913e3b65222fdeccd4f91372",
+      "status": "dialogue"
+    }
+  ],
+  "start": {
+    "place": "Central of Harbor Ward",
+    "visible": {
+      "people": 3,
+      "routes": 2,
+      "market_offers": 2,
+      "local_work_postings": 1,
+      "scene_followups": 0
+    },
+    "observations": 0,
+    "matters": 0,
+    "departure": null,
+    "arrival": null
+  },
+  "finish": {
+    "place": "Central of Harbor Ward",
+    "visible": {
+      "people": 3,
+      "routes": 2,
+      "market_offers": 2,
+      "local_work_postings": 1,
+      "scene_followups": 0
+    },
+    "observations": 0,
+    "matters": 0,
+    "departure": null,
+    "arrival": null
+  },
+  "detail_files": [
+    {
+      "path": "voice-five-modern-stay/people-01.jsonl",
+      "people": 54
+    },
+    {
+      "path": "voice-five-modern-stay/people-02.jsonl",
+      "people": 54
+    },
+    {
+      "path": "voice-five-modern-stay/people-03.jsonl",
+      "people": 54
+    },
+    {
+      "path": "voice-five-modern-stay/people-04.jsonl",
+      "people": 54
+    },
+    {
+      "path": "voice-five-modern-stay/people-05.jsonl",
+      "people": 54
+    },
+    {
+      "path": "voice-five-modern-stay/people-06.jsonl",
+      "people": 2
+    }
+  ]
+}

@@ -379,6 +379,7 @@ export type LocalWorkPosting = {
   posting_id: string
   title: string
   required_skill?: WorkSkillRequirementView | null
+  work_shift?: { duration_seconds: number; resource_id: string; wage: string } | null
   revision: string | number
 }
 export type OwnWorkAssignment = {
@@ -808,6 +809,96 @@ export type WorldView = {
   state: WorldState
   last_seq: string
   state_hash: string
+  /** Author-only diagnostics; the player projection does not include this field. */
+  organization_strategy_diagnostics?: Record<string, OrganizationStrategyDiagnostic>
+}
+export type OrganizationStrategyDiagnostic = {
+  organization_id: string
+  organization_name: string | null
+  strategy_id: string
+  strategy_title: string
+  as_of_tick: number | string
+  schedule: {
+    first_review_tick: number | string
+    review_interval_ticks: number | string
+    max_reviews: number
+    completed_reviews: number
+    next_review_tick: number | string | null
+    review_due: boolean
+  }
+  recorded_previous_review: {
+    source: 'persisted_review_receipt'
+    record: OrganizationStrategyReviewRecord
+  } | null
+  current_assessment: {
+    source: 'current_state_re_evaluation'
+    as_of_tick: number | string
+    organization_active: boolean
+    authority: {
+      charter_clause_present: boolean
+      authority_tag_present: boolean
+      authorized_actor_present: boolean
+      governance_revision: number | null
+    } | null
+    findings: OrganizationStrategyFinding[]
+    goals: OrganizationStrategyGoalDiagnostic[]
+  }
+}
+export type OrganizationStrategyFinding = {
+  code: string
+  title: string
+  evidence: Record<string, unknown>
+}
+export type OrganizationStrategyGoalDiagnostic = {
+  goal_id: string
+  title: string
+  action_kind: string
+  conditions_satisfied: boolean | null
+  action_available: boolean | null
+  evaluation: OrganizationStrategyGoalEvaluation | null
+  findings: OrganizationStrategyFinding[]
+}
+export type OrganizationStrategyGoalEvaluation = {
+  action_kind?: string
+  conditions: OrganizationStrategyConditionEvaluation[]
+  conditions_satisfied: boolean
+  action_fundable: boolean
+  source_account_id?: string
+  observed_source_balance?: string
+  required_source_balance?: string
+  observed_opportunity_candidate_id?: string
+  observed_opportunity_skill_level?: string
+  observed_opportunity_trained_ticks?: number
+}
+export type OrganizationStrategyConditionEvaluation = {
+  condition_id?: string
+  kind: string
+  satisfied: boolean
+  [key: string]: unknown
+}
+export type OrganizationStrategyReviewRecord = {
+  strategy_id: string
+  organization_id: string
+  review_index: number
+  reviewed_tick: number | string
+  reason: string
+  selected_goal_id?: string
+  goal_evaluations: OrganizationStrategyRecordedGoalEvaluation[]
+  [key: string]: unknown
+}
+export type OrganizationStrategyRecordedGoalEvaluation = {
+  goal_id: string
+  action_kind: string
+  priority: number
+  conditions: OrganizationStrategyConditionEvaluation[]
+  conditions_satisfied: boolean
+  source_account_id?: string
+  observed_source_balance?: string
+  required_source_balance?: string
+  action_fundable: boolean
+  observed_opportunity_candidate_id?: string
+  observed_opportunity_skill_level?: string
+  observed_opportunity_trained_ticks?: number
 }
 export type WorldBookEntry = {
   entry_id: string
@@ -901,6 +992,9 @@ export type MessageRequest = {
   case_anchor_id?: string
   scene_action?: SceneCreditAction | SceneRecordAction
   dialogue_target_id?: string
+  dialogue_context_kind?: 'followup' | 'continuity'
+  dialogue_context_id?: string
+  dialogue_target_cleared?: true
   profile: { speed: 'fast' | 'balanced' | 'patient'; depth: 'standard' | 'deep' | 'exhaustive' }
 }
 export type NavigationGuidance =

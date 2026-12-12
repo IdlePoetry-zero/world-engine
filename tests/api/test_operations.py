@@ -1,10 +1,13 @@
 import asyncio
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
+from dataclasses import replace
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 import json
+import time
+from threading import Event, Thread, Timer
 from uuid import uuid4
 
 import httpx
@@ -18,8 +21,9 @@ from world_engine.api.security import LocalSession
 from world_engine.application.errors import ApplicationFailure
 from world_engine.application.operations import ModelOperations, OperationsStore
 from world_engine.adapters.models.contracts import (
-    AttemptRecord, CallTrace, ChatMessage, DataPolicy, DepthProfile, FinishReason, GenerationProfile, ModelRequest,
-    PriceVersion, ProviderKind, ProviderUsage, RoleTask, SpeedProfile, TraceContext, utc_now,
+    AttemptRecord, CallTrace, ChatMessage, CostRecord, CostState, DataPolicy, DepthProfile, FinishReason,
+    GenerationProfile, ModelRequest, PriceVersion, ProviderKind, ProviderUsage, RoleTask, SpeedProfile,
+    TimeoutPolicy, TraceContext, utc_now,
 )
 from world_engine.adapters.models.errors import ProviderError, ProviderErrorCode, TransportFailureKind
 from world_engine.adapters.models.gateway import ModelGateway
@@ -1073,6 +1077,78 @@ async def test_strict_budget_atomic_reservation_blocks_second_concurrent_send(tm
 
 
 @pytest.mark.asyncio
+async def test_dynamic_price_is_rechecked_after_sqlite_wait_before_strict_reservation(tmp_path):
+    lock_acquired, release_lock = Event(), Event()
+    outbound = []
+    price_checks = []
+    store, user = OperationsStore(tmp_path / "price-boundary-lock.db"), scope()
+    provider = store.save_provider(user, provider_document("https://cloud.example/v1") | {"max_retries": 0})
+    switch_at = datetime.now(timezone.utc) + timedelta(days=1)
+
+    def resolve_price(config, model, attempt_start):
+        price_checks.append(attempt_start)
+        if attempt_start < switch_at:
+            return PriceVersion(
+                provider_id=config.provider_id, model_id=model, currency="USD",
+                source_url="https://prices.example/fixture-usd", effective_from=datetime(2026, 1, 1, tzinfo=timezone.utc),
+                input_per_million=Decimal("1000"), cached_input_per_million=Decimal("1000"),
+                output_per_million=Decimal("1000"),
+            )
+        return PriceVersion(
+            provider_id=config.provider_id, model_id=model, currency="CNY",
+            source_url="https://prices.example/fixture-cny", effective_from=switch_at,
+            input_per_million=Decimal("1000"), cached_input_per_million=Decimal("1000"),
+            output_per_million=Decimal("1000"),
+        )
+
+    def handle(request):
+        outbound.append(request.url.host)
+        return httpx.Response(200, json={
+            "id": "price-boundary", "model": "fixture",
+            "choices": [{"message": {"content": "answer"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        })
+
+    gateway = ModelGateway(
+        transports={ProviderKind.OPENAI_COMPATIBLE: httpx.MockTransport(handle)},
+        price_resolver=resolve_price,
+    )
+    config = store.config(provider)
+    initial_quote = gateway.reservation_estimate(config, _budget_request("price-boundary-quote"), at=switch_at - timedelta(seconds=1))
+    assert initial_quote.currency == "USD"
+    _configure_cloud_route(store, user, provider, budget={
+        "mode": "strict", "amount": "1000", "currency": "USD",
+    })
+
+    def hold_writer():
+        with store.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            lock_acquired.set()
+            release_lock.wait(2)
+
+    holder = Thread(target=hold_writer, daemon=True)
+    holder.start()
+    assert lock_acquired.wait(2)
+    switch_at = datetime.now(timezone.utc) + timedelta(milliseconds=35)
+    Timer(0.08, release_lock.set).start()
+    operations = ModelOperations(store, gateway)
+    with pytest.raises(ApplicationFailure) as blocked:
+        await operations.generate(user, _budget_request("price-boundary-request"))
+    holder.join(timeout=2)
+
+    assert blocked.value.code == "MODEL_BUDGET_CURRENCY_MISMATCH"
+    assert len(price_checks) >= 3  # explicit baseline quote plus pre-lock and in-lock estimates
+    assert price_checks[-1] >= switch_at
+    assert outbound == []
+    row, = store.list_attempts_page(user)["items"]
+    assert row["status"] == "not_sent"
+    assert row["blocked_reason"] == "MODEL_BUDGET_CURRENCY_MISMATCH"
+    assert row["cost"]["currency"] == "CNY"
+    assert row["reservation_state"] == "none"
+    assert Decimal(store.budget_usage(user)["reserved"]) == 0
+
+
+@pytest.mark.asyncio
 async def test_strict_budget_blocks_unpriced_remote_attempt_before_transport(tmp_path):
     outbound = []
 
@@ -1095,6 +1171,44 @@ async def test_strict_budget_blocks_unpriced_remote_attempt_before_transport(tmp
     row = store.list_attempts_page(user)["items"][0]
     assert row["status"] == "not_sent"
     assert row["possibly_billed"] is False
+
+
+def test_in_flight_reservation_cannot_be_reconciled_or_reused(tmp_path):
+    store, user = OperationsStore(tmp_path / "in-flight-budget.db"), scope()
+    provider = store.save_provider(user, provider_document("https://cloud.example/v1"))
+    gateway = ModelGateway(price_versions={(provider["provider_id"], "fixture"): _fixture_price(provider["provider_id"])})
+    request = _budget_request("in-flight")
+    quote = gateway.reservation_estimate(store.config(provider), request)
+    _configure_cloud_route(store, user, provider, budget={
+        "mode": "strict", "amount": format(quote.amount, "f"), "currency": "USD",
+    })
+    first_id = str(uuid4())
+    store.reserve_attempt(
+        user, store.config(provider), request, attempt_id=first_id,
+        attempt_number=1, route_reason="primary", quote=quote,
+    )
+
+    row = store.list_attempts_page(user)["items"][0]
+    assert row["reconciliation_eligibility"] == {
+        "eligible": False, "reason": "attempt_in_flight", "message": "供应商请求仍在进行，完成或过期后才能核销。",
+    }
+    with pytest.raises(Conflict):
+        store.reconcile_attempt(user, first_id, billed=False)
+    with pytest.raises(NotFound):
+        store.reconcile_attempt(scope(), first_id, billed=False)
+    assert Decimal(store.budget_usage(user)["reserved"]) == quote.amount
+
+    with pytest.raises(ApplicationFailure) as blocked:
+        store.reserve_attempt(
+            user, store.config(provider), request, attempt_id=str(uuid4()),
+            attempt_number=1, route_reason="primary", quote=quote,
+        )
+    assert blocked.value.code == "MODEL_BUDGET_EXCEEDED"
+    rows = store.list_attempts_page(user)["items"]
+    assert len(rows) == 2
+    blocked_row = next(item for item in rows if item["attempt_id"] != first_id)
+    assert blocked_row["status"] == "not_sent"
+    assert blocked_row["possibly_billed"] is False
 
 
 @pytest.mark.asyncio
@@ -1134,6 +1248,93 @@ async def test_unknown_provider_fee_keeps_budget_hold_until_user_reconciles(tmp_
 
 
 @pytest.mark.asyncio
+async def test_deadline_expiring_in_reservation_releases_hold_without_provider_send(tmp_path):
+    outbound = []
+    store, user = OperationsStore(tmp_path / "expired-during-reserve.db"), scope()
+    provider = store.save_provider(user, provider_document("https://cloud.example/v1") | {"max_retries": 0})
+    price = _fixture_price(provider["provider_id"])
+    gateway = ModelGateway(
+        transports={ProviderKind.OPENAI_COMPATIBLE: httpx.MockTransport(
+            lambda request: (outbound.append(request.url.host), httpx.Response(200, json={}))[1],
+        )},
+        price_versions={(provider["provider_id"], "fixture"): price},
+    )
+    request = replace(_budget_request("expired-during-reserve"), timeout_policy=TimeoutPolicy(deadline_seconds=0.01))
+    quote = gateway.reservation_estimate(store.config(provider), request)
+    _configure_cloud_route(store, user, provider, budget={
+        "mode": "strict", "amount": format(quote.amount, "f"), "currency": "USD",
+    })
+    reserve = store.reserve_attempt
+
+    def delayed_reserve(*args, **kwargs):
+        reserve(*args, **kwargs)
+        time.sleep(0.04)
+
+    store.reserve_attempt = delayed_reserve
+    with pytest.raises(ProviderError) as error:
+        await ModelOperations(store, gateway).generate(user, request)
+
+    row = store.list_attempts_page(user)["items"][0]
+    assert error.value.code is ProviderErrorCode.TIMEOUT
+    assert outbound == []
+    assert row["status"] == "not_sent"
+    assert row["possibly_billed"] is False
+    assert row["error_code"] == ProviderErrorCode.TIMEOUT.value
+    assert row["not_sent_reason"] == "absolute_request_deadline_elapsed_during_budget_reservation"
+    assert row["reservation_state"] == "released"
+    assert row["reconciliation_eligibility"]["eligible"] is False
+    assert Decimal(store.budget_usage(user)["reserved"]) == 0
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(("known_price", "has_usage"), [(False, True), (True, False)])
+async def test_successful_unknown_cost_remains_reconcilable_and_currency_blocked(tmp_path, known_price, has_usage):
+    outbound = []
+
+    def handle(request):
+        outbound.append(request.url.host)
+        payload = {
+            "id": "completed-unknown-cost", "model": "fixture",
+            "choices": [{"message": {"content": "answer"}, "finish_reason": "stop"}],
+        }
+        if has_usage:
+            payload["usage"] = {"prompt_tokens": 6, "completion_tokens": 2, "total_tokens": 8}
+        return httpx.Response(200, json=payload)
+
+    store, user = OperationsStore(tmp_path / f"completed-unknown-{known_price}-{has_usage}.db"), scope()
+    provider = store.save_provider(user, provider_document("https://cloud.example/v1") | {"max_retries": 0})
+    prices = {(provider["provider_id"], "fixture"): _fixture_price(provider["provider_id"])} if known_price else None
+    gateway = ModelGateway(
+        transports={ProviderKind.OPENAI_COMPATIBLE: httpx.MockTransport(handle)},
+        price_versions=prices,
+    )
+    request = _budget_request("completed-unknown-cost")
+    _configure_cloud_route(store, user, provider)
+
+    result = await ModelOperations(store, gateway).generate(user, request)
+    row = store.list_attempts_page(user)["items"][0]
+    assert result.cost.state is CostState.UNKNOWN
+    assert row["status"] == "completed"
+    assert row["reservation_state"] == "unknown"
+    assert row["reconciliation_eligibility"]["eligible"] is True
+    assert outbound == ["cloud.example"]
+
+    store.save_settings(user, {"budget": {"mode": "strict", "amount": "1", "currency": "USD"}})
+    mismatch = store.reconcile_attempt(user, row["attempt_id"], billed=True, amount="0.07", currency="EUR")
+    assert mismatch["reservation_state"] == "unknown"
+    assert mismatch["reconciliation_eligibility"]["eligible"] is True
+    assert store.budget_usage(user)["remaining"] == "0"
+
+    settled = store.reconcile_attempt(user, row["attempt_id"], billed=True, amount="0.04", currency="USD")
+    assert settled["reservation_state"] == "settled"
+    assert settled["reconciliation_eligibility"]["eligible"] is False
+    assert Decimal(store.budget_usage(user)["spent"]) == Decimal("0.04")
+    assert Decimal(store.budget_usage(user)["reserved"]) == 0
+    with pytest.raises(Conflict):
+        store.reconcile_attempt(user, row["attempt_id"], billed=False)
+
+
+@pytest.mark.asyncio
 async def test_retry_physical_attempts_have_distinct_append_only_ledger_rows(tmp_path):
     sent = []
 
@@ -1169,6 +1370,40 @@ async def test_retry_physical_attempts_have_distinct_append_only_ledger_rows(tmp
     assert len(sent) == 2
 
 
+def test_budget_aggregate_migration_backfills_exact_currency_totals_and_indexes(tmp_path):
+    path = tmp_path / "budget-aggregate-migration.db"
+    store = OperationsStore(path)
+    user = scope()
+    tenant, principal = store.identity(user)
+    rows = [
+        (tenant, principal, "spent-usd", "2026-12-01T00:00:00+00:00", "r1", "completed", "settled", None, "0.123456789", "USD", "{}", None, 0),
+        (tenant, principal, "held-usd", "2026-12-01T00:00:01+00:00", "r2", "reserved", "held", "0.000000011", None, "USD", "{}", "2099-01-01T00:00:00+00:00", 0),
+        (tenant, principal, "unknown-eur", "2026-12-01T00:00:02+00:00", "r3", "unknown", "unknown", "0.2", None, "EUR", "{}", None, 1),
+    ]
+    with store.connect() as db:
+        db.executemany(
+            "INSERT INTO model_attempts(tenant,principal,id,started_at,request_id,status,reservation_state,reserved_amount,charged_amount,currency,document,expires_at,unresolved_blocker) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?)",
+            rows,
+        )
+        db.execute("DROP TABLE model_budget_totals")
+        db.execute("PRAGMA user_version=7")
+
+    migrated = OperationsStore(path)
+    with migrated.connect() as db:
+        assert migrated._budget_totals(db, user, "USD") == (Decimal("0.123456789"), Decimal("0.000000011"))
+        assert migrated._budget_totals(db, user, "EUR") == (Decimal("0"), Decimal("0.2"))
+        expiry_plan = [tuple(row) for row in db.execute(
+            "EXPLAIN QUERY PLAN SELECT id,document FROM model_attempts WHERE tenant=? AND principal=? AND status='reserved' AND expires_at IS NOT NULL AND expires_at<=?",
+            (tenant, principal, "2026-12-12T00:00:00+00:00"),
+        )]
+        unknown_plan = [tuple(row) for row in db.execute(
+            "EXPLAIN QUERY PLAN SELECT COUNT(*) FROM model_attempts WHERE tenant=? AND principal=? AND reservation_state='unknown' AND (reserved_amount IS NULL OR unresolved_blocker=1)",
+            (tenant, principal),
+        )]
+    assert any("model_attempts_expiry" in str(row) for row in expiry_plan)
+    assert any("model_attempts_unpriced_unknown" in str(row) for row in unknown_plan)
+
+
 def test_expired_pending_attempt_blocks_strict_budget_until_reconciled(tmp_path):
     outbound = []
     store, user = OperationsStore(tmp_path / "expired-attempt.db"), scope()
@@ -1200,6 +1435,7 @@ def test_expired_pending_attempt_blocks_strict_budget_until_reconciled(tmp_path)
     row = next(item for item in store.list_attempts_page(user)["items"] if item["attempt_id"] == attempt_id)
     assert row["status"] == "unknown"
     assert row["reservation_reconciliation_required"] is True
+    assert row["reconciliation_eligibility"]["eligible"] is True
     assert budget["unpriced_unknown_attempts"] == 1
     assert Decimal(budget["reserved"]) == quote.amount
     with pytest.raises(ApplicationFailure) as blocked:
@@ -1261,6 +1497,7 @@ async def test_unexpected_reported_alias_cost_is_recorded_and_blocks_strict_send
     assert row["reservation_state"] == "unknown"
     assert row["reservation_reconciliation_required"] is True
     assert row["reservation_overrun"]["reason"] == "estimated_cost_exceeded_reservation"
+    assert row["reconciliation_eligibility"]["eligible"] is True
     assert Decimal(row["reservation_overrun"]["estimated_amount"]) > quote.amount
     budget = store.budget_usage(user)
     assert budget["unpriced_unknown_attempts"] == 1
@@ -1337,6 +1574,67 @@ async def test_unpriced_unknown_unlimited_attempt_blocks_later_strict_spend(tmp_
 
 
 @pytest.mark.asyncio
+async def test_late_provider_receipt_does_not_overwrite_manual_reconciliation(tmp_path):
+    async def handle(request):
+        raise httpx.ReadTimeout("response was lost after send", request=request)
+
+    store, user = OperationsStore(tmp_path / "late-provider-receipt.db"), scope()
+    provider = store.save_provider(user, provider_document("https://cloud.example/v1") | {"max_retries": 0})
+    price = _fixture_price(provider["provider_id"])
+    gateway = ModelGateway(
+        transports={ProviderKind.OPENAI_COMPATIBLE: httpx.MockTransport(handle)},
+        price_versions={(provider["provider_id"], "fixture"): price},
+    )
+    request = _budget_request("late-receipt")
+    quote = gateway.reservation_estimate(store.config(provider), request)
+    _configure_cloud_route(store, user, provider, budget={
+        "mode": "strict", "amount": format(quote.amount * 2, "f"), "currency": "USD",
+    })
+    with pytest.raises(ProviderError):
+        await ModelOperations(store, gateway).generate(user, request)
+    pending = store.list_attempts_page(user)["items"][0]
+    assert pending["reconciliation_eligibility"]["eligible"] is True
+    reconciled = store.reconcile_attempt(user, pending["attempt_id"], billed=False)
+    assert reconciled["reservation_state"] == "released"
+    assert Decimal(store.budget_usage(user)["reserved"]) == 0
+
+    receipt_time = utc_now()
+    late = AttemptRecord(
+        attempt_number=1, started_at=receipt_time, ended_at=receipt_time, elapsed_seconds=0.01,
+        outcome="response_received", status_code=200, provider_request_id="late-confirmed-id",
+        retryable=False, possibly_billed=True,
+        usage=ProviderUsage(input_tokens=4, output_tokens=2, total_tokens=6),
+        attempt_id=pending["attempt_id"], reported_model="fixture",
+        cost=CostRecord(state=CostState.REPORTED, amount=Decimal("0.04"), currency="USD"),
+    )
+    config = store.config(provider)
+    updated = store.record_attempt(user, config, request, late)
+    duplicate = store.record_attempt(user, config, request, late)
+
+    assert updated["status"] == "completed"
+    assert updated["reservation_state"] == "released"
+    assert updated["reconciliation"]["result"] == "not_billed"
+    assert updated["cost"]["amount"] == "0"
+    assert updated["late_provider_receipt"]["cost"]["amount"] == "0.04"
+    assert updated["late_provider_receipt_conflict"] is True
+    assert duplicate["cost"]["amount"] == "0"
+    assert Decimal(store.budget_usage(user)["spent"] or "0") == 0
+    with store.connect() as db:
+        count = db.execute(
+            "SELECT COUNT(*) FROM model_attempt_events WHERE tenant=? AND principal=? AND attempt_id=? AND event_type='late_provider_receipt'",
+            (*store.identity(user), pending["attempt_id"]),
+        ).fetchone()[0]
+    assert count == 1
+    reopened = OperationsStore(store.path)
+    persisted = next(item for item in reopened.list_attempts_page(user)["items"] if item["attempt_id"] == pending["attempt_id"])
+    assert persisted["reservation_state"] == "released"
+    assert Decimal(reopened.budget_usage(user)["spent"]) == 0
+    assert Decimal(reopened.budget_usage(user)["reserved"]) == 0
+    with pytest.raises(Conflict, match="已经核销"):
+        reopened.reconcile_attempt(user, pending["attempt_id"], billed=False)
+
+
+@pytest.mark.asyncio
 async def test_billed_reconciliation_with_currency_mismatch_retains_original_hold(tmp_path):
     async def handle(request):
         raise httpx.ReadTimeout("response was lost after send", request=request)
@@ -1401,3 +1699,54 @@ async def test_replayed_stable_request_id_keeps_both_physical_attempts(tmp_path)
     assert {row["attempt_number"] for row in rows} == {1}
     assert len({row["attempt_id"] for row in rows}) == 2
     assert len(sent) == 2
+
+@pytest.mark.asyncio
+async def test_concurrent_reconciliation_updates_budget_aggregate_once(tmp_path):
+    async def handle(request):
+        raise httpx.ReadTimeout("response was lost after send", request=request)
+
+    store, user = OperationsStore(tmp_path / "parallel-reconciliation.db"), scope()
+    provider = store.save_provider(user, provider_document("https://cloud.example/v1") | {"max_retries": 0})
+    gateway = ModelGateway(
+        transports={ProviderKind.OPENAI_COMPATIBLE: httpx.MockTransport(handle)},
+        price_versions={(provider["provider_id"], "fixture"): _fixture_price(provider["provider_id"])},
+    )
+    request = _budget_request("parallel-reconciliation")
+    quote = gateway.reservation_estimate(store.config(provider), request)
+    _configure_cloud_route(store, user, provider, budget={
+        "mode": "strict", "amount": format(quote.amount, "f"), "currency": "USD",
+    })
+    with pytest.raises(ProviderError):
+        await ModelOperations(store, gateway).generate(user, request)
+    attempt_id = store.list_attempts_page(user)["items"][0]["attempt_id"]
+
+    start = Event()
+
+    def reconcile_once():
+        assert start.wait(timeout=5)
+        try:
+            return store.reconcile_attempt(user, attempt_id, billed=False)
+        except Conflict as error:
+            return error
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        futures = [pool.submit(reconcile_once) for _ in range(2)]
+        start.set()
+        outcomes = [future.result(timeout=5) for future in futures]
+
+    assert sum(not isinstance(outcome, Conflict) for outcome in outcomes) == 1
+    assert sum(isinstance(outcome, Conflict) for outcome in outcomes) == 1
+    row = store.list_attempts_page(user)["items"][0]
+    assert row["reservation_state"] == "released"
+    assert row["reconciliation"]["result"] == "not_billed"
+    budget = store.budget_usage(user)
+    assert Decimal(budget["spent"]) == 0
+    assert Decimal(budget["reserved"]) == 0
+    with store.connect() as db:
+        event_count = db.execute(
+            "SELECT COUNT(*) FROM model_attempt_events WHERE attempt_id=? AND event_type='reconciled'",
+            (attempt_id,),
+        ).fetchone()[0]
+    assert event_count == 1
+    reopened = OperationsStore(store.path)
+    assert Decimal(reopened.budget_usage(user)["reserved"]) == 0

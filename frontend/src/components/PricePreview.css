@@ -1,0 +1,5 @@
+.price-note { min-width: 0; max-width: 100%; margin: .65rem 0; font-size: .85rem; line-height: 1.55; overflow-wrap: anywhere; }
+.price-note summary { cursor: pointer; }
+.price-note strong { color: var(--danger, #b55a38); }
+.price-row { display: grid; gap: .15rem; border-top: 1px solid currentColor; padding: .5rem 0; }
+.price-row small { opacity: .85; }

@@ -23,6 +23,7 @@ export type PhysicalAttempt = {
   cost?: { state?: 'reported' | 'estimated' | 'unknown' | string; amount?: string | number | null; currency?: string | null } | null
   reservation?: { amount?: string | null; currency?: string | null } | null
   reservation_state?: string | null
+  reconciliation_eligibility?: { eligible: boolean; reason?: string | null; message?: string | null }
 }
 export type PhysicalAttemptPage = { items: PhysicalAttempt[]; next_cursor: string | null; has_more: boolean }
 export type RestoreCopyResult = { data_directory: string; duplicate: boolean; original_tick?: string | null; existing_tick?: string | null; ruleset_version?: string }

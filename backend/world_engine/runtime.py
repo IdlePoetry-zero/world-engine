@@ -26,7 +26,7 @@ from world_engine.api.app import create_app
 from world_engine.api.security import LocalSession
 from world_engine.application.operations import ModelOperations, OperationsStore
 from world_engine.application.model_decisions import invoke_model_decision
-from world_engine.application.pricing import bundled_price
+from world_engine.application.pricing import PriceCatalog
 from world_engine.application.worlds import WorldApplication
 from world_engine.application.conversation import ConversationApplication, ConversationStore
 from world_engine.application.instance_lock import LocalInstanceLock
@@ -176,7 +176,7 @@ def build_application(*, data_directory: Path | None = None, catalog=None, port:
         gateway = ModelGateway(secret_resolver=CompositeSecretResolver([
             EnvironmentSecretResolver(ENV_CREDENTIAL_ENDPOINTS),
             AccountCredentialResolver(credentials, identity),
-        ]), price_resolver=bundled_price)
+        ]), price_resolver=PriceCatalog(directory / "model-prices.json"))
         operations = ModelOperations(store, gateway)
         origins = frozenset({f"http://127.0.0.1:{port}", f"http://localhost:{port}", "http://127.0.0.1:5173", "http://localhost:5173"})
         cookie_name = "world_engine_session" if port == 8000 else f"world_engine_session_{port}"
@@ -216,13 +216,18 @@ def build_application(*, data_directory: Path | None = None, catalog=None, port:
             stop = asyncio.Event()
             jobs = SimulationJobs(worlds.repository)
             worker_id = f"local:{uuid4()}"
+            from world_engine.application.plan_lookahead import PlanLookahead
+
+            plan_lookahead = PlanLookahead(operations, jobs, identity)
 
             async def resolve_model_decision(lease, decision):
                 job = await asyncio.to_thread(worlds.repository.read_job, identity, lease.job_id)
                 try:
-                    return await _invoke_worker_model_decision(
-                        operations, worlds.repository, identity, lease, job, decision,
-                    )
+                    async def invoke(models):
+                        return await _invoke_worker_model_decision(
+                            models, worlds.repository, identity, lease, job, decision,
+                        )
+                    return await plan_lookahead.resolve(lease, job, decision, invoke)
                 except StorageBusy:
                     raise
                 except Exception as exc:
@@ -430,7 +435,7 @@ def build_application(*, data_directory: Path | None = None, catalog=None, port:
 
                         view, controlled = await asyncio.gather(
                             asyncio.to_thread(
-                                worlds.repository.read_world, identity, lease.world_id, lease.branch_id,
+                                worlds.repository.borrow_simulation_input, identity, lease.world_id, lease.branch_id,
                             ),
                             asyncio.to_thread(
                                 worlds.repository.world_actor_control_ids, identity, lease.world_id,
@@ -553,6 +558,8 @@ def build_application(*, data_directory: Path | None = None, catalog=None, port:
                             "Simulation worker failure job=%s type=%s frames=%s",
                             getattr(lease, "job_id", None), type(error).__name__, safe_failure_trace(error),
                         )
+                    finally:
+                        plan_lookahead.clear()
                     try:
                         await asyncio.wait_for(stop.wait(), timeout=0.5)
                     except TimeoutError:

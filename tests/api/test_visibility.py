@@ -165,6 +165,22 @@ def test_projection_is_conservative_and_does_not_mutate_world():
     assert world == before
 
 
+def test_open_local_posting_exposes_only_registered_public_shift_terms():
+    world = work_shift_state()
+    world["work_assignments"] = []
+
+    view = project_player_state(world, "p")
+
+    assert view["local_work_postings"] == [{
+        "posting_id": WORK_SHIFT_POSTING_ID,
+        "title": "档案登记员",
+        "required_skill": None,
+        "revision": 3,
+        "work_shift": {"duration_seconds": 3_600, "resource_id": WORK_SHIFT_RESOURCE_ID, "wage": "12.50"},
+    }]
+    assert "work_shift_terms" not in view.get("metadata", {})
+
+
 def test_actor_owned_knowledge_requires_current_tick_and_non_author_visibility():
     world = state()
     world["current_tick"] = 10
@@ -303,7 +319,13 @@ def test_hidden_mood_and_legacy_or_in_transit_macro_state_fail_closed():
         "claim": "我看见了此人。", "received_tick": 0,
     }]
     observed = project_player_state(world, "p")
-    assert observed["entities"]["hidden"]["components"]["inner_state"] == {"mood": "未观测的情绪"}
+    # Seeing the person does not authorize an unclassified private description.
+    assert "inner_state" not in observed["entities"]["hidden"]["components"]
+    world["entities"]["hidden"]["components"]["inner_state"] = {"mood": "紧张"}
+    observed = project_player_state(world, "p")
+    assert observed["entities"]["hidden"]["components"]["inner_state"] == {"mood": "紧张"}
+    world["knowledge"] = []
+    assert "hidden" not in project_player_state(world, "p")["entities"]
 
     actor_id, place_id, destination_id = (uuid4() for _ in range(3))
     traveling_state = {
@@ -786,3 +808,33 @@ def test_history_requires_audience_safe_payload_not_just_visible_event():
     assert project_event(event, "p")["payload"] == {"said": "我不知道"}
     event["visibility"] = {"policy": "participants", "subject_ids": ["n"]}
     assert project_event(event, "p") is None
+
+
+def test_free_form_mood_is_personal_even_when_the_actor_is_here():
+    from world_engine.application.scene_changes import public_snapshot, visible_changes
+
+    world = state()
+    private = "紧张，打算把合同交给我的经纪人"
+    world["entities"]["p"]["components"]["inner_state"] = {"mood": private}
+    world["entities"]["n"].update(name="访客", status="active")
+    components = world["entities"]["n"]["components"]
+    components["inner_state"] = {"mood": "专注"}
+    opening = project_player_state(world, "p")
+    assert opening["entities"]["p"]["components"]["inner_state"]["mood"] == private
+    components["inner_state"] = {"mood": private, "public_reputation": ["好邻居"]}
+    current = project_player_state(world, "p")
+    assert current["entities"]["n"]["components"]["inner_state"] == {"public_reputation": ["好邻居"]}
+    historical = public_snapshot(opening, "p", "town")
+    assert "n" in historical["entities"]
+    # Old snapshots may carry unqualified prose instead of a public label.
+    historical["entities"]["n"]["components"]["mood"] = "私下决定退学"
+    changes = visible_changes(historical, current, "p", "town")
+    assert "好邻居" in str(changes) and "退学" not in str(changes)
+    assert "公开神情" not in str(changes) and private not in str(changes)
+    components["inner_state"] = {"mood": "secret"}
+    restricted = project_player_state(world, "p")
+    assert "inner_state" not in restricted["entities"]["n"]["components"]
+    assert not visible_changes(opening, restricted, "p", "town")
+    components["inner_state"] = {"mood": "有些紧张"}
+    updated = visible_changes(opening, project_player_state(world, "p"), "p", "town")
+    assert "专注 → 有些紧张" in str(updated)

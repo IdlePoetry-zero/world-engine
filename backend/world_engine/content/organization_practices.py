@@ -19,6 +19,8 @@ from world_engine.domain.components import (
 from world_engine.domain.models import WorldEntity, WorldState
 
 NPC_CROSS_PACK_AUTONOMY_POLICY = "npc_cross_pack_autonomy_v1"
+STRATEGY_FEEDBACK_GENERIC_PACK_VERSION = "2.19.0"
+STRATEGY_FEEDBACK_GENSOKYO_PACK_VERSION = "1.11.0"
 
 _PERSONAL_PRESSURE_VERSION = (2, 16, 0)
 _HOUR_RATIO_STARTS = (8, 9, 10, 12, 13, 14, 0)
@@ -55,6 +57,7 @@ def install_versioned_organization_practices(
     cross_pack_autonomy = state.metadata.get(NPC_CROSS_PACK_AUTONOMY_POLICY) is True
     is_gensokyo_19 = content_pack_id == "author.gensokyo-world" and pack_version == "1.9.0"
     is_gensokyo_110 = content_pack_id == "author.gensokyo-world" and pack_version == "1.10.0"
+    is_gensokyo_111 = content_pack_id == "author.gensokyo-world" and pack_version == STRATEGY_FEEDBACK_GENSOKYO_PACK_VERSION
     is_modern_216 = (
         content_pack_id in {None, "modern_city"}
         and _parse_pack_version(pack_version) >= _PERSONAL_PRESSURE_VERSION
@@ -184,6 +187,7 @@ def install_versioned_organization_strategies(
     content_pack_id = pack_id or state.metadata.get("pack_id")
     is_gensokyo_19 = content_pack_id == "author.gensokyo-world" and pack_version == "1.9.0"
     is_gensokyo_110 = content_pack_id == "author.gensokyo-world" and pack_version == "1.10.0"
+    is_gensokyo_111 = content_pack_id == "author.gensokyo-world" and pack_version == STRATEGY_FEEDBACK_GENSOKYO_PACK_VERSION
     is_modern_217 = (
         content_pack_id in {None, "modern_city"}
         and _parse_pack_version(pack_version) >= (2, 17, 0)
@@ -193,13 +197,15 @@ def install_versioned_organization_strategies(
         content_pack_id in society_pack_ids
         and _parse_pack_version(pack_version) >= (2, 18, 0)
     )
+    is_society_219 = content_pack_id in society_pack_ids and pack_version == STRATEGY_FEEDBACK_GENERIC_PACK_VERSION
     is_strategy_v3 = is_gensokyo_110 or is_society_218
-    if not (is_gensokyo_19 or is_gensokyo_110 or is_modern_217 or is_society_218):
+    is_strategy_v4 = is_gensokyo_111 or is_society_219
+    if not (is_gensokyo_19 or is_gensokyo_110 or is_gensokyo_111 or is_modern_217 or is_society_218):
         return state
     if state.current_tick != 0:
         raise ValueError("versioned organization strategies can only be installed at world genesis")
 
-    if is_gensokyo_19 or is_gensokyo_110:
+    if is_gensokyo_19 or is_gensokyo_110 or is_gensokyo_111:
         state = _install_gensokyo_member_strategy_coverage(state)
 
     from decimal import Decimal
@@ -222,7 +228,7 @@ def install_versioned_organization_strategies(
     entities = dict(state.entities)
     strategies = dict(state.organizational_strategies)
     for organization_id, strategy in sorted(strategies.items(), key=lambda row: str(row[0])):
-        if strategy.rules_version in {"organization_strategy.v2", "organization_strategy.v3"}:
+        if strategy.rules_version in {"organization_strategy.v2", "organization_strategy.v3", "organization_strategy.v4"}:
             continue
         organization = entities.get(organization_id)
         if organization is None:
@@ -259,7 +265,7 @@ def install_versioned_organization_strategies(
         ), key=str)
         action_goals = []
         posting = None
-        if (is_modern_217 or is_society_218 or is_gensokyo_110) and authorizer_office is not None:
+        if (is_modern_217 or is_society_218 or is_gensokyo_110 or is_gensokyo_111) and authorizer_office is not None:
             last_review_tick = strategy.first_review_tick + (strategy.max_reviews - 1) * strategy.review_interval_ticks
             posting = next((
                 row for row in sorted(state.work_postings, key=lambda row: str(row.posting_id))
@@ -415,7 +421,7 @@ def install_versioned_organization_strategies(
                     ),
                 ))
 
-        if is_strategy_v3 and authorizer_office is not None and posting is not None:
+        if (is_strategy_v3 or is_strategy_v4) and authorizer_office is not None and posting is not None:
             action_goals.append(OrganizationalStrategyGoal(
                 goal_id="institution.offer_work_application",
                 title="Tell one eligible local person about the open job",
@@ -433,8 +439,31 @@ def install_versioned_organization_strategies(
                 )],
                 action=StrategyWorkApplicationOfferAction(posting_id=posting.posting_id),
             ))
+            if is_strategy_v4:
+                action_goals.append(OrganizationalStrategyGoal(
+                    goal_id="institution.followup_work_application",
+                    title="Recheck the open job after the last completed review action",
+                    description=(
+                        "After the organization records a prior action, reassess the live opening and current "
+                        "local candidate pool. A prior notice did not reserve a slot; a new notice is sent only "
+                        "if another currently eligible person can choose to apply."
+                    ),
+                    priority=89,
+                    conditions=[
+                        StrategyCondition(
+                            condition_id="posting_is_open_after_prior_action",
+                            kind="work_posting_status_is", posting_id=posting.posting_id,
+                            expected_status="open",
+                        ),
+                        StrategyCondition(
+                            condition_id="previous_review_completed_an_action",
+                            kind="previous_review_action_feedback_is", expected_feedback="action_executed",
+                        ),
+                    ],
+                    action=StrategyWorkApplicationOfferAction(posting_id=posting.posting_id),
+                ))
 
-        if is_strategy_v3 and authorizer_office is not None:
+        if (is_strategy_v3 or is_strategy_v4) and authorizer_office is not None:
             registered_skill_ids = {
                 skill_id
                 for member_id in active_member_ids
@@ -662,7 +691,9 @@ def install_versioned_organization_strategies(
             for goal in strategy.goals
         )
         revised_strategy = strategy.model_copy(update={
-            "rules_version": "organization_strategy.v3" if is_strategy_v3 else "organization_strategy.v2",
+            "rules_version": "organization_strategy.v4" if is_strategy_v4 else (
+                "organization_strategy.v3" if is_strategy_v3 else "organization_strategy.v2"
+            ),
             "charter_clause_id": charter_clause_id,
             "authority_tag": authority_tag,
             "goals": (*gated_goals, *action_goals),
@@ -670,7 +701,9 @@ def install_versioned_organization_strategies(
         strategies[organization_id] = revised_strategy
 
     metadata = dict(state.metadata)
-    if any(strategy.rules_version == "organization_strategy.v3" for strategy in strategies.values()):
+    if any(strategy.rules_version == "organization_strategy.v4" for strategy in strategies.values()):
+        metadata["organization_strategy_rules"] = "organization_strategy.v4"
+    elif any(strategy.rules_version == "organization_strategy.v3" for strategy in strategies.values()):
         metadata["organization_strategy_rules"] = "organization_strategy.v3"
     elif any(strategy.rules_version == "organization_strategy.v2" for strategy in strategies.values()):
         metadata["organization_strategy_rules"] = "organization_strategy.v2"
@@ -680,7 +713,7 @@ def install_versioned_organization_strategies(
         "metadata": metadata,
     })
     for strategy in result.organizational_strategies.values():
-        if strategy.rules_version in {"organization_strategy.v2", "organization_strategy.v3"}:
+        if strategy.rules_version in {"organization_strategy.v2", "organization_strategy.v3", "organization_strategy.v4"}:
             validate_strategy_profile_state(result, strategy)
     return result
 

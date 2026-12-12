@@ -6,7 +6,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Annotated, Literal
 from uuid import UUID, uuid5
 
-from pydantic import Field, StrictInt, model_validator
+from pydantic import Field, StrictBool, StrictInt, model_validator
 
 from .components import (
     ComponentModel, DailyRoutineComponent, DecisionAvailabilityComponent, GoalCondition, GoalRecord,
@@ -103,7 +103,7 @@ class SocialRequestRecord(ComponentModel):
         "pending", "countered", "deferred", "accepted", "fulfilled", "failed", "refused",
         "answered", "unable_to_reply",
     ]
-    unavailable_reason: Literal["no_available_window", "no_response_decision", "recipient_unavailable"] | None = Field(
+    unavailable_reason: Literal["no_available_window", "no_response_decision", "recipient_unavailable", "response_expired"] | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
     proposed_tick: StrictInt
@@ -114,6 +114,9 @@ class SocialRequestRecord(ComponentModel):
     deferred_until_tick: StrictInt | None = None
     latest_memory_id: UUID
     revision: StrictInt = Field(ge=1, le=2**63 - 1)
+    retry_policy_version: StrictInt | None = Field(default=None, ge=1, le=1, exclude_if=lambda value: value is None)
+    technical_retry_exhausted: StrictBool = Field(default=False, exclude_if=lambda value: not value)
+    technical_retry_count: StrictInt = Field(default=0, ge=0, le=5, exclude_if=lambda value: value == 0)
     goal_id: UUID | None = None
     requester_saw_outcome: bool | None = Field(default=None, exclude_if=lambda value: value is None)
 
@@ -121,6 +124,13 @@ class SocialRequestRecord(ComponentModel):
     def lifecycle_is_coherent(self) -> SocialRequestRecord:
         if self.requester_saw_outcome is not None and self.status not in {"fulfilled", "failed"}:
             raise ValueError("Only a settled request may record who observed its outcome.")
+        if (self.technical_retry_count > 0) != (self.retry_policy_version is not None):
+            raise ValueError("Technical response retries require their explicit policy version.")
+        if self.technical_retry_exhausted and (
+            not self.technical_retry_count
+            or self.response_owner_id is not None and self.response_opportunity_tick != self.due_tick
+        ):
+            raise ValueError("An exhausted retry may only be held until the request deadline.")
         if self.requester_id == self.recipient_id:
             raise ValueError("a social request requires two distinct participants")
         self_commitment_without_response = (
@@ -549,6 +559,11 @@ def plan_social_request_transition(
         "latest_memory_id": memory.id,
         "revision": request.revision + 1,
         "deferred_until_tick": None,
+        # An explicit response creates a new revision. Do not transfer the
+        # previous responder's technical backoff to a new negotiation.
+        "retry_policy_version": None,
+        "technical_retry_count": 0,
+        "technical_retry_exhausted": False,
     }
     if operation == "accept":
         if request.dialogue_kind != "request" or due_tick is not None or deferred_until_tick is not None:

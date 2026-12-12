@@ -1,0 +1,84 @@
+{
+  "old_sends_and_blocks": 919,
+  "old_application_rows": 919,
+  "by_status": [
+    [
+      "settled",
+      "completed",
+      907
+    ],
+    [
+      "uncertain",
+      "unknown",
+      1
+    ],
+    [
+      "uncertain",
+      "reserved",
+      1
+    ],
+    [
+      "uncertain",
+      "not_sent",
+      2
+    ],
+    [
+      "rejected",
+      "not_sent",
+      8
+    ]
+  ],
+  "max_nearest_gap_ms": 120.37,
+  "ambiguous": [
+    {
+      "time": "2026-12-12T03:45:01.419084+00:00",
+      "run": "recheck/runs/five-gensokyo-stay",
+      "nearest_ms": 2.848,
+      "second_ms": 1068.698,
+      "attempt": "829b4b5b5491892fd3fb2bbe",
+      "application": "unknown",
+      "outside": "transport_or_response_read_failed",
+      "transport": "remote_protocol",
+      "role": "social_adjudication",
+      "prior_hold_micro_cny": 2121728
+    },
+    {
+      "time": "2026-12-12T04:12:35.177170+00:00",
+      "run": "runs/five-modern-stay",
+      "nearest_ms": 15.224,
+      "second_ms": 5252.34,
+      "attempt": "f11cdbce7e6eaee49182543d",
+      "application": "reserved",
+      "outside": "interrupted_transport_before_response",
+      "transport": null,
+      "role": "intent",
+      "prior_hold_micro_cny": 2121728
+    },
+    {
+      "time": "2026-12-12T07:38:32.721615+00:00",
+      "run": "release/runs/five-modern-stay",
+      "nearest_ms": 3.51,
+      "second_ms": 8224.122,
+      "attempt": "bfc2a4ff0f482591712ea32c",
+      "application": "not_sent",
+      "outside": "transport_or_response_read_failed",
+      "transport": "connect",
+      "role": "social_adjudication",
+      "prior_hold_micro_cny": 2121728
+    },
+    {
+      "time": "2026-12-12T07:38:41.715489+00:00",
+      "run": "release/runs/five-modern-stay",
+      "nearest_ms": 2.41,
+      "second_ms": 1967.23,
+      "attempt": "b3b7620fc042d9b3f7cba89b",
+      "application": "not_sent",
+      "outside": "transport_or_response_read_failed",
+      "transport": "connect",
+      "role": "social_adjudication",
+      "prior_hold_micro_cny": 2121728
+    }
+  ],
+  "prior_paid_estimate_micro_cny": 10861298,
+  "prior_full_holds_micro_cny": 8486912
+}

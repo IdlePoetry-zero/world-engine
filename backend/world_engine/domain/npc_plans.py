@@ -440,6 +440,22 @@ def _apply_plan_payload(
         ]
     if scheduled_events is not None:
         updates["scheduled_events"] = scheduled_events
+    # In a repository-owned batch, validate all changed records and the
+    # entire reference graph via the same path as the other reducers.
+    # Public helpers keep their isolated full round trip.
+    from .reducers import _TRUSTED_REDUCER_BATCH, _validated_state
+    if _TRUSTED_REDUCER_BATCH.get():
+        # The historical plan round trip materialized an omitted, optional
+        # credit limit as explicit null. That difference is hash-significant
+        # for accounts opened by a preceding trade in the same command.
+        legacy = {
+            key: account.model_copy(update={"credit_limit": None})
+            for key, account in state.resources.items()
+            if account.credit_limit is None and "credit_limit" not in account.model_fields_set
+        }
+        if legacy:
+            updates["resources"] = {**state.resources, **legacy}
+        return _validated_state(state, updates)
     # Serialize the replacement once, then validate the entire graph. This
     # intermediate representation is never used as the persisted hash.
     projected = state.model_copy(update=updates)

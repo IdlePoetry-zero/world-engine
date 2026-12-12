@@ -11,9 +11,13 @@ from world_engine.domain.models import WorldState
 from world_engine.domain.npc_goal_completion import NPC_GOAL_COMPLETION_POLICY
 from world_engine.domain.npc_plan_review import (
     NPC_PLAN_REVIEW_HANDLER_ID,
+    NPC_REVIEW_DISPATCH_POLICY,
     NPC_STANDING_REVIEW_POLICY,
+    NPC_GOAL_CHOICE_IGNITION_POLICY,
     NPC_GOAL_MILESTONE_POLICY,
     build_npc_plan_review_schedule,
+    first_standing_review_tick,
+    npc_review_dispatch_settings,
 )
 from world_engine.domain.npc_plans import (
     NPC_SHARED_TRADE_POLICY,
@@ -63,10 +67,21 @@ _DIVERSE_TRAVEL_PROFILES = {
 }
 
 
-def add_standing_npc_reviews(state: WorldState, *, world_id: UUID) -> WorldState:
+def add_standing_npc_reviews(
+    state: WorldState, *, world_id: UUID, authored_opening: bool = False,
+) -> WorldState:
     """Stagger normal reviews for every named NPC with a standing goal."""
     if state.metadata.get(NPC_STANDING_REVIEW_POLICY) is not True:
         return state
+    metadata = dict(state.metadata)
+    if (NPC_REVIEW_DISPATCH_POLICY not in metadata
+            and (authored_opening or metadata.get("npc_choice_context_v2") is True)
+            and state.metadata.get(NPC_GOAL_CHOICE_IGNITION_POLICY) is True):
+        # Only fresh openings that explicitly allow goal choice adopt v1.
+        # Loaded saves and legacy standing schedules remain unmarked.
+        metadata[NPC_REVIEW_DISPATCH_POLICY] = {"version": 1}
+        state = state.model_copy(update={"metadata": metadata})
+    dispatch_settings = npc_review_dispatch_settings(state)
     index = state.metadata.get("content_index", {})
     leading = {UUID(value) for value in index.get("key_npc_ids", ())}
     scheduled_actors = {
@@ -82,13 +97,22 @@ def add_standing_npc_reviews(state: WorldState, *, world_id: UUID) -> WorldState
     candidates = {
         goal.owner_id for goal in state.goals if goal.status == "active" and goal.owner_id != state.player_id
     }
-    goal_less_reviews = milestone_policy or (
+    goal_less_reviews = (
+        dispatch_settings is not None
+        and state.metadata.get(NPC_GOAL_CHOICE_IGNITION_POLICY) is True
+    ) or milestone_policy or (
         state.metadata.get("pack_id") == "modern_city"
         and state.metadata.get("pack_version") in _MODERN_GOALLESS_REVIEW_PACK_VERSIONS
     )
     if goal_less_reviews:
         candidates.update(UUID(value) for value in index.get("key_npc_ids", ()))
         candidates.update(UUID(value) for value in index.get("other_resident_ids", ()))
+    if goal_less_reviews and dispatch_settings is not None:
+        candidates.update(
+            actor.id for actor in state.entities.values()
+            if actor.id != state.player_id and actor.kind in _CHARACTER_KINDS
+            and actor.status == "active" and actor.name
+        )
     for actor_id in sorted(candidates, key=str):
         actor = state.entities.get(actor_id)
         if (
@@ -98,8 +122,13 @@ def add_standing_npc_reviews(state: WorldState, *, world_id: UUID) -> WorldState
             continue
         phase = uuid5(actor_id, NPC_STANDING_REVIEW_POLICY).int
         key_npc = actor_id in leading
-        cadence = (24 + phase % 19) if key_npc or shorten_ordinary_cadence else (72 + phase % 47)
-        first = (1 + phase % cadence) * day + (8 + phase % 11) * day // 24
+        if dispatch_settings is not None:
+            first_days, ordinary_cadence_days, important_cadence_days, _ = dispatch_settings
+            cadence = important_cadence_days if key_npc else ordinary_cadence_days
+            first = first_standing_review_tick(state, actor_id, first_days) - state.current_tick
+        else:
+            cadence = (24 + phase % 19) if key_npc or shorten_ordinary_cadence else (72 + phase % 47)
+            first = (1 + phase % cadence) * day + (8 + phase % 11) * day // 24
         supply_interval = npc_need_supply_review_interval(state, actor_id)
         if supply_interval is not None:
             risk_cadence = max(1, supply_interval // day)
@@ -109,9 +138,15 @@ def add_standing_npc_reviews(state: WorldState, *, world_id: UUID) -> WorldState
             risk_first = risk_first_day * day + (8 + phase % 11) * day // 24
             cadence = min(cadence, risk_cadence)
             first = min(first, risk_first)
+        due_tick = state.current_tick + first
+        runs = 10_000
+        if dispatch_settings is not None:
+            runs = min(runs, 1 + (2**63 - 1 - due_tick) // (cadence * day))
+            if runs < 1:
+                continue
         new_reviews.append(build_npc_plan_review_schedule(
-            state, world_id, actor_id, state.current_tick + first, repeat_ticks=cadence * day, max_runs=10_000,
-            allow_goal_less=goal_less_reviews,
+            state, world_id, actor_id, due_tick, repeat_ticks=cadence * day if runs > 1 else None,
+            max_runs=runs, allow_goal_less=goal_less_reviews,
         ))
     return state.model_copy(update={"scheduled_events": [*state.scheduled_events, *new_reviews]})
 

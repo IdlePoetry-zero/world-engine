@@ -14,6 +14,7 @@ export type SceneContinuityView = {
     newlyVisibleItems: { id: string; name: string }[]
     noLongerVisibleItems: { id: string; name: string }[]
     changes: { id: string; name: string; description: string }[]
+    omittedCounts: Partial<Record<'newly_visible_people' | 'no_longer_visible_people' | 'newly_visible_items' | 'no_longer_visible_items' | 'changes', number>>
   }
   continuingMatters: NonNullable<SceneContinuity['continuing_matters']>
 }
@@ -135,10 +136,6 @@ export function sceneContinuityView(value: unknown, locationId: string): SceneCo
         || typeof visible.name !== 'string' || !visible.name.trim()) return []
       return [{ id: visible.id, name: visible.name.trim() }]
     }) : []
-    const previouslyVisiblePeople = readVisible(record.previously_visible_people)
-    const currentlyVisiblePeople = readVisible(record.currently_visible_people)
-    const previouslyVisibleItems = readVisible(record.previously_visible_items)
-    const currentlyVisibleItems = readVisible(record.currently_visible_items)
     const changes = Array.isArray(record.changes) ? record.changes.flatMap((candidate) => {
       if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return []
       const change = candidate as Record<string, unknown>
@@ -147,27 +144,33 @@ export function sceneContinuityView(value: unknown, locationId: string): SceneCo
         || typeof change.description !== 'string' || !change.description.trim()) return []
       return [{ id: change.id, name: change.name.trim(), description: change.description.trim() }]
     }) : []
+    const rawOmittedCounts = record.omitted_counts
+    const omittedCounts: NonNullable<SceneContinuityView['comparison']>['omittedCounts'] = {}
+    if (rawOmittedCounts && typeof rawOmittedCounts === 'object' && !Array.isArray(rawOmittedCounts)) {
+      const counts = rawOmittedCounts as Record<string, unknown>
+      for (const key of ['newly_visible_people', 'no_longer_visible_people', 'newly_visible_items', 'no_longer_visible_items', 'changes'] as const) {
+        const count = counts[key]
+        if (typeof count === 'number' && Number.isSafeInteger(count) && count > 0) omittedCounts[key] = count
+      }
+    }
     if (asOfTick && currentTick && scope.some((entry) => entry === 'visible_people' || entry === 'visible_items' || entry === 'public_changes')) {
-      const currentPersonIds = new Set(currentlyVisiblePeople.map((person) => person.id))
-      const previousPersonIds = new Set(previouslyVisiblePeople.map((person) => person.id))
-      const currentItemIds = new Set(currentlyVisibleItems.map((item) => item.id))
-      const previousItemIds = new Set(previouslyVisibleItems.map((item) => item.id))
       comparison = {
         asOfTick,
         currentTick,
         newlyVisiblePeople: scope.includes('visible_people')
-          ? readVisible(record.newly_visible_people).filter((person) => currentPersonIds.has(person.id))
+          ? readVisible(record.newly_visible_people)
           : [],
         noLongerVisiblePeople: scope.includes('visible_people')
-          ? readVisible(record.no_longer_visible_people).filter((person) => previousPersonIds.has(person.id))
+          ? readVisible(record.no_longer_visible_people)
           : [],
         newlyVisibleItems: scope.includes('visible_items')
-          ? readVisible(record.newly_visible_items).filter((item) => currentItemIds.has(item.id))
+          ? readVisible(record.newly_visible_items)
           : [],
         noLongerVisibleItems: scope.includes('visible_items')
-          ? readVisible(record.no_longer_visible_items).filter((item) => previousItemIds.has(item.id))
+          ? readVisible(record.no_longer_visible_items)
           : [],
         changes,
+        omittedCounts,
       }
     }
   }

@@ -30,10 +30,11 @@ from .combat_truce_context import combat_truce_options
 from .cultivation_breakthrough_context import cultivation_breakthrough_options
 from .institutional_credit_context import institutional_credit_context
 from .institutional_finance_context import institutional_finance_context
+from .organization_strategy_diagnostics import organization_strategy_diagnostics
 from .shipment_relief_context import shipment_relief_options
 from .scene_continuity import project_scene_continuity
 from .scene_followups import project_scene_followups
-from .visibility import project_player_state
+from .visibility import project_player_state, scene_revisit_from_movements
 
 
 _WORLD_NAMESPACE = UUID("38f144c5-c172-4ed6-a931-98c71341a808")
@@ -212,7 +213,9 @@ class WorldApplication:
                 str(ballot.ballot_id) for ballot in view.state.leadership_ballots
                 if leadership_ballot_is_invalidated(view.state, ballot)
             ]}
-            return self._world_view_response(view, projected, mode="author")
+            response = self._world_view_response(view, projected, mode="author")
+            response["organization_strategy_diagnostics"] = organization_strategy_diagnostics(view.state)
+            return response
         return self._view_player_world(scope, world_id, branch_id)
 
     def _view_player_world(
@@ -243,7 +246,7 @@ class WorldApplication:
 
     def player_projection_for_view(self, scope: AccessScope, view: WorldView, actor_id: UUID) -> dict[str, Any]:
         """Read a detached player projection at the caller's already authorized snapshot."""
-        cache_key = self._player_projection_key(scope, view.world, view.branch, actor_id)
+        cache_key = self._player_projection_key(scope, view, actor_id)
         projected = self._read_cached_player_projection(cache_key)
         if projected is None:
             projected = self._build_player_projection(scope, view, actor_id)
@@ -252,13 +255,14 @@ class WorldApplication:
 
     @staticmethod
     def _player_projection_key(
-        scope: AccessScope, world: WorldRecord, branch: BranchRecord, actor_id: UUID,
+        scope: AccessScope, view: WorldView, actor_id: UUID,
     ) -> tuple[Any, ...]:
+        world, branch = view.world, view.branch
         return (
             scope.tenant_id, scope.user_id, world.owner_id == scope.user_id,
             world.world_id, world.owner_id, world.ruleset_version, world.pack_version,
             branch.branch_id, branch.state_hash,
-            branch.state_version, branch.current_tick, actor_id,
+            branch.state_version, branch.current_tick, view.last_seq, actor_id,
         )
 
     def _read_cached_player_projection(self, key: tuple[Any, ...]) -> dict[str, Any] | None:
@@ -296,6 +300,28 @@ class WorldApplication:
     ) -> dict[str, Any]:
         state = view.state.model_dump(mode="json")
         projected = project_player_state(state, str(actor_id))
+        movement_history = None
+        actor_state = state.get("entities", {}).get(str(actor_id))
+        location_id = actor_state.get("location_id") if isinstance(actor_state, dict) else None
+        read_movements = getattr(self.repository, "read_actor_scene_movements", None)
+        if callable(read_movements) and isinstance(location_id, str) and not projected.get("own_active_travel"):
+            try:
+                location_uuid = UUID(location_id)
+            except ValueError:
+                location_uuid = None
+            if location_uuid is not None:
+                movement_history = read_movements(
+                    scope, view.world.world_id, view.branch.branch_id, actor_id, location_uuid,
+                    through_seq=view.last_seq,
+                )
+                revisit = scene_revisit_from_movements(
+                    movement_history, str(actor_id), location_id, view.state.current_tick,
+                    projected.get("local_ambient_observations", []),
+                )
+                if revisit is None:
+                    projected.pop("scene_revisit", None)
+                else:
+                    projected["scene_revisit"] = revisit
         projected["scene_followups"] = project_scene_followups(
             state,
             str(actor_id),
@@ -312,6 +338,7 @@ class WorldApplication:
             previous_player_projection=previous_scene[0] if previous_scene is not None else None,
             previous_view_tick=previous_scene[1] if previous_scene is not None else None,
             previous_view_event_id=previous_scene[2] if previous_scene is not None else None,
+            movement_history=movement_history,
         )
         if continuity is not None:
             projected["scene_continuity"] = continuity
@@ -394,37 +421,45 @@ class WorldApplication:
             departure_tick = int(revisit["departed_tick"])
         except (KeyError, TypeError, ValueError, OverflowError):
             return None
-        journey = max(
-            (
-                row for row in state.get("travel_journeys", ())
-                if isinstance(row, dict)
-                and str(row.get("actor_id", "")) == str(actor_id)
-                and str(row.get("from_place_id", "")) == location_id
-                and row.get("status") == "arrived"
-                and row.get("departed_tick") is not None
-                and int(row["departed_tick"]) == departure_tick
-            ),
-            key=lambda row: str(row.get("journey_id", "")),
-            default=None,
-        )
-        if journey is None:
-            return None
-        try:
-            journey_id = UUID(str(journey["journey_id"]))
-        except (KeyError, TypeError, ValueError):
-            return None
-        locate_event = getattr(self.repository, "read_actor_travel_boundary_event", None)
-        if not callable(locate_event):
-            return None
-        boundary = locate_event(
-            scope,
-            view.world.world_id,
-            view.branch.branch_id,
-            actor_id,
-            journey_id,
-            "depart",
-            through_seq=view.last_seq,
-        )
+        boundary = None
+        departure_event_id = revisit.get("departure_event_id")
+        if isinstance(departure_event_id, str):
+            try:
+                event_id = UUID(departure_event_id)
+            except ValueError:
+                return None
+            locate_scene_event = getattr(self.repository, "read_actor_scene_movement_boundary_event", None)
+            if callable(locate_scene_event):
+                boundary = locate_scene_event(
+                    scope, view.world.world_id, view.branch.branch_id, actor_id, event_id,
+                    through_seq=view.last_seq,
+                )
+        else:
+            journey = max(
+                (
+                    row for row in state.get("travel_journeys", ())
+                    if isinstance(row, dict)
+                    and str(row.get("actor_id", "")) == str(actor_id)
+                    and str(row.get("from_place_id", "")) == location_id
+                    and row.get("status") == "arrived"
+                    and row.get("departed_tick") is not None
+                    and int(row["departed_tick"]) == departure_tick
+                ),
+                key=lambda row: str(row.get("journey_id", "")),
+                default=None,
+            )
+            if journey is None:
+                return None
+            try:
+                journey_id = UUID(str(journey["journey_id"]))
+            except (KeyError, TypeError, ValueError):
+                return None
+            locate_event = getattr(self.repository, "read_actor_travel_boundary_event", None)
+            if callable(locate_event):
+                boundary = locate_event(
+                    scope, view.world.world_id, view.branch.branch_id, actor_id, journey_id, "depart",
+                    through_seq=view.last_seq,
+                )
         if not isinstance(boundary, dict) or not isinstance(boundary.get("sequence"), int):
             return None
         sequence = boundary["sequence"]

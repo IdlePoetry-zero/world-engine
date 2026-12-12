@@ -1,0 +1,1216 @@
+{
+  "ticks": [
+    0,
+    4579200
+  ],
+  "day_seconds": 86400,
+  "event_types": {
+    "time_advanced": 987,
+    "npc_plan_created": 85,
+    "npc_plan_review_resolved": 114,
+    "travel_journey_changed": 956,
+    "npc_plan_revised": 211,
+    "knowledge_acquired": 223,
+    "relation_dimension_changed": 101,
+    "goal_created": 35,
+    "component_replaced": 18,
+    "story_milestone_resolved": 2,
+    "ambient_event_resolved": 138,
+    "social_contact_settled": 106,
+    "open_action_resolved": 59,
+    "scheduled_event_completed": 98,
+    "organization_strategy_review_resolved": 20,
+    "relation_established": 3,
+    "social_request_changed": 6,
+    "macro_evolution_recorded": 14,
+    "living_npc_action_rejected": 1
+  },
+  "people": 21,
+  "institutions": 4,
+  "inactive_reviews": {
+    "organization_inactive": 16
+  },
+  "residents_with_review_or_open_action": 21,
+  "residents_with_plan": 21,
+  "evidence_changed_location": 2,
+  "person_component_changes": {
+    "public_role": 0,
+    "open_state_tags": 0,
+    "appearance": 0,
+    "health": 0,
+    "skills": 4
+  },
+  "mood_changed": 18,
+  "private_modifier_changes": 0,
+  "active_organizations_reviewed": 2,
+  "relation_dimensions_changed": 73,
+  "new_relations": 55,
+  "goal_created_or_status_changed": 57,
+  "new_items": 1,
+  "changed_asset_accounts": 0,
+  "linked_recollections": [
+    {
+      "actor": "雾雨魔理沙",
+      "recalled": 0,
+      "acted": 248,
+      "observed": 250,
+      "source_kind": "fact",
+      "result": "succeeded"
+    },
+    {
+      "actor": "魂魄妖梦",
+      "recalled": 0,
+      "acted": 254,
+      "observed": 256,
+      "source_kind": "fact",
+      "result": "succeeded"
+    },
+    {
+      "actor": "魂魄妖梦",
+      "recalled": 0,
+      "acted": 254,
+      "observed": 256,
+      "source_kind": "fact",
+      "result": "succeeded"
+    },
+    {
+      "actor": "蕾米莉亚·斯卡蕾特",
+      "recalled": 24,
+      "acted": 324,
+      "observed": 327,
+      "source_kind": "memory",
+      "result": "succeeded"
+    },
+    {
+      "actor": "蕾米莉亚·斯卡蕾特",
+      "recalled": 0,
+      "acted": 324,
+      "observed": 327,
+      "source_kind": "fact",
+      "result": "succeeded"
+    },
+    {
+      "actor": "琪露诺",
+      "recalled": 429,
+      "acted": 469,
+      "observed": 471,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "雾雨魔理沙",
+      "recalled": 250,
+      "acted": 569,
+      "observed": 573,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "雾雨魔理沙",
+      "recalled": 0,
+      "acted": 569,
+      "observed": 573,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "露米娅",
+      "recalled": 0,
+      "acted": 576,
+      "observed": 578,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "露米娅",
+      "recalled": 517,
+      "acted": 576,
+      "observed": 578,
+      "source_kind": "memory",
+      "result": "succeeded"
+    },
+    {
+      "actor": "十六夜咲夜",
+      "recalled": 31,
+      "acted": 613,
+      "observed": 615,
+      "source_kind": "memory",
+      "result": "succeeded"
+    },
+    {
+      "actor": "十六夜咲夜",
+      "recalled": 328,
+      "acted": 613,
+      "observed": 615,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "爱丽丝·玛格特洛依德",
+      "recalled": 251,
+      "acted": 618,
+      "observed": 622,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "爱丽丝·玛格特洛依德",
+      "recalled": 574,
+      "acted": 618,
+      "observed": 622,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "八云蓝",
+      "recalled": 0,
+      "acted": 722,
+      "observed": 723,
+      "source_kind": "fact",
+      "result": "succeeded"
+    },
+    {
+      "actor": "橙",
+      "recalled": 0,
+      "acted": 739,
+      "observed": 740,
+      "source_kind": "fact",
+      "result": "succeeded"
+    },
+    {
+      "actor": "琪露诺",
+      "recalled": 471,
+      "acted": 802,
+      "observed": 805,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "琪露诺",
+      "recalled": 429,
+      "acted": 802,
+      "observed": 805,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "魂魄妖梦",
+      "recalled": 256,
+      "acted": 811,
+      "observed": 813,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "西行寺幽幽子",
+      "recalled": 871,
+      "acted": 1001,
+      "observed": 1004,
+      "source_kind": "memory",
+      "result": "succeeded"
+    },
+    {
+      "actor": "西行寺幽幽子",
+      "recalled": 814,
+      "acted": 1001,
+      "observed": 1004,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "西行寺幽幽子",
+      "recalled": 257,
+      "acted": 1001,
+      "observed": 1004,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "蕾米莉亚·斯卡蕾特",
+      "recalled": 616,
+      "acted": 1048,
+      "observed": 1051,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "蕾米莉亚·斯卡蕾特",
+      "recalled": 24,
+      "acted": 1048,
+      "observed": 1051,
+      "source_kind": "memory",
+      "result": "succeeded"
+    },
+    {
+      "actor": "蕾米莉亚·斯卡蕾特",
+      "recalled": 535,
+      "acted": 1048,
+      "observed": 1051,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "十六夜咲夜",
+      "recalled": 1052,
+      "acted": 1113,
+      "observed": 1115,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "十六夜咲夜",
+      "recalled": 615,
+      "acted": 1113,
+      "observed": 1115,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "十六夜咲夜",
+      "recalled": 328,
+      "acted": 1113,
+      "observed": 1115,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "露娜萨·普莉兹姆利巴",
+      "recalled": 194,
+      "acted": 1158,
+      "observed": 1161,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "露娜萨·普莉兹姆利巴",
+      "recalled": 261,
+      "acted": 1158,
+      "observed": 1161,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "红美铃",
+      "recalled": 806,
+      "acted": 1165,
+      "observed": 1168,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "红美铃",
+      "recalled": 472,
+      "acted": 1165,
+      "observed": 1168,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "梅露兰·普莉兹姆利巴",
+      "recalled": 1162,
+      "acted": 1210,
+      "observed": 1213,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "梅露兰·普莉兹姆利巴",
+      "recalled": 262,
+      "acted": 1210,
+      "observed": 1213,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "莉莉卡·普莉兹姆利巴",
+      "recalled": 935,
+      "acted": 1275,
+      "observed": 1278,
+      "source_kind": "memory",
+      "result": "succeeded"
+    },
+    {
+      "actor": "莉莉卡·普莉兹姆利巴",
+      "recalled": 1163,
+      "acted": 1275,
+      "observed": 1278,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "莉莉卡·普莉兹姆利巴",
+      "recalled": 1215,
+      "acted": 1275,
+      "observed": 1278,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "雾雨魔理沙",
+      "recalled": 623,
+      "acted": 1413,
+      "observed": 1415,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "八云蓝",
+      "recalled": 723,
+      "acted": 1459,
+      "observed": 1460,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "魂魄妖梦",
+      "recalled": 877,
+      "acted": 1525,
+      "observed": 1527,
+      "source_kind": "memory",
+      "result": "succeeded"
+    },
+    {
+      "actor": "魂魄妖梦",
+      "recalled": 813,
+      "acted": 1525,
+      "observed": 1527,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "琪露诺",
+      "recalled": 1169,
+      "acted": 1602,
+      "observed": 1603,
+      "source_kind": "observation",
+      "result": "failed"
+    },
+    {
+      "actor": "琪露诺",
+      "recalled": 1314,
+      "acted": 1602,
+      "observed": 1603,
+      "source_kind": "observation",
+      "result": "failed"
+    },
+    {
+      "actor": "爱丽丝·玛格特洛依德",
+      "recalled": 622,
+      "acted": 1611,
+      "observed": 1614,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "爱丽丝·玛格特洛依德",
+      "recalled": 574,
+      "acted": 1611,
+      "observed": 1614,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "爱丽丝·玛格特洛依德",
+      "recalled": 1416,
+      "acted": 1611,
+      "observed": 1614,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "雾雨魔理沙",
+      "recalled": 0,
+      "acted": 1909,
+      "observed": 1913,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "雾雨魔理沙",
+      "recalled": 1615,
+      "acted": 1909,
+      "observed": 1913,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "红美铃",
+      "recalled": 1862,
+      "acted": 1916,
+      "observed": 1919,
+      "source_kind": "memory",
+      "result": "succeeded"
+    },
+    {
+      "actor": "红美铃",
+      "recalled": 1604,
+      "acted": 1916,
+      "observed": 1919,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "十六夜咲夜",
+      "recalled": 1115,
+      "acted": 1965,
+      "observed": 1967,
+      "source_kind": "observation",
+      "result": "partial"
+    },
+    {
+      "actor": "十六夜咲夜",
+      "recalled": 615,
+      "acted": 1965,
+      "observed": 1967,
+      "source_kind": "observation",
+      "result": "partial"
+    },
+    {
+      "actor": "十六夜咲夜",
+      "recalled": 1609,
+      "acted": 1965,
+      "observed": 1967,
+      "source_kind": "observation",
+      "result": "partial"
+    },
+    {
+      "actor": "蕾蒂·霍瓦特洛克",
+      "recalled": 1124,
+      "acted": 2075,
+      "observed": 2076,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "琪露诺",
+      "recalled": 1854,
+      "acted": 2171,
+      "observed": 2174,
+      "source_kind": "memory",
+      "result": "succeeded"
+    },
+    {
+      "actor": "琪露诺",
+      "recalled": 1920,
+      "acted": 2171,
+      "observed": 2174,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "琪露诺",
+      "recalled": 1603,
+      "acted": 2171,
+      "observed": 2174,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "八云紫",
+      "recalled": 0,
+      "acted": 2177,
+      "observed": 2180,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "八云紫",
+      "recalled": 0,
+      "acted": 2177,
+      "observed": 2180,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "露娜萨·普莉兹姆利巴",
+      "recalled": 1161,
+      "acted": 2213,
+      "observed": 2216,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "露娜萨·普莉兹姆利巴",
+      "recalled": 1214,
+      "acted": 2213,
+      "observed": 2216,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "露娜萨·普莉兹姆利巴",
+      "recalled": 1279,
+      "acted": 2213,
+      "observed": 2216,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "雾雨魔理沙",
+      "recalled": 1615,
+      "acted": 2239,
+      "observed": 2243,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "雾雨魔理沙",
+      "recalled": 1913,
+      "acted": 2239,
+      "observed": 2243,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "梅露兰·普莉兹姆利巴",
+      "recalled": 1213,
+      "acted": 2247,
+      "observed": 2250,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "梅露兰·普莉兹姆利巴",
+      "recalled": 2217,
+      "acted": 2247,
+      "observed": 2250,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "魂魄妖梦",
+      "recalled": 877,
+      "acted": 2319,
+      "observed": 2322,
+      "source_kind": "memory",
+      "result": "succeeded"
+    },
+    {
+      "actor": "魂魄妖梦",
+      "recalled": 1005,
+      "acted": 2319,
+      "observed": 2322,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "魂魄妖梦",
+      "recalled": 1527,
+      "acted": 2319,
+      "observed": 2322,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "蕾米莉亚·斯卡蕾特",
+      "recalled": 1608,
+      "acted": 2389,
+      "observed": 2391,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "蕾米莉亚·斯卡蕾特",
+      "recalled": 1968,
+      "acted": 2389,
+      "observed": 2391,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "蕾米莉亚·斯卡蕾特",
+      "recalled": 1116,
+      "acted": 2389,
+      "observed": 2391,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "帕秋莉·诺蕾姬",
+      "recalled": 387,
+      "acted": 2455,
+      "observed": 2458,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "帕秋莉·诺蕾姬",
+      "recalled": 2013,
+      "acted": 2455,
+      "observed": 2458,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "琪露诺",
+      "recalled": 2174,
+      "acted": 2500,
+      "observed": 2503,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "琪露诺",
+      "recalled": 1920,
+      "acted": 2500,
+      "observed": 2503,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "红美铃",
+      "recalled": 2504,
+      "acted": 2506,
+      "observed": 2509,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "红美铃",
+      "recalled": 2175,
+      "acted": 2506,
+      "observed": 2509,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "红美铃",
+      "recalled": 1921,
+      "acted": 2506,
+      "observed": 2509,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "雾雨魔理沙",
+      "recalled": 2243,
+      "acted": 2721,
+      "observed": 2723,
+      "source_kind": "observation",
+      "result": "failed"
+    },
+    {
+      "actor": "雾雨魔理沙",
+      "recalled": 1913,
+      "acted": 2721,
+      "observed": 2723,
+      "source_kind": "observation",
+      "result": "failed"
+    },
+    {
+      "actor": "十六夜咲夜",
+      "recalled": 2392,
+      "acted": 2762,
+      "observed": 2764,
+      "source_kind": "observation",
+      "result": "failed"
+    },
+    {
+      "actor": "十六夜咲夜",
+      "recalled": 1609,
+      "acted": 2762,
+      "observed": 2764,
+      "source_kind": "observation",
+      "result": "failed"
+    },
+    {
+      "actor": "十六夜咲夜",
+      "recalled": 1967,
+      "acted": 2762,
+      "observed": 2764,
+      "source_kind": "observation",
+      "result": "failed"
+    },
+    {
+      "actor": "爱丽丝·玛格特洛依德",
+      "recalled": 2724,
+      "acted": 2807,
+      "observed": 2810,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "爱丽丝·玛格特洛依德",
+      "recalled": 2244,
+      "acted": 2807,
+      "observed": 2810,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "八云蓝",
+      "recalled": 1460,
+      "acted": 2917,
+      "observed": 2918,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "八云蓝",
+      "recalled": 1461,
+      "acted": 2917,
+      "observed": 2918,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "琪露诺",
+      "recalled": 2174,
+      "acted": 2951,
+      "observed": 2954,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "琪露诺",
+      "recalled": 2510,
+      "acted": 2951,
+      "observed": 2954,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "琪露诺",
+      "recalled": 2503,
+      "acted": 2951,
+      "observed": 2954,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "魂魄妖梦",
+      "recalled": 2322,
+      "acted": 3015,
+      "observed": 3017,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "魂魄妖梦",
+      "recalled": 2556,
+      "acted": 3015,
+      "observed": 3017,
+      "source_kind": "memory",
+      "result": "succeeded"
+    },
+    {
+      "actor": "魂魄妖梦",
+      "recalled": 1527,
+      "acted": 3015,
+      "observed": 3017,
+      "source_kind": "observation",
+      "result": "succeeded"
+    },
+    {
+      "actor": "蕾蒂·霍瓦特洛克",
+      "recalled": 2076,
+      "acted": 3112,
+      "observed": 3113,
+      "source_kind": "observation",
+      "result": "partial"
+    },
+    {
+      "actor": "蕾蒂·霍瓦特洛克",
+      "recalled": 2167,
+      "acted": 3112,
+      "observed": 3113,
+      "source_kind": "observation",
+      "result": "partial"
+    }
+  ],
+  "organizations": [
+    {
+      "name": "人里粮摊",
+      "next_tick": null,
+      "first_due_at_opening": null,
+      "reviews": [],
+      "no_review": "no_governance",
+      "key": "f988e37ccfde018124bc77b0",
+      "differences": {}
+    },
+    {
+      "name": "香霖堂寄售柜",
+      "next_tick": null,
+      "first_due_at_opening": null,
+      "reviews": [],
+      "no_review": "no_governance",
+      "key": "4cd897495ca29e3e2e5a0349",
+      "differences": {}
+    },
+    {
+      "name": "普莉兹姆利巴三姐妹演奏队",
+      "next_tick": 5529600,
+      "first_due_at_opening": 345600,
+      "reviews": [
+        {
+          "offer": null,
+          "event": 323,
+          "tick": 345600,
+          "reason": "no_conditions_met",
+          "selected": null,
+          "transfer": false,
+          "unmet": [
+            "strategy_action_need_exists"
+          ],
+          "feasible": [],
+          "prior_feedback": [],
+          "index": 1
+        },
+        {
+          "offer": null,
+          "event": 2074,
+          "tick": 2937600,
+          "reason": "no_conditions_met",
+          "selected": null,
+          "transfer": false,
+          "unmet": [
+            "strategy_action_need_exists"
+          ],
+          "feasible": [],
+          "prior_feedback": [],
+          "index": 2
+        }
+      ],
+      "key": "e76e76632267c2dc971c5380",
+      "differences": {}
+    },
+    {
+      "name": "红魔馆馆务",
+      "next_tick": 5356800,
+      "first_due_at_opening": 172800,
+      "reviews": [
+        {
+          "offer": null,
+          "event": 247,
+          "tick": 172800,
+          "reason": "no_conditions_met",
+          "selected": null,
+          "transfer": false,
+          "unmet": [
+            "strategy_action_need_exists"
+          ],
+          "feasible": [],
+          "prior_feedback": [],
+          "index": 1
+        },
+        {
+          "offer": null,
+          "event": 2009,
+          "tick": 2764800,
+          "reason": "no_conditions_met",
+          "selected": null,
+          "transfer": false,
+          "unmet": [
+            "strategy_action_need_exists"
+          ],
+          "feasible": [],
+          "prior_feedback": [],
+          "index": 2
+        }
+      ],
+      "key": "952587523856869843148ab6",
+      "differences": {}
+    }
+  ],
+  "effective_people": 21,
+  "effective_gap_seconds": {
+    "p50": 1209600,
+    "p95": 1706400,
+    "p100": 2342700
+  },
+  "first_opportunity_tick": {
+    "p50": 13500,
+    "p95": 1219500,
+    "p100": 1706400
+  },
+  "no_effective": {},
+  "review_types": {
+    "planned": 85,
+    "technical": 6,
+    "model_wait": 18,
+    "no_candidate": 1,
+    "rejected_by_rules": 4
+  },
+  "reviewed_organizations_twice": 2,
+  "role_groups": 1,
+  "omitted_from_activity": {},
+  "assignments": [],
+  "questions": [
+    {
+      "sender": "4b92c5171b798ff78db6bff3",
+      "recipient": "3b425cc80f891c5b9cd1c5be",
+      "status": "answered",
+      "reason": null,
+      "issued": 669600,
+      "last": 669600,
+      "deadline": 1274400,
+      "events": [
+        [
+          511,
+          669600,
+          "question"
+        ],
+        [
+          518,
+          669600,
+          "answer_question"
+        ]
+      ],
+      "recipient_reviews_at_last_tick": [
+        [
+          515,
+          "npc_planning_ready"
+        ]
+      ],
+      "technical_failures": 0,
+      "next_scheduled": []
+    },
+    {
+      "sender": "0c4807cdeba7e5013fcf8552",
+      "recipient": "f1c07b9575813264611664a5",
+      "status": "answered",
+      "reason": null,
+      "issued": 3262200,
+      "last": 3262200,
+      "deadline": 3867000,
+      "events": [
+        [
+          2298,
+          3262200,
+          "question"
+        ],
+        [
+          2305,
+          3262200,
+          "answer_question"
+        ]
+      ],
+      "recipient_reviews_at_last_tick": [
+        [
+          2302,
+          "npc_planning_ready"
+        ]
+      ],
+      "technical_failures": 0,
+      "next_scheduled": []
+    },
+    {
+      "sender": "b7b690f2f78a34d3a46816a7",
+      "recipient": "68bb63890c77a39f73408e76",
+      "status": "accepted",
+      "reason": null,
+      "issued": 3649500,
+      "last": 3649500,
+      "deadline": 4254300,
+      "events": [
+        [
+          2607,
+          3649500,
+          "propose"
+        ],
+        [
+          2614,
+          3649500,
+          "accept"
+        ]
+      ],
+      "recipient_reviews_at_last_tick": [
+        [
+          2611,
+          "npc_planning_ready"
+        ]
+      ],
+      "technical_failures": 0,
+      "next_scheduled": []
+    }
+  ],
+  "net_changed_people": 21,
+  "net_changed_institutions": 0,
+  "changes_beyond_restricted_relations": 6,
+  "completed_plan_people": 21,
+  "first_review_including_rejections": {
+    "p50": 12600,
+    "p95": 20700,
+    "p100": 496800
+  },
+  "timings": {
+    "windows": 2558,
+    "events": 3144,
+    "read_ns": 25866721800,
+    "prepare_ns": 11985415800,
+    "resolve_ns": 75056432700,
+    "commit_ns": 434977037200
+  },
+  "economics": {
+    "by_currency": {
+      "CNY": {
+        "calls": 356,
+        "states": {
+          "received": 352,
+          "not_connected": 3,
+          "unknown": 1
+        },
+        "provider_times_ms": {
+          "p50": 3327,
+          "p95": 8167,
+          "p100": 20642
+        },
+        "known_upper": 6.199806,
+        "with_holds": 8.424382,
+        "pending_or_unknown": 2.224576,
+        "prompt": 2735447,
+        "cached": 1262592,
+        "output": 91114
+      },
+      "USD": {
+        "calls": 63,
+        "states": {
+          "received": 62,
+          "not_connected": 1
+        },
+        "provider_times_ms": {
+          "p50": 2136,
+          "p95": 3971,
+          "p100": 7646
+        },
+        "known_upper": 0.014384725,
+        "with_holds": 0.014384725,
+        "pending_or_unknown": 0.0,
+        "prompt": 106126,
+        "cached": 23189,
+        "output": 4296
+      }
+    },
+    "store_reserve_ms": {
+      "p50": 4.595,
+      "p95": 7.637,
+      "p100": 365.736
+    },
+    "gateway_states": {
+      "completed": 414,
+      "not_sent": 4,
+      "unknown": 1
+    },
+    "physical_attempts": 419,
+    "blocked_before_transport": 0,
+    "logical_count": 416
+  },
+  "label": "month-gensokyo-stay",
+  "pre_interview": 3177,
+  "genesis_verified": {
+    "3177": "cb8f7a0e97e499cdd30c78e7b4a0d7fbafd2e94b74db250a174996209556fe25",
+    "3187": "3ec537ec6822e8536ea5a95a38fe6dff74e31ea07883baac39c1de6af8fc91d8"
+  },
+  "segments": [
+    {
+      "from": 0,
+      "through": 1400,
+      "hash": "651bdc94b78cf69f761577fd66bde9fc34074ef5ac4e739d077ba380e5d49957",
+      "from_hash": "1dd3e92f587119a7a8fa42282be3c2bfee95e06ab727f5a8b9300314f9fcceea",
+      "prefix": "3d7cf05776f3f075a52a7284c7799902f4a0a7e5d8f2f6db9cde8e02c9d1b970",
+      "replay_s": 22.68
+    },
+    {
+      "from": 1400,
+      "through": 2200,
+      "hash": "273a5ac52e00f4b20e8c43da6bcc4fdf01c2c25c8aff102e26c360b94956117d",
+      "from_hash": "651bdc94b78cf69f761577fd66bde9fc34074ef5ac4e739d077ba380e5d49957",
+      "prefix": "e65d8950166320f981b006cfe811441ce702b49021ccf243fd34bee743540113",
+      "replay_s": 18.409
+    },
+    {
+      "from": 2200,
+      "through": 2600,
+      "hash": "4a4f62ee89ee9dbd9f9c5083fc97ae4fbd5ba8e9053c44ac94775c66b41ae55b",
+      "from_hash": "273a5ac52e00f4b20e8c43da6bcc4fdf01c2c25c8aff102e26c360b94956117d",
+      "prefix": "e797f950943d6fe7f39cb5f0477ca621312fbc0ec91b0c762231473f0495c7ed",
+      "replay_s": 8.854
+    },
+    {
+      "from": 2600,
+      "through": 3000,
+      "hash": "d135eb6aed09d0fcf106bbd5f8d7827d4727eb3f0875a65ebc2e7ed6082cd124",
+      "from_hash": "4a4f62ee89ee9dbd9f9c5083fc97ae4fbd5ba8e9053c44ac94775c66b41ae55b",
+      "prefix": "4c9529d8171208ca7d5e42725f5bc40567f9db105d6bc37839bac0de8215dad0",
+      "replay_s": 7.687
+    },
+    {
+      "from": 3000,
+      "through": 3177,
+      "hash": "cb8f7a0e97e499cdd30c78e7b4a0d7fbafd2e94b74db250a174996209556fe25",
+      "from_hash": "d135eb6aed09d0fcf106bbd5f8d7827d4727eb3f0875a65ebc2e7ed6082cd124",
+      "prefix": "ca69d9af831e3fbcf5c3a945af75c6915fb866be7141df3ebabcd7c59747d9e0",
+      "replay_s": 5.336
+    }
+  ],
+  "starting_hash": "1dd3e92f587119a7a8fa42282be3c2bfee95e06ab727f5a8b9300314f9fcceea",
+  "version": "2.2.1",
+  "windows": [
+    {
+      "name": "daily_life",
+      "seconds": 2183.194,
+      "tick": 4492800,
+      "status": "paused",
+      "head": 3108
+    },
+    {
+      "name": "daily_life",
+      "seconds": 48.713,
+      "tick": 4579200,
+      "status": "succeeded",
+      "head": 3177
+    }
+  ],
+  "interviews": [
+    {
+      "seq": [
+        3177,
+        3183
+      ],
+      "person": "0c4807cdeba7e5013fcf8552",
+      "status": "dialogue"
+    },
+    {
+      "seq": [
+        3183,
+        3187
+      ],
+      "person": "0c4807cdeba7e5013fcf8552",
+      "status": "dialogue"
+    }
+  ],
+  "start": {
+    "place": "人间之里",
+    "visible": {
+      "people": 1,
+      "routes": 4,
+      "market_offers": 2,
+      "local_work_postings": 0,
+      "scene_followups": 0
+    },
+    "observations": 0,
+    "matters": 0,
+    "departure": null,
+    "arrival": null
+  },
+  "finish": {
+    "place": "人间之里",
+    "visible": {
+      "people": 2,
+      "routes": 4,
+      "market_offers": 2,
+      "local_work_postings": 0,
+      "scene_followups": 0
+    },
+    "observations": 0,
+    "matters": 0,
+    "departure": null,
+    "arrival": null
+  },
+  "detail_files": [
+    {
+      "path": "month-gensokyo-stay/people-01.jsonl",
+      "people": 21
+    }
+  ]
+}

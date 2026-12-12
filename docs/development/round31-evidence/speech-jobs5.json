@@ -1,0 +1,87 @@
+[
+  {
+    "line": "stay",
+    "seq": 1107,
+    "previous_head": 1105,
+    "state_hash": "375f8a41bae2e2055599e163d3c1f4a6b085c5d5775f54c68dc757206be120a1",
+    "tick": 381600,
+    "outcomes": [
+      {
+        "logical": "b02feda330d20d5509fab4f7",
+        "status": "ready",
+        "reason": null,
+        "first_step": "rejected",
+        "first_code": "speech_scene_unavailable",
+        "proposals": []
+      }
+    ]
+  },
+  {
+    "line": "stay",
+    "seq": 1202,
+    "previous_head": 1200,
+    "state_hash": "9cb00df57d6a6ac46c35ffdcfd559f0da70cd2a06e2ba28ed4c70da2f451d8bf",
+    "tick": 396000,
+    "outcomes": [
+      {
+        "logical": "6249e39a3927a32069041cf0",
+        "status": "ready",
+        "reason": null,
+        "first_step": "rejected",
+        "first_code": "speech_scene_unavailable",
+        "proposals": []
+      }
+    ]
+  },
+  {
+    "line": "stay",
+    "seq": 1496,
+    "previous_head": 1493,
+    "state_hash": "3302713179d93cc73ab21837e7e186951333ee6d7c8ee72951792ce186817962",
+    "tick": 482400,
+    "outcomes": [
+      {
+        "logical": "29882069eec757b4268e5a5c",
+        "status": "ready",
+        "reason": null,
+        "first_step": "rejected",
+        "first_code": "speech_scene_unavailable",
+        "proposals": []
+      }
+    ]
+  },
+  {
+    "line": "away",
+    "seq": 1106,
+    "previous_head": 1104,
+    "state_hash": "7371297671ea20cd35bbd7c2b6f1fba9835c34e52ea82f394a852b4e9d055c4a",
+    "tick": 381600,
+    "outcomes": [
+      {
+        "logical": "9876fdbfeaf9e2fdd013f6ae",
+        "status": "ready",
+        "reason": null,
+        "first_step": "rejected",
+        "first_code": "speech_scene_unavailable",
+        "proposals": []
+      }
+    ]
+  },
+  {
+    "line": "away",
+    "seq": 1179,
+    "previous_head": 1177,
+    "state_hash": "4fd679aa7dcdec9a5c96fe401df2aa95c04ec486f7e157e9152d1ce3e079ffac",
+    "tick": 396000,
+    "outcomes": [
+      {
+        "logical": "1f42af3e62812714fa892d53",
+        "status": "ready",
+        "reason": null,
+        "first_step": "rejected",
+        "first_code": "speech_scene_unavailable",
+        "proposals": []
+      }
+    ]
+  }
+]

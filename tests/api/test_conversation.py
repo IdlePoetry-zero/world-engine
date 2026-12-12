@@ -522,6 +522,144 @@ async def test_gm_does_not_offer_remote_remembered_person_as_present_dialogue_ta
 
 
 @pytest.mark.asyncio
+async def test_same_text_scene_followups_keep_the_selected_person_and_clue_ids(setup_conversation):
+    from world_engine.application.scene_followups import project_scene_followups
+    from world_engine.application.visibility import project_player_state
+
+    identity, repository, service, request, _ = setup_conversation
+    original = repository.read_world(identity, request.world_id, request.branch_id).state
+    place_id = original.entities[request.actor_id].location_id
+    person_a_id, person_b_id = uuid4(), uuid4()
+    shared_claim = "她提到柜台上有一张折好的地图。"
+    records = [
+        KnowledgeRecord(
+            id=uuid4(), owner_id=request.actor_id, subject_id=person_id, claim=shared_claim,
+            summary=shared_claim, received_tick=0, kind="claim",
+            visibility={"policy": "subject_ids", "subject_ids": [str(request.actor_id), str(person_id)]},
+        )
+        for person_id in (person_a_id, person_b_id)
+    ]
+    state = original.model_copy(update={
+        "entities": original.entities | {
+            person_a_id: WorldEntity(id=person_a_id, kind="character", name="邻居", location_id=place_id),
+            person_b_id: WorldEntity(id=person_b_id, kind="character", name="邻居", location_id=place_id),
+        },
+        "knowledge": [*original.knowledge, *records],
+    })
+    world = repository.create_world(identity, NewWorld(title="Same-name follow-up", state=state))
+    stored = repository.read_world(identity, world.world.world_id, world.branch.branch_id)
+    projection = project_player_state(stored.state.model_dump(mode="json"), str(request.actor_id))
+    followups = project_scene_followups(
+        stored.state.model_dump(mode="json"), str(request.actor_id), projection["entities"],
+    )
+    selected = next(row for row in followups if row["person_id"] == str(person_b_id))
+    assert selected["question"] == next(row["question"] for row in followups if row["person_id"] == str(person_a_id))
+    calls = []
+
+    class Models:
+        async def generate(self, _scope, model_request):
+            calls.append(model_request.role_task)
+            assert model_request.role_task is RoleTask.SOCIAL_ADJUDICATION
+            return SimpleNamespace(normalized_output={
+                "utterance": "我愿意讲讲我知道的情况。", "navigation": _no_navigation(),
+            })
+
+    service.actions = RulesActionDispatcher(repository, Models(), None, ACTION_INTENT_ADAPTER, RuleContext)
+    base = request.model_copy(update={
+        "world_id": world.world.world_id, "branch_id": world.branch.branch_id,
+        "expected_state_version": "0", "mode": "roleplay", "text": selected["question"],
+    })
+    before = repository.read_world(identity, world.world.world_id, world.branch.branch_id)
+    legacy = await service.send(identity, base.model_copy(update={"request_id": uuid4()}))
+    assert legacy["kind"] == "clarification" and legacy["world_effect"] is False
+    assert "同名人物" in legacy["content"]
+    assert calls == []
+
+    wrong_person = await service.send(identity, base.model_copy(update={
+        "request_id": uuid4(), "dialogue_target_id": person_a_id,
+        "dialogue_context_kind": "followup", "dialogue_context_id": selected["id"],
+    }))
+    assert wrong_person["kind"] == "clarification" and wrong_person["world_effect"] is False
+    assert calls == []
+
+    bound = await service.send(identity, base.model_copy(update={
+        "request_id": uuid4(), "dialogue_target_id": person_b_id,
+        "dialogue_context_kind": "followup", "dialogue_context_id": selected["id"],
+    }))
+    assert bound["kind"] == "dialogue" and bound["world_effect"] is True
+    assert bound["references"] == [str(person_b_id)]
+    assert calls == [RoleTask.SOCIAL_ADJUDICATION]
+    after = repository.read_world(identity, world.world.world_id, world.branch.branch_id)
+    assert after.state.current_tick == before.state.current_tick
+
+    remote_place_id = uuid4()
+    remote_state = state.model_copy(update={
+        "entities": state.entities | {
+            remote_place_id: WorldEntity(id=remote_place_id, kind="place", name="远方"),
+            person_b_id: WorldEntity(id=person_b_id, kind="character", name="邻居", location_id=remote_place_id),
+        },
+    })
+    remote_world = repository.create_world(identity, NewWorld(title="Former contact", state=remote_state))
+    unavailable = await service.send(identity, base.model_copy(update={
+        "request_id": uuid4(), "world_id": remote_world.world.world_id, "branch_id": remote_world.branch.branch_id,
+        "dialogue_target_id": person_b_id, "dialogue_context_kind": "followup", "dialogue_context_id": selected["id"],
+    }))
+    assert unavailable["kind"] == "clarification" and unavailable["world_effect"] is False
+    assert calls == [RoleTask.SOCIAL_ADJUDICATION]
+
+
+@pytest.mark.asyncio
+async def test_continuity_dialogue_requires_a_current_matter_linked_to_the_selected_person(setup_conversation, monkeypatch):
+    import world_engine.application.dispatch.dialogue as dialogue
+
+    identity, repository, service, request, _ = setup_conversation
+    before = repository.read_world(identity, request.world_id, request.branch_id)
+    person_id = next(
+        entity_id for entity_id, entity in before.state.entities.items()
+        if entity_id != request.actor_id and entity.kind in {"person", "character"}
+    )
+    matter_id = "public-change-1"
+    monkeypatch.setattr(dialogue, "project_scene_continuity", lambda *_: {
+        "continuing_matters": [{"id": matter_id, "people": [{"id": str(person_id)}]}],
+    })
+    calls = []
+
+    class Models:
+        async def generate(self, _scope, model_request):
+            calls.append(model_request.role_task)
+            if model_request.role_task is RoleTask.INTENT:
+                return SimpleNamespace(normalized_output={
+                    "target_id": str(person_id), "purpose": "dialogue", "testimony_focus": "none",
+                    "requests_material_or_report_source": False,
+                    "requests_compound_testimony_coverage": False, "navigation_intent": "none",
+                    "subject_id": None, "predicate": None, "effective_tick": None, "clarification": "",
+                })
+            assert model_request.role_task is RoleTask.SOCIAL_ADJUDICATION
+            return SimpleNamespace(normalized_output={
+                "utterance": "我愿意说说自己知道的部分。", "navigation": _no_navigation(),
+            })
+
+    service.actions = RulesActionDispatcher(repository, Models(), None, ACTION_INTENT_ADAPTER, RuleContext)
+    bound = request.model_copy(update={
+        "request_id": uuid4(), "mode": "roleplay", "text": "这项变化，你亲自知道些什么？",
+        "dialogue_target_id": person_id, "dialogue_context_kind": "continuity",
+        "dialogue_context_id": matter_id,
+    })
+    result = await service.send(identity, bound)
+    assert result["kind"] == "dialogue" and result["references"] == [str(person_id)]
+    assert calls == [RoleTask.INTENT, RoleTask.SOCIAL_ADJUDICATION]
+
+    wrong = await service.send(identity, bound.model_copy(update={
+        "request_id": uuid4(), "dialogue_target_id": uuid4(),
+        "expected_state_version": str(repository.read_world(identity, request.world_id, request.branch_id).branch.state_version),
+    }))
+    assert wrong["kind"] == "clarification" and not wrong["world_effect"]
+    assert "持续事项已失效" in wrong["content"]
+    assert calls == [RoleTask.INTENT, RoleTask.SOCIAL_ADJUDICATION]
+    assert repository.read_world(identity, request.world_id, request.branch_id).state.current_tick == before.state.current_tick
+
+
+@pytest.mark.asyncio
 async def test_gm_citations_require_treaty_and_shipment_records_in_actor_projection(setup_conversation, monkeypatch):
     from world_engine.application import conversation
 

@@ -19,12 +19,15 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_EVEN, localcontext
-from typing import Literal
+from typing import Literal, TYPE_CHECKING
 from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
 
 from .components import RelationRecord, SignedRelationValue
+
+if TYPE_CHECKING:
+    from .models import WorldState
 
 
 _SCORE_ADAPTER = TypeAdapter(SignedRelationValue)
@@ -38,6 +41,7 @@ _SOFT_CAP = _KEY_THRESHOLD - _SCORE_QUANTUM
 _MAX_ROUTINE_OCCURRENCE = 2**63 - 1
 
 INITIAL_RELATIONSHIP_SCORE = Decimal("0")
+SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY = "social_contact_private_experience_v2"
 
 
 def relationship_dimensions_for_holder(
@@ -56,6 +60,74 @@ def relationship_dimensions_for_holder(
         public_value = relation.dimensions.get(dimension, Decimal("0"))
         combined[dimension] = min(_SCORE_LIMIT, max(-_SCORE_LIMIT, public_value + modifier))
     return combined
+
+
+@dataclass(frozen=True, slots=True)
+class RelationshipObservation:
+    """The relation values one authorized observer may use in a decision."""
+
+    base_dimensions: dict[str, Decimal]
+    perceived_dimensions: dict[str, Decimal]
+    private_adjustments: dict[str, Decimal]
+    experience_semantics: Literal[
+        "base_dimensions_only", "legacy_private_values_override_base",
+        "base_plus_additive_private_experience",
+    ]
+
+
+def relationship_observation_for_viewer(
+    state: WorldState,
+    relation: RelationRecord,
+    observer_id: UUID,
+    *,
+    author_authorized: bool = False,
+) -> RelationshipObservation | None:
+    """Read one relation after checking its visibility and applying versioned semantics.
+
+    ``from_id`` is the holder of the directed impression. A non-holder can see
+    the stored base values only when the relation scope grants access; private
+    experience is visible to its holder (or to an explicitly authorized author)
+    and affects only the holder's own perceived values.
+    """
+    if not isinstance(relation, RelationRecord) or not isinstance(observer_id, UUID):
+        return None
+    if type(author_authorized) is not bool:
+        return None
+    policy = relation.visibility.policy
+    holder = relation.from_id == observer_id
+    if not author_authorized:
+        if policy == "author_only":
+            return None
+        if policy == "private" and not holder:
+            return None
+        if policy in {"subject_ids", "participants_and_observers"} and not (
+            holder or observer_id in relation.visibility.subject_ids
+        ):
+            return None
+    additive = state.metadata.get(SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY) is True
+    base = dict(relation.dimensions)
+    private = dict(relation.private_dimensions) if holder or author_authorized else {}
+    perceived = (
+        relationship_dimensions_for_holder(
+            relation, observer_id, additive_private_dimensions=additive,
+        )
+        if holder else base
+    )
+    semantics: Literal[
+        "base_dimensions_only", "legacy_private_values_override_base",
+        "base_plus_additive_private_experience",
+    ] = "base_dimensions_only"
+    if holder and relation.private_dimensions:
+        semantics = (
+            "base_plus_additive_private_experience" if additive
+            else "legacy_private_values_override_base"
+        )
+    return RelationshipObservation(
+        base_dimensions=base,
+        perceived_dimensions=dict(perceived),
+        private_adjustments=private,
+        experience_semantics=semantics,
+    )
 
 
 RelationshipOutcome = Literal[

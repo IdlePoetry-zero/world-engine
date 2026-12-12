@@ -105,17 +105,30 @@ def _story_resolution_updates(
                 schedules.append(beat)
                 active_ids.add(beat.id)
     if event.arrival_world_id is not None:
-        from ..npc_plan_review import build_npc_recurrent_arrival_review_schedule
+        from ..npc_plan_review import (
+            build_npc_recurrent_arrival_review_schedule,
+            first_standing_review_tick,
+            npc_decision_window_tick,
+            npc_review_dispatch_settings,
+            standing_arrival_reviews_enabled,
+        )
 
         staged = state.model_copy(update=updates)
+        dispatch = npc_review_dispatch_settings(state)
+        include_unplanned = standing_arrival_reviews_enabled(state)
         for arrival in arrivals:
-            if arrival.review_delay_ticks is None:
+            if arrival.review_delay_ticks is not None:
+                due_tick = state.current_tick + arrival.review_delay_ticks
+                if dispatch is not None:
+                    due_tick = npc_decision_window_tick(staged, arrival.actor.id, due_tick)
+            elif include_unplanned and dispatch is not None:
+                due_tick = first_standing_review_tick(staged, arrival.actor.id, dispatch[0])
+            else:
                 continue
-            due_tick = state.current_tick + arrival.review_delay_ticks
-            if due_tick <= 2**63 - 1 and any(
+            if due_tick <= 2**63 - 1 and (include_unplanned or any(
                 goal.owner_id == arrival.actor.id and goal.status == "active"
                 and (goal.deadline is None or goal.deadline >= due_tick) for goal in goals
-            ):
+            )):
                 schedules.append(build_npc_recurrent_arrival_review_schedule(
                     staged, event.arrival_world_id, arrival.actor.id, due_tick,
                 ))

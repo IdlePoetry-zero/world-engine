@@ -95,8 +95,11 @@ _CAUSAL_WORLD_PACK_VERSION = "2.15.0"
 _HETEROGENEOUS_WORLD_PACK_VERSION = "2.16.0"
 _SEMANTIC_GOALS_WORLD_PACK_VERSION = "2.17.0"
 _SOCIETY_WORLD_PACK_VERSION = "2.18.0"
-_LIVING_WORLD_PROFILE_PACK_VERSIONS = {_SOCIETY_WORLD_PACK_VERSION}
-_SEMANTIC_GOALS_VERSIONS = {_SEMANTIC_GOALS_WORLD_PACK_VERSION, _SOCIETY_WORLD_PACK_VERSION}
+_STRATEGY_FEEDBACK_WORLD_PACK_VERSION = "2.19.0"
+_LIVING_WORLD_PROFILE_PACK_VERSIONS = {_SOCIETY_WORLD_PACK_VERSION, _STRATEGY_FEEDBACK_WORLD_PACK_VERSION}
+_SEMANTIC_GOALS_VERSIONS = {
+    _SEMANTIC_GOALS_WORLD_PACK_VERSION, _SOCIETY_WORLD_PACK_VERSION, _STRATEGY_FEEDBACK_WORLD_PACK_VERSION,
+}
 _HETEROGENEOUS_WORLD_PACK_VERSIONS = {_HETEROGENEOUS_WORLD_PACK_VERSION, *_SEMANTIC_GOALS_VERSIONS}
 _CAUSAL_WORLD_PACK_VERSIONS = {
     _CAUSAL_WORLD_PACK_VERSION, *_HETEROGENEOUS_WORLD_PACK_VERSIONS,
@@ -140,7 +143,7 @@ def _simulation_profile_map(pack_id: str) -> dict[str, dict[str, bool]]:
         _CASE_PACK_VERSION, _TRUST_PACK_VERSION, _FAMILY_PACK_VERSION, _WAYPOINT_OPENING_PACK_VERSION,
         ROUTINE_OPENING_PACK_VERSION, _ORGANIZATION_STRATEGY_PACK_VERSION, _SOCIAL_WORLD_PACK_VERSION,
         _CAUSAL_WORLD_PACK_VERSION, _HETEROGENEOUS_WORLD_PACK_VERSION,
-        _SEMANTIC_GOALS_WORLD_PACK_VERSION, _SOCIETY_WORLD_PACK_VERSION,
+        _SEMANTIC_GOALS_WORLD_PACK_VERSION, _SOCIETY_WORLD_PACK_VERSION, _STRATEGY_FEEDBACK_WORLD_PACK_VERSION,
     ]
     if pack_id == "modern_city":
         sustained = [
@@ -184,6 +187,7 @@ _OPENING_CHOICES = {
         {"title": "目标与选择", "description": "目标按实际行动验证进度，失败后会记录具体阻碍并等待改计划。",
          "version": _SEMANTIC_GOALS_WORLD_PACK_VERSION},
         {"title": "各自的打算", "description": "人物可延续兴趣、制作、交往或处理现实困难，机构根据章程审视身边的变化。", "version": _SOCIETY_WORLD_PACK_VERSION},
+        {"title": "根据上轮结果复审", "description": "居民与机构会在已记录的行动结果后重新评估工作与职责。", "version": _STRATEGY_FEEDBACK_WORLD_PACK_VERSION},
     ),
     "low_magic_feudal": (
         {"title": "沿灰境林道出发", "description": "规划多段旅程。抵达林道驿点后，可赶路，也可停留核对过路抄表。",
@@ -199,6 +203,7 @@ _OPENING_CHOICES = {
         {"title": "河谷中的目标与选择", "description": "目标按实际行动验证进度，失败后会记录具体阻碍并等待改计划。",
          "version": _SEMANTIC_GOALS_WORLD_PACK_VERSION},
         {"title": "各自的打算", "description": "人物可延续兴趣、制作、交往或处理现实困难，机构根据章程审视身边的变化。", "version": _SOCIETY_WORLD_PACK_VERSION},
+        {"title": "根据上轮结果复审", "description": "居民与机构会在已记录的行动结果后重新评估工作与职责。", "version": _STRATEGY_FEEDBACK_WORLD_PACK_VERSION},
     ),
     "long_life_cultivation": (
         {"title": "宗门与山行", "description": "驻地的日常接触会逐步影响人物关系，修行和旅行仍由你安排。",
@@ -210,6 +215,7 @@ _OPENING_CHOICES = {
         {"title": "山居目标与选择", "description": "目标按实际行动验证进度，失败后会记录具体阻碍并等待改计划。",
          "version": _SEMANTIC_GOALS_WORLD_PACK_VERSION},
         {"title": "各自的打算", "description": "人物可延续兴趣、制作、交往或处理现实困难，机构根据章程审视身边的变化。", "version": _SOCIETY_WORLD_PACK_VERSION},
+        {"title": "根据上轮结果复审", "description": "居民与机构会在已记录的行动结果后重新评估工作与职责。", "version": _STRATEGY_FEEDBACK_WORLD_PACK_VERSION},
     ),
 }
 
@@ -244,6 +250,7 @@ class ContentCatalog:
                     ROUTINE_OPENING_PACK_VERSION, _ORGANIZATION_STRATEGY_PACK_VERSION, _SOCIAL_WORLD_PACK_VERSION,
                     _CAUSAL_WORLD_PACK_VERSION, _HETEROGENEOUS_WORLD_PACK_VERSION,
                     _SEMANTIC_GOALS_WORLD_PACK_VERSION, _SOCIETY_WORLD_PACK_VERSION,
+                    _STRATEGY_FEEDBACK_WORLD_PACK_VERSION,
                 ],
                 "sustained_available_versions": (
                     [
@@ -746,11 +753,12 @@ class _WorldSeedBuilder:
                 NPC_SHARED_TRADE_POLICY: True, NPC_SHARED_TRAINING_POLICY: True,
                 NPC_STANDING_REVIEW_POLICY: True,
             })
-        if self.pack.version == _SOCIETY_WORLD_PACK_VERSION:
+        if self.pack.version in {_SOCIETY_WORLD_PACK_VERSION, _STRATEGY_FEEDBACK_WORLD_PACK_VERSION}:
             metadata.update({
                 NPC_CROSS_PACK_AUTONOMY_POLICY: True,
                 NPC_GOAL_MILESTONE_POLICY: True,
                 "npc_need_supply_priority_v1": True,
+                **({"npc_choice_context_v2": True} if self.pack.version == _STRATEGY_FEEDBACK_WORLD_PACK_VERSION else {}),
                 SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY: True,
                 ORGANIZATION_STRATEGY_DIAGNOSTICS_POLICY: True,
                 ORGANIZATION_ACTION_NEED_POLICY: True,
@@ -1116,6 +1124,25 @@ class _WorldSeedBuilder:
             "is_open": True,
         }
 
+    def _residential_index(self, index: int, actor_id: UUID) -> int:
+        """Private discovery nodes are not ordinary addresses, even when open."""
+        if self.pack.version != _STRATEGY_FEEDBACK_WORLD_PACK_VERSION:
+            return index
+
+        def eligible(i: int) -> bool:
+            place = self.entities[str(self.settlement_ids[i])]
+            return (place.get("status", "active") == "active" and
+                    place["components"].get("hidden") is not True and
+                    place["components"]["place"]["place_type"] == "settlement")
+
+        if eligible(index):
+            return index
+        first = index - index % _SETTLEMENTS_PER_REGION
+        choices = [i for i in range(first, first + _SETTLEMENTS_PER_REGION) if eligible(i)]
+        if not choices:
+            raise ValueError("An inhabited region needs a visible residential settlement.")
+        return choices[actor_id.int % len(choices)]
+
     def _build_characters(self) -> None:
         characters_at: dict[UUID, list[UUID]] = {place_id: [] for place_id in self.settlement_ids}
         start_place_id = self.settlement_ids[0]
@@ -1148,6 +1175,7 @@ class _WorldSeedBuilder:
                 place_index = region_index * _SETTLEMENTS_PER_REGION + local_index
             if self.routine_opening is not None and profile.role == self.routine_opening.role:
                 place_index = 1
+            place_index = self._residential_index(place_index, self.key_ids[index])
             home = self.settlement_ids[place_index]
             characters_at[home].append(self.key_ids[index])
             self.key_names.append(name)
@@ -1210,7 +1238,7 @@ class _WorldSeedBuilder:
         for index, (resident_id, name, role) in enumerate(
             zip(self.resident_ids, resident_names, resident_roles, strict=True)
         ):
-            place_index = resident_place_indexes[index]
+            place_index = self._residential_index(resident_place_indexes[index], resident_id)
             home = self.settlement_ids[place_index]
             region_index = place_index // _SETTLEMENTS_PER_REGION
             characters_at[home].append(resident_id)
@@ -1958,6 +1986,10 @@ class _WorldSeedBuilder:
             output_id = self._resource_for_output(region.main_output)
             for settlement_index, place_id in enumerate(region_settlements):
                 local_people = self.characters_at[place_id]
+                if not local_people and self.pack.version == _STRATEGY_FEEDBACK_WORLD_PACK_VERSION:
+                    # Do not manufacture a storefront, producer or listing in
+                    # a discovery site that has no public local workforce.
+                    continue
                 seller_id = next((person_id for person_id in local_people if person_id != self.player_id), local_people[0])
                 alternate_resource = self._secondary_resource(output_id, region_index)
                 region_id = self.region_ids[region_index]
@@ -2022,7 +2054,9 @@ class _WorldSeedBuilder:
     def _market_pricing_config(self) -> dict[str, Any]:
         policies = []
         for market_id in sorted(map(str, self.settlement_ids)):
-            market = self.entities[market_id]["components"]["market"]
+            market = self.entities[market_id]["components"].get("market")
+            if market is None:
+                continue
             for offer in sorted(market["offers"], key=lambda row: row["listing_id"]):
                 listing_id = offer["listing_id"]
                 policies.append({

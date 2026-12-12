@@ -1036,6 +1036,7 @@ def test_explicit_travel_reminder_pauses_in_transit_without_moving_the_player(tm
         job_id = UUID(queued["job_id"])
         repo_plan = repo.read_job(scope, job_id).payload["plan"]
         assert repo_plan["commitment_conflict_preference"] == "remind"
+        assert repo_plan["depart_immediately"] is True
         jobs = SimulationJobs(repo)
         lease = repo.claim_job("travel-commitment-worker", job_type="simulation.long_action")
         assert lease is not None and lease.job_id == job_id

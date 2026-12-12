@@ -48,6 +48,8 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
   const headingId = useId()
   const layerId = useId()
   const [activeLayer, setActiveLayer] = useState<'present' | 'action' | 'memory'>('present')
+  const [deferredChangeIds, setDeferredChangeIds] = useState<Set<string>>(() => new Set())
+  const [expandedChangedItemIds, setExpandedChangedItemIds] = useState<Set<string>>(() => new Set())
   const [mobileExpanded, setMobileExpanded] = useState(false)
   const player = state?.player_id ? state.entities[state.player_id] : undefined
   const currentPlace = player?.location_id ? state?.entities[player.location_id] : undefined
@@ -145,15 +147,18 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
     matter.kind !== 'public_opportunity' || !opportunities.some((opportunity) => opportunity.title === matter.title)
   )) ?? []
   const comparison = continuity?.comparison
+  const visiblePublicChanges = publicChanges.filter((change) => !deferredChangeIds.has(change.id))
+  const deferredPublicChangeCount = publicChanges.length - visiblePublicChanges.length
   const hasComparisonChanges = Boolean(comparison && (
     comparison.newlyVisiblePeople.length || comparison.noLongerVisiblePeople.length
     || comparison.newlyVisibleItems.length || comparison.noLongerVisibleItems.length || comparison.changes.length
+    || Object.values(comparison.omittedCounts).some((count) => count > 0)
   ))
   const unreadLetters = privateLetters.filter((letter) => letter.recipient_id === player?.id
     && (letter.delivery_status === 'available_for_pickup' || (letter.delivery_status === 'delivered' && letter.read_tick == null))).length
   const memoryCount = revisitObservations.length + (continuity?.previousVisit ? 1 : 0)
     + duringAbsence.length + recollections.length + playerUnreadNotes.length + privateLetters.length
-    + (hasComparisonChanges ? 1 : 0) + localTags.length + (macro ? 1 : 0) + privateLetters.length
+    + (hasComparisonChanges ? 1 : 0) + localTags.length + (macro ? 1 : 0)
   const hasMemory = memoryCount > 0 || Boolean(returnWindow)
   const actionCount = opportunities.length + continuingMatters.length + anchors.length + goals.length
   const currentTravel = traveling ? state?.own_active_travel : undefined
@@ -270,14 +275,42 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
           {continuity?.previousVisit && <p className="play-scene-memory-period">上次停留：{formatDate(continuity.previousVisit.arrivalTick)} – {formatDate(continuity.previousVisit.departureTick)}</p>}
           {hasComparisonChanges && comparison && <div className="play-scene-comparison" aria-label="角色视角中的现场差异">
             <div className="play-scene-comparison-heading"><strong>现场可见差异</strong><small>{formatDate(comparison.asOfTick)} → {formatDate(comparison.currentTick)}</small></div>
-            {publicChanges.length > 0 && <section className="play-scene-public-changes" aria-label="公开变化">
+            {visiblePublicChanges.length > 0 && <section className="play-scene-public-changes" aria-label="公开变化">
               <strong>公开变化 · 尚未判断原因</strong>
-              {publicChanges.map((change) => <article key={change.id}>
-                <span><b>{change.name}</b> · {change.description}</span>
-                <button type="button" className="play-scene-observation-ask" disabled={!canPrepareQuery}
-                  onClick={() => onPrepareDraft({ mode: 'ask_gm', text: `我回到这里后注意到「${change.name}」：${change.description} 根据我目前知道的情况，这项变化何时发生、有什么来历？`, source: { kind: 'continuity', id: change.id } })}>询问来历</button>
-              </article>)}
+              {visiblePublicChanges.map((change) => {
+                const entity = state?.entities[change.id]
+                const presentPerson = (entity?.kind === 'person' || entity?.kind === 'character')
+                  && entity.status === 'active' && entity.location_id === place?.id
+                const presentItem = entity?.kind === 'item' && entity.status === 'active' && entity.location_id === place?.id
+                const itemDescription = presentItem && typeof entity.components?.public_description === 'string'
+                  ? entity.components.public_description.trim() : ''
+                const itemExpanded = expandedChangedItemIds.has(change.id)
+                return <article key={change.id}>
+                  <span><b>{change.name}</b> · {change.description}</span>
+                  <div className="play-scene-public-change-actions">
+                    {presentPerson && <button type="button" className="play-scene-observation-ask" disabled={!canPrepareAction}
+                      onClick={() => onPrepareDraft({
+                        mode: 'roleplay', text: `我问「${change.name}」：这项公开变化，你愿意告诉我你亲自知道的情况吗？`,
+                        source: { kind: 'continuity', id: change.id }, dialogueTargetId: change.id,
+                        dialogueContext: { kind: 'continuity', id: change.id },
+                      })}>询问当事人</button>}
+                    <button type="button" className="play-scene-observation-ask" disabled={!canPrepareQuery}
+                      onClick={() => onPrepareDraft({ mode: 'ask_gm', text: `我回到这里后注意到「${change.name}」：${change.description} 根据我目前知道的情况，这项变化何时发生、有什么来历？`, source: { kind: 'continuity', id: change.id } })}>询问来历</button>
+                    {presentItem && <button type="button" className="play-scene-observation-ask" aria-expanded={itemExpanded}
+                      onClick={() => setExpandedChangedItemIds((current) => {
+                        const next = new Set(current)
+                        if (next.has(change.id)) next.delete(change.id)
+                        else next.add(change.id)
+                        return next
+                      })}>{itemExpanded ? '收起当前物件' : '查看当前物件'}</button>}
+                    <button type="button" className="play-scene-observation-ask" onClick={() => setDeferredChangeIds((current) => new Set(current).add(change.id))}>稍后再看</button>
+                  </div>
+                  {presentItem && itemExpanded && <p className="play-scene-changed-item-view"><strong>{change.name}</strong> · {itemDescription || '当前角色视角没有更多公开描述。'}</p>}
+                </article>
+              })}
             </section>}
+            {deferredPublicChangeCount > 0 && <button type="button" className="play-scene-observation-ask play-scene-deferred-changes"
+              onClick={() => setDeferredChangeIds(new Set())}>稍后再看 · 恢复 {deferredPublicChangeCount} 条</button>}
             <div className="play-scene-comparison-groups">
               {(comparison.newlyVisiblePeople.length > 0 || comparison.newlyVisibleItems.length > 0) && <section>
                 <strong>现在可见</strong>
@@ -290,6 +323,13 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
                 {comparison.noLongerVisibleItems.length > 0 && <p><span>物件</span>{comparison.noLongerVisibleItems.map((item) => item.name).join('、')}</p>}
               </section>}
             </div>
+            {Object.entries(comparison.omittedCounts).map(([key, count]) => count > 0 ? <p key={key} className="play-scene-comparison-omitted">
+              另有 {count} 条{({
+                newly_visible_people: '新出现人物', no_longer_visible_people: '上次见到的人物',
+                newly_visible_items: '新出现物件', no_longer_visible_items: '上次见到的物件',
+                changes: '其他公开',
+              } as const)[key as keyof typeof comparison.omittedCounts]}变化未列出。
+            </p> : null)}
           </div>}
           {available && duringAbsence.length > 0 && <div className="play-scene-memory-list" aria-label="这段时间获知的事">
             <strong>这段时间获知的事</strong>

@@ -166,6 +166,34 @@ def replay_npc_plan_batch(
     )
 
 
+def validate_archived_occupation_batch(
+    state: WorldState, source_batch: Sequence[EventRecord], events: Sequence[DomainEvent], *,
+    npc_validation: NpcPlanSimulationBatchValidation | None = None,
+) -> None:
+    """The row actor is a host only if the whole NPC action can be reproduced."""
+    from world_engine.domain.occupation_events import OCCUPATION_EVENTS, validate_occupation_batch
+
+    occupation = tuple(row for row in events if isinstance(row, OCCUPATION_EVENTS))
+    if not occupation:
+        return
+    first = source_batch[0]
+    if npc_validation is None and any(record.type in _NPC_PLAN_EVENT_TYPES for record in source_batch):
+        npc_validation = replay_npc_plan_batch(state, source_batch)
+    if npc_validation is not None and (
+        npc_validation.action_command_type != "action.take_job"
+        or occupation != tuple(npc_validation.core_rule_events)
+    ):
+        raise InvalidEvent("Archive contains an unbound NPC employment event.")
+    validate_occupation_batch(
+        events if npc_validation is None else npc_validation.core_rule_events,
+        world_id=first.world_id, branch_id=first.branch_id, command_id=first.command_id,
+        actor_id=first.actor_id if npc_validation is None else npc_validation.actual_npc_actor_id,
+        ruleset_version=first.ruleset_version,
+        command_type=None if npc_validation is None else npc_validation.action_command_type,
+        command_payload=None if npc_validation is None else npc_validation.action_command_payload,
+    )
+
+
 def validate_archived_promise_batch(
     state: WorldState,
     source_batch: Sequence[EventRecord],

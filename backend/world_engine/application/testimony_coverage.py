@@ -584,6 +584,18 @@ def _scope_asks_facet(facet: str, scope: str) -> bool:
         # Asking what the speaker did is answered by their own action;
         # it does not separately ask what they witnessed someone else do.
         return False
+    if facet == "event_relation":
+        # A who/what/aftermath checklist can describe one and the same event.
+        # Only a comparison in the actual player span warrants a link answer.
+        return bool(_REQUEST_MARKERS["event_relation"].search(scope) or re.search(
+            r"(?:两(?:件|次|回)|之间|两者|跟|与|和).{0,32}(?:关联|关系|联系|相干|同一)|"
+            r"relationship between|connection between|connected to|related to", scope, re.I,
+        ))
+    if facet == "invitation" and not (
+        _REQUEST_MARKERS["invitation"].search(scope)
+        or re.search(r"约(?:我|你|她|他|谁)|向谁提出|邀(?:我|你|请|了|谁)|invit(?:e|ed|ation)", scope, re.I)
+    ):
+        return False
     if facet == "invitation" and _REQUEST_MARKERS["event_relation"].search(scope):
         return bool(re.search(r"谁(?:提出|邀|发起)|who (?:initiated|invited|asked)", scope, re.I))
     if facet == "reported_source":
@@ -660,7 +672,8 @@ def _answer_covers_facet(
             continue
         asking_own_action = facet == "personal_action" or (
             facet == "first_hand_observation" and re.search(
-                r"(?:自己|亲自|本人|亲手).{0,6}(?:做过什么|做了什么)|what (?:have you|did you) personally do",
+                r"(?:自己|亲自|本人|亲手).{0,6}(?:做过什么|做了什么)|what (?:have you|did you) personally do"
+                r"|^(?!.*(?:亲眼|亲耳|看到|看见|观察|听见|目击)).*你(?:本人|自己)?亲历",
                 request.scope, re.I,
             )
         )

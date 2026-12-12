@@ -27,7 +27,8 @@ if sys.version_info[:2] != (3, 13) or sqlite3.sqlite_version_info < (3, 51, 3):
         'Rules' { 'tests/agents', 'tests/content', 'tests/domain', 'tests/rules' }
         'SQLite' {
             'tests/adapters', 'tests/api', 'tests/application', 'tests/credentials', 'tests/providers',
-            'tests/simulation', 'tests/storage', 'tests/test_probe_capacity_continuation.py'
+            'tests/simulation', 'tests/storage', 'tests/scripts'
+            (Get-ChildItem -LiteralPath tests -File -Filter 'test_*.py').FullName
         }
     }
     & $Python -m pytest -q @paths

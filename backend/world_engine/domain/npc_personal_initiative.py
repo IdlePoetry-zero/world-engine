@@ -41,6 +41,7 @@ from .occupations import (
     appoint_to_posting,
 )
 from .remote_contact import remote_contacts
+from .training_tools import training_tool_deadlines
 from .work_shift import (
     WorkShiftError,
     WorkShiftTerms,
@@ -425,8 +426,10 @@ def _affordable_need_listing(state: WorldState, actor_id: UUID, resource_id: str
         if (not offer.active or offer.resource_id != resource_id or seller is None
                 or seller.status != "active" or seller.id not in contacts or seller.location_id != place.id
                 or not entity_visible_to_actor(state, seller.id, actor_id)
-                or stock is None or stock.resource_id != resource_id
-                or stock.balance < offer.minimum_quantity
+                or seller.id == actor_id
+                or (state.metadata.get("npc_choice_context_v2") is not True
+                    and (stock is None or stock.resource_id != resource_id
+                         or stock.balance < offer.minimum_quantity))
                 or offer.minimum_quantity * offer.unit_price_minor > cash):
             continue
         return offer, seller
@@ -442,6 +445,42 @@ def _resource_label(state: WorldState, resource_id: str) -> str:
     return resource_id.rsplit(".", 1)[-1].replace("_", " ")
 
 
+def _initiative_relevance(state: WorldState, actor_id: UUID, candidate: GoalRecord) -> int:
+    """Tie-break optional ideas with concrete, owned experience.
+
+    This only sorts ideas within the invitation window. No changes to
+    entitlement, payment, completion, expiry or mandatory duties.
+    """
+    from .relationship_policy import relationship_observation_for_viewer
+
+    condition = candidate.conditions[0]
+    partner = candidate.counterpart_id
+    score = 0
+    if partner is not None:
+        for relation in state.relations:
+            if relation.from_id != actor_id or relation.to_id != partner:
+                continue
+            seen = relationship_observation_for_viewer(state, relation, actor_id)
+            if seen and any(seen.perceived_dimensions.values()):
+                # A strained connection may deserve attention too. Only the
+                # actor chooses whether to approach, avoid or seek help.
+                score += 1
+                break
+    for own in state.goals:
+        if own.owner_id != actor_id or own.created_tick > state.current_tick:
+            continue
+        if own.status != "active" or (own.deadline is not None and own.deadline < state.current_tick):
+            continue
+        if any((condition.skill_id and condition.skill_id == c.skill_id)
+               or (condition.evidence_id and condition.evidence_id == c.evidence_id)
+               or (partner and partner == c.target_id) for c in own.conditions):
+            score += 2
+            break
+    if condition.kind == "report_topic_inspection":
+        score += 1
+    return score
+
+
 def npc_personal_initiative_goals(
     state: WorldState,
     actor_id: UUID,
@@ -450,7 +489,7 @@ def npc_personal_initiative_goals(
 ) -> tuple[GoalRecord, ...]:
     """Return a small, deterministic set of current opportunities for a person.
 
-    No candidate is generated while the actor has a recent live owned goal. Candidate
+    Older worlds pause suggestions while an owned goal is recent. Candidate
     IDs are stable for the evidence or cooldown period that grounds them, so a
     completed, failed, or previously persisted opportunity is never silently
     recreated. The caller must still ask the planner to choose or defer.
@@ -462,7 +501,7 @@ def npc_personal_initiative_goals(
         actor is None or actor.kind not in {"character", "person"} or actor.status != "active"
         or actor_id == state.player_id
         or state.metadata.get(NPC_PERSONAL_INITIATIVE_POLICY) is not True
-        or _has_current_goal(state, actor_id)
+        or (state.metadata.get("npc_choice_context_v2") is not True and _has_current_goal(state, actor_id))
     ):
         return ()
 
@@ -477,8 +516,9 @@ def npc_personal_initiative_goals(
         condition: GoalCondition,
         counterpart_id: UUID | None = None,
         deadline_days: int = 30,
+        deadline_tick: int | None = None,
     ) -> None:
-        deadline = _future_deadline(state, deadline_days)
+        deadline = deadline_tick if deadline_tick is not None else _future_deadline(state, deadline_days)
         if deadline is None:
             return
         goal_id = uuid5(actor_id, f"{NPC_PERSONAL_INITIATIVE_NAMESPACE}:{opportunity}:{identity}")
@@ -588,10 +628,15 @@ def npc_personal_initiative_goals(
         condition = goal.conditions[0]
         family = condition.capability_id or condition.kind
         alternatives.setdefault(family, []).append(goal)
+    contextual = state.metadata.get("npc_choice_context_v2") is True
+    relevance = {goal.id: _initiative_relevance(state, actor_id, goal) if contextual else 0
+                 for goal in candidates.values()}
     for group in alternatives.values():
-        group.sort(key=lambda goal: sha256(f"{actor_id}:{goal.id}".encode("ascii")).digest())
+        group.sort(key=lambda goal: (-relevance[goal.id], sha256(f"{actor_id}:{goal.id}".encode("ascii")).digest()))
     period = state.current_tick // (NPC_PERSONAL_INITIATIVE_COOLDOWN_DAYS * state.calendar.day_seconds)
-    order = sorted(alternatives, key=lambda family: sha256(f"{actor_id}:{period}:{family}".encode()).digest())
+    order = sorted(alternatives, key=lambda family: (
+        -relevance[alternatives[family][0].id], sha256(f"{actor_id}:{period}:{family}".encode()).digest(),
+    ))
     ordered = [
         alternatives[family][index]
         for index in range(max(map(len, alternatives.values()), default=0))
@@ -664,36 +709,131 @@ def own_work_application_outcomes(
         if posting_id is None:
             continue
         posting = next((row for row in state.work_postings if row.posting_id == posting_id), None)
-        blockers = ()
+        blockers: tuple[str, ...] = ()
+        related_plans = [
+            plan for plan in state.npc_plans
+            if plan.actor_id == actor_id and goal.id in plan.goal_ids and plan.created_tick <= state.current_tick
+        ]
+        related_plans.sort(key=lambda row: (row.updated_tick, row.revision, str(row.plan_id)), reverse=True)
+        latest_plan = related_plans[0] if related_plans else None
+        appointment_rows = sorted(
+            (row for row in state.work_assignments
+             if row.actor_id == actor_id and row.posting_id == posting_id and row.started_tick <= state.current_tick),
+            key=lambda row: (row.started_tick, str(row.assignment_id)),
+        )
+        appointment = appointment_rows[-1] if appointment_rows else None
+        appointment_summary = None if appointment is None else {
+            "assignment_id": str(appointment.assignment_id),
+            "status": appointment.status,
+            "appointment_tick": appointment.started_tick,
+            "ended_tick": appointment.ended_tick,
+            "title": appointment.title,
+        }
+        attendance_summary = None
+        if appointment is not None:
+            attendance = next((
+                row for row in state.npc_attendance if row.assignment_id == appointment.assignment_id
+            ), None)
+            if attendance is not None:
+                attendance_status = (
+                    "scheduled" if state.current_tick < attendance.starts_at_tick else
+                    "in_progress" if state.current_tick < attendance.ends_at_tick else
+                    "awaiting_settlement"
+                )
+                attendance_summary = {
+                    "status": attendance_status,
+                    "starts_at_tick": attendance.starts_at_tick,
+                    "ends_at_tick": attendance.ends_at_tick,
+                    "worked_through_tick": attendance.worked_through_tick,
+                }
+
+        decision_state = "awaiting_choice"
         if goal.status == "abandoned" and goal.private_closure_kind == "work_application_declined":
             outcome = "declined"
             choice = "decline"
+            decision_state = "explicit_decline"
+        elif appointment is not None:
+            outcome = "accepted"
+            choice = "apply"
+            decision_state = "appointed"
         elif goal.status == "succeeded":
             outcome = "accepted"
             choice = "apply"
+            decision_state = "appointment_record_missing"
         elif goal.status == "abandoned":
             outcome = "abandoned"
             choice = "abandon_goal"
+            decision_state = "withdrawn"
+        elif goal.status == "paused":
+            outcome = "no_record"
+            choice = None
+            decision_state = "deferred"
         elif goal.status == "failed":
             outcome = "failed"
             choice = None
+            decision_state = "goal_failed"
         elif goal.deadline is not None and state.current_tick > goal.deadline:
             outcome = "expired"
             choice = None
+            decision_state = "deadline_elapsed"
+        elif posting is None:
+            outcome = "blocked"
+            choice = None
+            decision_state = "posting_missing"
+            blockers = ("posting_missing",)
+        elif goal.id != _work_application_goal_id(
+            actor_id, posting.posting_id, posting.revision,
+            goal.created_tick // max(1, NPC_PERSONAL_INITIATIVE_COOLDOWN_DAYS * state.calendar.day_seconds),
+        ):
+            outcome = "no_record"
+            choice = None
+            decision_state = "posting_revision_changed"
         else:
             blockers = _work_application_blockers(state, actor_id, posting_id)
-            outcome = "blocked" if blockers else "no_record"
-            choice = None
+            if latest_plan is not None and latest_plan.status == "blocked":
+                outcome = "blocked"
+                choice = None
+                decision_state = "request_failed" if latest_plan.last_failure else "blocked_plan"
+            elif blockers:
+                outcome = "blocked"
+                choice = None
+                decision_state = "live_blocker"
+            elif latest_plan is not None and latest_plan.status in {"ready", "running"}:
+                outcome = "no_record"
+                choice = None
+                decision_state = "plan_in_progress"
+            elif latest_plan is not None and latest_plan.status in {"cancelled", "abandoned"}:
+                outcome = "abandoned"
+                choice = None
+                decision_state = "deferred_or_other_goal"
+            elif any(
+                plan.actor_id == actor_id and goal.id not in plan.goal_ids
+                and plan.status in {"ready", "running", "blocked"}
+                and plan.created_tick <= state.current_tick
+                for plan in state.npc_plans
+            ):
+                outcome = "no_record"
+                choice = None
+                decision_state = "other_goal_selected"
+            else:
+                outcome = "no_record"
+                choice = None
         notices.append((goal.created_tick, {
             "goal_id": str(goal.id),
             "posting_id": str(posting_id),
             "posting_title": posting.title if posting is not None else goal.title,
             "outcome": outcome,
+            "decision_state": decision_state,
             "recorded_goal_status": goal.status,
             "recorded_choice": choice,
             "deadline_tick": goal.deadline,
             "evidence_refs": [str(reference) for reference in goal.evidence_refs],
             "current_blockers": list(blockers),
+            **({"latest_plan_status": latest_plan.status} if latest_plan is not None else {}),
+            **({"latest_plan_failure": latest_plan.last_failure}
+               if latest_plan is not None and latest_plan.status == "blocked" and latest_plan.last_failure else {}),
+            **({"appointment": appointment_summary} if appointment_summary is not None else {}),
+            **({"attendance": attendance_summary} if attendance_summary is not None else {}),
             **({"decline_reason": goal.private_closure_note}
                if goal.private_closure_kind == "work_application_declined"
                and goal.private_closure_note is not None else {}),
@@ -808,7 +948,7 @@ def work_application_opportunity_for_posting(
     same person and posting period.
     """
     posting = next((row for row in state.work_postings if row.posting_id == posting_id), None)
-    if posting is None or _has_active_application_for_posting(state, posting_id):
+    if posting is None:
         return None
     try:
         terms = registered_work_shift_terms(state).get(posting_id)
@@ -834,13 +974,7 @@ def _build_work_application_goal(
     employer,
 ) -> GoalRecord | None:
     period = state.current_tick // max(1, NPC_PERSONAL_INITIATIVE_COOLDOWN_DAYS * state.calendar.day_seconds)
-    eligible_days = NPC_PERSONAL_INITIATIVE_COOLDOWN_DAYS
-    if posting.valid_until_tick is not None:
-        eligible_days = min(
-            eligible_days,
-            max(1, (posting.valid_until_tick - state.current_tick) // max(1, state.calendar.day_seconds)),
-        )
-    deadline = _future_deadline(state, eligible_days)
+    deadline = _work_application_deadline(state, posting)
     identity = f"{posting.posting_id}:revision:{posting.revision}:period:{period}"
     goal_id = uuid5(actor_id, f"{NPC_PERSONAL_INITIATIVE_NAMESPACE}:apply_to_local_job:{identity}")
     if deadline is None or any(goal.id == goal_id for goal in state.goals):
@@ -870,30 +1004,49 @@ def _build_work_application_goal(
     )
 
 
-def _has_open_work_application_goal(state: WorldState, actor_id: UUID) -> bool:
-    return any(
-        goal.owner_id == actor_id and goal.status == "active"
-        and goal.created_tick <= state.current_tick
-        and (goal.deadline is None or goal.deadline >= state.current_tick)
-        and any(condition.capability_id == "world.action.take_job.v1" for condition in goal.conditions)
-        for goal in state.goals
-    )
+def _has_open_work_application_goal(
+    state: WorldState, actor_id: UUID, posting_id: UUID | None = None,
+) -> bool:
+    cooldown_ticks = max(1, NPC_PERSONAL_INITIATIVE_COOLDOWN_DAYS * state.calendar.day_seconds)
+    postings = {row.posting_id: row for row in state.work_postings}
+    for goal in state.goals:
+        if (
+            goal.owner_id != actor_id or goal.status != "active"
+            or goal.created_tick > state.current_tick
+            or goal.deadline is not None and goal.deadline < state.current_tick
+        ):
+            continue
+        goal_posting_id = work_application_posting_id(goal)
+        if goal_posting_id is None or (posting_id is not None and goal_posting_id != posting_id):
+            continue
+        posting = postings.get(goal_posting_id)
+        if (
+            posting is None or posting.status != "open"
+            or posting.valid_from_tick > state.current_tick
+            or posting.valid_until_tick is not None and state.current_tick >= posting.valid_until_tick
+        ):
+            continue
+        period = goal.created_tick // cooldown_ticks
+        expected_id = _work_application_goal_id(actor_id, goal_posting_id, posting.revision, period)
+        if goal.id == expected_id:
+            return True
+    return False
 
 
-def _has_active_application_for_posting(state: WorldState, posting_id: UUID) -> bool:
-    return any(
-        goal.status == "active"
-        and goal.created_tick <= state.current_tick
-        and (goal.deadline is None or goal.deadline >= state.current_tick)
-        and any(
-            condition.kind == "npc_action_completed"
-            and condition.capability_id == "world.action.take_job.v1"
-            and condition.argument_key == "posting_id"
-            and condition.argument_value == str(posting_id)
-            for condition in goal.conditions
-        )
-        for goal in state.goals
-    )
+def _work_application_goal_id(actor_id: UUID, posting_id: UUID, revision: int, period: int) -> UUID:
+    identity = f"{posting_id}:revision:{revision}:period:{period}"
+    return uuid5(actor_id, f"{NPC_PERSONAL_INITIATIVE_NAMESPACE}:apply_to_local_job:{identity}")
+
+
+def _work_application_deadline(state: WorldState, posting: WorkPosting) -> int | None:
+    if posting.valid_until_tick is not None and state.current_tick >= posting.valid_until_tick:
+        return None
+    deadline = _future_deadline(state, NPC_PERSONAL_INITIATIVE_COOLDOWN_DAYS)
+    if deadline is None:
+        return None
+    if posting.valid_until_tick is not None:
+        deadline = min(deadline, posting.valid_until_tick - 1)
+    return deadline if deadline >= state.current_tick else None
 
 
 def _has_current_goal(state: WorldState, actor_id: UUID) -> bool:
@@ -1103,7 +1256,13 @@ def _add_skill_opportunities(state: WorldState, actor_id: UUID, add: _CandidateB
     if cooldown <= 0:
         return
     period = state.current_tick // cooldown
-    for skill_id, skill in sorted(skills.skills.items())[:_MAX_SKILLS]:
+    options = sorted(skills.skills.items())[:_MAX_SKILLS]
+    tools = {s.required_training_tool for _, s in options if s.required_training_tool is not None}
+    deadlines = training_tool_deadlines(state, actor, tools)
+    for skill_id, skill in options:
+        tool = skill.required_training_tool
+        if tool is not None and deadlines.get(tool, state.current_tick) < state.current_tick + 300:
+            continue
         if (
             skill.last_practiced_tick is not None
             and (skill.last_practiced_tick > state.current_tick
@@ -1192,8 +1351,10 @@ def _add_market_opportunities(state: WorldState, actor_id: UUID, add: _Candidate
             not offer.active or seller is None or seller.status != "active"
             or seller.id not in sellers or seller.location_id != place.id
             or not entity_visible_to_actor(state, seller.id, actor_id)
-            or stock is None or stock.resource_id != offer.resource_id
-            or stock.balance < offer.minimum_quantity
+            or seller.id == actor_id
+            or (state.metadata.get("npc_choice_context_v2") is not True
+                and (stock is None or stock.resource_id != offer.resource_id
+                     or stock.balance < offer.minimum_quantity))
             or offer.minimum_quantity * offer.unit_price_minor > cash
         ):
             continue
@@ -1221,12 +1382,9 @@ def _add_work_application_opportunities(state: WorldState, actor_id: UUID, add: 
         return
     posting, terms, employer = selected
     period = state.current_tick // max(1, NPC_PERSONAL_INITIATIVE_COOLDOWN_DAYS * state.calendar.day_seconds)
-    eligible_days = NPC_PERSONAL_INITIATIVE_COOLDOWN_DAYS
-    if posting.valid_until_tick is not None:
-        eligible_days = min(
-            eligible_days,
-            max(1, (posting.valid_until_tick - state.current_tick) // max(1, state.calendar.day_seconds)),
-        )
+    deadline = _work_application_deadline(state, posting)
+    if deadline is None:
+        return
     add(
         opportunity="apply_to_local_job",
         identity=f"{posting.posting_id}:revision:{posting.revision}:period:{period}",
@@ -1244,7 +1402,7 @@ def _add_work_application_opportunities(state: WorldState, actor_id: UUID, add: 
             capability_id="world.action.take_job.v1",
             argument_key="posting_id", argument_value=str(posting.posting_id),
         ),
-        deadline_days=eligible_days,
+        deadline_tick=deadline,
     )
 
 
@@ -1355,7 +1513,7 @@ def _eligible_posting_applicants(
             or person.id in in_transit
             or any(row.actor_id == person.id for row in active_assignments)
             or any(row.actor_id == person.id for row in state.npc_attendance)
-            or _has_open_work_application_goal(state, person.id)
+            or _has_open_work_application_goal(state, person.id, posting.posting_id)
             or not entity_visible_to_actor(state, person.id, workplace.id)
             or employer.components.get("hidden") is True
             and not entity_visible_to_actor(state, person.id, employer.id)

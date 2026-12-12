@@ -401,6 +401,7 @@ class PriceVersion:
     cached_input_per_million: Decimal | None = None
     output_per_million: Decimal | None = None
     other_per_unit: Mapping[str, Decimal] = field(default_factory=dict)
+    cache_write_per_million: Decimal | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "other_per_unit", MappingProxyType(dict(self.other_per_unit)))

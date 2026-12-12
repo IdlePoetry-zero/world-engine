@@ -167,6 +167,140 @@ def test_two_organizations_with_the_same_local_strategy_id_resolve_and_replay_in
     assert state_hash(replayed) == state_hash(projected)
 
 
+def test_v4_feedback_condition_uses_the_previous_review_receipt_and_replays_two_cycles():
+    state, original = _strategy_world()
+    projects = OrganizationalStrategyGoal.model_validate(
+        original.goals[1].model_dump(mode="python") | {
+            "conditions": [
+                *[row.model_dump(mode="python") for row in original.goals[1].conditions],
+                {
+                    "condition_id": "previous_review_executed",
+                    "kind": "previous_review_action_feedback_is",
+                    "expected_feedback": "action_executed",
+                },
+            ],
+        },
+    )
+    strategy = OrganizationalStrategy.model_validate(
+        original.model_dump(mode="python") | {
+            "rules_version": "organization_strategy.v4",
+            "goals": [original.goals[0], projects],
+        },
+    )
+    state = WorldState.model_validate(state.model_dump(mode="python") | {
+        "organizational_strategies": {strategy.organization_id: strategy},
+    })
+    genesis = state
+    schedule_id = organization_strategy_schedule_id(strategy)
+    engine = RuleEngine()
+
+    first_schedule = next(row for row in state.scheduled_events if row.id == schedule_id)
+    first = engine.resolve_scheduled(state, first_schedule, _rule_context()).events[0]
+    assert first.review.selected_goal_id == "reserve.operations"
+    projects_first = next(row for row in first.review.goal_evaluations if row.goal_id == "reserve.projects")
+    feedback_first = next(row for row in projects_first.conditions if row.condition_id == "previous_review_executed")
+    assert not feedback_first.satisfied
+    assert feedback_first.observed_previous_review_feedback == "no_previous_review"
+    state = apply_event(state, first)
+    state = apply_event(state, TimeAdvancedEvent(to_tick=10))
+
+    second_schedule = next(row for row in state.scheduled_events if row.id == schedule_id)
+    second = engine.resolve_scheduled(state, second_schedule, _rule_context()).events[0]
+    assert second.review.selected_goal_id == "reserve.projects"
+    projects_second = next(row for row in second.review.goal_evaluations if row.goal_id == "reserve.projects")
+    feedback_second = next(row for row in projects_second.conditions if row.condition_id == "previous_review_executed")
+    assert feedback_second.satisfied
+    assert feedback_second.observed_previous_review_index == 1
+    assert feedback_second.observed_previous_review_selected_goal_id == "reserve.operations"
+    assert feedback_second.observed_previous_review_reason == "action_executed"
+    final = apply_event(state, second)
+    assert final.resources[projects.action.to_account_id].balance == Decimal("2")
+
+    replayed = apply_event(apply_event(
+        apply_event(genesis, first), TimeAdvancedEvent(to_tick=10),
+    ), second)
+    assert state_hash(replayed) == state_hash(final)
+
+
+def test_v4_feedback_condition_can_branch_on_insufficient_resources():
+    state, original = _strategy_world()
+    projects = OrganizationalStrategyGoal.model_validate(
+        original.goals[1].model_dump(mode="python") | {
+            "conditions": [
+                *[row.model_dump(mode="python") for row in original.goals[1].conditions],
+                {
+                    "condition_id": "previous_review_lacked_funds",
+                    "kind": "previous_review_action_feedback_is",
+                    "expected_feedback": "insufficient_resources",
+                },
+                {
+                    "condition_id": "previous_review_was_no_action",
+                    "kind": "previous_review_action_feedback_is",
+                    "expected_feedback": "no_action",
+                },
+            ],
+        },
+    )
+    strategy = OrganizationalStrategy.model_validate(
+        original.model_dump(mode="python") | {
+            "rules_version": "organization_strategy.v4",
+            "goals": [original.goals[0], projects],
+        },
+    )
+    source_id = original.goals[0].action.from_account_id
+    resources = dict(state.resources)
+    resources[source_id] = resources[source_id].model_copy(update={"balance": Decimal("1")})
+    state = WorldState.model_validate(state.model_dump(mode="python") | {
+        "organizational_strategies": {strategy.organization_id: strategy},
+        "resources": resources,
+    })
+    schedule_id = organization_strategy_schedule_id(strategy)
+    engine = RuleEngine()
+
+    first_schedule = next(row for row in state.scheduled_events if row.id == schedule_id)
+    first = engine.resolve_scheduled(state, first_schedule, _rule_context()).events[0]
+    assert first.review.reason == "insufficient_resources"
+    state = apply_event(state, first)
+    state = apply_event(state, TimeAdvancedEvent(to_tick=10))
+
+    second_schedule = next(row for row in state.scheduled_events if row.id == schedule_id)
+    second = engine.resolve_scheduled(state, second_schedule, _rule_context()).events[0]
+    projects_eval = next(row for row in second.review.goal_evaluations if row.goal_id == "reserve.projects")
+    feedback = next(row for row in projects_eval.conditions if row.condition_id == "previous_review_lacked_funds")
+    assert feedback.satisfied
+    assert feedback.observed_previous_review_feedback == "insufficient_resources"
+    assert feedback.observed_previous_review_reason == "insufficient_resources"
+    aggregate_feedback = next(
+        row for row in projects_eval.conditions if row.condition_id == "previous_review_was_no_action"
+    )
+    assert aggregate_feedback.satisfied
+    assert aggregate_feedback.observed_previous_review_feedback == "no_action"
+    assert aggregate_feedback.observed_previous_review_reason == "insufficient_resources"
+    assert second.review.reason == "insufficient_resources"
+
+
+def test_previous_review_feedback_condition_is_rejected_by_pre_v4_profiles():
+    state, strategy = _strategy_world()
+    invalid = strategy.model_dump(mode="python") | {
+        "rules_version": "organization_strategy.v3",
+        "goals": [
+            strategy.goals[0].model_dump(mode="python") | {
+                "conditions": [
+                    *[row.model_dump(mode="python") for row in strategy.goals[0].conditions],
+                    {
+                        "condition_id": "feedback",
+                        "kind": "previous_review_action_feedback_is",
+                        "expected_feedback": "action_executed",
+                    },
+                ],
+            },
+            strategy.goals[1].model_dump(mode="python"),
+        ],
+    }
+    with pytest.raises(ValidationError, match="require organization strategy v4"):
+        OrganizationalStrategy.model_validate(invalid)
+
+
 def test_review_event_abstains_without_current_charter_authority_and_leaves_resources_untouched():
     state, strategy = _strategy_world(authorized=False)
     schedule = next(row for row in state.scheduled_events if row.id == organization_strategy_schedule_id(strategy))

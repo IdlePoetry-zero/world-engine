@@ -1159,6 +1159,11 @@ async def test_rule_rejected_first_step_is_an_invalid_proposal(full_state: World
     policy = {"npc_record_preflight_failures_v1": True, "npc_no_same_plan_retry_v1": True}
     attempts_enabled = state.model_copy(update={"metadata": state.metadata | policy})
     planner = NpcPlanningApplication(models)
+    aware = attempts_enabled.model_copy(update={
+        "metadata": attempts_enabled.metadata | {"npc_choice_context_v2": True},
+    })
+    known = await planner.propose(_scope(), _request(actor.id), aware, actor.id, state_version=7)
+    assert known.status == "invalid" and "known_routes" in known.message
     first = await planner.propose(_scope(), _request(actor.id), attempts_enabled, actor.id, state_version=7)
     assert first.status == "ready", (first.error_code, first.message)
     reason = first.first_step_preflight.resolution.outcome.code
@@ -1565,6 +1570,7 @@ async def test_npc_planner_uses_only_own_receipt_grounded_job_application_histor
         "posting_id": str(own_posting_id),
         "posting_title": own_goal.title,
         "outcome": "accepted",
+        "decision_state": "appointment_record_missing",
         "recorded_goal_status": "succeeded",
         "recorded_choice": "apply",
         "deadline_tick": None,
@@ -1577,7 +1583,7 @@ async def test_npc_planner_uses_only_own_receipt_grounded_job_application_histor
     assert own_decline_row["decline_reason"] == "I am staying near my family this month."
     assert all(row["goal_id"] != str(other_decline.id) for row in outcomes)
     system_prompt = models.calls[0][1].messages[0].content
-    assert "accepted 和其证据只证明已申请" in system_prompt
+    assert "accepted 表示 take_job 已获规则确认" in system_prompt
     assert "current_blockers 是当前可观察的阻碍，不证明人物拒绝" in system_prompt
     assert str(other_posting_id) not in json.dumps(context)
     assert "OTHER_RESIDENT_PRIVATE_REASON_SENTINEL" not in json.dumps(context)
@@ -2178,3 +2184,150 @@ def test_new_opportunities_leave_an_existing_personal_goal_visible(full_state):
     assert candidates(state) == new_ids
     enabled = state.model_copy(update={"metadata": {**state.metadata, "npc_personal_goal_continuity_v1": True}})
     assert candidates(enabled) == new_ids | {eligible[0]}
+
+
+def test_failed_method_equivalence_uses_the_constraint_not_wording():
+    from world_engine.application.npc_planning import _same_blocked_action
+    from world_engine.domain.npc_plans import NpcPlanStep
+
+    def compare(kind, code, args, changed):
+        before = NpcPlanStep(capability_id=f"world.action.{kind}.v1", arguments=args)
+        after = before.model_copy(update={"arguments": args | changed})
+        return _same_blocked_action(before, after, code)
+
+    item = {"listing_id": "a", "quantity": "2"}
+    assert compare("trade", "listing_unavailable", item, {"quantity": 1})
+    assert compare("trade", "insufficient_stock", item, {"quantity": "2.0", "price_ceiling": 25})
+    assert not compare("trade", "insufficient_stock", item, {"quantity": 1})
+    assert not compare("trade", "listing_unavailable", item, {"listing_id": "b"})
+    move = {"route_id": "north", "destination_id": "home"}
+    assert compare("move", "destination_unavailable", move, {"route_id": "south"})
+    assert not compare("move", "route_closed", move, {"route_id": "south"})
+    training = {"skill_id": "clay", "tool_id": "a"}
+    assert compare("train", "required_tool_missing", training, {"duration_ticks": 30})
+    assert not compare("train", "required_tool_missing", training, {"tool_id": "b"})
+    speech = {"topic_record_id": "a", "target_ids": ["b"]}
+    assert compare("speak", "speech_topic_unavailable", speech, {"utterance": "another wording"})
+    assert not compare("speak", "speech_topic_unavailable", speech, {"topic_record_id": "reply"})
+
+
+@pytest.mark.asyncio
+async def test_known_route_is_checked_again_after_access_changes_without_disclosing_unseen_places(full_state):
+    actor, destination = next(
+        (entity, route.to_place_id)
+        for entity in full_state.entities.values()
+        if entity.kind in {"character", "person"} and entity.status == "active"
+        and entity.id != full_state.player_id and entity.location_id
+        for place in [PlaceComponent.model_validate(full_state.entities[entity.location_id].components["place"])]
+        for route in place.routes if route.is_open
+        if full_state.entities[route.to_place_id].components.get("hidden") is not True
+    )
+    initial, goal = _with_goal(full_state, actor.id)
+    initial = initial.model_copy(update={"metadata": initial.metadata | {
+        "npc_choice_context_v2": True, "npc_record_preflight_failures_v1": True,
+    }})
+    origin = initial.entities[actor.location_id]
+    place = PlaceComponent.model_validate(origin.components["place"])
+    closed = place.model_copy(update={"routes": [
+        item.model_copy(update={"is_open": False}) if item.to_place_id == destination else item
+        for item in place.routes
+    ]})
+    restricted = origin.model_copy(update={"components": {
+        **origin.components, "place": closed.model_dump(mode="json"),
+    }})
+    temporary = initial.model_copy(update={"entities": initial.entities | {origin.id: restricted}})
+    step = NpcPlanStep(capability_id=capability_id_for_action("move"),
+                       arguments={"destination_id": str(destination)})
+    request = _request(actor.id)
+    models = FakeModels({"kind": "plan", "goal_ids": [str(goal)],
+                         "steps": [step.model_dump(mode="json")], "reason": "Check the route."})
+    planner = NpcPlanningApplication(models)
+    denied = await planner.propose(_scope(), request, temporary, actor.id, state_version=7)
+    assert denied.status == "invalid" and denied.error_code == "npc_plan_first_step_unavailable"
+    assert npc_planning_module._known_impassable_route(temporary, actor.id, step)
+    unseen = step.model_copy(update={"arguments": {"destination_id": str(uuid4())}})
+    assert not npc_planning_module._known_impassable_route(temporary, actor.id, unseen)
+    again = await planner.propose(_scope(), request, initial, actor.id, state_version=7)
+    assert again.status == "ready" and again.first_step_preflight.status == "journey_start"
+
+def test_npc_planning_prompt_bounds_fixed_cost_and_scopes_optional_notes():
+    def prompt_for(context):
+        request = SimpleNamespace(
+            profile=SimpleNamespace(speed="balanced", depth="deep"),
+            job_id=None,
+            repair_managed_externally=False,
+        )
+        return npc_planning_module._model_request(
+            request, uuid4(), uuid4(), uuid4(), context, set(), NpcCapabilityRegistry(),
+        ).messages[0].content
+
+    base = prompt_for({"known_view": {}, "active_goals": []})
+    # The empty-view fixed prompt was 11,852 UTF-8 bytes before the reduction.
+    assert len(base.encode("utf-8")) <= 8_296
+    for required in (
+        "本人当前可知视角",
+        "world_start_description 是起始背景",
+        "received_tick 只记本人收到说法的时间",
+        "fixed_personality",
+        "按性格、长期兴趣、亲疏",
+        "例行训练或照护可以持续",
+        "access_allowed_now=true",
+        "minimum_within_budget=true",
+        "不得输出事件、世界事实、时间变更、完成状态",
+        "同一 source_action_id 只计一次",
+        "continuation_context.own_relationships",
+        "conditions_truncated=true",
+        "kind=defer",
+    ):
+        assert required in base
+    for conditional in (
+        "living_world_profile 是世界包提供",
+        "world.action.offer_private_gift.v1",
+        "known_view.private_letters",
+        "conversation_history.recent_exchange",
+        "one_step_repeat_blocked=true",
+    ):
+        assert conditional not in base
+
+    actor_id, other_id = str(uuid4()), str(uuid4())
+    contextual = {
+        "actor": {"id": actor_id},
+        "known_view": {
+            "entities": {
+                actor_id: {"kind": "character"},
+                other_id: {"kind": "person"},
+            },
+            "living_world_profile": {"regional_questions": []},
+            "own_inventory": {"water": "2"},
+            "own_inventory_labels": {"water": "water"},
+            "own_gift_risk": [{"resource_id": "water"}],
+            "own_private_gifts": [],
+            "own_recent_private_gift_outcomes": [
+                {"status": "accepted", "transfer_confirmed": True, "actual_quantity": "1"},
+            ],
+            "private_letters": [{"letter_id": str(uuid4()), "sealed": True}],
+            "mail_check_opportunities": [{"reply_status": "unknown_until_checked"}],
+            "remote_contacts": [{"id": str(uuid4())}],
+        },
+        "active_goals": [],
+        "conversation_history": {"recent_exchange": [{"text": "recent exchange"}]},
+        "own_observations": [{"observation_id": str(uuid4())}],
+        "replyable_private_messages": [{"reply_to_message_id": str(uuid4()), "sender_id": other_id}],
+        "own_recent_action_outcomes": [{"outcome": "completed"}],
+        "own_recent_blocked_steps": [{"failure_code": "test_blocked"}],
+        "own_recent_goal_attempts": [{"consumed": True}],
+        "own_methods_last_month": [{"method": "test_method"}],
+        "own_unproductive_repetitions": [{"one_step_repeat_blocked": True}],
+    }
+    contextual_prompt = prompt_for(contextual)
+    for expected in (
+        "living_world_profile 是世界包提供",
+        "world.action.offer_private_gift.v1",
+        "known_view.private_letters",
+        "remote_contacts 是本人已交换地址的联系人",
+        "own_observations 是本人的观察和行动记录",
+        "conversation_history.recent_exchange",
+        "own_recent_goal_attempts 只把 consumed steps 算作已做",
+        "one_step_repeat_blocked=true",
+    ):
+        assert expected in contextual_prompt

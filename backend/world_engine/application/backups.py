@@ -35,7 +35,6 @@ from world_engine.domain.events import (
     validate_historical_evidence_destruction_batch, validate_investigation_case_batch,
 )
 from world_engine.domain.family_events import validate_kinship_batch
-from world_engine.domain.occupation_events import validate_occupation_batch
 from world_engine.domain.occupation_death_validation import validate_persisted_death_vacancies
 from world_engine.domain.relationship_invitation_state import validate_relationship_invitation_batch
 from world_engine.domain.institutional_finance_batch import validate_institutional_finance_batch
@@ -62,7 +61,7 @@ from world_engine.domain.models import (
 )
 from world_engine.domain.story_nodes import validate_story_arrival_world
 from world_engine.domain.reducers import apply_event, state_hash, state_json
-from world_engine.storage.npc_plan_replay import validate_archived_promise_batch
+from world_engine.storage.npc_plan_replay import validate_archived_occupation_batch, validate_archived_promise_batch
 
 from .world_packs import MAX_WORLD_PACK_BYTES, WorldPackArchiveError, load_world_pack
 
@@ -1648,8 +1647,7 @@ class BackupApplication:
                                 validate_archived_promise_batch(state, pending, validated_batch)
                                 validate_kinship_batch(validated_batch, world_id=first.world_id, branch_id=row.branch_id,
                                                       command_id=first.command_id, actor_id=first.actor_id, ruleset_version=first.ruleset_version)
-                                validate_occupation_batch(validated_batch, world_id=first.world_id, branch_id=row.branch_id,
-                                                          command_id=first.command_id, actor_id=first.actor_id, ruleset_version=first.ruleset_version)
+                                validate_archived_occupation_batch(state, pending, validated_batch)
                                 validate_completed_work_shift(state, validated_batch, world_id=first.world_id, branch_id=row.branch_id,
                                                           command_id=first.command_id, actor_id=first.actor_id,
                                                           ruleset_version=first.ruleset_version)
@@ -2598,8 +2596,7 @@ def _validate_and_replay(
                 validate_archived_promise_batch(state, batch, validated_batch)
                 validate_kinship_batch(validated_batch, world_id=first.world_id, branch_id=branch.branch_id,
                                       command_id=first.command_id, actor_id=first.actor_id, ruleset_version=first.ruleset_version)
-                validate_occupation_batch(validated_batch, world_id=first.world_id, branch_id=branch.branch_id,
-                                          command_id=first.command_id, actor_id=first.actor_id, ruleset_version=first.ruleset_version)
+                validate_archived_occupation_batch(state, batch, validated_batch)
                 validate_completed_work_shift(state, validated_batch, world_id=first.world_id, branch_id=branch.branch_id,
                                           command_id=first.command_id, actor_id=first.actor_id, ruleset_version=first.ruleset_version)
                 validate_market_price_review_batch(

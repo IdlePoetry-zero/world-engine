@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import type { RefObject } from 'react'
-import { api, ApiError, type AuthorCharacterResult, type AuthorEntityResult, type AuthorLeadershipBallot, type AuthorWorkAssignment, type CharacterEntity, type World, type WorldView } from '../api/client'
+import { api, ApiError, type AuthorCharacterResult, type AuthorEntityResult, type AuthorLeadershipBallot, type AuthorWorkAssignment, type CharacterEntity, type OrganizationStrategyDiagnostic, type World, type WorldView } from '../api/client'
 import { errorMessage, worldStatusLabel } from '../utils'
 import { InlineState, PageEmpty } from '../components/States'
 import { AuthorRevisionEditor } from '../components/AuthorRevisionEditor'
@@ -12,6 +12,7 @@ import { AuthorKinshipEditor } from '../components/AuthorKinshipEditor'
 import { WorldBookImport } from '../components/WorldBookImport'
 import { WorldPackAuthoringPanel } from '../components/WorldPackAuthoringPanel'
 import { Icon, type IconName } from '../components/Icon'
+import { OrganizationStrategyDiagnosticsPanel } from '../components/OrganizationStrategyDiagnosticsPanel'
 import type { Notice } from '../App'
 import { filterEditorEntities } from '../editorEntitySearch'
 import { formatWorldRelativeTick, parseExactWorldTick } from '../worldTime'
@@ -192,6 +193,8 @@ export function EditorPage({ world, branchId, onSelectWorld, onNotice }: { world
         playerId={view.state.player_id}
         daySeconds={view.state.calendar?.day_seconds ?? 86_400}
         queuedNpcReview={queuedNpcReview}
+        organizationStrategyDiagnostics={view.organization_strategy_diagnostics}
+        organizationYearDays={view.state.calendar?.year_days ?? 0}
         revisionPanelRef={revisionPanelRef}
         canRehearseNpc={canRehearseNpc}
         canScheduleNpcReview={Boolean(canRehearseNpc)}
@@ -464,7 +467,7 @@ function safeBallotRevision(value: number | string): number | null {
   return Number.isSafeInteger(parsed) && parsed > 0 ? parsed : null
 }
 
-function EntityWorkspace({ tab, entities, referenceEntities, selectedEntity, locationsById, worldId, branchId, stateVersion, playerId, daySeconds, queuedNpcReview, canRehearseNpc, canScheduleNpcReview, hasActiveNpcGoal, revisionPanelRef, onSelect, onNotice, onCommitted, onCreateCharacter, onCreatePlace, onCreateOrganization }: {
+function EntityWorkspace({ tab, entities, referenceEntities, selectedEntity, locationsById, worldId, branchId, stateVersion, playerId, daySeconds, queuedNpcReview, organizationStrategyDiagnostics, organizationYearDays, canRehearseNpc, canScheduleNpcReview, hasActiveNpcGoal, revisionPanelRef, onSelect, onNotice, onCommitted, onCreateCharacter, onCreatePlace, onCreateOrganization }: {
   tab: EntityTab
   entities: CharacterEntity[]
   referenceEntities: CharacterEntity[]
@@ -476,6 +479,8 @@ function EntityWorkspace({ tab, entities, referenceEntities, selectedEntity, loc
   playerId?: string
   daySeconds: number
   queuedNpcReview?: Record<string, unknown>
+  organizationStrategyDiagnostics?: Record<string, OrganizationStrategyDiagnostic>
+  organizationYearDays: number
   revisionPanelRef: RefObject<HTMLDivElement | null>
   canRehearseNpc: boolean
   canScheduleNpcReview: boolean
@@ -513,6 +518,11 @@ function EntityWorkspace({ tab, entities, referenceEntities, selectedEntity, loc
         <ReadField label="实体标识" value={selectedEntity.id} />
         <ReadField label="返回组件" value={Object.keys(selectedEntity.components ?? {}).length} />
       </div>
+      {tab === 'organizations' && organizationStrategyDiagnostics !== undefined && <OrganizationStrategyDiagnosticsPanel
+        diagnostic={organizationStrategyDiagnostics[selectedEntity.id] ?? null}
+        daySeconds={daySeconds}
+        yearDays={organizationYearDays}
+      />}
       <EntityComponentDetails components={selectedEntity.components ?? {}} />
       {queuedNpcReview ? <p className="character-location-note" role="status">
         自主目标复审已安排。下次在世界第 {String(queuedNpcReview.due_tick)} 秒，已复审 {String(queuedNpcReview.completed_runs)} / {String(queuedNpcReview.max_runs)} 次。

@@ -9,12 +9,14 @@ from world_engine.rules.contracts import RuleContext, RuleOutcome, RuleResolutio
 from .shared import StaleDecisionResponse
 
 class PlanReviewHandlers:
-    def _resolve_npc_plan_review(self, state, context, request, response, continuation, *, policy_reason=None):
+    def _resolve_npc_plan_review(
+        self, state, context, request, response, continuation, *, policy_reason=None, opportunity_candidate_count=None,
+    ):
         from world_engine.domain.npc_plan_events import NpcPlanCreatedEvent, NpcPlanRevisedEvent, npc_plan_event_id
         from world_engine.domain.gameplay_events import GoalCreatedEvent
         from world_engine.domain.npc_goal_candidates import merge_generated_goal_candidates
         from world_engine.domain.npc_goal_completion import build_npc_goal_ignition_candidates
-        from world_engine.domain.npc_plan_review import npc_plan_review_request_id
+        from world_engine.domain.npc_plan_review import npc_plan_review_request_id, npc_review_dispatch_enabled
         from world_engine.domain.npc_social_response import (
             build_npc_social_response_goals,
             npc_social_response_plan_matches,
@@ -31,6 +33,9 @@ class PlanReviewHandlers:
         ))
         social_request_id = scheduled.payload.get("social_request_id")
         social_request_revision = scheduled.payload.get("social_request_revision")
+        retryable_social_failure = bool(
+            response is not None and response.npc_retryable_failure and social_request_id is not None
+        )
         if social_request_id is not None:
             try:
                 generated_goals.extend(build_npc_social_response_goals(
@@ -48,7 +53,7 @@ class PlanReviewHandlers:
             if any(condition.kind == "injury_resolved" for condition in goal.conditions)
         )
         for generated_goal in objective_goals:
-            if generated_goal.id not in new_generated_goal_ids:
+            if generated_goal.id not in new_generated_goal_ids or retryable_social_failure:
                 continue
             events.append(GoalCreatedEvent(
                 event_id=uuid5(request.request_id, f"npc.condition_goal.created:{generated_goal.id}"),
@@ -273,6 +278,11 @@ class PlanReviewHandlers:
             model_call_id=str(call_id) if call_id is not None else None,
             reason=reason,
             decision_note=(response.npc_planning_defer_reason if response is not None else None),
+            opportunity_candidate_count=(
+                opportunity_candidate_count if opportunity_candidate_count is not None
+                else len(generated_goals) if npc_review_dispatch_enabled(state) else None
+            ),
+            retryable_failure=retryable_social_failure,
         ))
         scratch = state
         for event in events:

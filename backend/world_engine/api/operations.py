@@ -76,6 +76,12 @@ def operations_router(operations: ModelOperations, scope: Callable) -> APIRouter
             "has_more": page["has_more"],
         }
 
+    @router.get("/operations/prices")
+    def prices(request: Request):
+        from world_engine.application.price_preview import route_prices
+
+        return route_prices(operations, scope(request))
+
     @router.get("/operations/budget")
     def budget(request: Request):
         return operations.store.budget_usage(scope(request))

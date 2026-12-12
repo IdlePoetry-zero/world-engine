@@ -213,7 +213,14 @@ class SimulationJobs:
             return self.repository.finish_job(
                 lease, JobStatus.FAILED, result={"error": "BRANCH_CLOCK_CHANGED"},
             )
-        return self._advance_owned_job(scope, lease, job, view, model_decision, started, loaded)
+        if self._borrow_simulation_input is None:
+            return self._advance_owned_job(scope, lease, job, view, model_decision, started, loaded)
+        from world_engine.domain.models import _reuse_component_parsing
+
+        # Projection and independent commit checks run synchronously here.
+        # The local cache is destroyed before returning to a model or caller.
+        with _reuse_component_parsing():
+            return self._advance_owned_job(scope, lease, job, view, model_decision, started, loaded)
 
     def _pause_if_external_player_interrupt(self, scope, lease, job, view):
         """Honor a saved player interrupt committed outside this job's last window."""
@@ -395,6 +402,7 @@ class SimulationJobs:
                 leg_deadline = itinerary.deadline_tick - sum(leg.travel_ticks for leg in remaining_legs)
                 engine_plan = LongActionPlan.model_validate(leg_parameters | {
                     "travel_itinerary": None, "route_id": itinerary_step.leg.route_id, "target_tick": leg_deadline,
+                    "depart_immediately": itinerary_step.outcome == "ready_to_run",
                 })
                 itinerary_context["itinerary_journey_id"] = itinerary_step.journey_id
                 itinerary_context["itinerary_auto_care"] = plan.itinerary_auto_care
@@ -493,7 +501,16 @@ class SimulationJobs:
                     result={"reason_code": "travel_itinerary_completed"},
                 )
         else:
-            resolution = self.engine.plan_window(view.state, engine_plan, simulation_context)
+            # The stock planner projects immutable records from an integrity-checked
+            # snapshot. Keep member validation and all cross-record invariants per event.
+            # An injected planner or an external repository gets the ordinary path.
+            from world_engine.domain.reducers import _trusted_reducer_batch
+
+            with _trusted_reducer_batch(
+                view.state, prevalidated=True, copy_input=False,
+                enabled=self._borrow_simulation_input is not None,
+            ) as planning_state:
+                resolution = self.engine.plan_window(planning_state, engine_plan, simulation_context)
         if (resolution.outcome == "decision_required" and not resolution.events
             and len(resolution.decision_requests) == 1
             and resolution.decision_requests[0].options
@@ -558,6 +575,10 @@ class SimulationJobs:
                 result_fields["reason_code"] = "travel_itinerary_completed"
         committing = perf_counter_ns()
         commit_result = None
+        atomic_progress = (
+            job.job_type == "simulation.world_advance" and status is None
+            and bool(resolution.events) and self._borrow_simulation_input is not None
+        )
         if resolution.events:
             causes = list(dict.fromkeys(
                 event.source_death_event_id for event in resolution.events
@@ -603,6 +624,8 @@ class SimulationJobs:
                 command_type = "action.work_shift"
                 command_payload = {"kind": "work_shift", "assignment_id": str(paid_shift.plan.assignment_id)}
             commit_kwargs = {"lease": lease}
+            if atomic_progress:
+                commit_kwargs["_window_clock"] = (started, loaded, prepared, committing)
             if status is not None:
                 commit_kwargs["window_finish"] = {
                     "status": status.value, "result": result_fields, "check_meetings": check_meetings,
@@ -638,7 +661,8 @@ class SimulationJobs:
                 "read_ns": loaded - started, "prepare_ns": prepared - loaded,
                 "resolve_ns": committing - prepared, "commit_ns": perf_counter_ns() - committing,
             }
-            progress = self.update_progress(scope, lease, stage=progress_stage, timings=timings)
+            if not atomic_progress:
+                progress = self.update_progress(scope, lease, stage=progress_stage, timings=timings)
         except InvalidLease:
             # Some established stop paths finish the job inside commit_command.
             pass

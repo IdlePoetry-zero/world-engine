@@ -423,6 +423,17 @@ class ValidatedBranchStateCache:
             return state.model_copy(deep=True), True
         return state, False
 
+    def _borrow_for_projection(
+        self, *, world_id: UUID, branch_id: UUID, raw_payload: Mapping[str, object],
+        stored_digest: str, state_version: int, current_tick: int,
+    ) -> tuple[WorldState, bool]:
+        """Internal immutable projection only. Recheck the persisted payload every time."""
+        return self._get_or_validate_state(
+            world_id=world_id, branch_id=branch_id, raw_payload=raw_payload,
+            stored_digest=stored_digest, state_version=state_version, current_tick=current_tick,
+            copy_for_cache=False,
+        )
+
     def get_or_validate_history_context(
         self,
         *,
@@ -785,10 +796,9 @@ class ValidatedBranchStateCache:
             raise StoredBranchStateIntegrityError("Committed state publication does not match its branch head.")
         if len(encoded_payload) > self.max_serialized_bytes:
             return False
+        if hashlib.sha256(encoded_payload).hexdigest() != stored_digest:
+            raise StoredBranchStateIntegrityError("Committed state bytes do not match the branch digest.")
         entry = _CacheEntry(
-            # Commit code computed this digest from the canonical bytes just
-            # before writing both fields. Fresh DB content is still
-            # fingerprinted and compared on every later lookup.
             fingerprint=stored_digest,
             stored_digest=stored_digest,
             state_version=state_version,

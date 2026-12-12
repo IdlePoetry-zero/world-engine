@@ -84,24 +84,41 @@ def build_npc_experience(
     }
 
 
+def _last_pair_reply(state: WorldState, speaker_id: UUID, listener_id: UUID) -> str:
+    # Pair by explicit reply or a shared exchange reference, never by a name
+    # or by concatenating older answers over an intervening non-answer.
+    openings = set()
+    turns = []
+    for record in state.knowledge:
+        if not (isinstance(record, KnowledgeRecord) and record.kind == "memory"
+                and record.received_tick == state.current_tick
+                and (record.valid_from_tick is None or record.valid_from_tick <= state.current_tick)
+                and _pair_private_to_actor_and_listener(record, speaker_id, listener_id)):
+            continue
+        refs = {p.reference_id for p in record.provenance if p.kind == "observation" and p.reference_id}
+        if record.holder_id == speaker_id and record.subject_id == listener_id:
+            openings.update(refs)
+        if record.holder_id == listener_id and record.subject_id == speaker_id:
+            turns.append((record, refs))
+    if not turns:
+        return ""
+    last, refs = turns[-1]
+    if ((last.owner_id == speaker_id and last.speech_reply_to is not None)
+            or (refs & openings and last.owner_id in {None, speaker_id})):
+        return last.claim
+    return ""
+
+
 def _resolve_followup_subject(
     state: WorldState, speaker_id: UUID, listener_id: UUID, question: str | None,
 ) -> str | None:
-    """Use the last direct reply as search terms, never as proof an action happened."""
-    if not question or not re.search(
-        r"你刚(?:才)?(?:说|提)|您刚(?:才)?(?:说|提)|你方才(?:说|提)|you (?:just )?(?:mentioned|just said)",
-        question, re.IGNORECASE,
-    ):
+    """Use direct reply terms for retrieval, never as proof of an action."""
+    from .dialogue_references import asks_about_previous_turn, statement_excerpt
+
+    if not asks_about_previous_turn(question):
         return question
-    for record in reversed(state.knowledge):
-        if (isinstance(record, KnowledgeRecord) and record.kind == "memory"
-                and record.received_tick == state.current_tick
-                and record.holder_id == listener_id and record.subject_id == speaker_id
-                and record.owner_id == speaker_id and record.speech_reply_to is not None
-                and (record.valid_from_tick is None or record.valid_from_tick <= state.current_tick)
-                and _pair_private_to_actor_and_listener(record, speaker_id, listener_id)):
-            return f"{question} {record.claim[:480]}"
-    return question
+    words, _ = statement_excerpt(_last_pair_reply(state, speaker_id, listener_id))
+    return f"{question} {words}" if words else question
 
 
 def _action_receipts(

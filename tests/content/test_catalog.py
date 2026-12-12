@@ -109,7 +109,7 @@ def test_catalog_lists_three_distinct_full_packs(catalog: ContentCatalog) -> Non
     }
     assert len({pack["summary"] for pack in packs}) == 3
     assert {pack["version"] for pack in packs} == {"2.0.0"}
-    versions = ["2.0.0", "2.2.0", "2.3.0", "2.8.0", "2.12.0", "2.13.0", "2.14.0", "2.15.0", "2.16.0", "2.17.0", "2.18.0"]
+    versions = ["2.0.0", "2.2.0", "2.3.0", "2.8.0", "2.12.0", "2.13.0", "2.14.0", "2.15.0", "2.16.0", "2.17.0", "2.18.0", "2.19.0"]
     assert all(pack["available_versions"] == versions for pack in packs)
     assert all(pack["capacity"] == {
         "countries": 24,
@@ -127,6 +127,9 @@ def test_catalog_lists_three_distinct_full_packs(catalog: ContentCatalog) -> Non
         "standing_reviews": True, "ambient": True, "organization_reviews": True,
     } for pack in packs)
     assert all(pack["simulation_profiles"]["2.18.0"] == {
+        "standing_reviews": True, "ambient": True, "organization_reviews": True,
+    } for pack in packs)
+    assert all(pack["simulation_profiles"]["2.19.0"] == {
         "standing_reviews": True, "ambient": True, "organization_reviews": True,
     } for pack in packs)
 
@@ -764,7 +767,9 @@ def test_catalog_draft_persists_through_world_application(catalog: ContentCatalo
     finally:
         database.dispose()
 
-@pytest.mark.parametrize(("previous", "current"), [("2.16.0", "2.17.0"), ("2.17.0", "2.18.0")])
+@pytest.mark.parametrize(("previous", "current"), [
+    ("2.16.0", "2.17.0"), ("2.17.0", "2.18.0"), ("2.18.0", "2.19.0"),
+])
 def test_rules_revision_preserves_seeded_residents_and_distinct_world_identity(catalog, previous, current):
     old, new = (catalog.build_world("modern_city", "Matched city", "Observer", seed=19, pack_version=version)
                 for version in (previous, current))
@@ -777,7 +782,24 @@ def test_rules_revision_preserves_seeded_residents_and_distinct_world_identity(c
             for actor in state.entities.values() if actor.kind in {"person", "character"}
         }
 
-    assert residents(old.state) == residents(new.state)
+    if current != "2.19.0":
+        assert residents(old.state) == residents(new.state)
+    else:
+        before, after = residents(old.state), residents(new.state)
+        assert before.keys() == after.keys()
+        redirected = set()
+        for key, (name, address, role, health) in before.items():
+            new_name, home, new_role, new_health = after[key]
+            assert (name, role, health) == (new_name, new_role, new_health)
+            new_place = new.state.entities[home]
+            assert not new_place.components.get("hidden")
+            if old.state.entities[address].components.get("hidden"):
+                assert address != home
+                assert old.state.entities[address].components["place"]["region_id"] == new_place.components["place"]["region_id"]
+                redirected.add(key)
+            else:
+                assert address == home
+        assert redirected
     assert [(link.parent_id, link.child_id) for link in old.state.kinship_links] == [
         (link.parent_id, link.child_id) for link in new.state.kinship_links
     ]
@@ -799,3 +821,23 @@ def test_new_ambient_agendas_can_see_mission_skills_without_treating_funded_tran
                     assert goal["skill_id"]
                     assert "current_source_balance" not in goal
     assert "offer_skill_development" in kinds
+
+
+@pytest.mark.parametrize("pack", BACKGROUNDS, ids=lambda pack: pack.pack_id)
+def test_opening_keeps_hidden_discovery_sites_out_of_the_local_population_and_job_market(catalog, pack):
+    from world_engine.domain.investigation import entity_visible_to_actor
+
+    draft = catalog.build_world(pack.pack_id,"Shared districts","Avery",pack_version="2.19.0",seed=40837)
+    state = draft.state
+    hidden = {p.id for p in state.entities.values() if p.kind == "place" and p.components.get("hidden")}
+    assert hidden and len(state.metadata["content_index"]["settlement_ids"]) == 107
+    for entity in state.entities.values():
+        if entity.kind in {"person","character"}:
+            assert entity.location_id not in hidden
+            assert entity_visible_to_actor(state, entity.id, entity.location_id)
+        if entity.id in hidden:
+            assert not {"market","production"}.intersection(entity.components)
+        for offer in entity.components.get("market",{}).get("offers",[]):
+            assert state.entities[UUID(offer["seller_id"])].location_id == entity.id
+    assert all(p.location_id not in hidden for p in state.work_postings)
+    assert sum("market" in e.components for e in state.entities.values()) == 107

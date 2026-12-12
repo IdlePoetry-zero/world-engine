@@ -1,0 +1,1648 @@
+{
+  "all_logical": 8824,
+  "by_line": {
+    "alternate-five-modern-stay": {
+      "by_currency": {
+        "USD": {
+          "calls": 11,
+          "states": {
+            "received": 11
+          },
+          "provider_times_ms": {
+            "p50": 2443,
+            "p95": 3695,
+            "p100": 3695
+          },
+          "known_upper": 0.0029586,
+          "with_holds": 0.0029586,
+          "pending_or_unknown": 0.0,
+          "prompt": 24890,
+          "cached": 6810,
+          "output": 1261
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.651,
+        "p95": 4.828,
+        "p100": 4.828
+      },
+      "writer_samples": 11,
+      "begin_immediate_ns": {
+        "p50": 6400,
+        "p95": 18000,
+        "p100": 18000
+      },
+      "gateway_states": {
+        "completed": 11
+      },
+      "physical_attempts": 11,
+      "blocked_before_transport": 0,
+      "logical_count": 10
+    },
+    "alternate-month-gensokyo-stay": {
+      "by_currency": {
+        "USD": {
+          "calls": 11,
+          "states": {
+            "received": 11
+          },
+          "provider_times_ms": {
+            "p50": 2413,
+            "p95": 5226,
+            "p100": 5226
+          },
+          "known_upper": 0.00347594,
+          "with_holds": 0.00347594,
+          "pending_or_unknown": 0.0,
+          "prompt": 26218,
+          "cached": 4394,
+          "output": 1408
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.898,
+        "p95": 5.369,
+        "p100": 5.369
+      },
+      "writer_samples": 11,
+      "begin_immediate_ns": {
+        "p50": 6300,
+        "p95": 12300,
+        "p100": 12300
+      },
+      "gateway_states": {
+        "completed": 11
+      },
+      "physical_attempts": 11,
+      "blocked_before_transport": 0,
+      "logical_count": 10
+    },
+    "alternate2-five-modern-stay": {
+      "by_currency": {
+        "USD": {
+          "calls": 5,
+          "states": {
+            "received": 5
+          },
+          "provider_times_ms": {
+            "p50": 2094,
+            "p95": 2347,
+            "p100": 2347
+          },
+          "known_upper": 0.001612075,
+          "with_holds": 0.001612075,
+          "pending_or_unknown": 0.0,
+          "prompt": 13000,
+          "cached": 1595,
+          "output": 341
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.767,
+        "p95": 4.515,
+        "p100": 4.515
+      },
+      "writer_samples": 5,
+      "begin_immediate_ns": {
+        "p50": 7800,
+        "p95": 9600,
+        "p100": 9600
+      },
+      "gateway_states": {
+        "completed": 5
+      },
+      "physical_attempts": 5,
+      "blocked_before_transport": 0,
+      "logical_count": 4
+    },
+    "alternate2-month-gensokyo-stay": {
+      "by_currency": {
+        "USD": {
+          "calls": 5,
+          "states": {
+            "received": 5
+          },
+          "provider_times_ms": {
+            "p50": 2174,
+            "p95": 2707,
+            "p100": 2707
+          },
+          "known_upper": 0.00167614,
+          "with_holds": 0.00167614,
+          "pending_or_unknown": 0.0,
+          "prompt": 13404,
+          "cached": 1564,
+          "output": 361
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 4.345,
+        "p95": 4.958,
+        "p100": 4.958
+      },
+      "writer_samples": 5,
+      "begin_immediate_ns": {
+        "p50": 9800,
+        "p95": 11000,
+        "p100": 11000
+      },
+      "gateway_states": {
+        "completed": 5
+      },
+      "physical_attempts": 5,
+      "blocked_before_transport": 0,
+      "logical_count": 4
+    },
+    "alternate3-five-modern-stay": {
+      "by_currency": {
+        "USD": {
+          "calls": 5,
+          "states": {
+            "received": 5
+          },
+          "provider_times_ms": {
+            "p50": 2335,
+            "p95": 2492,
+            "p100": 2492
+          },
+          "known_upper": 0.00035874,
+          "with_holds": 0.00035874,
+          "pending_or_unknown": 0.0,
+          "prompt": 11759,
+          "cached": 11149,
+          "output": 342
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.77,
+        "p95": 4.419,
+        "p100": 4.419
+      },
+      "writer_samples": 5,
+      "begin_immediate_ns": {
+        "p50": 6600,
+        "p95": 7900,
+        "p100": 7900
+      },
+      "gateway_states": {
+        "completed": 5
+      },
+      "physical_attempts": 5,
+      "blocked_before_transport": 0,
+      "logical_count": 4
+    },
+    "alternate3-month-gensokyo-stay": {
+      "by_currency": {
+        "USD": {
+          "calls": 3,
+          "states": {
+            "received": 3
+          },
+          "provider_times_ms": {
+            "p50": 2212,
+            "p95": 2535,
+            "p100": 2535
+          },
+          "known_upper": 0.00030926,
+          "with_holds": 0.00030926,
+          "pending_or_unknown": 0.0,
+          "prompt": 6961,
+          "cached": 5751,
+          "output": 201
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.784,
+        "p95": 5.161,
+        "p100": 5.161
+      },
+      "writer_samples": 3,
+      "begin_immediate_ns": {
+        "p50": 7600,
+        "p95": 10100,
+        "p100": 10100
+      },
+      "gateway_states": {
+        "completed": 3
+      },
+      "physical_attempts": 3,
+      "blocked_before_transport": 0,
+      "logical_count": 3
+    },
+    "anchor-month-gensokyo-away": {
+      "by_currency": {
+        "USD": {
+          "calls": 5,
+          "states": {
+            "received": 5
+          },
+          "provider_times_ms": {
+            "p50": 2268,
+            "p95": 2454,
+            "p100": 2454
+          },
+          "known_upper": 0.00158685,
+          "with_holds": 0.00158685,
+          "pending_or_unknown": 0.0,
+          "prompt": 13761,
+          "cached": 10298,
+          "output": 297
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 4.177,
+        "p95": 4.732,
+        "p100": 4.732
+      },
+      "writer_samples": 0,
+      "begin_immediate_ns": {},
+      "gateway_states": {
+        "completed": 5
+      },
+      "physical_attempts": 5,
+      "blocked_before_transport": 0,
+      "logical_count": 4
+    },
+    "arrival-month-gensokyo-away": {
+      "by_currency": {
+        "USD": {
+          "calls": 14,
+          "states": {
+            "received": 14
+          },
+          "provider_times_ms": {
+            "p50": 2136,
+            "p95": 3349,
+            "p100": 3349
+          },
+          "known_upper": 0.003767225,
+          "with_holds": 0.003767225,
+          "pending_or_unknown": 0.0,
+          "prompt": 30323,
+          "cached": 16259,
+          "output": 927
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.12,
+        "p95": 31.784,
+        "p100": 31.784
+      },
+      "writer_samples": 0,
+      "begin_immediate_ns": {},
+      "gateway_states": {
+        "completed": 14
+      },
+      "physical_attempts": 14,
+      "blocked_before_transport": 0,
+      "logical_count": 12
+    },
+    "arrival-month-gensokyo-stay": {
+      "by_currency": {
+        "USD": {
+          "calls": 12,
+          "states": {
+            "received": 12
+          },
+          "provider_times_ms": {
+            "p50": 2586,
+            "p95": 2972,
+            "p100": 2972
+          },
+          "known_upper": 0.004525,
+          "with_holds": 0.004525,
+          "pending_or_unknown": 0.0,
+          "prompt": 33418,
+          "cached": 17009,
+          "output": 1779
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.388,
+        "p95": 75.282,
+        "p100": 75.282
+      },
+      "writer_samples": 0,
+      "begin_immediate_ns": {},
+      "gateway_states": {
+        "completed": 12
+      },
+      "physical_attempts": 12,
+      "blocked_before_transport": 0,
+      "logical_count": 10
+    },
+    "clarify-month-gensokyo-away": {
+      "by_currency": {
+        "USD": {
+          "calls": 9,
+          "states": {
+            "received": 9
+          },
+          "provider_times_ms": {
+            "p50": 2405,
+            "p95": 2765,
+            "p100": 2765
+          },
+          "known_upper": 0.002166425,
+          "with_holds": 0.002166425,
+          "pending_or_unknown": 0.0,
+          "prompt": 17410,
+          "cached": 12688,
+          "output": 629
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.373,
+        "p95": 3.777,
+        "p100": 3.777
+      },
+      "writer_samples": 0,
+      "begin_immediate_ns": {},
+      "gateway_states": {
+        "completed": 9
+      },
+      "physical_attempts": 9,
+      "blocked_before_transport": 0,
+      "logical_count": 8
+    },
+    "five-modern-away": {
+      "by_currency": {
+        "CNY": {
+          "calls": 3,
+          "states": {
+            "received": 3
+          },
+          "provider_times_ms": {
+            "p50": 5387,
+            "p95": 5566,
+            "p100": 5566
+          },
+          "known_upper": 0.06667,
+          "with_holds": 0.06667,
+          "pending_or_unknown": 0.0,
+          "prompt": 25147,
+          "cached": 13440,
+          "output": 2047
+        },
+        "USD": {
+          "calls": 44,
+          "states": {
+            "received": 44
+          },
+          "provider_times_ms": {
+            "p50": 2419,
+            "p95": 4342,
+            "p100": 4689
+          },
+          "known_upper": 0.023112875,
+          "with_holds": 0.023112875,
+          "pending_or_unknown": 0.0,
+          "prompt": 177227,
+          "cached": 32078,
+          "output": 4174
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 4.404,
+        "p95": 6.876,
+        "p100": 11.058
+      },
+      "writer_samples": 0,
+      "begin_immediate_ns": {},
+      "gateway_states": {
+        "completed": 47
+      },
+      "physical_attempts": 47,
+      "blocked_before_transport": 0,
+      "logical_count": 45
+    },
+    "five-modern-stay": {
+      "by_currency": {
+        "CNY": {
+          "calls": 14,
+          "states": {
+            "received": 13,
+            "unknown": 1
+          },
+          "provider_times_ms": {
+            "p50": 2662,
+            "p95": 5004,
+            "p100": 5004
+          },
+          "known_upper": 0.085954,
+          "with_holds": 2.31053,
+          "pending_or_unknown": 2.224576,
+          "prompt": 31105,
+          "cached": 18816,
+          "output": 2968
+        }
+      },
+      "store_reserve_ms": {},
+      "writer_samples": 0,
+      "begin_immediate_ns": {},
+      "gateway_states": {
+        "completed": 13,
+        "not_sent": 1,
+        "unknown": 1
+      },
+      "physical_attempts": 14,
+      "blocked_before_transport": 1,
+      "logical_count": 13
+    },
+    "control-five-modern-stay": {
+      "by_currency": {
+        "USD": {
+          "calls": 17,
+          "states": {
+            "received": 17
+          },
+          "provider_times_ms": {
+            "p50": 2811,
+            "p95": 3411,
+            "p100": 3411
+          },
+          "known_upper": 0.005469925,
+          "with_holds": 0.005469925,
+          "pending_or_unknown": 0.0,
+          "prompt": 37214,
+          "cached": 9211,
+          "output": 2327
+        }
+      },
+      "store_reserve_ms": {},
+      "writer_samples": 0,
+      "begin_immediate_ns": {},
+      "gateway_states": {
+        "completed": 17
+      },
+      "physical_attempts": 17,
+      "blocked_before_transport": 0,
+      "logical_count": 15
+    },
+    "recheck-five-modern-away": {
+      "by_currency": {
+        "USD": {
+          "calls": 9,
+          "states": {
+            "received": 9
+          },
+          "provider_times_ms": {
+            "p50": 2320,
+            "p95": 3772,
+            "p100": 3772
+          },
+          "known_upper": 0.0026662,
+          "with_holds": 0.0026662,
+          "pending_or_unknown": 0.0,
+          "prompt": 19394,
+          "cached": 12795,
+          "output": 1166
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 4.297,
+        "p95": 12.636,
+        "p100": 12.636
+      },
+      "writer_samples": 0,
+      "begin_immediate_ns": {},
+      "gateway_states": {
+        "completed": 9
+      },
+      "physical_attempts": 9,
+      "blocked_before_transport": 0,
+      "logical_count": 8
+    },
+    "recheck-month-modern-away": {
+      "by_currency": {
+        "USD": {
+          "calls": 3,
+          "states": {
+            "received": 3
+          },
+          "provider_times_ms": {
+            "p50": 2611,
+            "p95": 3210,
+            "p100": 3210
+          },
+          "known_upper": 0.000781275,
+          "with_holds": 0.000781275,
+          "pending_or_unknown": 0.0,
+          "prompt": 6765,
+          "cached": 1590,
+          "output": 237
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.561,
+        "p95": 4.121,
+        "p100": 4.121
+      },
+      "writer_samples": 3,
+      "begin_immediate_ns": {
+        "p50": 5800,
+        "p95": 6000,
+        "p100": 6000
+      },
+      "gateway_states": {
+        "completed": 3
+      },
+      "physical_attempts": 3,
+      "blocked_before_transport": 0,
+      "logical_count": 3
+    },
+    "recheck-month-modern-stay": {
+      "by_currency": {
+        "USD": {
+          "calls": 5,
+          "states": {
+            "received": 5
+          },
+          "provider_times_ms": {
+            "p50": 2131,
+            "p95": 2634,
+            "p100": 2634
+          },
+          "known_upper": 0.000900275,
+          "with_holds": 0.000900275,
+          "pending_or_unknown": 0.0,
+          "prompt": 12071,
+          "cached": 7140,
+          "output": 425
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.435,
+        "p95": 3.638,
+        "p100": 3.638
+      },
+      "writer_samples": 5,
+      "begin_immediate_ns": {
+        "p50": 5800,
+        "p95": 6200,
+        "p100": 6200
+      },
+      "gateway_states": {
+        "completed": 5
+      },
+      "physical_attempts": 5,
+      "blocked_before_transport": 0,
+      "logical_count": 4
+    },
+    "repeat-five-modern-away": {
+      "by_currency": {
+        "USD": {
+          "calls": 11,
+          "states": {
+            "received": 10,
+            "not_connected": 1
+          },
+          "provider_times_ms": {
+            "p50": 2865,
+            "p95": 10303,
+            "p100": 10303
+          },
+          "known_upper": 0.0029645,
+          "with_holds": 0.0029645,
+          "pending_or_unknown": 0.0,
+          "prompt": 21004,
+          "cached": 11343,
+          "output": 1440
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.711,
+        "p95": 4.348,
+        "p100": 4.348
+      },
+      "writer_samples": 0,
+      "begin_immediate_ns": {},
+      "gateway_states": {
+        "completed": 10,
+        "not_sent": 1
+      },
+      "physical_attempts": 11,
+      "blocked_before_transport": 0,
+      "logical_count": 10
+    },
+    "repeat-month-modern-away": {
+      "by_currency": {
+        "USD": {
+          "calls": 3,
+          "states": {
+            "received": 3
+          },
+          "provider_times_ms": {
+            "p50": 2330,
+            "p95": 2923,
+            "p100": 2923
+          },
+          "known_upper": 0.00061919,
+          "with_holds": 0.00061919,
+          "pending_or_unknown": 0.0,
+          "prompt": 6537,
+          "cached": 2669,
+          "output": 218
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.79,
+        "p95": 4.138,
+        "p100": 4.138
+      },
+      "writer_samples": 3,
+      "begin_immediate_ns": {
+        "p50": 6200,
+        "p95": 8000,
+        "p100": 8000
+      },
+      "gateway_states": {
+        "completed": 3
+      },
+      "physical_attempts": 3,
+      "blocked_before_transport": 0,
+      "logical_count": 3
+    },
+    "repeat-month-modern-stay": {
+      "by_currency": {
+        "USD": {
+          "calls": 3,
+          "states": {
+            "received": 3
+          },
+          "provider_times_ms": {
+            "p50": 2076,
+            "p95": 2177,
+            "p100": 2177
+          },
+          "known_upper": 0.000220225,
+          "with_holds": 0.000220225,
+          "pending_or_unknown": 0.0,
+          "prompt": 6493,
+          "cached": 6060,
+          "output": 211
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.33,
+        "p95": 4.01,
+        "p100": 4.01
+      },
+      "writer_samples": 3,
+      "begin_immediate_ns": {
+        "p50": 5900,
+        "p95": 5900,
+        "p100": 5900
+      },
+      "gateway_states": {
+        "completed": 3
+      },
+      "physical_attempts": 3,
+      "blocked_before_transport": 0,
+      "logical_count": 3
+    },
+    "retell-five-modern-away": {
+      "by_currency": {
+        "USD": {
+          "calls": 8,
+          "states": {
+            "received": 8
+          },
+          "provider_times_ms": {
+            "p50": 2580,
+            "p95": 5123,
+            "p100": 5123
+          },
+          "known_upper": 0.00191678,
+          "with_holds": 0.00191678,
+          "pending_or_unknown": 0.0,
+          "prompt": 18837,
+          "cached": 9303,
+          "output": 1264
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.52,
+        "p95": 4.152,
+        "p100": 4.152
+      },
+      "writer_samples": 8,
+      "begin_immediate_ns": {
+        "p50": 6200,
+        "p95": 10800,
+        "p100": 10800
+      },
+      "gateway_states": {
+        "completed": 8
+      },
+      "physical_attempts": 8,
+      "blocked_before_transport": 0,
+      "logical_count": 7
+    },
+    "retell-month-gensokyo-away": {
+      "by_currency": {
+        "USD": {
+          "calls": 5,
+          "states": {
+            "received": 5
+          },
+          "provider_times_ms": {
+            "p50": 2327,
+            "p95": 3831,
+            "p100": 3831
+          },
+          "known_upper": 0.001012395,
+          "with_holds": 0.001012395,
+          "pending_or_unknown": 0.0,
+          "prompt": 13882,
+          "cached": 7877,
+          "output": 366
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.895,
+        "p95": 4.244,
+        "p100": 4.244
+      },
+      "writer_samples": 5,
+      "begin_immediate_ns": {
+        "p50": 6100,
+        "p95": 9100,
+        "p100": 9100
+      },
+      "gateway_states": {
+        "completed": 5
+      },
+      "physical_attempts": 5,
+      "blocked_before_transport": 0,
+      "logical_count": 4
+    },
+    "retell3-five-modern-away": {
+      "by_currency": {
+        "USD": {
+          "calls": 8,
+          "states": {
+            "received": 8
+          },
+          "provider_times_ms": {
+            "p50": 2493,
+            "p95": 3273,
+            "p100": 3273
+          },
+          "known_upper": 0.001868585,
+          "with_holds": 0.001868585,
+          "pending_or_unknown": 0.0,
+          "prompt": 18939,
+          "cached": 9846,
+          "output": 1267
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.475,
+        "p95": 4.039,
+        "p100": 4.039
+      },
+      "writer_samples": 8,
+      "begin_immediate_ns": {
+        "p50": 5900,
+        "p95": 7400,
+        "p100": 7400
+      },
+      "gateway_states": {
+        "completed": 8
+      },
+      "physical_attempts": 8,
+      "blocked_before_transport": 0,
+      "logical_count": 7
+    },
+    "retell3-month-gensokyo-away": {
+      "by_currency": {
+        "USD": {
+          "calls": 5,
+          "states": {
+            "received": 5
+          },
+          "provider_times_ms": {
+            "p50": 2454,
+            "p95": 2755,
+            "p100": 2755
+          },
+          "known_upper": 0.00044991,
+          "with_holds": 0.00044991,
+          "pending_or_unknown": 0.0,
+          "prompt": 12020,
+          "cached": 10666,
+          "output": 348
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 4.062,
+        "p95": 4.092,
+        "p100": 4.092
+      },
+      "writer_samples": 5,
+      "begin_immediate_ns": {
+        "p50": 6300,
+        "p95": 8500,
+        "p100": 8500
+      },
+      "gateway_states": {
+        "completed": 5
+      },
+      "physical_attempts": 5,
+      "blocked_before_transport": 0,
+      "logical_count": 4
+    },
+    "retell4-five-modern-away": {
+      "by_currency": {
+        "USD": {
+          "calls": 8,
+          "states": {
+            "received": 8
+          },
+          "provider_times_ms": {
+            "p50": 2256,
+            "p95": 2870,
+            "p100": 2870
+          },
+          "known_upper": 0.00139681,
+          "with_holds": 0.00139681,
+          "pending_or_unknown": 0.0,
+          "prompt": 18924,
+          "cached": 12906,
+          "output": 1031
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 4.342,
+        "p95": 5.263,
+        "p100": 5.263
+      },
+      "writer_samples": 8,
+      "begin_immediate_ns": {
+        "p50": 8200,
+        "p95": 11600,
+        "p100": 11600
+      },
+      "gateway_states": {
+        "completed": 8
+      },
+      "physical_attempts": 8,
+      "blocked_before_transport": 0,
+      "logical_count": 7
+    },
+    "retell5-five-modern-away": {
+      "by_currency": {
+        "USD": {
+          "calls": 7,
+          "states": {
+            "received": 7
+          },
+          "provider_times_ms": {
+            "p50": 2517,
+            "p95": 3426,
+            "p100": 3426
+          },
+          "known_upper": 0.001280925,
+          "with_holds": 0.001280925,
+          "pending_or_unknown": 0.0,
+          "prompt": 16629,
+          "cached": 11480,
+          "output": 1045
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.84,
+        "p95": 4.587,
+        "p100": 4.587
+      },
+      "writer_samples": 7,
+      "begin_immediate_ns": {
+        "p50": 8900,
+        "p95": 13200,
+        "p100": 13200
+      },
+      "gateway_states": {
+        "completed": 7
+      },
+      "physical_attempts": 7,
+      "blocked_before_transport": 0,
+      "logical_count": 6
+    },
+    "retell6-five-modern-away": {
+      "by_currency": {
+        "USD": {
+          "calls": 5,
+          "states": {
+            "received": 5
+          },
+          "provider_times_ms": {
+            "p50": 2529,
+            "p95": 3373,
+            "p100": 3373
+          },
+          "known_upper": 0.00148527,
+          "with_holds": 0.00148527,
+          "pending_or_unknown": 0.0,
+          "prompt": 15281,
+          "cached": 7877,
+          "output": 962
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.437,
+        "p95": 3.751,
+        "p100": 3.751
+      },
+      "writer_samples": 5,
+      "begin_immediate_ns": {
+        "p50": 5900,
+        "p95": 6100,
+        "p100": 6100
+      },
+      "gateway_states": {
+        "completed": 5
+      },
+      "physical_attempts": 5,
+      "blocked_before_transport": 0,
+      "logical_count": 4
+    },
+    "reword-five-modern-away": {
+      "by_currency": {
+        "USD": {
+          "calls": 9,
+          "states": {
+            "received": 9
+          },
+          "provider_times_ms": {
+            "p50": 2482,
+            "p95": 3165,
+            "p100": 3165
+          },
+          "known_upper": 0.00197253,
+          "with_holds": 0.00197253,
+          "pending_or_unknown": 0.0,
+          "prompt": 19603,
+          "cached": 9303,
+          "output": 1184
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.78,
+        "p95": 4.526,
+        "p100": 4.526
+      },
+      "writer_samples": 9,
+      "begin_immediate_ns": {
+        "p50": 7700,
+        "p95": 9700,
+        "p100": 9700
+      },
+      "gateway_states": {
+        "completed": 9
+      },
+      "physical_attempts": 9,
+      "blocked_before_transport": 0,
+      "logical_count": 8
+    },
+    "reword-month-gensokyo-away": {
+      "by_currency": {
+        "USD": {
+          "calls": 5,
+          "states": {
+            "received": 5
+          },
+          "provider_times_ms": {
+            "p50": 2312,
+            "p95": 2973,
+            "p100": 2973
+          },
+          "known_upper": 0.000969895,
+          "with_holds": 0.000969895,
+          "pending_or_unknown": 0.0,
+          "prompt": 13790,
+          "cached": 7877,
+          "output": 304
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 4.439,
+        "p95": 4.626,
+        "p100": 4.626
+      },
+      "writer_samples": 5,
+      "begin_immediate_ns": {
+        "p50": 6200,
+        "p95": 16700,
+        "p100": 16700
+      },
+      "gateway_states": {
+        "completed": 5
+      },
+      "physical_attempts": 5,
+      "blocked_before_transport": 0,
+      "logical_count": 4
+    },
+    "reword3-five-modern-away": {
+      "by_currency": {
+        "USD": {
+          "calls": 9,
+          "states": {
+            "received": 9
+          },
+          "provider_times_ms": {
+            "p50": 2666,
+            "p95": 3663,
+            "p100": 3663
+          },
+          "known_upper": 0.001950385,
+          "with_holds": 0.001950385,
+          "pending_or_unknown": 0.0,
+          "prompt": 19446,
+          "cached": 9851,
+          "output": 1305
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.769,
+        "p95": 4.207,
+        "p100": 4.207
+      },
+      "writer_samples": 9,
+      "begin_immediate_ns": {
+        "p50": 6300,
+        "p95": 8500,
+        "p100": 8500
+      },
+      "gateway_states": {
+        "completed": 9
+      },
+      "physical_attempts": 9,
+      "blocked_before_transport": 0,
+      "logical_count": 8
+    },
+    "reword3-month-gensokyo-away": {
+      "by_currency": {
+        "USD": {
+          "calls": 4,
+          "states": {
+            "received": 4
+          },
+          "provider_times_ms": {
+            "p50": 2080,
+            "p95": 2508,
+            "p100": 2508
+          },
+          "known_upper": 0.000483765,
+          "with_holds": 0.000483765,
+          "pending_or_unknown": 0.0,
+          "prompt": 8357,
+          "cached": 5964,
+          "output": 250
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 4.176,
+        "p95": 4.749,
+        "p100": 4.749
+      },
+      "writer_samples": 4,
+      "begin_immediate_ns": {
+        "p50": 6100,
+        "p95": 12200,
+        "p100": 12200
+      },
+      "gateway_states": {
+        "completed": 4
+      },
+      "physical_attempts": 4,
+      "blocked_before_transport": 0,
+      "logical_count": 4
+    },
+    "reword4-five-modern-away": {
+      "by_currency": {
+        "USD": {
+          "calls": 9,
+          "states": {
+            "received": 9
+          },
+          "provider_times_ms": {
+            "p50": 2538,
+            "p95": 3344,
+            "p100": 3344
+          },
+          "known_upper": 0.001785655,
+          "with_holds": 0.001785655,
+          "pending_or_unknown": 0.0,
+          "prompt": 19697,
+          "cached": 11578,
+          "output": 1310
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 4.452,
+        "p95": 6.016,
+        "p100": 6.016
+      },
+      "writer_samples": 9,
+      "begin_immediate_ns": {
+        "p50": 9200,
+        "p95": 11800,
+        "p100": 11800
+      },
+      "gateway_states": {
+        "completed": 9
+      },
+      "physical_attempts": 9,
+      "blocked_before_transport": 0,
+      "logical_count": 8
+    },
+    "reword5-five-modern-away": {
+      "by_currency": {
+        "USD": {
+          "calls": 9,
+          "states": {
+            "received": 9
+          },
+          "provider_times_ms": {
+            "p50": 2575,
+            "p95": 4226,
+            "p100": 4226
+          },
+          "known_upper": 0.001858905,
+          "with_holds": 0.001858905,
+          "pending_or_unknown": 0.0,
+          "prompt": 19723,
+          "cached": 11578,
+          "output": 1450
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 4.414,
+        "p95": 4.788,
+        "p100": 4.788
+      },
+      "writer_samples": 9,
+      "begin_immediate_ns": {
+        "p50": 7900,
+        "p95": 13400,
+        "p100": 13400
+      },
+      "gateway_states": {
+        "completed": 9
+      },
+      "physical_attempts": 9,
+      "blocked_before_transport": 0,
+      "logical_count": 8
+    },
+    "reword6-five-modern-away": {
+      "by_currency": {
+        "USD": {
+          "calls": 5,
+          "states": {
+            "received": 5
+          },
+          "provider_times_ms": {
+            "p50": 2481,
+            "p95": 3711,
+            "p100": 3711
+          },
+          "known_upper": 0.002238,
+          "with_holds": 0.002238,
+          "pending_or_unknown": 0.0,
+          "prompt": 15304,
+          "cached": 0,
+          "output": 650
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.581,
+        "p95": 4.158,
+        "p100": 4.158
+      },
+      "writer_samples": 5,
+      "begin_immediate_ns": {
+        "p50": 6000,
+        "p95": 13200,
+        "p100": 13200
+      },
+      "gateway_states": {
+        "completed": 5
+      },
+      "physical_attempts": 5,
+      "blocked_before_transport": 0,
+      "logical_count": 4
+    },
+    "month-gensokyo-away": {
+      "by_currency": {
+        "CNY": {
+          "calls": 327,
+          "states": {
+            "received": 326,
+            "not_connected": 1
+          },
+          "provider_times_ms": {
+            "p50": 3457,
+            "p95": 8147,
+            "p100": 18799
+          },
+          "known_upper": 5.576462,
+          "with_holds": 5.576462,
+          "pending_or_unknown": 0.0,
+          "prompt": 2430551,
+          "cached": 1195008,
+          "output": 89420
+        },
+        "USD": {
+          "calls": 45,
+          "states": {
+            "received": 45
+          },
+          "provider_times_ms": {
+            "p50": 2025,
+            "p95": 3076,
+            "p100": 5591
+          },
+          "known_upper": 0.00501855,
+          "with_holds": 0.00501855,
+          "pending_or_unknown": 0.0,
+          "prompt": 39160,
+          "cached": 16996,
+          "output": 1423
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 4.632,
+        "p95": 7.161,
+        "p100": 58.593
+      },
+      "writer_samples": 0,
+      "begin_immediate_ns": {},
+      "gateway_states": {
+        "completed": 371,
+        "not_sent": 1
+      },
+      "physical_attempts": 372,
+      "blocked_before_transport": 0,
+      "logical_count": 370
+    },
+    "month-gensokyo-stay": {
+      "by_currency": {
+        "CNY": {
+          "calls": 356,
+          "states": {
+            "received": 352,
+            "not_connected": 3,
+            "unknown": 1
+          },
+          "provider_times_ms": {
+            "p50": 3327,
+            "p95": 8167,
+            "p100": 20642
+          },
+          "known_upper": 6.199806,
+          "with_holds": 8.424382,
+          "pending_or_unknown": 2.224576,
+          "prompt": 2735447,
+          "cached": 1262592,
+          "output": 91114
+        },
+        "USD": {
+          "calls": 63,
+          "states": {
+            "received": 62,
+            "not_connected": 1
+          },
+          "provider_times_ms": {
+            "p50": 2136,
+            "p95": 3971,
+            "p100": 7646
+          },
+          "known_upper": 0.014384725,
+          "with_holds": 0.014384725,
+          "pending_or_unknown": 0.0,
+          "prompt": 106126,
+          "cached": 23189,
+          "output": 4296
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 4.595,
+        "p95": 7.637,
+        "p100": 365.736
+      },
+      "writer_samples": 0,
+      "begin_immediate_ns": {},
+      "gateway_states": {
+        "completed": 414,
+        "not_sent": 4,
+        "unknown": 1
+      },
+      "physical_attempts": 419,
+      "blocked_before_transport": 0,
+      "logical_count": 416
+    },
+    "month-modern-away": {
+      "by_currency": {
+        "CNY": {
+          "calls": 11,
+          "states": {
+            "received": 11
+          },
+          "provider_times_ms": {
+            "p50": 4474,
+            "p95": 6347,
+            "p100": 6347
+          },
+          "known_upper": 0.19288,
+          "with_holds": 0.19288,
+          "pending_or_unknown": 0.0,
+          "prompt": 73860,
+          "cached": 53504,
+          "output": 5645
+        },
+        "USD": {
+          "calls": 3854,
+          "states": {
+            "received": 3837,
+            "not_connected": 16,
+            "pending": 1
+          },
+          "provider_times_ms": {
+            "p50": 2572,
+            "p95": 4284,
+            "p100": 10534
+          },
+          "known_upper": 2.59114593,
+          "with_holds": 2.86844993,
+          "pending_or_unknown": 0.277304,
+          "prompt": 23754135,
+          "cached": 5290306,
+          "output": 311899
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 4.761,
+        "p95": 96.152,
+        "p100": 1095.732
+      },
+      "writer_samples": 2572,
+      "begin_immediate_ns": {
+        "p50": 6100,
+        "p95": 10200,
+        "p100": 131000
+      },
+      "gateway_states": {
+        "completed": 3848,
+        "not_sent": 16,
+        "unknown": 2
+      },
+      "physical_attempts": 3865,
+      "blocked_before_transport": 1,
+      "logical_count": 3863
+    },
+    "month-modern-stay": {
+      "by_currency": {
+        "CNY": {
+          "calls": 8,
+          "states": {
+            "received": 8
+          },
+          "provider_times_ms": {
+            "p50": 4217,
+            "p95": 6438,
+            "p100": 6438
+          },
+          "known_upper": 0.137466,
+          "with_holds": 0.137466,
+          "pending_or_unknown": 0.0,
+          "prompt": 53641,
+          "cached": 39680,
+          "output": 3773
+        },
+        "USD": {
+          "calls": 3875,
+          "states": {
+            "received": 3849,
+            "not_connected": 25,
+            "pending": 1
+          },
+          "provider_times_ms": {
+            "p50": 2625,
+            "p95": 4301,
+            "p100": 9733
+          },
+          "known_upper": 2.771003305,
+          "with_holds": 3.046771305,
+          "pending_or_unknown": 0.275768,
+          "prompt": 23684508,
+          "cached": 4384620,
+          "output": 315492
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 4.772,
+        "p95": 77.813,
+        "p100": 1385.693
+      },
+      "writer_samples": 2496,
+      "begin_immediate_ns": {
+        "p50": 6100,
+        "p95": 10800,
+        "p100": 60400
+      },
+      "gateway_states": {
+        "completed": 3857,
+        "not_sent": 25,
+        "unknown": 2
+      },
+      "physical_attempts": 3883,
+      "blocked_before_transport": 1,
+      "logical_count": 3881
+    },
+    "scope-five-modern-stay": {
+      "by_currency": {
+        "USD": {
+          "calls": 15,
+          "states": {
+            "received": 15
+          },
+          "provider_times_ms": {
+            "p50": 2391,
+            "p95": 3214,
+            "p100": 3214
+          },
+          "known_upper": 0.004751875,
+          "with_holds": 0.004751875,
+          "pending_or_unknown": 0.0,
+          "prompt": 35703,
+          "cached": 22594,
+          "output": 1908
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.745,
+        "p95": 5.034,
+        "p100": 5.034
+      },
+      "writer_samples": 0,
+      "begin_immediate_ns": {},
+      "gateway_states": {
+        "completed": 15
+      },
+      "physical_attempts": 15,
+      "blocked_before_transport": 0,
+      "logical_count": 13
+    },
+    "verify-five-modern-stay": {
+      "by_currency": {
+        "USD": {
+          "calls": 17,
+          "states": {
+            "received": 17
+          },
+          "provider_times_ms": {
+            "p50": 2301,
+            "p95": 3150,
+            "p100": 3150
+          },
+          "known_upper": 0.004980375,
+          "with_holds": 0.004980375,
+          "pending_or_unknown": 0.0,
+          "prompt": 36992,
+          "cached": 20919,
+          "output": 2041
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 4.313,
+        "p95": 5.362,
+        "p100": 5.362
+      },
+      "writer_samples": 0,
+      "begin_immediate_ns": {},
+      "gateway_states": {
+        "completed": 17
+      },
+      "physical_attempts": 17,
+      "blocked_before_transport": 0,
+      "logical_count": 15
+    },
+    "voice-five-modern-stay": {
+      "by_currency": {
+        "USD": {
+          "calls": 12,
+          "states": {
+            "received": 12
+          },
+          "provider_times_ms": {
+            "p50": 2564,
+            "p95": 3323,
+            "p100": 3323
+          },
+          "known_upper": 0.0043522,
+          "with_holds": 0.0043522,
+          "pending_or_unknown": 0.0,
+          "prompt": 32510,
+          "cached": 20523,
+          "output": 1808
+        }
+      },
+      "store_reserve_ms": {
+        "p50": 3.844,
+        "p95": 5.278,
+        "p100": 5.278
+      },
+      "writer_samples": 0,
+      "begin_immediate_ns": {},
+      "gateway_states": {
+        "completed": 12
+      },
+      "physical_attempts": 12,
+      "blocked_before_transport": 0,
+      "logical_count": 10
+    }
+  },
+  "attempts": 8874,
+  "physical": 8871,
+  "gateways": 8874,
+  "failed_preflight": 3,
+  "currencies": {
+    "CNY": {
+      "count": 719,
+      "held": 16708390000,
+      "states": {
+        "received": 713,
+        "unknown": 2,
+        "not_connected": 4
+      },
+      "receipts_upper": 12259238000,
+      "unknown_or_pending": 4449152000,
+      "attempt_ms": {
+        "p50": 3424,
+        "p95": 7955,
+        "p100": 20642
+      },
+      "store_reserve_ms": {
+        "p50": 4.631,
+        "p95": 7.21,
+        "p100": 365.736
+      },
+      "begin_immediate_ns": {},
+      "writer_samples": 0,
+      "retry_index": {
+        "1": 719
+      }
+    },
+    "USD": {
+      "count": 8152,
+      "held": 6028549490,
+      "states": {
+        "received": 8107,
+        "not_connected": 43,
+        "pending": 2
+      },
+      "receipts_upper": 5475477490,
+      "unknown_or_pending": 553072000,
+      "attempt_ms": {
+        "p50": 2540,
+        "p95": 4281,
+        "p100": 10534
+      },
+      "store_reserve_ms": {
+        "p50": 4.731,
+        "p95": 86.892,
+        "p100": 1385.693
+      },
+      "begin_immediate_ns": {
+        "p50": 6100,
+        "p95": 10600,
+        "p100": 131000
+      },
+      "writer_samples": 5218,
+      "retry_index": {
+        "1": 8152
+      }
+    }
+  },
+  "files": [
+    "attempts/chunk-01.csv",
+    "attempts/chunk-02.csv",
+    "attempts/chunk-03.csv",
+    "attempts/chunk-04.csv",
+    "attempts/chunk-05.csv",
+    "attempts/chunk-06.csv",
+    "attempts/chunk-07.csv",
+    "attempts/chunk-08.csv",
+    "attempts/chunk-09.csv",
+    "attempts/chunk-10.csv",
+    "attempts/chunk-11.csv",
+    "attempts/chunk-12.csv",
+    "attempts/chunk-13.csv",
+    "attempts/chunk-14.csv",
+    "attempts/chunk-15.csv",
+    "attempts/chunk-16.csv",
+    "attempts/chunk-17.csv",
+    "attempts/chunk-18.csv"
+  ]
+}

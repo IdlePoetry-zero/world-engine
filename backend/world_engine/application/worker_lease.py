@@ -5,6 +5,18 @@ import traceback
 import time
 
 
+def verified_worker_reader(repository):
+    """Select the private checked projection for a read-only built-in host.
+
+    Only a concrete repository with an explicit borrowing contract opts in.
+    The host serializes the prompt locally and never hands the graph to a
+    provider. External capability callbacks still require a detached copy.
+    """
+    if callable(vars(type(repository)).get("borrow_simulation_input")):
+        return repository.borrow_simulation_input
+    return repository.read_world
+
+
 async def resolve_under_lease(lease, decision, resolve, renew, *, seconds=120):
     task = asyncio.create_task(resolve(lease, decision))
     try:

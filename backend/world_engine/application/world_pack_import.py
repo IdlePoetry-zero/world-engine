@@ -15,6 +15,7 @@ from world_engine.domain.living_world_profiles import LivingWorldProfile
 from world_engine.domain.models import AccessScope, NewWorld, WorldState
 from world_engine.domain.npc_plan_review import (
     NPC_PLAN_REVIEW_HANDLER_ID,
+    NPC_STANDING_REVIEW_POLICY,
     npc_plan_review_schedule_id,
     validate_npc_plan_review_schedule,
 )
@@ -327,6 +328,10 @@ class WorldPackApplication:
         metadata["world_pack_archive_sha256"] = digest
         try:
             state = _bind_npc_review_schedules(initial, world_id).model_copy(update={"metadata": metadata})
+            if state.metadata.get(NPC_STANDING_REVIEW_POLICY) is True:
+                from world_engine.content.npc_autonomy_opening import add_standing_npc_reviews
+
+                state = add_standing_npc_reviews(state, world_id=world_id, authored_opening=True)
             if enable_living_world_v2:
                 from world_engine.content.living_world_presets import attach_living_world_v2
 

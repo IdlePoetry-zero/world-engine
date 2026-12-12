@@ -1,0 +1,41 @@
+[
+  {
+    "line": "stay",
+    "seq": 1031,
+    "previous_head": 1028,
+    "state_hash": "f12ecc7af024903210dc2da181c17deea085b25aeefe7c6df3cf3a067bf6e1a6",
+    "tick": 345601,
+    "outcomes": [
+      {
+        "logical": "ea139cc6b04644fc68f63ebb",
+        "status": "invalid",
+        "reason": "invalid_npc_plan_steps",
+        "first_step": null,
+        "proposals": []
+      }
+    ]
+  },
+  {
+    "line": "away",
+    "seq": 1014,
+    "previous_head": 1013,
+    "state_hash": "c3576a1a56deef518dbad3e922afff00dd28df2f869baf053313bc7c7114506c",
+    "tick": 345601,
+    "outcomes": [
+      {
+        "logical": "140f264d7c7dfb1ef5731a60",
+        "status": "invalid",
+        "reason": "invalid_npc_plan_steps",
+        "first_step": null,
+        "proposals": []
+      },
+      {
+        "logical": "62741857010fc81d97249c13",
+        "status": "invalid",
+        "reason": "invalid_npc_plan_steps",
+        "first_step": null,
+        "proposals": []
+      }
+    ]
+  }
+]

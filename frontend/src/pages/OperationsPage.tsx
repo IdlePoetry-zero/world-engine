@@ -1,3 +1,4 @@
+import { PricePreview } from '../components/PricePreview'
 import { useCallback, useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
 import { api, ApiError, type CallRecord, type ModelInfo, type ModelRoute, type ModelRouteTarget, type Provider, type ProviderCredentialStatus, type ProviderDraft, type Settings } from '../api/client'
@@ -369,7 +370,11 @@ function PhysicalAttemptsPanel() {
         <td><span className={`call-status ${item.status === 'completed' ? 'call-status-success' : item.status === 'unknown' ? 'call-status-unknown' : item.status === 'not_sent' ? 'call-status-quiet' : 'call-status-error'}`}>{attemptStatusLabel(item.status)}</span><small>{item.possibly_billed === true ? '可能已计费' : item.possibly_billed === false ? '确认未计费' : '计费状态未知'}</small></td>
         <td><strong>{item.cost?.amount != null ? `${item.cost.amount} ${item.cost.currency ?? ''} · ${item.cost.state ?? '费用'}` : item.reservation?.amount != null ? `预留 ${item.reservation.amount} ${item.reservation.currency ?? ''}` : '费用未知'}</strong><small>{item.reservation_state ?? '未返回预留状态'}</small></td>
         <td className="call-metrics-cell"><strong>输入 {formatTokenCount(item.usage?.input_tokens == null ? undefined : Number(item.usage.input_tokens))} · 输出 {formatTokenCount(item.usage?.output_tokens == null ? undefined : Number(item.usage.output_tokens))}</strong><small>合计 {formatTokenCount(item.usage?.total_tokens == null ? undefined : Number(item.usage.total_tokens))} tokens</small><details className="trace-details"><summary>关联标识</summary><pre>{JSON.stringify({ correlation_id: item.correlation_id, parent_trace: item.parent_trace, ended_at: item.ended_at }, null, 2)}</pre></details></td>
-        <td>{item.status === 'unknown' ? <button type="button" className="button button-secondary button-small" onClick={() => setReconcileTarget(item)}>核对计费</button> : <span>—</span>}</td>
+        <td>{item.reconciliation_eligibility?.eligible
+          ? <button type="button" className="button button-secondary button-small" onClick={() => setReconcileTarget(item)}>核对计费</button>
+          : item.reconciliation_eligibility?.message
+            ? <small title={item.reconciliation_eligibility.reason ?? undefined}>{item.reconciliation_eligibility.message}</small>
+            : <span>—</span>}</td>
       </tr>)}</tbody></table></div>
       <div className="call-pagination">{error && <span className="call-page-error" role="alert">下一页读取失败：{error}</span>}<span>已读取 {items.length} 次尝试</span><button className="button button-secondary button-small" onClick={() => void loadMore()} disabled={!nextCursor || loading}>{loading ? '正在读取…' : '读取更多'}</button></div>
     </>}
@@ -402,7 +407,7 @@ function ReconcileAttemptDialog({ attempt, onClose, onSaved }: { attempt: Physic
     <section className="dialog reconcile-attempt-dialog" role="dialog" aria-modal="true" aria-labelledby="reconcile-attempt-title">
       <div className="dialog-topline"><span className="eyebrow">账单核对</span><button type="button" className="icon-button" aria-label="关闭" onClick={onClose} disabled={saving}><Icon name="close" /></button></div>
       <h2 id="reconcile-attempt-title">核对物理发送尝试</h2>
-      <p>尝试 {attempt.attempt_id.slice(0, 12)} 的供应商结果未知。核对后会更新预留和严格预算余额。</p>
+      <p>尝试 {attempt.attempt_id.slice(0, 12)} 的费用仍待核对。核对后会更新预留和严格预算余额。</p>
       <form onSubmit={(event) => void submit(event)}>
         <label>核对结果<select value={status} disabled={saving} onChange={(event) => { setStatus(event.target.value as typeof status); setConfirmed(false) }}>
           <option value="billed">供应商已计费</option><option value="not_billed">确认未计费</option>
@@ -461,7 +466,7 @@ function RoutesPage({ settings, providers, models, loading, saving, onChange }: 
     }}><span /></button>
   </div>}
   <BudgetSettings settings={settings} saving={saving} onChange={onChange} />
-  <CloudRouteDetails destinations={cloudDestinations(settings, providers)} /><div className="routes-list">{routeEntries.map(([role, route]) => {
+  <PricePreview revision={JSON.stringify([settings.routes, settings.budget, providers, saving])} /><CloudRouteDetails destinations={cloudDestinations(settings, providers)} /><div className="routes-list">{routeEntries.map(([role, route]) => {
     const isInheritedReviewer = role === 'npc_plan_review' && !Object.prototype.hasOwnProperty.call(settings.routes, role)
     const supportsOutputTokenLimit = role !== 'embedding' && (role !== 'npc_plan_review' || Boolean(route.provider_id))
     const routeModels = models[route.provider_id ?? ''] ?? []

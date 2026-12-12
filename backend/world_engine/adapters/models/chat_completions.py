@@ -85,6 +85,15 @@ class ChatCompletionsAdapter(ProviderAdapter):
                     "deep": "high",
                     "exhaustive": "max",
                 }[request.profile.depth.value]
+        elif (self.kind is ProviderKind.OPENAI_COMPATIBLE
+              and config.base_url.rstrip("/") == "https://api.openai.com/v1"
+              and model == "gpt-6-luna"):
+            if "max_tokens" in payload:
+                payload["max_completion_tokens"] = payload.pop("max_tokens")
+            payload["reasoning_effort"] = {
+                "standard": "none" if request.profile.speed.value == "fast" else "low",
+                "deep": "medium", "exhaustive": "high",
+            }[request.profile.depth.value]
         elif request.temperature is not None:
             payload["temperature"] = request.temperature
         if stream and caps.state(Capability.USAGE_REPORTING) is CapabilityState.SUPPORTED:

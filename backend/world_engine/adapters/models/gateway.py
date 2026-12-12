@@ -126,6 +126,7 @@ class ModelGateway:
         )
         raw: RawModelResult | None = None
         final_error: ProviderError | None = None
+        final_end_reason = "provider_error"
         retry_wait_seconds = 0.0
         for attempt_number in range(1, config.max_retries + 2):
             request = replace(request, data_policy=request.current_data_policy())
@@ -141,6 +142,25 @@ class ModelGateway:
                 request.reserve_attempt(attempt_id, config, request, attempt_number)
             attempt_started_at = utc_now()
             attempt_started_clock = time.perf_counter()
+            # Reservation can synchronously wait on SQLite's write lock. Reuse
+            # the absolute request deadline after that wait, immediately before
+            # crossing the provider transport boundary.
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0:
+                attempt = self._deadline_expired_attempt(
+                    request, attempt_number, attempt_id, attempt_started_at, attempt_started_clock,
+                )
+                attempts.append(attempt)
+                if request.record_attempt is not None:
+                    request.record_attempt(config, request, attempt)
+                final_error = ProviderError(
+                    ProviderErrorCode.TIMEOUT,
+                    "Model call deadline expired before provider send",
+                    retryable=False,
+                    possibly_billed=any(item.possibly_billed is not False for item in attempts),
+                )
+                final_end_reason = "deadline_exceeded_before_send"
+                break
             try:
                 raw = await asyncio.wait_for(adapter.generate_once(config, request, model), timeout=remaining)
                 attempt_ended_at = utc_now()
@@ -225,7 +245,7 @@ class ModelGateway:
 
         if raw is None:
             assert final_error is not None
-            trace = self._trace(config, request, model=model, started_at=started_at, attempts=attempts, usage=ProviderUsage(), error=final_error, end_reason="provider_error", retry_wait_seconds=retry_wait_seconds)
+            trace = self._trace(config, request, model=model, started_at=started_at, attempts=attempts, usage=ProviderUsage(), error=final_error, end_reason=final_end_reason, retry_wait_seconds=retry_wait_seconds)
             final_error.call_trace = trace
             raise final_error
 
@@ -300,6 +320,7 @@ class ModelGateway:
         final_reason: FinishReason | None = None
         final_error: ProviderError | None = None
         completed = False
+        final_end_reason = "stream_failed"
         retry_wait_seconds = 0.0
 
         for attempt_number in range(1, config.max_retries + 2):
@@ -316,6 +337,22 @@ class ModelGateway:
                 request.reserve_attempt(attempt_id, config, request, attempt_number)
             attempt_started_at = utc_now()
             attempt_started_clock = time.perf_counter()
+            remaining = deadline - time.perf_counter()
+            if remaining <= 0:
+                attempt = self._deadline_expired_attempt(
+                    request, attempt_number, attempt_id, attempt_started_at, attempt_started_clock,
+                )
+                attempts.append(attempt)
+                if request.record_attempt is not None:
+                    request.record_attempt(config, request, attempt)
+                final_error = ProviderError(
+                    ProviderErrorCode.TIMEOUT,
+                    "Model stream deadline expired before provider send",
+                    retryable=False,
+                    possibly_billed=any(item.possibly_billed is not False for item in attempts),
+                )
+                final_end_reason = "deadline_exceeded_before_send"
+                break
             saw_event = False
             try:
                 async with asyncio.timeout(remaining):
@@ -448,7 +485,7 @@ class ModelGateway:
             error = final_error or ProviderError(ProviderErrorCode.TRUNCATED, "Provider stream did not complete", possibly_billed=True)
             error.call_trace = self._trace(
                 config, request, model=model, started_at=started_at, attempts=attempts,
-                usage=usage, error=error, end_reason="stream_failed", first_token_seconds=first_token_seconds, retry_wait_seconds=retry_wait_seconds,
+                usage=usage, error=error, end_reason=final_end_reason, first_token_seconds=first_token_seconds, retry_wait_seconds=retry_wait_seconds,
             )
             raise error
 
@@ -506,6 +543,26 @@ class ModelGateway:
             finish_reason=raw.finish_reason,
             result=result,
             provisional=False,
+        )
+
+    @staticmethod
+    def _deadline_expired_attempt(
+        request: ModelRequest, attempt_number: int, attempt_id: str,
+        started_at: datetime, started_clock: float,
+    ) -> AttemptRecord:
+        """Describe a reserved attempt that expired before any transport send."""
+        return AttemptRecord(
+            attempt_number=attempt_number,
+            started_at=started_at,
+            ended_at=utc_now(),
+            elapsed_seconds=max(0.0, time.perf_counter() - started_clock),
+            outcome="not_sent",
+            retryable=False,
+            possibly_billed=False,
+            usage=ProviderUsage(),
+            error_code=ProviderErrorCode.TIMEOUT.value,
+            attempt_id=attempt_id,
+            route_reason=request.route_reason,
         )
 
     def _adapter(self, config: ProviderConfig) -> ProviderAdapter:
@@ -605,6 +662,12 @@ class ModelGateway:
                                         first["type"]) from None
         return parsed, {"requested": True, "valid": True, "schema_ref": request.schema_ref, "validator": "jsonschema"}
 
+    def price_info(self, config: ProviderConfig, model: str, at: datetime):
+        preview = getattr(self._price_resolver, "preview", None)
+        if preview is not None and (config.provider_id, model) not in self._prices:
+            return preview(config, model, at)
+        return None
+
     def _price(self, config: ProviderConfig, model: str, at: datetime) -> PriceVersion | None:
         price = self._prices.get((config.provider_id, model))
         if price is None and self._price_resolver is not None:
@@ -619,10 +682,12 @@ class ModelGateway:
         """Estimate a per-send ceiling across price cards registered for this provider."""
         model = request.model or config.default_model or "unknown"
         attempted_at = at or utc_now()
-        price = self._price(config, model, attempted_at)
+        info = self.price_info(config, model, attempted_at)
+        price = info.price if info is not None else self._price(config, model, attempted_at)
         if request.profile.max_output_tokens is None or price is None:
             return CostRecord()
-        prices = {model: price}
+        # Reserve peak/tier rates even if admission crosses a price boundary.
+        prices = {model: info.ceiling if info is not None and info.ceiling is not None else price}
         # Explicit price cards are the enumerable set of aliases known to this
         # gateway. Keep the requested model usable when unrelated cards use
         # another currency or have incomplete billing fields. An unrecognized
@@ -660,7 +725,11 @@ class ModelGateway:
         model_for_price = reported_model or requested_model
         # If a provider changed the model behind an alias, do not apply a stale
         # requested-model price card to the unknown actual model.
-        price = self._price(config, model_for_price, attempt_started_at)
+        info = self.price_info(config, model_for_price, attempt_started_at)
+        price = info.price if info is not None else self._price(config, model_for_price, attempt_started_at)
+        if (info is not None and info.long_input_threshold is not None
+                and usage.input_tokens is not None and usage.input_tokens > info.long_input_threshold):
+            price = info.ceiling
         return estimate_cost(usage, price)
 
     def _trace(

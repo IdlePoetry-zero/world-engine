@@ -10,13 +10,13 @@ permissions:
 
 jobs:
   backend:
-    name: Backend (${{ matrix.suite }})
+    name: Backend (${{ matrix.shard }}/8, zero-based)
     runs-on: windows-2025
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        suite: [Rules, SQLite]
+        shard: [0, 1, 2, 3, 4, 5, 6, 7]
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
       - uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7
@@ -28,7 +28,13 @@ jobs:
           uv python install 3.13.18 --install-dir .runtime/python --no-bin --no-registry
           uv venv .runtime/venv313 --python .runtime/python/cpython-3.13.18-windows-x86_64-none/python.exe
           uv pip install --python .runtime/venv313/Scripts/python.exe -r requirements.lock.txt -e .
-      - run: ./scripts/check-engine.ps1 -Suite ${{ matrix.suite }}
+      - name: Run complete backend partition and report slow tests
+        run: |
+          .runtime/venv313/Scripts/python.exe -u -X utf8 scripts/pytest-shards.py --count 8 --index ${{ matrix.shard }}
+      - name: Report collection fingerprint and selection
+        if: always()
+        run: |
+          Get-Content -LiteralPath .runtime/ci/shard-${{ matrix.shard }}.json
 
   portable:
     name: Portable contracts and native credential routing (${{ matrix.os }})
@@ -73,3 +79,7 @@ jobs:
           uv venv --python 3.13.18
           uv pip install -r requirements.lock.txt -e . playwright==1.65.3
           .venv/Scripts/python.exe -X utf8 scripts/check-play-recovery.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .venv/Scripts/python.exe -X utf8 scripts/check-price-recovery.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          .venv/Scripts/python.exe -X utf8 scripts/check-branch-drafts.py

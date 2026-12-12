@@ -31,8 +31,17 @@ _MAX_RUNS = 1_000_000
 NPC_FAILURE_REVIEW_POLICY = "npc_failure_review_v1"
 NPC_GOAL_FOLLOWUP_REVIEW_POLICY = "npc_goal_followup_review_v1"
 NPC_STANDING_REVIEW_POLICY = "npc_standing_reviews_v1"
+NPC_REVIEW_DISPATCH_POLICY = "npc_review_dispatch_v1"
+NPC_REVIEW_NO_ACTIONABLE_OPPORTUNITY_REASON = "npc_review_no_actionable_opportunity"
 NPC_RECURRENT_ARRIVAL_REVIEW_POLICY = "npc_recurrent_arrival_reviews_v1"
 NPC_GOAL_CHOICE_IGNITION_POLICY = "npc_goal_choice_ignition_v1"
+_DEFAULT_NPC_REVIEW_DISPATCH_CONFIG = {
+    "version": 1,
+    "first_review_days": 7,
+    "ordinary_interval_days": 14,
+    "important_interval_days": 7,
+    "no_candidate_fallback_every": 2,
+}
 NPC_GOAL_MILESTONE_POLICY = "npc_goal_milestones_v1"
 NPC_CURRENT_RESPONSE_SCHEDULE_POLICY = "npc_current_response_schedule_v1"
 NPC_SOCIAL_REQUEST_REVIEW_NAMESPACE = "npc.social_request_response_review.v1"
@@ -48,6 +57,10 @@ NPC_MODEL_OUTPUT_DEFER_REASONS = frozenset({
 })
 _AUTOMATIC_REVIEW_RUN_LIMIT = 13
 _PROVIDER_RETRY_DELAY_TICKS = 3_600
+NPC_SOCIAL_RESPONSE_RETRY_POLICY = "npc_social_response_retry_v1"
+NPC_SOCIAL_RESPONSE_RETRY_EXHAUSTED_REASON = "npc_social_response_retry_exhausted"
+_DEFAULT_SOCIAL_RESPONSE_MAX_RETRIES = 2
+_MAX_SOCIAL_RESPONSE_RETRIES = 4
 
 NpcPlanningRejection = Literal[
     "invalid_state_version",
@@ -69,8 +82,57 @@ NpcPlanningRejection = Literal[
     "npc_plan_semantic_unavailable",
 ]
 NPC_PLANNING_REJECTIONS = frozenset(get_args(NpcPlanningRejection))
-NpcPlanningPolicyReason = Literal["npc_model_unavailable", "npc_review_no_known_goal"]
+NpcPlanningPolicyReason = Literal["npc_model_unavailable", "npc_review_no_known_goal", "npc_review_no_actionable_opportunity"]
 NPC_PLANNING_POLICY_REASONS = frozenset(get_args(NpcPlanningPolicyReason))
+
+
+def npc_review_dispatch_settings(state: WorldState) -> tuple[int, int, int, int] | None:
+    """Return the explicitly versioned low-cost NPC review policy.
+
+    Missing metadata preserves pre-v1 review and wake behavior in existing saves.
+    A fresh opening with standing reviews records a registered v1 configuration.
+    An explicit ``interval_days`` (or its ``review_interval_days`` alias) keeps
+    authority over both role classes; otherwise important and ordinary cadence
+    defaults are applied separately.
+    """
+    raw = state.metadata.get(NPC_REVIEW_DISPATCH_POLICY)
+    if raw is None or raw is False:
+        return None
+    if raw is True:
+        raw = _DEFAULT_NPC_REVIEW_DISPATCH_CONFIG
+    if not isinstance(raw, dict) or type(raw.get("version")) is not int or raw.get("version") != 1:
+        raise InvalidEvent("NPC review dispatch must use the registered v1 configuration.")
+    first_days = raw.get("first_review_days", _DEFAULT_NPC_REVIEW_DISPATCH_CONFIG["first_review_days"])
+    explicit_interval = raw.get("interval_days", raw.get("review_interval_days"))
+    ordinary_days = raw.get(
+        "ordinary_interval_days",
+        explicit_interval if explicit_interval is not None else _DEFAULT_NPC_REVIEW_DISPATCH_CONFIG["ordinary_interval_days"],
+    )
+    important_days = raw.get(
+        "important_interval_days",
+        explicit_interval if explicit_interval is not None else _DEFAULT_NPC_REVIEW_DISPATCH_CONFIG["important_interval_days"],
+    )
+    fallback_every = raw.get(
+        "no_candidate_fallback_every",
+        _DEFAULT_NPC_REVIEW_DISPATCH_CONFIG["no_candidate_fallback_every"],
+    )
+    allowed = {
+        "version", "first_review_days", "interval_days", "review_interval_days",
+        "ordinary_interval_days", "important_interval_days", "no_candidate_fallback_every",
+    }
+    if (type(first_days) is not int or not 1 <= first_days <= 30
+            or type(ordinary_days) is not int or not 1 <= ordinary_days <= 30
+            or type(important_days) is not int or not 1 <= important_days <= 30
+            or type(fallback_every) is not int or not 1 <= fallback_every <= 12
+            or set(raw) - allowed):
+        raise InvalidEvent("NPC review dispatch settings are outside their registered v1 bounds.")
+    if "interval_days" in raw and "review_interval_days" in raw and raw["interval_days"] != raw["review_interval_days"]:
+        raise InvalidEvent("NPC review dispatch interval aliases must agree when both are declared.")
+    return first_days, ordinary_days, important_days, fallback_every
+
+
+def npc_review_dispatch_enabled(state: WorldState) -> bool:
+    return npc_review_dispatch_settings(state) is not None
 
 
 def npc_plan_review_schedule_id(namespace_id: UUID, actor_id: UUID) -> UUID:
@@ -95,6 +157,8 @@ def _npc_social_response_retry_not_before_tick(state: WorldState, request, names
         npc_social_response_recent_cancelled_plans,
     )
 
+    if request.technical_retry_exhausted:
+        return request.due_tick
     if state.metadata.get(NPC_REMOTE_SOCIAL_RESPONSE_POLICY) is not True:
         return None
     actor_id = request.response_owner_id
@@ -164,6 +228,105 @@ def _npc_social_response_retry_not_before_tick(state: WorldState, request, names
     return min(retry_tick, request.due_tick)
 
 
+def npc_social_response_retry_settings(state: WorldState) -> tuple[int, int]:
+    """Return the v1 bounded retry count and first backoff in world ticks.
+
+    Worlds may opt out with ``False`` or supply ``{"version": 1,
+    "max_retries": N, "initial_delay_ticks": N}``. Missing retry settings inherit
+    defaults only from the v1 review-dispatch marker; unmarked saves use zero
+    retries. No provider call is initiated by this policy itself.
+    """
+    raw = state.metadata.get(NPC_SOCIAL_RESPONSE_RETRY_POLICY)
+    default_delay = max(1, min(_PROVIDER_RETRY_DELAY_TICKS, state.calendar.day_seconds // 24))
+    if raw is None:
+        # Retry semantics are enabled only alongside the opt-in v1 dispatch
+        # policy. Historical worlds without it keep their recorded closure path.
+        if not npc_review_dispatch_enabled(state):
+            return 0, default_delay
+        return _DEFAULT_SOCIAL_RESPONSE_MAX_RETRIES, default_delay
+    if raw is True:
+        return _DEFAULT_SOCIAL_RESPONSE_MAX_RETRIES, default_delay
+    if raw is False:
+        return 0, default_delay
+    if not isinstance(raw, dict) or raw.get("version") != 1:
+        raise InvalidEvent("NPC social-response retry policy must use the registered v1 configuration.")
+    max_retries = raw.get("max_retries", _DEFAULT_SOCIAL_RESPONSE_MAX_RETRIES)
+    delay = raw.get("initial_delay_ticks", default_delay)
+    if (type(max_retries) is not int or not 0 <= max_retries <= _MAX_SOCIAL_RESPONSE_RETRIES
+            or type(delay) is not int or not 1 <= delay <= _MAX_TICK):
+        raise InvalidEvent("NPC social-response retry limits must be bounded positive world-clock values.")
+    if set(raw) - {"version", "max_retries", "initial_delay_ticks"}:
+        raise InvalidEvent("NPC social-response retry policy contains an unsupported setting.")
+    return max_retries, delay
+
+
+def build_npc_social_response_retry_review(
+    state: WorldState,
+    namespace_id: UUID,
+    completed_schedule: ScheduledEventRecord,
+) -> ScheduledEventRecord | None:
+    """Rearm a technical response failure without changing the private request.
+
+    Retries bind to the request's current revision, have an exponential but
+    bounded backoff, and never pass the request deadline. Once the budget or
+    remaining opportunity is exhausted, a local-only policy wake closes the
+    request at its deadline without another model call.
+    """
+    actor_id = validate_npc_plan_review_schedule(state, completed_schedule, namespace_id)
+    if completed_schedule.status not in {"completed", "queued"} or "social_request_id" not in completed_schedule.payload:
+        return None
+    try:
+        request_id = UUID(str(completed_schedule.payload["social_request_id"]))
+        request_revision = completed_schedule.payload["social_request_revision"]
+    except (KeyError, TypeError, ValueError):
+        return None
+    request = next((row for row in state.social_requests if row.request_id == request_id), None)
+    if (request is None or request.revision != request_revision
+            or request.response_owner_id != actor_id
+            or request.status not in {"pending", "countered", "deferred"}):
+        return None
+    retries, initial_delay = npc_social_response_retry_settings(state)
+    attempt_count = request.technical_retry_count + 1
+    next_tick = None
+    if (actor_id != state.player_id and state.entities[actor_id].status == "active"
+            and attempt_count <= retries):
+        from .social_requests import social_response_opportunity_tick
+
+        backoff = initial_delay * (1 << min(max(0, attempt_count - 1), 4))
+        try:
+            candidate = social_response_opportunity_tick(
+                state, actor_id, min(_MAX_TICK, state.current_tick + backoff),
+            )
+        except InvalidEvent:
+            candidate = _MAX_TICK
+        if candidate > state.current_tick and candidate <= request.due_tick:
+            next_tick = candidate
+    exhausted = next_tick is None
+    due_tick = next_tick if next_tick is not None else max(state.current_tick, request.due_tick)
+    if due_tick > _MAX_TICK:
+        return None
+    payload = {
+        "actor_id": str(actor_id),
+        "social_request_id": str(request.request_id),
+        "social_request_revision": request.revision,
+        "retry_policy_version": 1,
+        "retry_count": attempt_count,
+    }
+    if exhausted:
+        payload["retry_exhausted"] = True
+    completed_runs = completed_schedule.completed_runs
+    next_runs = completed_runs + 1
+    return completed_schedule.model_copy(update={
+        "revision": completed_schedule.revision + 1,
+        "status": "queued",
+        "due_tick": due_tick,
+        "repeat_ticks": completed_schedule.repeat_ticks or 1,
+        "max_runs": next_runs,
+        "completed_runs": completed_runs,
+        "payload": payload,
+    })
+
+
 def schedule_npc_social_request_response(
     state: WorldState, namespace_id: UUID, request,
 ) -> ScheduledEventRecord | None:
@@ -203,6 +366,13 @@ def schedule_npc_social_request_response(
         "actor_id": str(actor.id), "social_request_id": str(request.request_id),
         "social_request_revision": request.revision,
     }
+    if request.retry_policy_version is not None and request.technical_retry_count > 0:
+        payload.update({
+            "retry_policy_version": request.retry_policy_version,
+            "retry_count": request.technical_retry_count,
+        })
+        if request.technical_retry_exhausted:
+            payload["retry_exhausted"] = True
     existing = next((row for row in state.scheduled_events if row.id == schedule_id), None)
     if existing is None:
         return ScheduledEventRecord(
@@ -223,6 +393,17 @@ def schedule_npc_social_request_response(
         )
         if old_request_is_current:
             validate_npc_plan_review_schedule(state, existing, namespace_id)
+            if (existing.payload.get("retry_exhausted") is True
+                    and old_request.request_id == request.request_id
+                    and old_request.revision == request.revision):
+                return None
+            if (existing.payload.get("retry_policy_version") == 1
+                    and old_request.request_id == request.request_id
+                    and old_request.revision == request.revision):
+                return None if existing.payload == payload else existing.model_copy(update={
+                    "revision": existing.revision + 1, "due_tick": max(existing.due_tick, due_tick),
+                    "payload": payload,
+                })
             old_plan_block_reason = npc_social_response_plan_block_reason(
                 state, actor.id, old_request.request_id, old_revision,
             )
@@ -369,6 +550,8 @@ def wake_npc_social_response_after_scene_change(state: WorldState, moved_actor_i
         if schedule_index is None:
             continue
         scheduled = schedules[schedule_index]
+        if request.technical_retry_count and request.response_opportunity_tick is not None:
+            due_tick = max(due_tick, request.response_opportunity_tick)
         if scheduled.due_tick <= due_tick:
             continue
         schedules[schedule_index] = scheduled.model_copy(update={
@@ -499,6 +682,33 @@ def build_npc_plan_review_schedule(
         raise InvalidEvent("NPC plan review schedule configuration is invalid.") from exc
 
 
+def standing_arrival_reviews_enabled(state: WorldState) -> bool:
+    """New arrivals may join the standing pool only in autonomous worlds."""
+    return (
+        state.metadata.get(NPC_STANDING_REVIEW_POLICY) is True
+        and state.metadata.get(NPC_GOAL_CHOICE_IGNITION_POLICY) is True
+        and state.metadata.get(NPC_RECURRENT_ARRIVAL_REVIEW_POLICY, True) is True
+        and npc_review_dispatch_enabled(state)
+    )
+
+
+def first_standing_review_tick(state: WorldState, actor_id: UUID, first_days: int) -> int:
+    """Stagger fresh opportunities from admission, inside a real local window."""
+    day = state.calendar.day_seconds
+    phase = uuid5(actor_id, NPC_STANDING_REVIEW_POLICY).int
+    first_day = 1 + phase % (first_days - 1) if first_days > 1 else 0
+    offset = max(1, first_day * day + (8 + phase % 11) * day // 24)
+    candidate = state.current_tick + offset
+    # Use the final day's earlier window if the nominal hour would roll
+    # over the configured maximum. Never wake before admission.
+    deadline = min(_MAX_TICK, state.current_tick + first_days * day)
+    if candidate <= deadline:
+        permitted = npc_decision_window_tick(state, actor_id, candidate)
+        if permitted <= deadline:
+            return permitted
+    return npc_decision_window_tick(state, actor_id, max(state.current_tick + 1, deadline - day + 1))
+
+
 def build_npc_recurrent_arrival_review_schedule(
     state: WorldState,
     namespace_id: UUID,
@@ -507,12 +717,12 @@ def build_npc_recurrent_arrival_review_schedule(
 ) -> ScheduledEventRecord:
     """Enroll an arriving person in the opted-in, finite NPC review cadence.
 
-    Worlds without the explicit arrival-review policy retain the historical
-    one-shot arrival schedule. Social worlds use the existing two-week review
-    cadence; other worlds use the existing ninety-day cadence. The finite cap
-    is trimmed near the signed clock limit so a late arrival remains valid.
+    Keep authored delays, including those longer than the default first
+    opportunity. Only enrolled, versioned worlds use the role-based cadence.
+    Unmarked worlds keep their historic one-shot or 14/90-day schedule.
     """
-    if state.metadata.get(NPC_RECURRENT_ARRIVAL_REVIEW_POLICY) is not True:
+    if (state.metadata.get(NPC_RECURRENT_ARRIVAL_REVIEW_POLICY) is not True
+            and not standing_arrival_reviews_enabled(state)):
         return build_npc_plan_review_schedule(
             state, namespace_id, actor_id, due_tick,
             allow_goal_less=state.metadata.get(NPC_GOAL_CHOICE_IGNITION_POLICY) is True,
@@ -521,6 +731,19 @@ def build_npc_recurrent_arrival_review_schedule(
     social = state.metadata.get("social_world_v1") is True
     interval = state.calendar.day_seconds * (14 if social else 90)
     max_runs = 20_000 if social else 241
+    dispatch = npc_review_dispatch_settings(state)
+    if dispatch is not None:
+        _, ordinary_days, important_days, _ = dispatch
+        keys = state.metadata.get("content_index", {}).get("key_npc_ids", ())
+        interval_days = important_days if str(actor_id) in keys else ordinary_days
+        from .npc_personal_initiative import npc_need_supply_review_interval
+
+        interval = interval_days * state.calendar.day_seconds
+        risk = npc_need_supply_review_interval(state, actor_id)
+        if risk is not None:
+            interval = min(interval, max(1, risk // state.calendar.day_seconds) * state.calendar.day_seconds)
+        due_tick = npc_decision_window_tick(state, actor_id, due_tick)
+        max_runs = 20_000
     available_runs = 1 + (_MAX_TICK - due_tick) // interval
     max_runs = min(max_runs, available_runs)
     if max_runs <= 1:
@@ -552,10 +775,34 @@ def validate_npc_plan_review_schedule(
         if not isinstance(namespace_id, UUID):
             raise ValueError("schedule namespace must be a UUID")
         parsed = ScheduledEventRecord.model_validate(schedule.model_dump(mode="python"))
-        social_response = set(parsed.payload) == {
-            "actor_id", "social_request_id", "social_request_revision",
+        social_response_base = {"actor_id", "social_request_id", "social_request_revision"}
+        social_response = frozenset(parsed.payload) in {
+            frozenset(social_response_base),
+            frozenset(social_response_base | {"retry_policy_version", "retry_count"}),
+            frozenset(social_response_base | {"retry_policy_version", "retry_count", "retry_exhausted"}),
         }
-        legacy_shape = set(parsed.payload) in ({"actor_id"}, {"actor_id", "allow_goal_less"})
+        payload_keys = set(parsed.payload)
+        goal_less = "allow_goal_less" in payload_keys
+        commitment_resume = parsed.payload.get("commitment_resume")
+        base_keys = {"actor_id"} | ({"allow_goal_less"} if goal_less else set())
+        legacy_shape = payload_keys == base_keys
+        if commitment_resume is not None:
+            if npc_review_dispatch_settings(state) is None:
+                raise ValueError("commitment resume receipts require the v1 review-dispatch policy")
+            legacy_shape = payload_keys == (base_keys | {"commitment_resume"})
+            if not isinstance(commitment_resume, dict) or set(commitment_resume) != {
+                "due_tick", "repeat_ticks", "max_runs", "completed_runs",
+            }:
+                raise ValueError("commitment review resume receipt is malformed")
+            resume_due = commitment_resume.get("due_tick")
+            resume_repeat = commitment_resume.get("repeat_ticks")
+            resume_runs = commitment_resume.get("max_runs")
+            resume_completed = commitment_resume.get("completed_runs")
+            if (type(resume_due) is not int or not -(2**63) <= resume_due <= _MAX_TICK
+                    or resume_repeat is not None and (type(resume_repeat) is not int or resume_repeat < 1)
+                    or type(resume_runs) is not int or not 1 <= resume_runs <= 1_000_000
+                    or type(resume_completed) is not int or not 0 <= resume_completed < resume_runs):
+                raise ValueError("commitment review resume values are outside their bounds")
         if (
             parsed.handler_id != NPC_PLAN_REVIEW_HANDLER_ID
             or parsed.handler_version != NPC_PLAN_REVIEW_HANDLER_VERSION
@@ -579,15 +826,32 @@ def validate_npc_plan_review_schedule(
             if type(expected_revision) is not int or expected_revision < 1:
                 raise ValueError("social response schedule requires a positive request revision")
             request = next((row for row in state.social_requests if row.request_id == request_id), None)
-            if (request is None or request.revision != expected_revision
-                    or request.response_owner_id != actor_id
-                    or request.status not in {"pending", "countered", "deferred"}
-                    or request.due_tick < parsed.due_tick
-                    or state.metadata.get(NPC_CURRENT_RESPONSE_SCHEDULE_POLICY) is True
-                    and parsed.due_tick < state.current_tick
-                    or request.response_opportunity_tick is not None
-                    and parsed.due_tick < request.response_opportunity_tick):
+            if request is None or request.revision != expected_revision or request.response_owner_id != actor_id or request.status not in {"pending", "countered", "deferred"}:
                 raise ValueError("social response schedule no longer matches its current private request")
+            retry_policy_version = parsed.payload.get("retry_policy_version")
+            retry_count = parsed.payload.get("retry_count")
+            retry_exhausted = parsed.payload.get("retry_exhausted", False)
+            if retry_policy_version is None:
+                if request.retry_policy_version is not None:
+                    raise ValueError("A retrying response cannot drop its technical receipt.")
+                if request.due_tick < parsed.due_tick:
+                    raise ValueError("social response schedule exceeds its request deadline")
+            elif (retry_policy_version != 1 or type(retry_count) is not int or retry_count < 1
+                    or request.retry_policy_version != 1 or request.technical_retry_count != retry_count
+                    or type(retry_exhausted) is not bool
+                    or retry_exhausted != request.technical_retry_exhausted):
+                raise ValueError("social response retry schedule does not match its versioned request receipt")
+            elif retry_exhausted:
+                if parsed.due_tick != max(state.current_tick, request.due_tick):
+                    raise ValueError("an exhausted social response retry must wake at the request deadline")
+            elif request.due_tick < parsed.due_tick:
+                raise ValueError("social response retry schedule exceeds its request deadline")
+            if (state.metadata.get(NPC_CURRENT_RESPONSE_SCHEDULE_POLICY) is True
+                    and parsed.due_tick < state.current_tick):
+                raise ValueError("social response schedule is overdue")
+            if (not retry_exhausted and request.response_opportunity_tick is not None
+                    and parsed.due_tick < request.response_opportunity_tick):
+                raise ValueError("social response schedule precedes its recorded available window")
             if require_eligible and (actor.status != "active" or actor_id == state.player_id):
                 raise ValueError("social response actor has no current eligibility")
         else:
@@ -700,38 +964,115 @@ def build_npc_provider_unavailable_review(
     return _rearm_npc_review(exhausted, due_tick)
 
 
+def npc_decision_window_tick(state: WorldState, actor_id: UUID, not_before_tick: int) -> int:
+    """Compute the next daily phase. A value beyond the clock means no usable window."""
+    actor = state.entities.get(actor_id)
+    if actor is None or actor.kind not in _CHARACTER_KINDS or actor.status != "active":
+        return _MAX_TICK + 1
+    try:
+        raw = actor.components.get("decision_availability")
+        availability = None
+        if raw is not None:
+            from .components import DecisionAvailabilityComponent
+
+            availability = DecisionAvailabilityComponent.model_validate(raw)
+        from .decision_availability import next_decision_available_tick
+
+        day = state.calendar.day_seconds
+        midnight, phase = divmod(not_before_tick, day)
+        return midnight * day + next_decision_available_tick(availability, phase, day)
+    except (TypeError, ValueError) as exc:
+        raise InvalidEvent("NPC decision availability is invalid.") from exc
+
+
+def _commitment_review_series(state: WorldState, actor_id: UUID, first_tick: int, deadline: int):
+    """Choose at most three whole-day opportunities inside the live deadline."""
+    day = state.calendar.day_seconds
+    remaining_days = max(0, (deadline - first_tick) // day)
+    if remaining_days == 0:
+        return first_tick, None, 1
+    interval_days = max(1, min(14, remaining_days // 2))
+    runs = min(3, remaining_days // interval_days + 1)
+    return first_tick, interval_days * day if runs > 1 else None, runs
+
+
 def schedule_npc_commitment_review(
     state: WorldState, world_id: UUID, actor_id: UUID, deadline: int,
 ) -> ScheduledEventRecord | None:
-    """Wake the regular planner early enough to act on a newly registered commitment."""
-    remaining = deadline - state.current_tick
-    if remaining < 0:
+    """Wake a person in a real decision window without shifting their normal cadence.
+
+    Unmarked saves use the exact pre-v1 deadline-derived wake so historical
+    command replays retain the original due ticks.
+    """
+    if npc_review_dispatch_settings(state) is None:
+        # Frozen v0 derivation: retain the historical deadline arithmetic and
+        # in-place early wake. Do not reinterpret its old event windows.
+        remaining = deadline - state.current_tick
+        if remaining < 0:
+            return None
+        interval = max(1, (remaining - 1) // 2)
+        runs = min(3, remaining + 1)
+        due_tick = deadline - (runs - 1) * interval
+        schedule_id = npc_plan_review_schedule_id(world_id, actor_id)
+        existing = next((row for row in state.scheduled_events if row.id == schedule_id), None)
+        if existing is None:
+            return build_npc_plan_review_schedule(
+                state, world_id, actor_id, due_tick,
+                repeat_ticks=interval if runs > 1 else None, max_runs=runs,
+            )
+        if existing.status == "queued":
+            validate_npc_plan_review_schedule(state, existing, world_id)
+            if existing.due_tick > due_tick:
+                return existing.model_copy(update={"due_tick": due_tick, "revision": existing.revision + 1})
+            return None
+        exhausted = _exhausted_npc_review(state, world_id, actor_id)
+        return _rearm_npc_review(exhausted, due_tick) if exhausted is not None else None
+    if state.current_tick >= deadline or state.current_tick == _MAX_TICK:
         return None
-    interval = max(1, (remaining - 1) // 2)
-    runs = min(3, remaining + 1)
-    due_tick = deadline - (runs - 1) * interval
+    first_tick = npc_decision_window_tick(state, actor_id, state.current_tick + 1)
+    if first_tick > min(deadline, _MAX_TICK):
+        return None
+    first_tick, repeat_ticks, runs = _commitment_review_series(state, actor_id, first_tick, deadline)
     schedule_id = npc_plan_review_schedule_id(world_id, actor_id)
     existing = next((row for row in state.scheduled_events if row.id == schedule_id), None)
     if existing is None:
         return build_npc_plan_review_schedule(
-            state, world_id, actor_id, due_tick,
-            repeat_ticks=interval if runs > 1 else None, max_runs=runs,
+            state, world_id, actor_id, first_tick,
+            repeat_ticks=repeat_ticks, max_runs=runs,
         )
     if existing.status == "queued":
         validate_npc_plan_review_schedule(state, existing, world_id)
-        if existing.due_tick > due_tick:
-            return existing.model_copy(update={"due_tick": due_tick, "revision": existing.revision + 1})
-        return None
-    exhausted = _exhausted_npc_review(state, world_id, actor_id)
-    return _rearm_npc_review(exhausted, due_tick) if exhausted is not None else None
+        if existing.due_tick <= first_tick:
+            return None
+        if existing.max_runs >= _MAX_RUNS or existing.completed_runs >= _MAX_RUNS - 1:
+            return None
+        resume = existing.payload.get("commitment_resume")
+        if resume is None:
+            resume = {
+                "due_tick": existing.due_tick,
+                "repeat_ticks": existing.repeat_ticks,
+                "max_runs": existing.max_runs,
+                "completed_runs": existing.completed_runs,
+            }
+        return existing.model_copy(update={
+            "due_tick": first_tick,
+            "revision": existing.revision + 1,
+            "payload": {**existing.payload, "commitment_resume": resume},
+        })
+    # A new commitment grants one consideration even after an earlier
+    # proposal used all its automatic retries. It does not reset their cap.
+    exhausted = _exhausted_npc_review(state, world_id, actor_id, new_commitment=True)
+    return _rearm_npc_review(exhausted, first_tick) if exhausted is not None else None
 
 
-def _exhausted_npc_review(state: WorldState, world_id: UUID, actor_id: UUID) -> ScheduledEventRecord | None:
+def _exhausted_npc_review(
+    state: WorldState, world_id: UUID, actor_id: UUID, *, new_commitment: bool = False,
+) -> ScheduledEventRecord | None:
     schedule_id = npc_plan_review_schedule_id(world_id, actor_id)
     old = next((row for row in state.scheduled_events if row.id == schedule_id), None)
     if (
         old is None or old.status != "completed" or old.completed_runs != old.max_runs
-        or old.completed_runs >= _AUTOMATIC_REVIEW_RUN_LIMIT
+        or old.completed_runs >= (_MAX_RUNS if new_commitment else _AUTOMATIC_REVIEW_RUN_LIMIT)
     ):
         return None
     validate_npc_plan_review_schedule(state, old, world_id)

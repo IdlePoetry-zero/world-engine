@@ -1,0 +1,95 @@
+{
+  "python": "3.13.18 (main, Nov 11 2026, 00:19:14) [MSC v.1944 64 bit (AMD64)]",
+  "sqlite": "3.53.1",
+  "storage": "disk SQLite in .runtime/round31",
+  "baseline": [
+    {
+      "rows": 100,
+      "p50_ms": 3.369,
+      "p95_ms": 3.601,
+      "median_per_call_scanned_attempts": 104,
+      "budget_totals_query_plan": [
+        [
+          2,
+          0,
+          82,
+          "SCAN model_attempts"
+        ]
+      ],
+      "expiry_query_plan": [
+        [
+          2,
+          0,
+          82,
+          "SCAN model_attempts"
+        ]
+      ]
+    },
+    {
+      "rows": 1000,
+      "p50_ms": 4.699,
+      "p95_ms": 5.814,
+      "median_per_call_scanned_attempts": 1004,
+      "budget_totals_query_plan": [
+        [
+          2,
+          0,
+          115,
+          "SCAN model_attempts"
+        ]
+      ],
+      "expiry_query_plan": [
+        [
+          2,
+          0,
+          115,
+          "SCAN model_attempts"
+        ]
+      ]
+    },
+    {
+      "rows": 10000,
+      "p50_ms": 18.865,
+      "p95_ms": 20.771,
+      "median_per_call_scanned_attempts": 10004,
+      "budget_totals_query_plan": [
+        [
+          2,
+          0,
+          148,
+          "SCAN model_attempts"
+        ]
+      ],
+      "expiry_query_plan": [
+        [
+          2,
+          0,
+          148,
+          "SCAN model_attempts"
+        ]
+      ]
+    },
+    {
+      "rows": 50000,
+      "p50_ms": 134.102,
+      "p95_ms": 143.488,
+      "median_per_call_scanned_attempts": 50004,
+      "budget_totals_query_plan": [
+        [
+          2,
+          0,
+          172,
+          "SCAN model_attempts"
+        ]
+      ],
+      "expiry_query_plan": [
+        [
+          2,
+          0,
+          172,
+          "SCAN model_attempts"
+        ]
+      ]
+    }
+  ]
+}

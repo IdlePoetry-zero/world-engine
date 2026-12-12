@@ -767,6 +767,7 @@ def create_app(
                 actor_id=actor, started_tick=start, target_tick=target, activity=body.activity, route_id=body.route_id,
                 skill_id=body.skill_id, travel_itinerary=itinerary,
                 commitment_conflict_preference=body.commitment_conflict_preference,
+                depart_immediately=body.activity == "travel" and itinerary is None,
                 stop_conditions=study_safety_stop(actor, body.study_stop_safety_at_or_below),
                 itinerary_auto_care=body.itinerary_auto_care,
             )

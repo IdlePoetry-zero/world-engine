@@ -343,3 +343,11 @@ def test_concurrent_hits_return_independent_world_state_models():
         results = list(pool.map(read, range(16)))
     assert len({id(item) for item in results}) == len(results)
     assert all(item.entities[next(iter(item.entities))].name == "Nara" for item in results)
+
+
+def test_mismatched_committed_bytes_cannot_seed_a_hot_read():
+    state, payload, metadata = _branch_state()
+    cache = ValidatedBranchStateCache()
+    with pytest.raises(StoredBranchStateIntegrityError, match="bytes"):
+        cache._publish_committed_state(encoded_payload=cache._encode_payload(payload) + b" ", state=state, **metadata)
+    assert not _load(cache, payload, metadata)[1]

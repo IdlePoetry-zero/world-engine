@@ -4,6 +4,7 @@ from world_engine.application.scene_followups import (
     current_evidence_for_scene_followups,
     project_scene_followups,
 )
+from world_engine.application.dispatch.dialogue import _matching_scene_followups
 from world_engine.domain.artifacts import ARTIFACT_TRACKING_VERSION
 
 
@@ -148,3 +149,10 @@ def test_projection_requires_the_old_dialogue_on_both_sides():
     }
 
     assert project_scene_followups(state, actor_id, projected) == []
+
+
+def test_legacy_exact_text_matches_remain_and_explicitly_cleared_targets_do_not_match():
+    followup = {"id": "followup-1", "person_id": "person-1", "question": "你还记得那张地图吗？"}
+    rows = [followup]
+    assert _matching_scene_followups(rows, followup["question"], recipient_cleared=False) == rows
+    assert _matching_scene_followups(rows, followup["question"], recipient_cleared=True) == []

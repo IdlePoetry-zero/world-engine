@@ -24,7 +24,7 @@ from world_engine.application.open_action_adjudicator import (
     build_open_action_context,
 )
 from world_engine.application.npc_continuation_context import build_npc_continuation_context
-from world_engine.application.worker_lease import safe_failure_trace
+from world_engine.application.worker_lease import safe_failure_trace, verified_worker_reader
 from world_engine.domain.macro_evolution import (
     MACRO_EVOLUTION_BEAT_HANDLER,
     MacroClockCategory,
@@ -93,7 +93,7 @@ _MACRO_DIRECTOR_SYSTEM_PROMPT = (
 async def invoke_living_npc_beat(operations, repository, scope, lease, job, decision) -> DecisionResponse:
     is_prefetch = getattr(decision, "is_living_npc_prefetch", False) is True
     view, controlled = await asyncio.gather(
-        asyncio.to_thread(repository.read_world, scope, lease.world_id, lease.branch_id),
+        asyncio.to_thread(verified_worker_reader(repository), scope, lease.world_id, lease.branch_id),
         asyncio.to_thread(repository.world_actor_control_ids, scope, lease.world_id),
     )
     schedule = next((row for row in view.state.scheduled_events if row.id == decision.causal_subject_id), None)
@@ -380,7 +380,7 @@ def _living_npc_context_hash(
 
 
 async def invoke_macro_evolution_beat(operations, repository, scope, lease, job, decision) -> DecisionResponse:
-    view = await asyncio.to_thread(repository.read_world, scope, lease.world_id, lease.branch_id)
+    view = await asyncio.to_thread(verified_worker_reader(repository), scope, lease.world_id, lease.branch_id)
     if (
         view.world.owner_id != scope.user_id
         or job.job_id != lease.job_id

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import asyncio
+import time
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from decimal import Decimal
@@ -740,6 +741,53 @@ async def test_timeout_exhaustion_has_attempt_trace_unknown_usage_and_no_zero_co
     assert trace.usage.source is UsageSource.UNKNOWN
     assert trace.usage.input_tokens is None and trace.usage.output_tokens is None
     assert trace.max_output_tokens == 2048
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("streaming", [False, True])
+async def test_expired_deadline_after_reservation_never_enters_provider_adapter(streaming):
+    sent = []
+    recorded = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        sent.append(request.url.host)
+        return httpx.Response(200, json={
+            "id": "late-send", "model": "deepseek-flash",
+            "choices": [{"message": {"content": "answer"}, "finish_reason": "stop"}],
+            "usage": {"prompt_tokens": 1, "completion_tokens": 1, "total_tokens": 2},
+        })
+
+    def reserve(*_args):
+        # Model a synchronous SQLite write-lock wait longer than the budget.
+        time.sleep(0.04)
+
+    def record(_config, _request, attempt):
+        recorded.append(attempt)
+
+    gateway = ModelGateway(
+        secret_resolver=EnvironmentSecretResolver({"TEST_DEEPSEEK_KEY"}, environ={"TEST_DEEPSEEK_KEY": "fake"}),
+        transports={ProviderKind.DEEPSEEK: httpx.MockTransport(handler)},
+    )
+    request = _text_request(
+        timeout_policy=TimeoutPolicy(deadline_seconds=0.01),
+        reserve_attempt=reserve,
+        record_attempt=record,
+    )
+    if streaming:
+        with pytest.raises(ProviderError) as error:
+            _ = [event async for event in gateway.stream(_deepseek_config(), request)]
+    else:
+        with pytest.raises(ProviderError) as error:
+            await gateway.generate(_deepseek_config(), request)
+
+    assert sent == []
+    assert len(recorded) == 1
+    assert recorded[0].outcome == "not_sent"
+    assert recorded[0].possibly_billed is False
+    assert recorded[0].error_code == ProviderErrorCode.TIMEOUT.value
+    assert error.value.code is ProviderErrorCode.TIMEOUT
+    assert error.value.call_trace.end_reason == "deadline_exceeded_before_send"
+    assert error.value.call_trace.attempts[0].possibly_billed is False
 
 
 @pytest.mark.asyncio

@@ -34,7 +34,6 @@ from world_engine.domain.events import (
     validate_historical_evidence_destruction_batch, validate_investigation_case_batch,
 )
 from world_engine.domain.family_events import validate_kinship_batch
-from world_engine.domain.occupation_events import validate_occupation_batch
 from world_engine.domain.occupation_death_validation import validate_persisted_death_vacancies
 from world_engine.domain.npc_plan_events import NpcPlanCreatedEvent, NpcPlanRevisedEvent
 from world_engine.domain.npc_plan_review_events import NpcPlanReviewResolvedEvent, validate_authored_npc_review_scope
@@ -95,7 +94,7 @@ from .models import (
     WorldPackArchiveRow,
     WorldRow,
 )
-from .npc_plan_replay import replay_npc_plan_batch, validate_archived_promise_batch
+from .npc_plan_replay import replay_npc_plan_batch, validate_archived_occupation_batch, validate_archived_promise_batch
 
 
 _SENSITIVE_CONFIG_KEYS = frozenset(
@@ -681,8 +680,7 @@ class WorldBackupImporter:
             validate_archived_promise_batch(state, batch, validated_batch, npc_validation=npc_validation)
             validate_kinship_batch(validated_batch, world_id=first.world_id, branch_id=branch.branch_id,
                                   command_id=first.command_id, actor_id=first.actor_id, ruleset_version=first.ruleset_version)
-            validate_occupation_batch(validated_batch, world_id=first.world_id, branch_id=branch.branch_id,
-                                      command_id=first.command_id, actor_id=first.actor_id, ruleset_version=first.ruleset_version)
+            validate_archived_occupation_batch(state, batch, validated_batch, npc_validation=npc_validation)
             validate_completed_work_shift(state, validated_batch, world_id=first.world_id, branch_id=branch.branch_id,
                                       command_id=first.command_id, actor_id=first.actor_id, ruleset_version=first.ruleset_version)
             validate_market_price_review_batch(
@@ -1810,8 +1808,7 @@ def _preflight(
                 validate_archived_promise_batch(state, event_batch.events, validated_batch, npc_validation=npc_validation)
                 validate_kinship_batch(validated_batch, world_id=first.world_id, branch_id=branch.branch_id,
                                       command_id=first.command_id, actor_id=first.actor_id, ruleset_version=first.ruleset_version)
-                validate_occupation_batch(validated_batch, world_id=first.world_id, branch_id=branch.branch_id,
-                                          command_id=first.command_id, actor_id=first.actor_id, ruleset_version=first.ruleset_version)
+                validate_archived_occupation_batch(state, event_batch.events, validated_batch, npc_validation=npc_validation)
                 validate_completed_work_shift(state, validated_batch, world_id=first.world_id, branch_id=branch.branch_id,
                                           command_id=first.command_id, actor_id=first.actor_id, ruleset_version=first.ruleset_version)
                 validate_market_price_review_batch(

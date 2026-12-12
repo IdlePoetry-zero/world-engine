@@ -103,7 +103,7 @@ class NpcPlanRevisedEvent(NpcPlanEventModel):
         default=None, exclude_if=lambda value: value is None,
     )
     training_result: Literal["training_completed", "interrupted", "skill_not_registered", "skills_unavailable",
-                             "progression_unavailable"] | None = Field(default=None, exclude_if=lambda value: value is None)
+                             "required_tool_missing", "progression_unavailable"] | None = Field(default=None, exclude_if=lambda value: value is None)
     production_result: Annotated[str, Field(min_length=1, max_length=120, pattern=r"^[a-z][a-z0-9_]*$")] | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )

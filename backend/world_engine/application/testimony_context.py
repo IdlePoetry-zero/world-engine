@@ -272,8 +272,17 @@ def retell_selected_action(reference: str | None, experience: dict, speaker_name
         if not text:
             return ""
         chinese = bool(re.search(r"[\u3400-\u9fff]", question))
-        if chinese and speaker_name and text.startswith(speaker_name) and len(text) > len(speaker_name):
-            return "我" + text[len(speaker_name):]
+        if chinese and speaker_name:
+            names = [speaker_name]
+            if " " in speaker_name and speaker_name.split()[0].isascii():
+                names.append(speaker_name.split()[0])
+            for name in names:
+                if not text.startswith(name) or len(text) <= len(name):
+                    continue
+                tail = text[len(name):]
+                if name.isascii() and tail[0].isascii() and tail[0].isalpha():
+                    continue
+                return "我" + tail.lstrip()
         return ("我记得当时是这样：" if chinese else "As I remember it: ") + text
     return ""
 

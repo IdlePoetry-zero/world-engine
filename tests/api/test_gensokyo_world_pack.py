@@ -22,6 +22,7 @@ from world_engine.content.gensokyo_world import (
     CHAPTERS,
     LEGACY_CAUSAL_PACK_VERSION,
     PREVIOUS_CAUSAL_PACK_VERSION,
+    PRE_STRATEGY_FEEDBACK_CAUSAL_PACK_VERSION,
     _STANDING_RELATIONSHIP_GOALS,
     actor_id,
     build_archive,
@@ -218,6 +219,9 @@ def test_gensokyo_cast_and_access_across_imported_openings(tmp_path):
 
 def test_causal_19_adds_evidence_goals_and_preserves_18_and_17_builder_semantics():
     current = WorldState.model_validate(build_opening(CHAPTERS[0], causal_world=True)["scenario"])
+    before_feedback = WorldState.model_validate(build_opening(
+        CHAPTERS[0], causal_world=True, pack_version=PRE_STRATEGY_FEEDBACK_CAUSAL_PACK_VERSION,
+    )["scenario"])
     previous = WorldState.model_validate(build_opening(
         CHAPTERS[0], causal_world=True, pack_version=PREVIOUS_CAUSAL_PACK_VERSION,
     )["scenario"])
@@ -231,7 +235,16 @@ def test_causal_19_adds_evidence_goals_and_preserves_18_and_17_builder_semantics
     assert sha256(build_archive(causal_world=True, pack_version="1.9.0")).hexdigest() == (
         "b7567be952bfaa6a5f25ced7a58f91d8b0c1da8cfd7cc9b74d011528909fdaee"
     )
-    assert current.metadata["pack_version"] == CAUSAL_PACK_VERSION == "1.10.0"
+    assert current.metadata["pack_version"] == CAUSAL_PACK_VERSION == "1.11.0"
+    assert current.organizational_strategies and all(
+        row.rules_version in {"organization_strategy.v1", "organization_strategy.v4"}
+        for row in current.organizational_strategies.values()
+    )
+    assert before_feedback.metadata["pack_version"] == PRE_STRATEGY_FEEDBACK_CAUSAL_PACK_VERSION
+    assert before_feedback.organizational_strategies and all(
+        row.rules_version in {"organization_strategy.v1", "organization_strategy.v3"}
+        for row in before_feedback.organizational_strategies.values()
+    )
     assert current.metadata["npc_recurrent_arrival_reviews_v1"] is True
     assert current.metadata["npc_goal_choice_ignition_v1"] is True
     assert current.metadata["social_contact_personality_v2"] is True

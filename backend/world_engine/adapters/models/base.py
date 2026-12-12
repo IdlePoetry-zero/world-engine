@@ -316,6 +316,10 @@ def usage_from_openai(data: Any) -> ProviderUsage:
             cache_tokens = max(0, int(prompt) - miss)
     prompt_tokens = _int_or_none(prompt)
     output_tokens = _int_or_none(output)
+    write_usage = {}
+    if isinstance(prompt_details, Mapping) and "cache_write_tokens" in prompt_details:
+        count = prompt_details["cache_write_tokens"]
+        write_usage["cache_write_tokens"] = count if type(count) is int else None
     return ProviderUsage(
         source=UsageSource.REPORTED if any(v is not None for v in (prompt_tokens, output_tokens, total)) else UsageSource.UNKNOWN,
         input_tokens=prompt_tokens,
@@ -324,7 +328,7 @@ def usage_from_openai(data: Any) -> ProviderUsage:
         output_tokens=output_tokens,
         reasoning_tokens=_int_or_none(output_details.get("reasoning_tokens") if isinstance(output_details, Mapping) else None),
         total_tokens=_int_or_none(total),
-        other_items={k: v for k, v in data.items() if k not in {"prompt_tokens", "completion_tokens", "input_tokens", "output_tokens", "total_tokens", "prompt_tokens_details", "completion_tokens_details", "input_tokens_details", "output_tokens_details"} and isinstance(v, int) and not isinstance(v, bool)},
+        other_items={k: v for k, v in data.items() if k not in {"prompt_tokens", "completion_tokens", "input_tokens", "output_tokens", "total_tokens", "prompt_tokens_details", "completion_tokens_details", "input_tokens_details", "output_tokens_details", "cache_write_tokens"} and isinstance(v, int) and not isinstance(v, bool)} | write_usage,
     )
 
 

@@ -61,7 +61,7 @@ class TradeHandlers:
 
     def _trade_settlement(
         self, state: WorldState, actor: WorldEntity, intent: TradeIntent, context: RuleContext,
-        *, quote_only: bool = False,
+        *, quote_only: bool = False, public_terms_only: bool = False,
     ) -> RuleResolution:
         """Build the atomic exchange against current stock, cash and the current listing."""
         market_entity = state.entities.get(actor.location_id) if actor.location_id is not None else None
@@ -84,7 +84,7 @@ class TradeHandlers:
         if offer is None or not offer.active:
             return self._rejected(context, "listing_unavailable", "That market listing is not active.")
         seller = state.entities.get(offer.seller_id)
-        if offer.seller_id == actor.id and not quote_only:
+        if offer.seller_id == actor.id and (not quote_only or public_terms_only):
             return self._rejected(context, "trade_own_listing", "A character cannot buy their own market listing.")
         if (seller is not None and seller.id != actor.id and seller.components.get("hidden") is True
                 and seller.id not in _observed_entities(state, actor.id)):
@@ -95,15 +95,15 @@ class TradeHandlers:
             return self._rejected(context, "invalid_market_offer", "A listing cannot sell the market's own currency for itself.")
         if seller is None or seller.status != "active" or seller.location_id != market_entity.id:
             return self._rejected(context, "seller_unavailable", "The listed seller is not present at this market.")
-        try:
-            stock = state.resources[offer.stock_account_id]
-            seller_inventory = InventoryComponent.model_validate(seller.components.get("inventory"))
-        except Exception:
-            return self._rejected(context, "listing_unavailable", "The listing has no valid seller stock account or inventory.")
-        if stock.account_type != "holder" or stock.owner_id != seller.id or stock.resource_id != offer.resource_id:
-            return self._rejected(context, "listing_unavailable", "The listing stock account does not belong to its seller.")
+        if not public_terms_only:
+            try:
+                stock = state.resources[offer.stock_account_id]
+                seller_inventory = InventoryComponent.model_validate(seller.components.get("inventory"))
+            except Exception:
+                return self._rejected(context, "listing_unavailable", "The listing has no valid seller stock account or inventory.")
+            if stock.account_type != "holder" or stock.owner_id != seller.id or stock.resource_id != offer.resource_id:
+                return self._rejected(context, "listing_unavailable", "The listing stock account does not belong to its seller.")
         buyer_money = self._holder_account(state, actor.id, market.currency_resource_id)
-        seller_money = self._holder_account(state, seller.id, market.currency_resource_id)
         buyer_goods = self._holder_account(state, actor.id, offer.resource_id)
         with localcontext() as decimal_context:
             decimal_context.prec = 80
@@ -118,6 +118,15 @@ class TradeHandlers:
             )
         if buyer_money is None or buyer_money.balance < payment:
             return self._rejected(context, "insufficient_currency", "The character does not hold enough market currency.")
+        if public_terms_only:
+            # This is a candidate for a buyer, never an execution receipt.
+            # Real orders still go through inventory, provenance and settlement.
+            return RuleResolution(
+                outcome=RuleOutcome(status="succeeded", code="listing_payable",
+                                    message="The posted terms fit the buyer's budget. Availability is unconfirmed."),
+                ruleset_version=context.ruleset_version,
+            )
+        seller_money = self._holder_account(state, seller.id, market.currency_resource_id)
         seller_money_balance = seller_money.balance if seller_money is not None else Decimal("0")
         buyer_goods_balance = buyer_goods.balance if buyer_goods is not None else Decimal("0")
         if not _fits_resource_balance(seller_money_balance + payment):

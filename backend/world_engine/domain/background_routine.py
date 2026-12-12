@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 from uuid import UUID
@@ -77,6 +78,7 @@ def advance_background_routine(
     from_tick: int,
     to_tick: int,
     day_seconds: int,
+    consumption_sinks: Mapping[str, UUID] | None = None,
 ) -> BackgroundRoutineResult:
     """Apply periodic rest and food/water thresholds over ``[from_tick,to_tick)``.
 
@@ -115,7 +117,9 @@ def advance_background_routine(
             care_enabled[need_name] = False
             continue
         threshold = min(25, max(0, need_value.critical_below - _UNIT_RESTORATION))
-        sink_id = _sink_for_resource(resources, resource_id)
+        if consumption_sinks is None:  # A standalone call has no enclosing batch.
+            consumption_sinks = background_consumption_sinks(resources)
+        sink_id = consumption_sinks.get(resource_id)
         care_specs[need_name] = (resource_id, threshold, sink_id)
         care_enabled[need_name] = sink_id is not None and inventory_cursor is not None
 
@@ -332,15 +336,20 @@ def _resource_for_need(
     return resources[0] if resources else None
 
 
-def _sink_for_resource(resources: dict[UUID, ResourceAccount], resource_id: str) -> UUID | None:
-    sinks = sorted(
-        (
-            account_id for account_id, account in resources.items()
-            if account.account_type == "consumption_sink" and account.resource_id == resource_id
-        ),
-        key=str,
-    )
-    return sinks[0] if sinks else None
+def background_consumption_sinks(resources: Mapping[UUID, ResourceAccount]) -> dict[str, UUID]:
+    """Index the original lexical first sink per resource for one read-only batch.
+
+    Planning and replay build their own index from current accounts. An absent
+    key means no registered sink, even when the entire index is empty.
+    """
+    sinks: dict[str, UUID] = {}
+    for account_id, account in resources.items():
+        if account.account_type != "consumption_sink":
+            continue
+        previous = sinks.get(account.resource_id)
+        if previous is None or str(account_id) < str(previous):
+            sinks[account.resource_id] = account_id
+    return sinks
 
 
 def _advance_need_progress(

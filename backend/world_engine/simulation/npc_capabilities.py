@@ -221,6 +221,7 @@ def preflight_npc_plan_step(
     rule_engine: RuleEngine | None = None,
     registry: NpcCapabilityRegistry | None = None,
     externally_controlled_actor_ids: Collection[UUID] = (),
+    public_listing_only: bool = False,
 ) -> NpcCapabilityPreflight:
     """Validate and evaluate one NPC plan step without changing ``state``.
 
@@ -324,7 +325,10 @@ def preflight_npc_plan_step(
             return reject("npc_actor_busy", "The character already has an action in progress.", action_kind=action.kind)
         if state.current_tick > 2**63 - 1 - NPC_TRADE_TICKS:
             return reject("tick_overflow", "The trade exceeds the world clock range.", action_kind=action.kind)
-        quote = engine.npc_trade_quote(state, actor, action, context)
+        quote = (
+            engine._trade_settlement(state, actor, action, context, quote_only=True, public_terms_only=True)
+            if public_listing_only else engine.npc_trade_quote(state, actor, action, context)
+        )
         if quote.outcome.status == "rejected":
             return finish("rejected", quote, action_kind=action.kind)
         return finish("interval_required", quote, action_kind=action.kind, required_ticks=NPC_TRADE_TICKS)
@@ -346,7 +350,7 @@ def preflight_npc_plan_step(
             due_tick = state.current_tick + duration
             if due_tick > 2**63 - 1:
                 return reject("tick_overflow", "Training exceeds the world clock range.", action_kind=action.kind)
-            progress = engine._training_progress(actor, action, context, trained_at_tick=due_tick)
+            progress = engine._training_progress(state, actor, action, context, trained_at_tick=due_tick)
         else:
             progress = engine._production_settlement(state, actor, action, context)
             duration = progress.outcome.details.get("duration_seconds")

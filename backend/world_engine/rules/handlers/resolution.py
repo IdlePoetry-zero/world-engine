@@ -43,7 +43,7 @@ from world_engine.domain.models import (
     WorldState,
 )
 from world_engine.domain.inventory import allocate_fifo_lots
-from world_engine.domain.background_routine import advance_background_routine
+from world_engine.domain.background_routine import advance_background_routine, background_consumption_sinks
 from world_engine.domain.npc_plans import NpcTimedExecution, occupied_npc_ids
 from world_engine.domain.needs import resource_matches_need
 from world_engine.domain.reducers import apply_event
@@ -433,6 +433,7 @@ class ResolutionHandlers:
         choices = {choice.entity_id: choice for choice in context.background_choices}
         if set(choices) - set(valid_agents):
             raise RuleInvariantError("Background self-care choice targets a nonactive or protected character.")
+        consumption_sinks = None
         for entity in sorted(valid_agents.values(), key=lambda item: str(item.id)):
             try:
                 needs = self._needs(entity)
@@ -476,17 +477,11 @@ class ResolutionHandlers:
                     )
                 except Exception as exc:
                     raise RuleInvariantError("Background consumption is not covered by valid FIFO inventory lots.") from exc
-                sink_candidates = sorted(
-                    (
-                        (account_id, account)
-                        for account_id, account in state.resources.items()
-                        if account.resource_id == choice.resource_id and account.account_type == "consumption_sink"
-                    ),
-                    key=lambda item: str(item[0]),
-                )
-                if not sink_candidates:
+                if consumption_sinks is None:
+                    consumption_sinks = background_consumption_sinks(state.resources)
+                sink_id = consumption_sinks.get(choice.resource_id)
+                if sink_id is None:
                     raise RuleInvariantError("Background consumption has no registered sink for its resource.")
-                sink_id, _sink = sink_candidates[0]
                 account_ids: set[UUID] = {sink_id}
                 lots: list[BackgroundConsumptionLot] = []
                 for allocation in allocations:
@@ -554,8 +549,11 @@ class ResolutionHandlers:
             and entity.status not in {"dead", "retired"}
             and entity.components.get("needs") is not None
         ]
+        if not candidates:
+            return None, None
         candidates.sort(key=lambda entity: str(entity.id))
         occupied = occupied_npc_ids(state, state.current_tick)
+        consumption_sinks = background_consumption_sinks(state.resources)
         for entity in candidates:
             try:
                 needs = NeedsComponent.model_validate(entity.components.get("needs"))
@@ -571,6 +569,7 @@ class ResolutionHandlers:
                 needs,
                 inventory=inventory,
                 resources=state.resources,
+                consumption_sinks=consumption_sinks,
                 metadata=state.metadata,
                 routine=None if entity.id in occupied else routine,
                 pressure=pressure,

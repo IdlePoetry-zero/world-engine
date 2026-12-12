@@ -1,0 +1,140 @@
+{
+  "python": "3.13.18 (main, Nov 11 2026, 00:19:14) [MSC v.1944 64 bit (AMD64)]",
+  "sqlite": "3.53.1",
+  "storage": "disk SQLite in .runtime/round31",
+  "after": [
+    {
+      "rows": 100,
+      "p50_ms": 3.833,
+      "p95_ms": 12.04,
+      "aggregate_select_rows_returned": 1,
+      "expired_attempt_rows_returned": 0,
+      "unknown_blocker_matches": 0,
+      "aggregate_query_plan": [
+        [
+          3,
+          0,
+          39,
+          "SEARCH model_budget_totals USING INDEX sqlite_autoindex_model_budget_totals_1 (tenant=? AND principal=? AND currency=?)"
+        ]
+      ],
+      "expiry_query_plan": [
+        [
+          3,
+          0,
+          13,
+          "SEARCH model_attempts USING INDEX model_attempts_expiry (tenant=? AND principal=? AND expires_at>? AND expires_at<?)"
+        ]
+      ],
+      "unknown_query_plan": [
+        [
+          4,
+          0,
+          12,
+          "SEARCH model_attempts USING INDEX model_attempts_unpriced_unknown (tenant=? AND principal=?)"
+        ]
+      ]
+    },
+    {
+      "rows": 1000,
+      "p50_ms": 3.948,
+      "p95_ms": 4.645,
+      "aggregate_select_rows_returned": 1,
+      "expired_attempt_rows_returned": 0,
+      "unknown_blocker_matches": 0,
+      "aggregate_query_plan": [
+        [
+          3,
+          0,
+          39,
+          "SEARCH model_budget_totals USING INDEX sqlite_autoindex_model_budget_totals_1 (tenant=? AND principal=? AND currency=?)"
+        ]
+      ],
+      "expiry_query_plan": [
+        [
+          3,
+          0,
+          13,
+          "SEARCH model_attempts USING INDEX model_attempts_expiry (tenant=? AND principal=? AND expires_at>? AND expires_at<?)"
+        ]
+      ],
+      "unknown_query_plan": [
+        [
+          4,
+          0,
+          12,
+          "SEARCH model_attempts USING INDEX model_attempts_unpriced_unknown (tenant=? AND principal=?)"
+        ]
+      ]
+    },
+    {
+      "rows": 10000,
+      "p50_ms": 4.482,
+      "p95_ms": 7.559,
+      "aggregate_select_rows_returned": 1,
+      "expired_attempt_rows_returned": 0,
+      "unknown_blocker_matches": 0,
+      "aggregate_query_plan": [
+        [
+          3,
+          0,
+          39,
+          "SEARCH model_budget_totals USING INDEX sqlite_autoindex_model_budget_totals_1 (tenant=? AND principal=? AND currency=?)"
+        ]
+      ],
+      "expiry_query_plan": [
+        [
+          3,
+          0,
+          13,
+          "SEARCH model_attempts USING INDEX model_attempts_expiry (tenant=? AND principal=? AND expires_at>? AND expires_at<?)"
+        ]
+      ],
+      "unknown_query_plan": [
+        [
+          4,
+          0,
+          12,
+          "SEARCH model_attempts USING INDEX model_attempts_unpriced_unknown (tenant=? AND principal=?)"
+        ]
+      ]
+    },
+    {
+      "rows": 50000,
+      "p50_ms": 3.842,
+      "p95_ms": 4.567,
+      "aggregate_select_rows_returned": 1,
+      "expired_attempt_rows_returned": 0,
+      "unknown_blocker_matches": 0,
+      "aggregate_query_plan": [
+        [
+          3,
+          0,
+          39,
+          "SEARCH model_budget_totals USING INDEX sqlite_autoindex_model_budget_totals_1 (tenant=? AND principal=? AND currency=?)"
+        ]
+      ],
+      "expiry_query_plan": [
+        [
+          3,
+          0,
+          13,
+          "SEARCH model_attempts USING INDEX model_attempts_expiry (tenant=? AND principal=? AND expires_at>? AND expires_at<?)"
+        ]
+      ],
+      "unknown_query_plan": [
+        [
+          4,
+          0,
+          12,
+          "SEARCH model_attempts USING INDEX model_attempts_unpriced_unknown (tenant=? AND principal=?)"
+        ]
+      ]
+    }
+  ],
+  "writer_contention_at_50000": {
+    "writer_hold_ms": 62.425,
+    "reserve_total_ms": 95.671,
+    "estimated_lock_wait_ms": 62.229
+  }
+}

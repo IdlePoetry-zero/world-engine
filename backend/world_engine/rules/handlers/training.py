@@ -19,6 +19,7 @@ from world_engine.domain.gameplay_events import (
 )
 from world_engine.domain.models import DomainEvent, WorldEntity, WorldState
 from world_engine.domain.combat import active_combat_opponent
+from world_engine.domain.training_tools import training_tool_deadlines
 from ..contracts import (
     AttemptCultivationBreakthroughIntent,
     RuleContext,
@@ -37,7 +38,7 @@ class TrainingHandlers:
         issue = self._duration_issue(state, actor, duration)
         if issue is not None:
             return self._rejected(context, *issue)
-        progress = self._training_progress(actor, intent, context, trained_at_tick=state.current_tick + duration)
+        progress = self._training_progress(state, actor, intent, context, trained_at_tick=state.current_tick + duration)
         if progress.outcome.status == "rejected":
             return progress
         needs_event, deprivation = self._time_need_effects(state, actor, duration, context)
@@ -56,7 +57,7 @@ class TrainingHandlers:
         )
 
     def _training_progress(
-        self, actor: WorldEntity, intent: TrainIntent, context: RuleContext, *, trained_at_tick: int,
+        self, state: WorldState, actor: WorldEntity, intent: TrainIntent, context: RuleContext, *, trained_at_tick: int,
     ) -> RuleResolution:
         """Compute the registered training gains without advancing time or needs."""
         duration = intent.duration_ticks
@@ -68,6 +69,14 @@ class TrainingHandlers:
         current = skills.skills.get(intent.skill_id)
         if current is None:
             return self._rejected(context, "skill_not_registered", "The selected skill is not registered for this character.")
+        tool = current.required_training_tool
+        if tool is not None:
+            through = training_tool_deadlines(state, actor, {tool}).get(tool)
+            if through is None or through < trained_at_tick:
+                return self._rejected(
+                    context, "required_tool_missing",
+                    f"Training requires one usable {tool} in your inventory through the end of the session.",
+                )
         if context.explicit_training_window is not None:
             start, end = context.explicit_training_window
             prior_ticks, total_ticks = trained_at_tick - duration - start, trained_at_tick - start

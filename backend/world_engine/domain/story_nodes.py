@@ -462,7 +462,11 @@ def _resolved_story_event(
         and (str(row.actor_id) not in organization.components.get("governance", {}).get("members", ())
              or row.leader and not organization.components.get("governance", {}).get("leader_id"))
     )
-    requires_review = any(arrival.review_delay_ticks is not None for arrival in arrivals)
+    from .npc_plan_review import standing_arrival_reviews_enabled
+
+    requires_review = any(arrival.review_delay_ticks is not None for arrival in arrivals) or (
+        bool(arrivals) and standing_arrival_reviews_enabled(state)
+    )
     if requires_review and world_id is None:
         raise InvalidEvent("A story arrival with an NPC review must identify its world.")
     trace = any(followup.dispatch is not None for followup in state.story_followups)

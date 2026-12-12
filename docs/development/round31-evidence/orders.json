@@ -1,0 +1,53 @@
+[
+  {
+    "head": 624,
+    "seq": 626,
+    "tick": 388800,
+    "tests": [
+      {
+        "units": 3,
+        "status": "invalid",
+        "code": "npc_plan_first_step_unavailable"
+      },
+      {
+        "units": 2,
+        "status": "ready",
+        "code": null
+      }
+    ]
+  },
+  {
+    "head": 762,
+    "seq": 764,
+    "tick": 475200,
+    "tests": [
+      {
+        "units": 5,
+        "status": "invalid",
+        "code": "npc_plan_first_step_unavailable"
+      },
+      {
+        "units": 2,
+        "status": "ready",
+        "code": null
+      }
+    ]
+  },
+  {
+    "head": 852,
+    "seq": 854,
+    "tick": 561600,
+    "tests": [
+      {
+        "units": 8,
+        "status": "invalid",
+        "code": "npc_plan_first_step_unavailable"
+      },
+      {
+        "units": 2,
+        "status": "ready",
+        "code": null
+      }
+    ]
+  }
+]

@@ -1,0 +1,22 @@
+[
+  {
+    "line": "five-modern-away",
+    "stop": 1028,
+    "hash": "e28b893925346689b3daa8a8b6fea7838a22a6dc888dc66115ba3695e8acccb8",
+    "tick": 619200,
+    "observed_before": 3,
+    "observed_after": 2,
+    "no_free_form_disclosure": true,
+    "read_did_not_advance": true
+  },
+  {
+    "line": "month-gensokyo-away",
+    "stop": 3062,
+    "hash": "ec3c93f2a16cf481c0a111889d4c4a9ba19fd409919f1b0db2d59335c0c3b4a8",
+    "tick": 4579200,
+    "observed_before": 1,
+    "observed_after": 1,
+    "no_free_form_disclosure": true,
+    "read_did_not_advance": true
+  }
+]

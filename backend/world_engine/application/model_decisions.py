@@ -25,7 +25,7 @@ from world_engine.adapters.models.contracts import (
 )
 from world_engine.adapters.models.errors import ProviderError, ProviderErrorCode
 from world_engine.domain.models import AccessScope, JobLease, JobRecord
-from world_engine.domain.npc_plan_review import NPC_MODEL_OUTPUT_DEFER_REASONS
+from world_engine.domain.npc_plan_review import NPC_MODEL_OUTPUT_DEFER_REASONS, npc_review_dispatch_enabled
 from world_engine.simulation.contracts import DecisionRequest, DecisionResponse
 
 
@@ -141,7 +141,10 @@ async def invoke_npc_planning(operations, repository, scope, lease, job, decisio
 
     if decision.kind != "npc.plan_review" or decision.actor_id is None:
         raise InvalidModelDecisionOutput("The request is not an NPC planning review.")
-    view = repository.read_world(scope, lease.world_id, lease.branch_id)
+    from .worker_lease import verified_worker_reader
+
+    read = verified_worker_reader(repository) if registry is None else repository.read_world
+    view = await asyncio.to_thread(read, scope, lease.world_id, lease.branch_id)
     if (view.branch.state_version, view.state.current_tick) != (decision.state_version, decision.at_tick):
         raise StaleDecisionResponse("NPC planning review no longer matches its branch snapshot.")
     controlled = repository.world_actor_control_ids(scope, lease.world_id)
@@ -234,6 +237,10 @@ async def invoke_npc_planning(operations, repository, scope, lease, job, decisio
         npc_planning_rejection=proposal.error_code,
         npc_planning_policy_reason=getattr(proposal, "policy_reason", None),
         npc_planning_status=proposal.status, npc_plan=proposal.plan,
+        npc_retryable_failure=(
+            proposal.status == "invalid" and call_id is not None
+            and npc_review_dispatch_enabled(view.state)
+        ),
         npc_planning_defer_reason=getattr(proposal, "defer_reason", None),
         npc_declined_goal_id=getattr(proposal, "declined_goal_id", None),
         npc_decline_reason=getattr(proposal, "decline_reason", None),
@@ -254,6 +261,7 @@ def _npc_model_unavailable_decision(decision: DecisionRequest, state) -> Decisio
         source="policy",
         option_id="plan",
         npc_planning_status="defer",
+        npc_retryable_failure=npc_review_dispatch_enabled(state),
         npc_planning_policy_reason=NPC_MODEL_UNAVAILABLE_REASON,
         npc_planning_defer_reason="The planning model was unavailable; no action choice was recorded.",
         npc_plan_state_hash=state_hash(state),
@@ -281,6 +289,7 @@ def _npc_model_output_deferred_decision(
         source="model",
         option_id="plan",
         npc_planning_status="defer",
+        npc_retryable_failure=npc_review_dispatch_enabled(state),
         npc_planning_rejection=rejection,
         npc_planning_defer_reason="The planning model response could not be used; no action choice was recorded.",
         npc_plan_state_hash=state_hash(state),

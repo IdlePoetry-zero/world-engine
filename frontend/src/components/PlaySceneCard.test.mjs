@@ -14,7 +14,7 @@ const server = await createServer({
   server: { middlewareMode: true, ws: false },
 })
 after(() => server.close())
-const { sceneContinuityDraft, sceneFollowupDraft, sceneObservationDraft, sceneObservationFocusId, scenePersonLifeQuestionDraft } = await server.ssrLoadModule('/src/sceneDraft.ts')
+const { clearSceneDraftDialogueTarget, sceneContinuityDraft, sceneFollowupDraft, sceneObservationDraft, sceneObservationFocusId, scenePersonLifeQuestionDraft } = await server.ssrLoadModule('/src/sceneDraft.ts')
 const { PlaySceneCard } = await server.ssrLoadModule('/src/components/PlaySceneCard.tsx')
 const { OccupationsPanel } = await server.ssrLoadModule('/src/components/OccupationsPanel.tsx')
 
@@ -106,6 +106,7 @@ test('present people offer a non-leading, editable everyday conversation prompt'
     mode: 'roleplay',
     text: '我问「店员」：“最近过得怎么样？要是愿意，能聊聊你这几天亲自做过的一件事吗？”',
     source: { kind: 'person', id: 'clerk-id' },
+    dialogueTargetId: 'clerk-id',
   })
   assert.match(render(projection), /向店员问问近况/)
 })
@@ -144,6 +145,39 @@ test('scene return shows local people and follow-ups with source, date and a rol
     mode: 'roleplay',
     text: '那位戴蓝帽子的客人还说了什么？',
     source: { kind: 'followup', id: 'followup-1' },
+    dialogueTargetId: 'clerk',
+    dialogueContext: { kind: 'followup', id: 'followup-1' },
+  })
+})
+
+test('continuity roleplay drafts bind a unique visible person and matter independently', () => {
+  const draft = sceneContinuityDraft({
+    id: 'matter-1', kind: 'public_change', title: '店员', summary: '店员在场。',
+    people: [{ id: 'person-b', name: '店员', role: 'contact' }],
+    followup: { mode: 'roleplay', text: '我问店员最近怎样。' },
+  })
+  assert.deepEqual(draft, {
+    mode: 'roleplay', text: '我问店员最近怎样。', source: { kind: 'continuity', id: 'matter-1' },
+    dialogueTargetId: 'person-b', dialogueContext: { kind: 'continuity', id: 'matter-1' },
+  })
+  const ambiguous = sceneContinuityDraft({
+    id: 'matter-2', kind: 'public_change', title: '两位店员', summary: '两人都在场。',
+    people: [{ id: 'person-a', name: '店员', role: 'participant' }, { id: 'person-b', name: '店员', role: 'contact' }],
+    followup: { mode: 'roleplay', text: '我问店员最近怎样。' },
+  })
+  assert.equal(ambiguous.mode, 'ask_gm')
+  assert.equal(ambiguous.dialogueTargetId, undefined)
+})
+
+test('clearing a prepared recipient keeps its source and text but explicitly revokes recipient binding', () => {
+  const draft = {
+    ...sceneFollowupDraft({ id: 'followup-1', person_id: 'clerk', question: '你还记得那张地图吗？' }),
+    sceneKey: 'world:branch:player:market',
+  }
+  assert.deepEqual(clearSceneDraftDialogueTarget(draft), {
+    mode: 'roleplay', text: '你还记得那张地图吗？',
+    source: { kind: 'followup', id: 'followup-1' }, sceneKey: 'world:branch:player:market',
+    dialogueTargetCleared: true,
   })
 })
 

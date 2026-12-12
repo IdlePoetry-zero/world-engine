@@ -11,7 +11,10 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from .ambient_events import ambient_world_seed
 from .components import PersonalityComponent, RelationRecord, ScheduledEventRecord, SignedRelationValue, VisibilityScope
-from .relationship_policy import relationship_dimensions_for_holder, settle_relationship_change
+from .relationship_policy import (
+    SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY,
+    relationship_dimensions_for_holder, settle_relationship_change,
+)
 from .social_contacts import SocialContactOpportunity, plan_social_contact_candidates
 
 if TYPE_CHECKING:
@@ -23,7 +26,6 @@ SOCIAL_CONTACT_LEGACY_VERSION = "1.0.0"
 SOCIAL_CONTACT_VERSION = "1.1.0"
 SOCIAL_CONTACT_PERSONALITY_POLICY = "social_contact_personality_v2"
 SOCIAL_CONTACT_PRIVATE_EXPERIENCE_POLICY = "social_contact_private_experience_v1"
-SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY = "social_contact_private_experience_v2"
 SOCIAL_CONTACT_SETTLED = "core.social_contact_settled.v1"
 
 

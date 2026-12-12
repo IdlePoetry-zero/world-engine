@@ -47,7 +47,7 @@ WATER_LOT_ID = UUID("b0000000-0000-4000-8000-00000000000b")
 
 def _travel_state(
     *, food=25, water=90, rest=100, food_stock="2", water_stock="0",
-    travel_ticks=SHIFT, risk="0",
+    travel_ticks=SHIFT, risk="0", depart=True,
 ):
     route = PlaceRoute(
         route_id=ROUTE_ID,
@@ -129,6 +129,8 @@ def _travel_state(
         actor_id=ACTOR_ID,
         ruleset_version="1.0.0",
     )
+    if not depart:
+        return state
     departure = RuleEngine().evaluate_travel_departure(
         state, ROUTE_ID, depart_context, itinerary_journey_id=JOURNEY_ID,
     )
@@ -379,6 +381,22 @@ def test_manual_itinerary_travel_does_not_auto_care_when_flag_is_false():
         for event in resolution.events
     )
     assert state.resources[FOOD_ACCOUNT_ID].balance == Decimal("2")
+    assert not any(event.type == "core.resource_consumed.v1" for event in resolution.events)
+
+
+def test_explicit_route_starts_before_agent_policy_self_care():
+    state = _travel_state(food=20, food_stock="2", travel_ticks=SHIFT, depart=False)
+    plan = LongActionPlan(
+        actor_id=ACTOR_ID, started_tick=0, target_tick=SHIFT,
+        activity="travel", route_id=ROUTE_ID, depart_immediately=True,
+    )
+
+    resolution = SimulationEngine().plan_window(state, plan, _sim_context())
+
+    assert resolution.outcome == "advanced"
+    departure, = [event for event in resolution.events if isinstance(event, TravelJourneyChangedEvent)]
+    assert departure.operation == "depart"
+    assert departure.journey.departed_tick == 0 and departure.journey.arrival_tick == SHIFT
     assert not any(event.type == "core.resource_consumed.v1" for event in resolution.events)
 
 

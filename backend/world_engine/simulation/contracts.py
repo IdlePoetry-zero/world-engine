@@ -317,6 +317,7 @@ class DecisionResponse(FrozenModel):
     npc_plan: NpcPlan | None = Field(default=None, exclude_if=lambda value: value is None)
     npc_planning_defer_reason: str | None = Field(default=None, min_length=1, max_length=1200,
                                                     exclude_if=lambda value: value is None)
+    npc_retryable_failure: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     npc_declined_goal_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     npc_decline_reason: str | None = Field(default=None, min_length=1, max_length=1200,
                                              exclude_if=lambda value: value is None)
@@ -377,6 +378,22 @@ class DecisionResponse(FrozenModel):
             raise ValueError("A promise choice requires a typed NPC deferral.")
         if self.npc_planning_defer_reason is not None and self.npc_planning_status != "defer":
             raise ValueError("A recorded NPC decision reason requires a typed defer.")
+        if self.npc_retryable_failure:
+            provider_defer = (
+                self.npc_planning_status == "defer" and self.source == "policy"
+                and self.npc_planning_policy_reason == "npc_model_unavailable"
+            )
+            unusable_model_output = (
+                self.source == "model" and self.npc_model_call_id is not None
+                and self.npc_planning_status == "defer"
+                and self.npc_planning_rejection in {"invalid_npc_plan_output", "npc_plan_semantic_unavailable"}
+            )
+            invalid_model_plan = (
+                self.source == "model" and self.npc_model_call_id is not None
+                and self.npc_planning_status == "invalid" and self.npc_planning_rejection is not None
+            )
+            if not (provider_defer or unusable_model_output or invalid_model_plan):
+                raise ValueError("A retryable NPC failure must record a provider fault or unusable model proposal.")
         if self.npc_planning_status == "declined":
             if self.source != "model" or self.npc_declined_goal_id is None or self.npc_plan is not None:
                 raise ValueError("An explicit NPC work refusal requires a model choice bound to one goal.")

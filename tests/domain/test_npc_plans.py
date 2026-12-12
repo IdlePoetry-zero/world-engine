@@ -420,3 +420,37 @@ def test_plan_events_are_command_revision_bound_and_author_only(world) -> None:
     with pytest.raises(ValidationError, match="author_only"):
         NpcPlanRevisedEvent.model_validate(public_revision)
 
+
+
+def test_scoped_plan_transition_preserves_full_graph_and_rejects_cross_owner_goal(world):
+    from world_engine.domain.reducers import _trusted_reducer_batch, state_hash
+    from world_engine.domain.errors import InvalidEvent
+
+    draft, state, actor_id, goal = world
+    event = _created_event(draft, _plan(state, actor_id, goal.id))
+    before = state_hash(state)
+    full = apply_npc_plan_created(state, event)
+    with _trusted_reducer_batch(state) as snapshot:
+        candidate = apply_npc_plan_created(snapshot, event)
+        assert state_hash(candidate) == state_hash(full)
+        other = _created_event(draft, _plan(state, actor_id, uuid4()))
+        with pytest.raises(InvalidEvent):
+            apply_npc_plan_created(snapshot, other)
+    assert before == state_hash(state)
+
+
+def test_scoped_plan_transition_preserves_absent_credit_limit_round_trip(world):
+    from world_engine.domain.reducers import _trusted_reducer_batch, state_hash
+
+    draft, state, actor_id, goal = world
+    event = _created_event(draft, _plan(state, actor_id, goal.id))
+    key, account = next((key, x) for key, x in state.resources.items() if x.credit_limit is None)
+    raw = account.model_dump(mode="python", exclude={"credit_limit"})
+    absent = type(account).model_validate(raw)
+    state = state.model_copy(update={"resources": {**state.resources, key: absent}})
+    full = apply_npc_plan_created(state, event)
+    with _trusted_reducer_batch(state, prevalidated=True, copy_input=False) as snapshot:
+        candidate = apply_npc_plan_created(snapshot, event)
+        assert state_hash(candidate) == state_hash(full)
+        assert "credit_limit" in candidate.resources[key].model_fields_set
+    assert "credit_limit" not in state.resources[key].model_fields_set

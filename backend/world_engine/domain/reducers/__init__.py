@@ -116,6 +116,9 @@ from ..npc_simulation_tier_events import NpcSimulationTierPromotedEvent
 from ..open_actions import OpenActionResolvedEvent
 from ..combat_truce import CombatTruceChangedEvent
 from ..models import (
+    _reuse_component_parsing,
+    _PARSED_COMPONENTS,
+    _MAX_COMPONENT_BYTES,
     DomainEvent,
     EntityCreatedEvent,
     EntityFieldChangedEvent,
@@ -312,7 +315,18 @@ def _canonical_knowledge_record(value: object) -> object:
 
 
 def state_hash(state: WorldState) -> str:
-    return state_payload_hash(canonical_state_payload(state))
+    payload = canonical_state_payload(state)
+    cache = _PARSED_COMPONENTS.get() if _TRUSTED_REDUCER_BATCH.get() else None
+    if cache is None:
+        return state_payload_hash(payload)
+    # A repeated preflight and its mutation check often have identical
+    # inputs. Compare every canonical byte before reusing the sorted hash.
+    raw = _strict_state_json(payload)
+    if cache.last_digest is not None and cache.last_digest[0] == raw:
+        return cache.last_digest[1]
+    digest = state_payload_hash(payload)
+    cache.last_digest = (raw, digest) if len(raw) <= _MAX_COMPONENT_BYTES else None
+    return digest
 
 
 def state_payload_hash(payload: dict[str, object]) -> str:
@@ -385,8 +399,9 @@ def _trusted_reducer_batch(
     and validates arbitrary input before entering the batch. Every event still
     validates its changed records and runs the complete cross-record invariant
     validator before its state can be observed by the next event. ``copy_input``
-    defaults to an isolated deep copy; storage replay may disable it only for a
-    freshly decoded state whose ownership is exclusively held by that replay.
+    defaults to an isolated deep copy; internal callers can also supply an already
+    detached projection, or borrow a verified read-only snapshot for pure
+    planning. Never return shared records to an extension or an API caller.
     """
     if not enabled:
         yield state
@@ -404,7 +419,8 @@ def _trusted_reducer_batch(
             raise InvalidEvent(str(exc)) from exc
     token = _TRUSTED_REDUCER_BATCH.set(True)
     try:
-        yield working
+        with _reuse_component_parsing():
+            yield working
     finally:
         _TRUSTED_REDUCER_BATCH.reset(token)
 
@@ -571,12 +587,65 @@ def _require_location(state: WorldState, location_id: UUID) -> WorldEntity:
     return location
 
 
+class _RecomputedPrefix:
+    """Single use inside a locked NPC batch, never across jobs or commands.
+
+    An exact transition is already re-solved inside the transaction. Keep the
+    *intermediate* states of that independent computation so the final pass
+    can use each validated result once. An extra, reordered or differently
+    serialized event or a different input object takes the ordinary path.
+    """
+
+    def __init__(self, state: WorldState, events):
+        self.before = state
+        self.after = []
+        self.expected = [(type(e), e.model_dump_json()) for e in events[:32]]
+        self.cursor = 0
+
+    def remember(self, before, event, after):
+        index = len(self.after)
+        if (index < len(self.expected) and self.before is before
+                and self.expected[index] == (type(event), event.model_dump_json())):
+            self.after.append(after)
+            self.before = after
+
+    def consume(self, state, event):
+        if self.cursor >= len(self.after):
+            return None
+        if (self.before is not state
+                or self.expected[self.cursor] != (type(event), event.model_dump_json())):
+            self.cursor = len(self.after)
+            return None
+        self.before = self.after[self.cursor]
+        self.cursor += 1
+        return self.before
+
+
+_RECORD_PREFIX: ContextVar[_RecomputedPrefix | None] = ContextVar("recomputed_prefix", default=None)
+
+
+@contextmanager
+def _capture_recomputed_prefix(state, events):
+    """Use only for the synchronous built-in re-solver, after lease/scope checks."""
+    prefix = _RecomputedPrefix(state, events)
+    token = _RECORD_PREFIX.set(prefix)
+    try:
+        yield prefix
+    finally:
+        _RECORD_PREFIX.reset(token)
+        prefix.before = state
+
+
 def apply_event(state: WorldState, raw_event: DomainEvent | dict[str, object]) -> WorldState:
     event = parse_event(raw_event)
     handler = _EVENT_HANDLERS.get(type(event))
     if handler is None:
         raise InvalidEvent(f"No reducer is registered for event {event.type!r}")
-    return handler(state, event)
+    result = handler(state, event)
+    prefix = _RECORD_PREFIX.get()
+    if prefix is not None and _TRUSTED_REDUCER_BATCH.get():
+        prefix.remember(state, event, result)
+    return result
 
 
 # Reducer modules use the shared validation functions defined above.

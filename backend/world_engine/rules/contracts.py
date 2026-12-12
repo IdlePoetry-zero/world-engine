@@ -454,10 +454,13 @@ class TreatInjuryIntent(IntentModel):
     medicine_resource_id: ResourceName
 
 
+MAX_TRAINING_TICKS = 8 * 60 * 60
+
+
 class TrainIntent(IntentModel):
     kind: Literal["train"] = "train"
     skill_id: ResourceName
-    duration_ticks: int = Field(gt=0, le=8 * 60 * 60)
+    duration_ticks: int = Field(gt=0, le=MAX_TRAINING_TICKS)
 
 
 class AttemptCultivationBreakthroughIntent(IntentModel):

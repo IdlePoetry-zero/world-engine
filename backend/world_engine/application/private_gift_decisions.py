@@ -6,6 +6,7 @@ import json
 from collections.abc import Mapping
 from world_engine.adapters.models import ChatMessage, RoleTask
 from world_engine.domain.components import PersonalityComponent
+from world_engine.domain.relationship_policy import relationship_observation_for_viewer
 from world_engine.rules.contracts import RequestPrivateGiftReplyIntent
 
 
@@ -41,7 +42,10 @@ async def choose_private_gift_reply(models, scope, request, state, offer) -> str
     relationships = [
         item for item in state.relations if item.from_id == recipient.id and item.to_id == giver.id
     ]
-    relationship = relationships[0] if len(relationships) == 1 else None
+    observation = (
+        relationship_observation_for_viewer(state, relationships[0], recipient.id)
+        if len(relationships) == 1 else None
+    )
     scene = {
         "recipient": recipient.name,
         "own_traits": list(personality.traits)[:8],
@@ -49,8 +53,9 @@ async def choose_private_gift_reply(models, scope, request, state, offer) -> str
         "own_agreeableness": str(personality.agreeableness),
         "gift_giver": giver.name,
         "own_impression_of_giver": {
-            key: str(relationship.dimensions[key]) for key in ("familiarity", "trust", "respect", "hostility")
-            if relationship is not None and key in relationship.dimensions
+            key: str(observation.perceived_dimensions[key])
+            for key in ("familiarity", "trust", "respect", "hostility")
+            if observation is not None and key in observation.perceived_dimensions
         },
         "offered_resource": offer.resource_id,
         "offered_quantity": format(offer.quantity, "f"),

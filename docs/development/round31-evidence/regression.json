@@ -1,0 +1,59 @@
+{
+  "all": 3635,
+  "fingerprint": "c71295f00175357ad523c9784311e057168adddd665593ff867c259fbf4b4b6b",
+  "distinct": 3635,
+  "missing": 0,
+  "passed": 3634,
+  "details": [
+    {
+      "shard": 0,
+      "passed": 76,
+      "skipped": [],
+      "seconds": 148.59
+    },
+    {
+      "shard": 1,
+      "passed": 361,
+      "skipped": [],
+      "seconds": 125.97
+    },
+    {
+      "shard": 2,
+      "passed": 408,
+      "skipped": [],
+      "seconds": 156.46
+    },
+    {
+      "shard": 3,
+      "passed": 572,
+      "skipped": [
+        "tests/credentials/test_windows_credential_store.py::test_non_windows_access_fails_closed_without_plaintext_fallback"
+      ],
+      "seconds": 193.45
+    },
+    {
+      "shard": 4,
+      "passed": 593,
+      "skipped": [],
+      "seconds": 199.37
+    },
+    {
+      "shard": 5,
+      "passed": 541,
+      "skipped": [],
+      "seconds": 210.14
+    },
+    {
+      "shard": 6,
+      "passed": 547,
+      "skipped": [],
+      "seconds": 170.0
+    },
+    {
+      "shard": 7,
+      "passed": 536,
+      "skipped": [],
+      "seconds": 116.99
+    }
+  ]
+}

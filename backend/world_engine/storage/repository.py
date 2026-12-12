@@ -129,6 +129,7 @@ from world_engine.domain.gameplay_events import (
 )
 from world_engine.domain.npc_plans import npc_journey_ids
 from world_engine.domain.models import (
+    _reuse_component_parsing,
     AccessScope,
     BranchRecord,
     CommandEnvelope,
@@ -156,6 +157,7 @@ from world_engine.domain.models import (
 from world_engine.domain.reducers import (
     LedgerPosting,
     _trusted_reducer_batch,
+    _capture_recomputed_prefix,
     apply_event,
     ledger_postings,
     state_hash,
@@ -1618,6 +1620,192 @@ class WorldRepository:
                 "replay_distance": max(0, target_seq - replay_base_seq),
             }
 
+    def read_actor_scene_movements(
+        self, scope: AccessScope, world_id: UUID, branch_id: UUID, actor_id: UUID, location_id: UUID,
+        *, through_seq: int, limit: int = 128,
+    ) -> list[dict[str, str | int]]:
+        """Rebuild recent completed moves at one location from actor-scoped event proof."""
+        if not isinstance(through_seq, int) or isinstance(through_seq, bool) or through_seq < 0:
+            raise ValueError("through_seq must be a nonnegative integer")
+        if not isinstance(limit, int) or isinstance(limit, bool) or not 1 <= limit <= 256:
+            raise ValueError("scene movement limit must be between 1 and 256")
+        place = str(location_id)
+        with self._transaction() as session:
+            _, role = self._require_membership(session, scope, world_id)
+            if role not in AUTHOR_ROLES and session.get(ActorControlRow, (world_id, scope.user_id, actor_id)) is None:
+                raise AccessDenied("This account does not control the requested actor.")
+            branch = self._get_branch(
+                session, world_id, branch_id, defer_state_json=True, defer_initial_state_json=True,
+            )
+            if not branch.fork_seq <= through_seq <= branch.head_seq:
+                raise ValueError("through_seq must be within the branch's committed history")
+            rows_by_id: dict[UUID, EventRow] = {}
+            for source_branch_id, cutoff in self._branch_chain(
+                session, branch, through_seq, include_ancestors=True, defer_state_json=True,
+            ):
+                remaining = limit - len(rows_by_id)
+                if remaining <= 0:
+                    break
+                direct = session.scalars(
+                    select(EventRow).where(
+                        EventRow.world_id == world_id,
+                        EventRow.branch_id == source_branch_id,
+                        EventRow.sequence <= cutoff,
+                        EventRow.event_type == "core.movement_completed.v1",
+                        EventRow.payload_json["actor_id"].as_string() == str(actor_id),
+                        or_(
+                            EventRow.payload_json["from_place_id"].as_string() == place,
+                            EventRow.payload_json["to_place_id"].as_string() == place,
+                        ),
+                    ).order_by(EventRow.sequence.desc()).limit(remaining)
+                )
+                for row in direct:
+                    rows_by_id[row.event_id] = row
+
+                remaining = limit - len(rows_by_id)
+                if remaining <= 0:
+                    break
+                travel = session.scalars(
+                    select(EventRow).where(
+                        EventRow.world_id == world_id,
+                        EventRow.branch_id == source_branch_id,
+                        EventRow.sequence <= cutoff,
+                        EventRow.event_type == "core.travel_journey_changed.v1",
+                        EventRow.actor_id == actor_id,
+                        EventRow.payload_json["operation"].as_string().in_(("depart", "arrive")),
+                        or_(
+                            EventRow.payload_json["journey"]["from_place_id"].as_string() == place,
+                            EventRow.payload_json["journey"]["to_place_id"].as_string() == place,
+                        ),
+                    ).order_by(EventRow.sequence.desc()).limit(remaining)
+                )
+                for row in travel:
+                    rows_by_id[row.event_id] = row
+
+            direct_moves: list[dict[str, str | int]] = []
+            travel_boundaries: dict[str, dict[str, dict[str, Any]]] = {}
+            for row in rows_by_id.values():
+                payload = row.payload_json
+                if row.event_type == "core.movement_completed.v1":
+                    if str(payload.get("actor_id", "")) != str(actor_id):
+                        continue
+                    origin, destination = payload.get("from_place_id"), payload.get("to_place_id")
+                    departed, arrived = payload.get("started_tick"), payload.get("arrived_tick")
+                    if (not isinstance(origin, str) or not isinstance(destination, str) or origin == destination
+                            or type(departed) is not int or type(arrived) is not int or arrived <= departed):
+                        continue
+                    event_id = str(row.event_id)
+                    direct_moves.append({
+                        "movement_id": event_id, "actor_id": str(actor_id), "kind": "direct", "from_place_id": origin,
+                        "to_place_id": destination, "departed_tick": departed, "arrived_tick": arrived,
+                        "departure_sequence": int(row.sequence), "arrival_sequence": int(row.sequence),
+                        "departure_event_id": event_id, "arrival_event_id": event_id,
+                    })
+                    continue
+                operation = payload.get("operation")
+                journey = payload.get("journey")
+                if operation not in {"depart", "arrive"} or not isinstance(journey, dict):
+                    continue
+                journey_id = journey.get("journey_id")
+                origin, destination = journey.get("from_place_id"), journey.get("to_place_id")
+                if (not isinstance(journey_id, str) or not isinstance(origin, str) or not isinstance(destination, str)
+                        or origin == destination or str(journey.get("actor_id", "")) != str(actor_id)):
+                    continue
+                travel_boundaries.setdefault(journey_id, {})[operation] = {
+                    "event_id": str(row.event_id), "sequence": int(row.sequence), "journey": journey,
+                    "from_place_id": origin, "to_place_id": destination,
+                }
+
+            for journey_id, boundaries in travel_boundaries.items():
+                departure, arrival = boundaries.get("depart"), boundaries.get("arrive")
+                if departure is None or arrival is None or departure["sequence"] >= arrival["sequence"]:
+                    continue
+                departed = departure["journey"].get("departed_tick")
+                resolved = arrival["journey"].get("resolved_tick")
+                if (arrival["journey"].get("status") != "arrived"
+                        or departure["from_place_id"] != arrival["from_place_id"]
+                        or departure["to_place_id"] != arrival["to_place_id"]
+                        or type(departed) is not int or type(resolved) is not int or resolved <= departed):
+                    continue
+                direct_moves.append({
+                    "movement_id": journey_id, "actor_id": str(actor_id), "kind": "journey",
+                    "from_place_id": departure["from_place_id"], "to_place_id": departure["to_place_id"],
+                    "departed_tick": departed, "arrived_tick": resolved,
+                    "departure_sequence": departure["sequence"], "arrival_sequence": arrival["sequence"],
+                    "departure_event_id": departure["event_id"], "arrival_event_id": arrival["event_id"],
+                })
+            return sorted(direct_moves, key=lambda item: (int(item["arrival_sequence"]), str(item["movement_id"])))
+
+    def read_actor_scene_movement_boundary_event(
+        self, scope: AccessScope, world_id: UUID, branch_id: UUID, actor_id: UUID, event_id: UUID,
+        *, through_seq: int,
+    ) -> dict[str, str | int] | None:
+        """Resolve a visible direct-move or journey boundary to its replay checkpoint."""
+        if not isinstance(through_seq, int) or isinstance(through_seq, bool) or through_seq < 0:
+            raise ValueError("through_seq must be a nonnegative integer")
+        with self._transaction() as session:
+            _, role = self._require_membership(session, scope, world_id)
+            if role not in AUTHOR_ROLES and session.get(ActorControlRow, (world_id, scope.user_id, actor_id)) is None:
+                raise AccessDenied("This account does not control the requested actor.")
+            branch = self._get_branch(
+                session, world_id, branch_id, defer_state_json=True, defer_initial_state_json=True,
+            )
+            if through_seq > branch.head_seq:
+                raise ValueError("through_seq must not exceed the branch head")
+            found = None
+            for source_branch_id, cutoff in self._branch_chain(
+                session, branch, through_seq, include_ancestors=True, defer_state_json=True,
+            ):
+                row = session.scalar(select(EventRow).where(
+                    EventRow.world_id == world_id,
+                    EventRow.branch_id == source_branch_id,
+                    EventRow.sequence <= cutoff,
+                    EventRow.event_id == event_id,
+                    or_(
+                        and_(
+                            EventRow.event_type == "core.movement_completed.v1",
+                            EventRow.payload_json["actor_id"].as_string() == str(actor_id),
+                        ),
+                        and_(
+                            EventRow.event_type == "core.travel_journey_changed.v1",
+                            EventRow.actor_id == actor_id,
+                            EventRow.payload_json["operation"].as_string().in_(("depart", "arrive")),
+                        ),
+                    ),
+                ).limit(1))
+                if row is not None:
+                    found = row
+                    break
+            if found is None:
+                return None
+            first_event_seq = session.scalar(select(func.min(EventRow.sequence)).where(
+                EventRow.world_id == world_id,
+                EventRow.branch_id == found.branch_id,
+                EventRow.command_id == found.command_id,
+            ))
+            if first_event_seq is None:
+                return None
+            target_seq = max(0, int(first_event_seq) - 1)
+            replay_chain = self._branch_chain(
+                session, branch, target_seq, include_ancestors=True, defer_state_json=True,
+            )
+            replay_base_seq = 0
+            for source_branch_id, cutoff in replay_chain:
+                source_branch = session.get(BranchRow, source_branch_id)
+                if (source_branch is not None and source_branch.parent_branch_id is not None
+                        and int(source_branch.fork_seq) <= cutoff):
+                    replay_base_seq = max(replay_base_seq, int(source_branch.fork_seq))
+                snapshot_seq = session.scalar(select(func.max(SnapshotRow.last_seq)).where(
+                    SnapshotRow.branch_id == source_branch_id, SnapshotRow.last_seq <= cutoff,
+                ))
+                if snapshot_seq is not None:
+                    replay_base_seq = max(replay_base_seq, int(snapshot_seq))
+            return {
+                "sequence": int(found.sequence), "replay_sequence": target_seq,
+                "event_id": str(found.event_id), "tick": int(found.tick),
+                "replay_distance": max(0, target_seq - replay_base_seq),
+            }
+
     def first_actor_direct_arrival(
         self, scope: AccessScope, world_id: UUID, branch_id: UUID, actor_id: UUID, destination_id: UUID,
         *, through_seq: int,
@@ -1788,7 +1976,12 @@ class WorldRepository:
                     return "pending" if key == "pending_decision" else "committed"
             if payload.get("pending_decision") is not None:
                 raise Conflict("Another decision is still pending for this simulation job.")
-            branch = self._get_branch(session, lease.world_id, lease.branch_id)
+            # A commitment can be consumed in this same session. Its
+            # validator needs the complete state, even on an identity-map hit.
+            branch = self._get_branch(
+                session, lease.world_id, lease.branch_id,
+                defer_state_json=not consume_commitment_proceed, defer_initial_state_json=True,
+            )
             if branch.state_version != expected_state_version or parsed.state_version != expected_state_version:
                 raise StaleVersion(parsed.state_version, branch.state_version)
             if parsed.at_tick != branch.current_tick or job.committed_through_tick != branch.current_tick:
@@ -1813,22 +2006,26 @@ class WorldRepository:
                 raise InvalidLease("Progress updates require a simulation job.")
             if job.status != JobStatus.RUNNING.value:
                 raise InvalidLease("Progress can only be updated while the simulation job is running.")
-            payload = dict(job.payload_json)
-            if timings is not None:
-                keys = ("windows", "events", "read_ns", "prepare_ns", "resolve_ns", "commit_ns")
-                previous = payload.get("window_timings")
-                if not isinstance(previous, dict):
-                    previous = {}
-                payload["window_timings"] = {
-                    k: timings[k] + (previous[k] if type(previous.get(k)) is int and previous[k] >= 0 else 0)
-                    for k in keys
-                }
-            job.payload_json = {
-                **payload,
-                "simulation_progress": parsed.model_dump(mode="json"),
-            }
-            job.updated_at = utc_now()
+            self._set_job_progress(job, parsed, timings)
             return self._job_record(job)
+
+    @staticmethod
+    def _set_job_progress(job, parsed, timings):
+        payload = dict(job.payload_json)
+        if timings is not None:
+            keys = ("windows", "events", "read_ns", "prepare_ns", "resolve_ns", "commit_ns")
+            previous = payload.get("window_timings")
+            if not isinstance(previous, dict):
+                previous = {}
+            payload["window_timings"] = {
+                k: timings[k] + (previous[k] if type(previous.get(k)) is int and previous[k] >= 0 else 0)
+                for k in keys
+            }
+        job.payload_json = {
+            **payload,
+            "simulation_progress": parsed.model_dump(mode="json"),
+        }
+        job.updated_at = utc_now()
 
     def reserve_living_npc_prefetch_budget(self, lease, requested: int) -> int:
         """Reserve extra living-NPC calls under this job's active writer lease."""
@@ -2003,6 +2200,8 @@ class WorldRepository:
         branch: BranchRow,
         job: JobRow,
         pending: Mapping[str, object],
+        *,
+        locked_text: str | None = None,
     ) -> tuple[dict[str, object], dict[str, object] | None, frozenset[UUID]]:
         """Re-read and re-project the exact pinned source under the live lease."""
         from world_engine.domain.npc_reflection import (
@@ -2040,7 +2239,7 @@ class WorldRepository:
         ):
             return parsed, None, frozenset()
         event = self._typed_event_from_row(event_row)
-        state = self._checked_branch_state(branch)
+        state = self._checked_branch_state(branch, internal_projection=True, locked_text=locked_text)
         controlled_ids = frozenset(session.scalars(select(ActorControlRow.actor_id).where(
             ActorControlRow.world_id == world.world_id,
         )))
@@ -2080,6 +2279,8 @@ class WorldRepository:
         scope: AccessScope,
         command: CommandEnvelope,
         events: Sequence[DomainEvent],
+        *,
+        locked_text: str | None = None,
     ) -> dict[str, object]:
         if len(events) != 1 or not isinstance(events[0], KnowledgeAcquiredEvent):
             raise InvalidEvent("NPC reflection memory requires exactly one typed knowledge event.")
@@ -2123,7 +2324,7 @@ class WorldRepository:
         ):
             raise InvalidEvent("NPC reflection memory command is not bound to its exact trigger receipt.")
         verified_pending, evidence, controlled_ids = self._npc_reflection_source_in_session(
-            session, world, branch, job, raw_pending,
+            session, world, branch, job, raw_pending, locked_text=locked_text,
         )
         if verified_pending != pending:
             raise Conflict("The pending NPC reflection source changed before memory commit.")
@@ -2151,9 +2352,9 @@ class WorldRepository:
             raw_pending = job.payload_json.get("pending_npc_reflection")
             if raw_pending is None:
                 return None
-            branch = self._get_branch(session, lease.world_id, lease.branch_id)
+            branch, locked_text = self._get_branch_with_state_text(session, lease.world_id, lease.branch_id)
             pending, evidence, _ = self._npc_reflection_source_in_session(
-                session, world, branch, job, raw_pending,
+                session, world, branch, job, raw_pending, locked_text=locked_text,
             )
             result = pending["result"]
             return {
@@ -2202,9 +2403,9 @@ class WorldRepository:
                     if {key: prior_response.get(key) for key in expected} == expected:
                         return "duplicate"
                 raise Conflict("There is no matching pending NPC reflection to resolve.")
-            branch = self._get_branch(session, lease.world_id, lease.branch_id)
+            branch, locked_text = self._get_branch_with_state_text(session, lease.world_id, lease.branch_id)
             pending, evidence, _ = self._npc_reflection_source_in_session(
-                session, world, branch, job, raw_pending,
+                session, world, branch, job, raw_pending, locked_text=locked_text,
             )
             if pending["request_id"] != str(request_id) or pending["source_event_id"] != str(source_event_id):
                 raise Conflict("The NPC reflection response does not match the pending source request.")
@@ -2924,6 +3125,7 @@ class WorldRepository:
         capture_player_history_candidate: bool = False,
         capture_npc_reflection: bool = False,
         window_finish: Mapping[str, Any] | None = None,
+        _window_clock: tuple[int, int, int, int] | None = None,
         _template_fork: _TemplateFork | None = None,
     ) -> CommitResult:
         """Atomically append typed events, update projection, ledger, command, and outbox."""
@@ -3059,6 +3261,11 @@ class WorldRepository:
                         current_tick=current_tick,
                         state=state,
                     )
+                    if captured_history_raw_fingerprint is not None:
+                        self._branch_state_cache._bind_raw_fingerprint(
+                            (world_id, branch_id), state, captured_history_raw_fingerprint,
+                            digest, state_version, current_tick,
+                        )
                 except Exception:
                     # A cache failure must not change an already durable commit.
                     pass
@@ -3069,10 +3276,24 @@ class WorldRepository:
                 write=True, after_commit=publish_committed_branch_state_after_commit,
             ) as session:
                 world, role = self._require_membership(session, scope, world_id)
-                branch = (
-                    self._get_branch(session, world_id, branch_id, for_update=True)
-                    if _template_fork is None else None
+                locked_text = None
+                is_worker_projection = lease is not None and (
+                    command.command_type == "simulation.window" or npc_reflection_memory_batch
                 )
+                if (_template_fork is None and is_worker_projection
+                        and self.database.engine.dialect.name == "sqlite"):
+                    # Fingerprint the exact bytes inside the write transaction. Unlike
+                    # borrowing the planning view, this still detects a changed payload
+                    # under unchanged version/digest metadata. Auxiliary validators may
+                    # explicitly materialize the JSON on demand.
+                    branch, locked_text = self._get_branch_with_state_text(
+                        session, world_id, branch_id, lock_for_window=True,
+                    )
+                else:
+                    branch = (
+                        self._get_branch(session, world_id, branch_id, for_update=True, defer_initial_state_json=True)
+                        if _template_fork is None else None
+                    )
                 self._require_mutation_role(role)
                 validate_institutional_finance_batch(
                     typed_events, world_id=world_id, branch_id=branch_id, command_id=command.command_id,
@@ -3096,6 +3317,7 @@ class WorldRepository:
                     for enrollment in enrollments:
                         self._require_uncontrolled_npc(session, scope, world, role, enrollment.actor_id)
                 npc_validation = None
+                npc_prefix = None
                 npc_before_state = None
                 if npc_plan_batch:
                     if role != MembershipRole.OWNER or world.owner_id != scope.user_id:
@@ -3107,10 +3329,16 @@ class WorldRepository:
                         return self._idempotent_result(session, previous, request_hash)
                     if command.expected_state_version != branch.state_version:
                         raise StaleVersion(command.expected_state_version, branch.state_version)
-                    npc_before_state = self._checked_branch_state(branch)
-                    npc_validation = self._validate_npc_plan_command_in_session(
-                        session, world, branch, command, typed_events, lease, npc_before_state,
+                    npc_before_state = self._checked_branch_state(
+                        branch, internal_projection=lease is not None, locked_text=locked_text,
                     )
+                    with (
+                        _trusted_reducer_batch(npc_before_state, prevalidated=True, copy_input=False),
+                        _capture_recomputed_prefix(npc_before_state, typed_events) as npc_prefix,
+                    ):
+                        npc_validation = self._validate_npc_plan_command_in_session(
+                            session, world, branch, command, typed_events, lease, npc_before_state,
+                        )
                 validation_events = npc_validation.core_rule_events if npc_validation is not None else typed_events
                 validation_actor_id = npc_validation.actual_npc_actor_id if npc_validation is not None else command.actor_id
                 validation_command_type = (npc_validation.action_command_type or command.command_type) if npc_validation is not None else command.command_type
@@ -3449,7 +3677,9 @@ class WorldRepository:
                     session, world_id, branch, command.causation_ids, typed_events
                 )
 
-                state = npc_before_state if npc_before_state is not None else self._checked_branch_state(branch)
+                state = npc_before_state if npc_before_state is not None else self._checked_branch_state(
+                    branch, internal_projection=is_worker_projection, locked_text=locked_text,
+                )
                 if contest is not None and contest.action.operation == "ask_npc":
                     if contest.contest.recipient_id == state.player_id:
                         raise AccessDenied("The current player must respond for themselves.")
@@ -3457,6 +3687,7 @@ class WorldRepository:
                 if npc_reflection_memory_batch:
                     npc_reflection_commit_pending = self._validate_npc_reflection_memory_commit_in_session(
                         session, world, branch, leased_job, role, scope, command, typed_events,
+                        locked_text=locked_text,
                     )
                 if continuation_requested:
                     validate_player_character_continued_batch(
@@ -3791,14 +4022,16 @@ class WorldRepository:
                 committed_events = list(typed_events)
                 reducer_initial_state: WorldState | None = None
                 with _trusted_reducer_batch(
-                    next_state, prevalidated=True, enabled=not projection_reused,
+                    # Pure projections can share unchanged members with the checked snapshot.
+                    next_state, prevalidated=True, enabled=not projection_reused, copy_input=False,
                 ) as batch_state:
                     if not projection_reused:
                         reducer_initial_state = batch_state
                         next_state = batch_state
                     for index, event in enumerate(committed_events):
                         if not projection_reused:
-                            next_state = apply_event(next_state, event)
+                            prior_result = npc_prefix.consume(next_state, event) if npc_prefix is not None else None
+                            next_state = prior_result if prior_result is not None else apply_event(next_state, event)
                         if reaction_ids and index == len(committed_events) - 1:
                             reaction = ready_story_reaction(next_state)
                             if reaction is not None:
@@ -3847,7 +4080,7 @@ class WorldRepository:
                     and not projection_reused
                     and self._player_history_context_cache.has_recent_authorized_read(world_id, branch_id)
                 )
-                incremental_tick_projection = _can_patch_tick_projection_incrementally(
+                incremental_tick_projection = command.command_type == "core.tick" and _can_patch_tick_projection_incrementally(
                     dialect_name=self.database.engine.dialect.name,
                     command_type=command.command_type,
                     command_payload=command.payload,
@@ -4117,7 +4350,12 @@ class WorldRepository:
                     )
                     .execution_options(synchronize_session=False)
                 )
-                if capture_bound_json:
+                # Bind exact SQLite text for the next worker read as well. A CAS
+                # miss or rollback never reaches the post-commit publisher.
+                if capture_bound_json or (
+                    lease is not None and next_payload_bytes is not None
+                    and tick_projection_patch_markers is None and self.database.engine.dialect.name == "sqlite"
+                ):
                     captured_history_state = next_state
                     raw_fingerprint_holder: dict[str, str | None] = {"value": None}
 
@@ -4216,6 +4454,27 @@ class WorldRepository:
                     )
                 )
                 session.flush()
+                if (_window_clock is not None and lease is not None
+                        and leased_job.job_type == "simulation.world_advance"
+                        and leased_job.status == JobStatus.RUNNING.value):
+                    # The same locked command already has the exact validated
+                    # world. Do not read back the projection and take a second
+                    # writer lease just to publish nonterminal progress.
+                    from time import perf_counter_ns
+                    from world_engine.simulation.progress import build_simulation_job_progress_for_target
+
+                    started, loaded, prepared, committing = _window_clock
+                    timings = {
+                        "windows": 1, "events": len(events),
+                        "read_ns": loaded - started, "prepare_ns": prepared - loaded,
+                        "resolve_ns": committing - prepared, "commit_ns": perf_counter_ns() - committing,
+                    }
+                    payload = leased_job.payload_json
+                    progress = build_simulation_job_progress_for_target(
+                        next_state, target_tick=payload["plan"]["target_tick"], stage="replaying",
+                        baseline=payload.get("living_npc_beat_run_baseline", {}),
+                    )
+                    self._set_job_progress(leased_job, progress, timings)
                 if capture_bound_json and captured_history_raw_fingerprint is not None:
                     committed_history_result = commit_result
                 return commit_result
@@ -6099,17 +6358,18 @@ class WorldRepository:
         return branch
 
     def _get_branch_with_state_text(
-        self, session: Session, world_id: UUID, branch_id: UUID,
+        self, session: Session, world_id: UUID, branch_id: UUID, *, lock_for_window: bool = False,
     ) -> tuple[BranchRow, str]:
         """Read branch metadata and raw state text without ORM JSON decoding."""
-        row = session.execute(
+        statement = (
             select(BranchRow, cast(BranchRow.state_json, Text))
             .where(BranchRow.branch_id == branch_id, BranchRow.world_id == world_id)
             .options(
-                defer(BranchRow.state_json, raiseload=True),
+                defer(BranchRow.state_json, raiseload=not lock_for_window),
                 defer(BranchRow.initial_state_json, raiseload=True),
             )
-        ).one_or_none()
+        )
+        row = session.execute(statement.with_for_update() if lock_for_window else statement).one_or_none()
         if row is None:
             raise NotFound("Branch does not exist in this world.")
         branch, raw_state_json = row
@@ -6946,8 +7206,11 @@ class WorldRepository:
         """Validated lazily to keep the domain contract independent of job storage."""
         if lease.branch_id != branch_id:
             raise InvalidLease("The worker lease does not match this branch.")
+        # Lock the same row, but never hydrate either JSON projection for a heartbeat.
         branch = session.scalar(
-            select(BranchRow).where(BranchRow.branch_id == branch_id, BranchRow.world_id == world_id).with_for_update()
+            select(BranchRow.branch_id).where(
+                BranchRow.branch_id == branch_id, BranchRow.world_id == world_id,
+            ).with_for_update()
         )
         current = session.scalar(
             select(BranchLeaseRow).where(BranchLeaseRow.branch_id == branch_id).with_for_update()
@@ -7000,6 +7263,7 @@ class WorldRepository:
             cursor = parent
         return chain
 
+    @_reuse_component_parsing()
     def _state_at_seq(
         self,
         session: Session,
@@ -7141,6 +7405,7 @@ class WorldRepository:
                     ruleset_version=batch[0].ruleset_version,
                 )
                 npc_replay_validation = None
+                replay_prefix = None
                 replay_actor_id = batch[0].actor_id
                 if any(event.type in {"core.npc_plan_created.v1", "core.npc_plan_revised.v1",
                                       "core.npc_plan_review_resolved.v1"} for event in events):
@@ -7152,14 +7417,20 @@ class WorldRepository:
                     receipts = self._find_journey_resolution_events_in_session(
                         session, world_id, branch, journey_ids, through_seq=batch[0].sequence - 1,
                     ) if journey_ids else {}
-                    npc_replay_validation = replay_npc_plan_batch(
-                        state, [self._event_record(row, payload=payload)
-                                for row, payload in zip(batch, decoded_payloads, strict=True)],
-                        parsed_events=stored_events,
-                        source_command_type=source_command.command_type,
-                        source_command_payload=source_command.payload_json,
-                        journey_resolution_receipts=receipts,
-                    )
+                    # Reconstruct proposals on the same checked projection as the
+                    # worker. Replay still recomputes each rule and compares events.
+                    with (
+                        _trusted_reducer_batch(state, prevalidated=True, copy_input=False),
+                        _capture_recomputed_prefix(state, stored_events) as replay_prefix,
+                    ):
+                        npc_replay_validation = replay_npc_plan_batch(
+                            state, [self._event_record(row, payload=payload)
+                                    for row, payload in zip(batch, decoded_payloads, strict=True)],
+                            parsed_events=stored_events,
+                            source_command_type=source_command.command_type,
+                            source_command_payload=source_command.payload_json,
+                            journey_resolution_receipts=receipts,
+                        )
                     events = npc_replay_validation.core_rule_events
                     replay_actor_id = npc_replay_validation.actual_npc_actor_id
                 validate_npc_attendance_scope(
@@ -7323,7 +7594,8 @@ class WorldRepository:
                         or row.commit_boundary != (index == len(batch) - 1) or row.actor_id != batch[0].actor_id):
                         raise Conflict("Stored command has inconsistent commit metadata.")
                     try:
-                        state = apply_event(state, event)
+                        prior_result = replay_prefix.consume(state, event) if replay_prefix is not None else None
+                        state = prior_result if prior_result is not None else apply_event(state, event)
                     except InvalidEvent as exc:
                         raise Conflict(f"Stored event {row.event_id} cannot be replayed: {exc}") from exc
                     if state.current_tick != row.tick:
@@ -7336,9 +7608,26 @@ class WorldRepository:
             raise Conflict("Branch event sequence ended before its replay boundary.")
         return state, state_version
 
-    def _checked_branch_state(self, branch: BranchRow) -> WorldState:
+    def _checked_branch_state(
+        self, branch: BranchRow, *, internal_projection: bool = False, locked_text: str | None = None,
+    ) -> WorldState:
+        if internal_projection and locked_text is not None:
+            try:
+                return self._branch_state_cache.borrow_verified_state_from_text(
+                    world_id=branch.world_id, branch_id=branch.branch_id, raw_state_json=locked_text,
+                    stored_digest=branch.state_hash, state_version=branch.state_version,
+                    current_tick=branch.current_tick,
+                )
+            except StoredBranchStateIntegrityError as exc:
+                raise Conflict("Stored branch projection failed its integrity check.") from exc
+        # Only the built-in leased reducers can share the checked graph. They
+        # replace changed members, and never return a state to the caller.
+        resolve = (
+            self._branch_state_cache._borrow_for_projection if internal_projection
+            else self._branch_state_cache.get_or_validate
+        )
         try:
-            state, _ = self._branch_state_cache.get_or_validate(
+            state, _ = resolve(
                 world_id=branch.world_id,
                 branch_id=branch.branch_id,
                 raw_payload=branch.state_json,

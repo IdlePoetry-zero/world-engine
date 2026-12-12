@@ -8,13 +8,15 @@ import hashlib
 import json
 from collections.abc import Mapping
 from datetime import datetime, timezone
+from contextlib import contextmanager
+from contextvars import ContextVar
 from decimal import Decimal, InvalidOperation, localcontext
 from enum import StrEnum
 from typing import Annotated, Literal
 from uuid import UUID, uuid4, uuid5
 
 from pydantic import BaseModel, ConfigDict, Field, StrictStr, ValidationInfo, field_validator, model_validator
-from pydantic_core import to_jsonable_python
+from pydantic_core import to_json, to_jsonable_python
 
 from .ambient_events import AmbientEventRecord, AmbientEventResolvedEvent
 from .async_letters import (
@@ -537,8 +539,7 @@ class WorldState(ContractModel):
                 raise ValueError("resource account keys must be UUIDs")
             if account.owner_id is not None and account.owner_id not in self.entities:
                 raise ValueError(f"resource account {account_id} references a missing owner entity")
-        _validate_entity_components(self.entities, self.resources, self.current_tick, validated_calendar.day_seconds)
-        _validate_reference_graph(self.entities)
+        _validate_graph(self, validated_calendar.day_seconds, reuse=info.mode == "json")
         relation_ids: set[UUID] = set()
         for relation in self.relations:
             if relation.id in relation_ids:
@@ -647,7 +648,8 @@ class WorldState(ContractModel):
                 try:
                     from .components import SkillsComponent
 
-                    SkillsComponent.model_validate(self.entities[request.recipient_id].components.get("skills"))
+                    if _component_as(self.entities[request.recipient_id], "skills", SkillsComponent) is None:
+                        raise ValueError("Missing practice skill record.")
                 except Exception as exc:
                     raise ValueError("A practice request must reference the recipient's skill record.") from exc
             elif request.task is not None and request.task.kind == "collaborative_activity":
@@ -832,7 +834,8 @@ class WorldState(ContractModel):
             seen_invitation_ids: set[UUID] = set()
             live_pairs: set[frozenset[UUID]] = set()
             for raw_invitation in self.relationship_invitations:
-                invitation = RelationshipInvitation.model_validate(raw_invitation.model_dump(mode="python"))
+                invitation = (raw_invitation if info.mode == "json" else
+                              RelationshipInvitation.model_validate(raw_invitation.model_dump(mode="python")))
                 pair = frozenset({invitation.proposer_id, invitation.invitee_id})
                 if invitation.invitation_id in seen_invitation_ids or invitation.updated_tick > self.current_tick:
                     raise ValueError("Relationship invitations require distinct IDs and committed times.")
@@ -852,7 +855,7 @@ class WorldState(ContractModel):
         validate_npc_meeting_attendance_decisions_state(self)
         validate_meeting_commitment_schedules(self)
         validate_institutional_credit_state(self)
-        validate_organization_strategy_state(self)
+        validate_organization_strategy_state(self, _typed_records=info.mode == "json")
         if self.private_gifts:
             gift_ids: set[UUID] = set()
             for gift in self.private_gifts:
@@ -1024,12 +1027,12 @@ class WorldState(ContractModel):
                    for link in self.kinship_links):
                 raise ValueError("Kinship facts cannot take effect after the current world tick.")
         if self.work_postings or self.work_assignments:
-            self._validate_work_records()
+            self._validate_work_records(typed=info.mode == "json")
         if self.npc_attendance:
             assignments_by_id = {row.assignment_id: row for row in self.work_assignments}
             attendance_ids: list[UUID] = []
             for raw in self.npc_attendance:
-                row = NpcAttendance.model_validate(raw.model_dump(mode="python"))
+                row = raw if info.mode == "json" else NpcAttendance.model_validate(raw.model_dump(mode="python"))
                 assignment = assignments_by_id.get(row.assignment_id)
                 if (assignment is None or (assignment.actor_id, assignment.location_id) != (row.actor_id, row.workplace_id)
                     or row.actor_id == self.player_id and row.work_job_id is None
@@ -1043,7 +1046,10 @@ class WorldState(ContractModel):
             plan_ids: list[UUID] = []
             goals_by_id = {goal.id: goal for goal in self.goals}
             for raw in self.npc_plans:
-                plan = NpcPlan.model_validate(raw.model_dump(mode="python"))
+                # As with entity records above, JSON and reducer-validated
+                # members already passed their individual model validators.
+                # We still check every cross-record constraint on each event.
+                plan = raw if info.mode == "json" else NpcPlan.model_validate(raw.model_dump(mode="python"))
                 actor = self.entities.get(plan.actor_id)
                 if actor is None or actor.kind not in {"character", "person"}:
                     raise ValueError("NPC plans must refer to existing characters.")
@@ -1060,10 +1066,10 @@ class WorldState(ContractModel):
         validate_market_pricing_config(self)
         return self
 
-    def _validate_work_records(self) -> None:
+    def _validate_work_records(self, *, typed: bool = False) -> None:
         postings = {}
         for raw in self.work_postings:
-            posting = WorkPosting.model_validate(raw.model_dump(mode="python"))
+            posting = raw if typed else WorkPosting.model_validate(raw.model_dump(mode="python"))
             location = self.entities.get(posting.location_id)
             if posting.posting_id in postings or posting.employer_id not in self.entities:
                 raise ValueError("Work posting must have a unique ID and a known employer.")
@@ -1075,7 +1081,7 @@ class WorldState(ContractModel):
         active_actors = set()
         filled_slots: dict[UUID, int] = {}
         for raw in self.work_assignments:
-            assignment = WorkAssignment.model_validate(raw.model_dump(mode="python"))
+            assignment = raw if typed else WorkAssignment.model_validate(raw.model_dump(mode="python"))
             actor = self.entities.get(assignment.actor_id)
             posting = postings.get(assignment.posting_id)
             if assignment.assignment_id in assignment_ids or actor is None or actor.kind not in {"character", "person"}:
@@ -1628,14 +1634,89 @@ def _validate_reference_graph(entities: dict[UUID, WorldEntity]) -> None:
         visit(origin)
 
 
+_MAX_COMPONENT_BYTES = 6 * 1024 * 1024
+
+class _CheckedComponents:
+    __slots__ = ("entries", "encoded_bytes", "last_graph", "last_digest")
+
+    def __init__(self) -> None:
+        self.entries: dict[tuple, tuple] = {}
+        self.encoded_bytes = 0
+        self.last_graph: tuple[bytes, int] | None = None
+        self.last_digest: tuple[bytes, str] | None = None
+
+
+_PARSED_COMPONENTS: ContextVar[_CheckedComponents | None] = ContextVar("checked_components", default=None)
+
+
+@contextmanager
+def _reuse_component_parsing():
+    """Reuse pure conversions only within one synchronous window or replay.
+
+    All entries compare full encoded contents, including nested edits. No
+    access policy, model output, proposal or execution decision is cached.
+    """
+    if _PARSED_COMPONENTS.get() is not None:
+        yield
+        return
+    token = _PARSED_COMPONENTS.set(_CheckedComponents())
+    try:
+        yield
+    finally:
+        _PARSED_COMPONENTS.reset(token)
+
+
 def _component_as(entity: WorldEntity, name: str, model_type: type[Any]) -> Any | None:
     value = entity.components.get(name)
     if value is None:
         return None
     try:
-        return model_type.model_validate(value)
+        cache = _PARSED_COMPONENTS.get()
+        if cache is None or type(value) is not dict:
+            return model_type.model_validate(value)
+        key = (entity.id, name, model_type)
+        encoded = to_json(value, inf_nan_mode="constants")
+        previous = cache.entries.get(key)
+        if previous and previous[1] == encoded and (previous[0] is value or previous[0] == value):
+            return previous[2]
+        parsed = model_type.model_validate(value)
+        size = cache.encoded_bytes + len(encoded) - (len(previous[1]) if previous else 0)
+        if size <= _MAX_COMPONENT_BYTES and (previous or len(cache.entries) < 8192):
+            cache.entries[key] = (value, encoded, parsed)
+            cache.encoded_bytes = size
+        return parsed
     except Exception as exc:
         raise ValueError(f"entity {entity.id} has an invalid {name} component: {exc}") from exc
+
+
+def _validate_graph(state: WorldState, day_seconds: int, *, reuse: bool) -> None:
+    """Memoize exactly one successful pure graph validation, never a state.
+
+    Only the checked JSON path has homogeneous JSON component types. The
+    Graph time checks are exclusively lower bounds (birth, injury and
+    satisfaction must not be in the future). A successful check of the
+    same graph at an earlier tick therefore suffices. Revalidate on clock
+    rollback or if a new time condition is not monotone. All non-graph
+    world invariants continue to run at the exact current tick.
+    """
+    cache = _PARSED_COMPONENTS.get() if reuse else None
+    if cache is not None:
+        # WorldEntity contains a checked JSON component map. Encoding the
+        # field dictionaries avoids another schema walk over every nested
+        # value. Use every field so that new components and nested edits
+        # invalidate the proof without maintaining an allow-list. Only
+        # immutable bytes survive the call, never a borrowed dictionary.
+        graph_entities = {key: vars(entity) for key, entity in state.entities.items()}
+        encoded = to_json(
+            (graph_entities, state.resources, day_seconds), inf_nan_mode="constants",
+        )
+        prior = cache.last_graph
+        if prior is not None and prior[0] == encoded and state.current_tick >= prior[1]:
+            return
+    _validate_entity_components(state.entities, state.resources, state.current_tick, day_seconds)
+    _validate_reference_graph(state.entities)
+    if cache is not None:
+        cache.last_graph = (encoded, state.current_tick) if len(encoded) <= _MAX_COMPONENT_BYTES else None
 
 
 def _validate_entity_components(
@@ -1753,7 +1834,6 @@ def _validate_entity_components(
             if health.incapacitating_injury_id is not None and entity.status != "incapacitated":
                 raise ValueError(f"entity {entity_id} must be incapacitated while it has an incapacitating injury")
 
-        needs = _component_as(entity, "needs", NeedsComponent)
         if needs is not None:
             need_values = [getattr(needs, name) for name in (
                 "food", "water", "rest", "shelter", "safety", "health", "social", "belonging"
@@ -1805,7 +1885,9 @@ def _validate_entity_components(
                         )
                     if target.status not in {"dead", "retired"}:
                         try:
-                            inventory = InventoryComponent.model_validate(target.components.get("inventory"))
+                            inventory = _component_as(target, "inventory", InventoryComponent)
+                            if inventory is None:
+                                raise ValueError("Missing recipient inventory.")
                         except Exception as exc:
                             raise ValueError(
                                 f"renewable recipient {recipient.entity_id} must have a typed inventory component"

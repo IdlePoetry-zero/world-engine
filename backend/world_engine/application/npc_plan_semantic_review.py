@@ -211,6 +211,17 @@ async def review_npc_plan(
         isinstance(condition, dict) and condition.get("kind") == "resource_balance_minimum"
         for goal in selected_goals for condition in goal.get("conditions", [])
     )
+    practical_context = any(
+        facts.get("known_leg") or facts.get("own_skill")
+        for step in steps if isinstance((facts := step.get("supporting_facts")), dict)
+    )
+    numeric_reply = any(
+        step.get("capability_id") == "world.action.speak.v1"
+        and isinstance((speech := step.get("conversation_semantics")), dict)
+        and (speech.get("incoming_question") or speech.get("incoming_message"))
+        and any(char.isdecimal() for char in str(speech.get("verbatim_utterance", "")))
+        for step in steps
+    )
     review_requests = [
         ModelRequest(
             role_task=review_role,
@@ -220,7 +231,21 @@ async def review_npc_plan(
                     lens_prompt
                     + (_MATERIAL_HELP_REVIEW if material_response else "")
                     + (_NEED_SUPPLY_REVIEW if need_supply_question else "")
-                    + _PRIVATE_REPLY_REFERENCE_REVIEW,
+                    + _PRIVATE_REPLY_REFERENCE_REVIEW
+                    + (
+                        "Compare the proposed destination or skill with the selected condition and matching "
+                        "known_leg or own_skill. A firsthand journey can itself be a goal. An eligible practice "
+                        "session can be partial progress. Neither proves completion or another unperformed task. "
+                        "public_role explains the actor's reasons, never an obligation."
+                        if practical_context else ""
+                    )
+                    + (
+                        "For numerical replies, recompute any attributed difference from the exact incoming "
+                        "words. Keep the speaker's own offer separate from the other person's shortfall. "
+                        "Reject a misquotation or inconsistent arithmetic. A different offer is fine. "
+                        "An offer in words does not establish delivery."
+                        if numeric_reply else ""
+                    ),
                 ),
                 ChatMessage("user", input_json),
             ),

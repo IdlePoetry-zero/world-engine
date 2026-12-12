@@ -15,6 +15,7 @@ from world_engine.domain.investigation import entity_visible_to_actor
 from world_engine.domain.macro_evolution import project_public_macro_state
 from world_engine.domain.models import WorldState
 from world_engine.domain.npc_goal_completion import goal_condition_met
+from world_engine.domain.relationship_policy import relationship_observation_for_viewer
 
 
 _MAX_GOALS = 8
@@ -189,10 +190,8 @@ def _own_relationships(state: WorldState, actor_id: UUID) -> list[dict[str, Any]
     for relation in state.relations:
         if relation.from_id != actor_id:
             continue
-        visibility = relation.visibility
-        if visibility.policy == "author_only" or (
-            visibility.policy == "subject_ids" and actor_id not in visibility.subject_ids
-        ):
+        observation = relationship_observation_for_viewer(state, relation, actor_id)
+        if observation is None:
             continue
         other = state.entities.get(relation.to_id)
         if (
@@ -203,7 +202,13 @@ def _own_relationships(state: WorldState, actor_id: UUID) -> list[dict[str, Any]
             "person_id": str(other.id),
             "name": (other.name or str(other.id))[:120],
             "label": (relation.label or "acquaintance")[:120],
-            "dimensions": {key: str(value) for key, value in sorted(relation.dimensions.items())},
+            "dimensions": {
+                key: str(value) for key, value in sorted(observation.perceived_dimensions.items())
+            },
+            "base_dimensions": {
+                key: str(value) for key, value in sorted(observation.base_dimensions.items())
+            },
+            "experience_semantics": observation.experience_semantics,
         }
         obligations = [
             {

@@ -1,4 +1,4 @@
-import { sceneObservationFocusId, type SceneDraftSource } from '../sceneDraft'
+import { clearSceneDraftDialogueTarget, sceneObservationFocusId, type BoundSceneDraft, type PlayDraftState, type SceneDraft } from '../sceneDraft'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
 import type { DraftControl, JobStatusRecord, NavigationGuidance, SceneCreditAction, SceneRecordAction, SimulationProgress } from '../api/client'
@@ -55,11 +55,15 @@ type PlayChatJob = {
   windowTimings?: JobStatusRecord['window_timings']
 }
 
-export function PlayPage({ principalId, world, view, viewError, branches, branchId, loading, sceneStage, draftText, onDraftTextChange, onSelectWorld, onOpenHistory, onBranchChange, onNotice, onRefresh }: { principalId: string | null; world: World | null; view: WorldView | null; viewError: string | null; branches: Branch[]; branchId: string | null; loading: boolean; sceneStage?: PlaySceneStage; draftText: string; onDraftTextChange: (value: string | ((current: string) => string)) => void; onSelectWorld: () => void; onOpenHistory: () => void; onBranchChange: (id: string) => void; onNotice: (notice: Notice) => void; onRefresh: () => void }) {
-  const [mode, setMode] = useState<Mode>('auto')
-  const input = draftText
-  const setInput = onDraftTextChange
-  const [sceneDraft, setSceneDraft] = useState<{ source: SceneDraftSource; sceneKey: string; mode: Mode; text: string } | null>(null)
+export function PlayPage({ principalId, world, view, viewError, branches, branchId, loading, sceneStage, draftState, onDraftStateChange, onSelectWorld, onOpenHistory, onBranchChange, onNotice, onRefresh }: { principalId: string | null; world: World | null; view: WorldView | null; viewError: string | null; branches: Branch[]; branchId: string | null; loading: boolean; sceneStage?: PlaySceneStage; draftState: PlayDraftState; onDraftStateChange: (value: PlayDraftState | ((current: PlayDraftState) => PlayDraftState)) => void; onSelectWorld: () => void; onOpenHistory: () => void; onBranchChange: (id: string) => void; onNotice: (notice: Notice) => void; onRefresh: () => void }) {
+  const mode = draftState.mode as Mode
+  const input = draftState.text
+  const sceneDraft = draftState.sceneDraft
+  const setInput = (value: string | ((current: string) => string)) => onDraftStateChange((current) => ({
+    ...current, text: typeof value === 'function' ? value(current.text) : value,
+  }))
+  const setMode = (value: Mode) => onDraftStateChange((current) => ({ ...current, mode: value }))
+  const setSceneDraft = (value: BoundSceneDraft | null) => onDraftStateChange((current) => ({ ...current, sceneDraft: value }))
   const [messages, setMessages] = useState<GameMessage[]>([])
   const [conversationLoad, setConversationLoad] = useState<{ key: string; conversation?: Conversation; error?: string } | null>(null)
   const [conversationAttempt, setConversationAttempt] = useState(0)
@@ -173,7 +177,19 @@ export function PlayPage({ principalId, world, view, viewError, branches, branch
   const followupDraftId = sceneDraft?.source.kind === 'followup' ? sceneDraft.source.id : null
   const sceneDraftFollowup = followupDraftId ? state?.scene_followups?.find((entry) => entry.id === followupDraftId) : undefined
   const sceneDraftFollowupPerson = sceneDraftFollowup ? state?.entities[sceneDraftFollowup.person_id] : undefined
+  const boundTarget = sceneDraft?.dialogueTargetId
+  const boundContact = boundTarget ? state?.entities[boundTarget] : undefined
   const sceneDraftStale = sceneDraft !== null && (sceneDraft.sceneKey !== sceneKey
+    || (Boolean(boundTarget) && (traveling || !boundContact || boundContact.status !== 'active'
+      || boundContact.location_id !== playerPlaceId || !playerPlaceId
+      || !['character', 'person'].includes(boundContact.kind)))
+    || (boundTarget !== undefined && sceneDraft.source.kind === 'followup'
+      && sceneDraftFollowup?.person_id !== boundTarget)
+    || (boundTarget !== undefined && sceneDraft.source.kind === 'continuity'
+      && !state?.scene_continuity?.continuing_matters?.some((entry) => entry.id === sceneDraft.source.id
+        && entry.people?.some((person) => person.id === boundTarget))
+      && !(sceneDraft.source.id === boundTarget
+        && state?.scene_continuity?.scene_comparison?.changes?.some((entry) => entry.id === boundTarget)))
     || (sceneDraft.source.kind === 'person'
       ? traveling || state?.entities[sceneDraft.source.id]?.location_id !== playerPlaceId
         || state?.entities[sceneDraft.source.id]?.status !== 'active'
@@ -522,21 +538,35 @@ export function PlayPage({ principalId, world, view, viewError, branches, branch
     if (!scene && !close && (!input.trim() || sceneDraftStale)) return
     const text = scene?.text ?? (close ? (draft.operation === 'confirm' ? '确认执行这份草稿。' : '取消这份草稿。') : input.trim())
     const observationFocusId = scene || draft ? undefined : sceneObservationFocusId(sceneDraft?.source ?? null, sceneDraft?.text ?? '', input, modeForActor)
-    const selectedPersonId = sceneDraft?.source.kind === 'person' ? sceneDraft.source.id : null
+    const selectedPersonId = sceneDraft?.dialogueTargetCleared
+      ? null
+      : sceneDraft?.dialogueTargetId ?? (sceneDraft?.source.kind === 'person' ? sceneDraft.source.id : null)
     const selectedPerson = selectedPersonId ? arrangementContacts.find((person) => person.id === selectedPersonId) : undefined
+    const selectedContext = modeForActor === 'roleplay' ? sceneDraft?.dialogueContext : undefined
     const explicitRecipient = modeForActor === 'roleplay'
       ? explicitlyAddressedPerson(text, arrangementContacts, selectedPersonId ?? playerId ?? '')
       : null
     const sameSelectedName = Boolean(explicitRecipient && selectedPerson?.name && explicitRecipient.name === selectedPerson.name)
+    if (selectedContext && selectedPersonId && explicitRecipient && explicitRecipient.id !== selectedPersonId && !sameSelectedName) {
+      onNotice({ kind: 'info', text: '这份追问仍绑定原线索中的人物。若要改问其他人，请从其人物卡重新准备对话。' })
+      return
+    }
     if (explicitRecipient && explicitRecipient.id !== selectedPersonId && !sameSelectedName
       && !window.confirm(`这段角色对白将直接发给「${explicitRecipient.name}」。确认发送给这位角色？`)) return
-    const dialogueTargetId = modeForActor === 'roleplay' ? (sameSelectedName ? selectedPersonId : explicitRecipient?.id ?? selectedPersonId) : undefined
+    const dialogueTargetId = modeForActor === 'roleplay' && !sceneDraft?.dialogueTargetCleared
+      ? (sameSelectedName ? selectedPersonId : explicitRecipient?.id ?? selectedPersonId) : undefined
     const request: MessageRequest = {
       request_id: crypto.randomUUID(), world_id: world.world_id, branch_id: branchId,
       session_id: conversation.session_id, actor_id: conversation.actor_id,
       expected_state_version: view?.branch.state_version ?? world.state_version,
       mode: draft ? 'action' : modeForActor, text, profile, draft, ...scene,
       ...(dialogueTargetId && !draft && !scene ? { dialogue_target_id: dialogueTargetId } : {}),
+      ...(dialogueTargetId && selectedContext && !draft && !scene ? {
+        dialogue_context_kind: selectedContext.kind,
+        dialogue_context_id: selectedContext.id,
+      } : {}),
+      ...(modeForActor === 'roleplay' && sceneDraft?.dialogueTargetCleared && !draft && !scene
+        ? { dialogue_target_cleared: true as const } : {}),
       ...(observationFocusId ? { scene_observation: { focus_id: observationFocusId } } : {}),
     }
     setMessages((current) => upsertGameMessage(current, { id: `request-${request.request_id}`, role: 'player', content: text, source: 'local', delivery: 'pending' }))
@@ -656,7 +686,8 @@ export function PlayPage({ principalId, world, view, viewError, branches, branch
   const retryFailedRequest = () => {
     if (failedRequest && !sending && safeRetryRequestId === failedRequest.request_id) void executeRequest(failedRequest, true)
   }
-  const prepareDraft = (text: string, draftMode: 'ask_gm' | 'roleplay' | 'action', source?: SceneDraftSource) => {
+  const prepareDraft = (draft: SceneDraft) => {
+    const { text, mode: draftMode, source } = draft
     if (draftMode === 'ask_gm' ? !canPrepareQuery : !canPrepareAction) return
     setMode(draftMode)
     const trimmedCurrent = input.trim()
@@ -672,13 +703,13 @@ export function PlayPage({ principalId, world, view, viewError, branches, branch
       onNotice({ kind: 'info', text: '已保留你输入的内容，并在末尾补充了新的操作草稿。' })
     }
     const boundSource = source?.kind === 'observation' && preservingUserText ? undefined : source
-    setSceneDraft(boundSource ? { source: boundSource, sceneKey, mode: draftMode, text: preparedText } : null)
+    setSceneDraft(boundSource ? { ...draft, source: boundSource, sceneKey, mode: draftMode, text: preparedText } : null)
     composer.current?.focus()
   }
   const prepareActionDraft = (text: string, action?: SceneRecordAction) => action
     ? send({ operation: 'prepare' }, { text, mode: 'action', scene_action: action })
-    : prepareDraft(text, 'action')
-  const prepareGmQueryDraft = (text: string) => prepareDraft(text, 'ask_gm')
+    : prepareDraft({ mode: 'action', text })
+  const prepareGmQueryDraft = (text: string) => prepareDraft({ mode: 'ask_gm', text })
   const openSceneTool = (status: HTMLElement | null | undefined) => {
     const tools = journeyTools.current
     if (!tools || !status) return
@@ -707,7 +738,10 @@ export function PlayPage({ principalId, world, view, viewError, branches, branch
   const prepareGuidancePerson = (guidance: Extract<NavigationGuidance, { kind: 'person' }>) => {
     const person = people.find((entry) => entry.id === guidance.person_id)
     if (person?.status === 'active' && person.location_id === playerPlaceId) {
-      prepareDraft(`向「${guidance.person_name}」询问路线或当前状况。`, 'roleplay', { kind: 'person', id: guidance.person_id })
+      prepareDraft({
+        mode: 'roleplay', text: `向「${guidance.person_name}」询问路线或当前状况。`,
+        source: { kind: 'person', id: guidance.person_id }, dialogueTargetId: guidance.person_id,
+      })
     } else {
       prepareGmQueryDraft(`如何在当前分支中找到「${guidance.person_name}」？请区分已确认路线和未知信息。`)
     }
@@ -749,7 +783,7 @@ export function PlayPage({ principalId, world, view, viewError, branches, branch
         canPrepareAction={canPrepareSceneDraft && canPrepareAction}
         canPrepareQuery={canPrepareSceneDraft && canPrepareQuery}
         canPlanRoute={canPlanRoute}
-        onPrepareDraft={({ mode: draftMode, text, source }) => { if (canPrepareSceneDraft) prepareDraft(text, draftMode, source) }}
+              onPrepareDraft={(draft) => { if (canPrepareSceneDraft) prepareDraft(draft) }}
         onPrepareAction={(text, action) => { if (canPrepareSceneDraft && canPrepareAction) prepareActionDraft(text, action) }}
         onObserve={() => send(undefined, { mode: 'ask_gm', text: '观察周围', scene_observation: true })}
         onOpenCase={openCase}
@@ -917,9 +951,12 @@ export function PlayPage({ principalId, world, view, viewError, branches, branch
           showDraftStale={!loading && !viewError && sceneDraftStale}
           pendingActionDraft={pendingActionDraft}
           failedRequest={failedRequest}
-          selectedRecipient={modeForActor === 'roleplay' && sceneDraft?.source.kind === 'person'
-            ? people.find((person) => person.id === sceneDraft.source.id)?.name ?? null : null}
-          onClearRecipient={() => { if (sceneDraft?.source.kind === 'person') setSceneDraft(null) }}
+          selectedRecipient={modeForActor === 'roleplay' && !sceneDraftStale && !sceneDraft?.dialogueTargetCleared
+            ? people.find((person) => person.id === (sceneDraft?.dialogueTargetId
+              ?? (sceneDraft?.source.kind === 'person' ? sceneDraft.source.id : undefined)))?.name ?? null : null}
+          onClearRecipient={() => {
+            if (sceneDraft?.dialogueTargetId) setSceneDraft(clearSceneDraftDialogueTarget(sceneDraft))
+          }}
           conversationLoading={conversationLoading}
           conversationError={conversationError ?? null}
           playerDead={playerDead}

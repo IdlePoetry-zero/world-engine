@@ -289,6 +289,8 @@ class SkillValue(ComponentModel):
     # A completed first lesson may advance a single point before minute five.
     first_point_advanced: bool = Field(default=False, exclude_if=lambda value: not value)
     last_practiced_tick: Tick | None = None
+    # A reusable item from this person's holder inventory, never a charge.
+    required_training_tool: ResourceName | None = Field(default=None, exclude_if=lambda value: value is None)
 
 
 class SkillsComponent(ComponentModel):

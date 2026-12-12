@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from dataclasses import asdict, replace
 from uuid import UUID
 from world_engine.adapters.models import ChatMessage, RoleTask
@@ -46,6 +47,7 @@ from ..temporal_context import (
     validated_temporal_review,
 )
 from ..scene_followups import current_evidence_for_scene_followups, project_scene_followups
+from ..scene_continuity import project_scene_continuity
 from ..npc_autobiography import (
     AUTOBIOGRAPHY_REVIEW_SCHEMA,
     autobiography_evidence_sources,
@@ -59,7 +61,13 @@ from ..npc_autobiography import (
     safe_autobiography_fallback,
     validate_autobiography_review,
 )
-from ..npc_experience import build_npc_experience
+from ..npc_experience import _last_pair_reply, build_npc_experience
+from ..dialogue_references import (
+    asks_about_previous_turn, reference_view, remove_spurious_comparison,
+    restore_mentioned_activity, order_qualification, retain_qualified_uncertainty,
+    remove_duplicate_witness_fallback, no_episode_reply, volunteered_action_for_review, respect_clarification,
+    followup_reference_judgment, qualify_verified_reply, verified_followup_answer,
+)
 from ..testimony_context import (
     asks_for_item_or_source,
     asks_open_personal_history,
@@ -79,6 +87,51 @@ from .context import (
     _scene_accessible_routes,
     _validate_dialogue_navigation,
 )
+
+
+def _followup_scope(question, selection, anchor, experience, navigation):
+    """An empty antecedent only narrows a question that relies on it."""
+    quoted = bool(listener_quote_match(question, experience))
+    if (anchor["candidate_count"] > 1 and not quoted and navigation == "none"
+            and not anchor["concrete_evidence_request"] and not asks_for_item_or_source(question, experience)
+            and re.search(r"亲历|亲身经历|本人做过|自己做过|personally|first.hand", question, re.I)
+            and not reference_view(re.sub(r"[？?]", " ", question), experience)["matches"]):
+        # The question adds no event discriminator. Do not offer another
+        # person's name or details drawn from a second, unmentioned occasion.
+        return False, True
+    if anchor["unanchored_personal_followup"] and not quoted and navigation == "none":
+        # A source label in a generic experience-vs-hearsay comparison is
+        # not a request for an independent document. Keep explicit sources,
+        # edits and named activity questions on the full evidence path.
+        remaining = re.sub(r"听(?:来|说)的|别人告诉(?:你|您)?的", "", question)
+        named = reference_view(re.sub(r"[？?]", " ", question), experience)["matches"]
+        if not asks_for_item_or_source(remaining, experience) and not named:
+            return False, True
+    material = quoted or asks_for_item_or_source(question, experience)
+    return material or selection.get("requests_material_or_report_source") is True, False
+
+
+def _clarification_view(context, previous_reply, anchor):
+    """Give the speaker their last words and voice, not an unrelated life history."""
+    kept = {key: context[key] for key in (
+        "speaker", "other_speaker", "temperament", "fixed_personality", "familiarity_with_other_speaker",
+        "speech", "world_constraints", "previous_turn_reference", "navigation_intent",
+        "rewrite_sentence_indexes",
+    ) if key in context}
+    if anchor.get("candidate_count", 0) > 1:
+        # Candidate identifiers and counts are internal search results, not
+        # facts about the number of occurrences described by this speaker.
+        kept.pop("previous_turn_reference", None)
+    kept["previous_utterance_only"] = previous_reply[:480]
+    kept["followup_scope"] = anchor["anchor_status"]
+    return kept
+
+
+def _matching_scene_followups(scene_followups, text: str, *, recipient_cleared: bool):
+    if recipient_cleared:
+        return []
+    return [row for row in scene_followups if row["question"] == text]
+
 
 class DialogueHandlers:
     async def _dialogue(self, scope, view, request, version):
@@ -100,9 +153,45 @@ class DialogueHandlers:
             visible,
             traveling=bool(scene.get("own_active_travel")),
         )
-        matched_scene_followup = next(
-            (row for row in scene_followups if row["question"] == request.text.strip()), None,
-        )
+        context_kind = getattr(request, "dialogue_context_kind", None)
+        context_id = getattr(request, "dialogue_context_id", None)
+        recipient = getattr(request, "dialogue_target_id", None)
+        recipient_cleared = bool(getattr(request, "dialogue_target_cleared", False))
+        matched_scene_followup = None
+        if context_kind == "followup":
+            matched_scene_followup = next((row for row in scene_followups if row["id"] == context_id), None)
+            if matched_scene_followup is None or matched_scene_followup["person_id"] != str(recipient):
+                return response(request, "clarification", "这条线索已失效或不在当前可见范围，请从当前场景重新准备追问。", False)
+            if matched_scene_followup["question"] != request.text.strip():
+                matched_scene_followup = None
+        elif context_kind == "continuity":
+            if context_id == str(recipient) and context_id in targets:
+                # A person's public change uses their ID as the card ID.
+                # Presence alone cannot prove that change on this branch.
+                from ..worlds import WorldApplication
+
+                projection = WorldApplication(self.repository, None).player_projection_for_view(scope, view, actor.id)
+                continuity = projection.get("scene_continuity") or {}
+                comparison = continuity.get("scene_comparison") or {}
+                context_is_current = any(row.get("id") == context_id for row in comparison.get("changes", ()))
+            else:
+                # Continued topics include the same scoped clues and current
+                # holder links as the card. Never match these by display text.
+                continuity = project_scene_continuity(raw_scene, str(actor.id), scene | {"scene_followups": scene_followups})
+                context_is_current = any(
+                    row.get("id") == context_id
+                    and any(str(person.get("id")) == str(recipient) for person in row.get("people", ()))
+                    for row in (continuity or {}).get("continuing_matters", ())
+                )
+            if not context_is_current:
+                return response(request, "clarification", "这条持续事项已失效或不在当前可见范围，请从当前场景重新准备追问。", False)
+        else:
+            matching_followups = _matching_scene_followups(
+                scene_followups, request.text.strip(), recipient_cleared=recipient_cleared,
+            )
+            if len(matching_followups) > 1:
+                return response(request, "clarification", "这条追问对应多位同名人物，请从当前场景重新选择交谈对象。", False)
+            matched_scene_followup = matching_followups[0] if matching_followups else None
         if matched_scene_followup is not None:
             followup_target_id = matched_scene_followup["person_id"]
             if followup_target_id not in targets:
@@ -115,7 +204,6 @@ class DialogueHandlers:
             if speech_frame.target_id is None:
                 return response(request, "clarification", "请说明这段话要对哪一位在场人物说。", False)
             targets = {speech_frame.target_id: targets[speech_frame.target_id]}
-        recipient = getattr(request, "dialogue_target_id", None)
         if recipient is not None:
             recipient_id = str(recipient)
             from ..quoted_speech_guard import mismatched_salutation
@@ -123,6 +211,10 @@ class DialogueHandlers:
             if recipient_id not in targets or mismatched_salutation(request.text, targets, recipient_id):
                 return response(request, "clarification", "所选人物已不在场，或与这句话的对象不一致。请重新选择。", False)
             targets = {recipient_id: targets[recipient_id]}
+        elif matched_scene_followup is None:
+            names = [entity.name.strip().casefold() for entity in targets.values() if entity.name.strip()]
+            if len(names) != len(set(names)) and (speech_frame is None or speech_frame.target_id is None):
+                return response(request, "clarification", "这里有同名人物。请从场景卡选择一位，或明确称呼后再发送。", False)
         if matched_scene_followup is not None:
             selection = {
                 "target_id": matched_scene_followup["person_id"],
@@ -168,8 +260,9 @@ class DialogueHandlers:
             return response(request, "clarification", selection["clarification"] or "你想跟在场的哪一位交谈？", False)
 
         testimony_focus = selection.get("testimony_focus", "none")
+        referring = asks_about_previous_turn(request.text)
         personal_question = (
-            testimony_focus == "self_experience"
+            referring or testimony_focus == "self_experience"
             or selection.get("requests_compound_testimony_coverage") is True
             or asks_open_personal_history(request.text)
             or (testimony_focus != "explicit_fact_query" and is_npc_autobiographical_question(request.text))
@@ -358,6 +451,12 @@ class DialogueHandlers:
             and any(ref.kind == "observation" for ref in record.provenance)
         ]
         npc_experience = build_npc_experience(state, target.id, actor.id, question=request.text if personal_question else "")
+        previous_reply = _last_pair_reply(state, target.id, actor.id) if referring else ""
+        reference = reference_view(previous_reply, npc_experience) if referring else {}
+        anchor = followup_reference_judgment(request.text, reference)
+        material_or_report_requested, clarify_turn = _followup_scope(
+            request.text, selection, anchor, npc_experience, navigation_intent,
+        )
         autobiography_sources, autobiography_evidence_ids = autobiography_evidence_sources(npc_experience)
         public_readback = scene.get("scene_npc_readback", {}).get(str(target.id), {})
         public_routine = public_readback.get("public_schedule", [])
@@ -586,6 +685,8 @@ class DialogueHandlers:
                     "用角色平时会说的话，先讲记得的经过，再指出具体哪里拿不准。除非人物在谈实际收条或文件，不要把供模型核对用的行动回执、证据、记录当成游戏里的物件。"
                     "玩家问你近期实际做过什么、尝试次数或结果时，只能回顾有可追溯来源且可向这位玩家透露的本人经历。"
                     "旧对白只证明当时说过这些话，不证明外部事情的结果；不得把性格、履历、志趣、技能或计划编成已经试过几次或取得了结果，也不得泄露只属于你的私事。"
+                    "previous_turn_reference 只用于承接上一句。玩家问亲历和影响可以在问同一件事，不要按问题个数凭空拆分事件。"
+                    "近况问题先看已落实、可公开的本人经历，愿意就举一例。后续影响须有单独依据，允许自然拒绝。"
                     "缺少可披露依据时，只对缺证的那一部分自然表达不确定，保留有证据的行动、拒绝、情绪和说话方式；缺证不代表相反结论，也不要为填满答案而编造后续。"
                     "讲本人经历时，分清做了什么、用什么方法、得到什么读数或结论。检查成功只证明检查做了；有明确记载的发现才能作为回忆。对缺证的细节可以略过。玩家同时问旧事与后续的关系时，先用自己的话讲旧事，再点出哪一件后续说不准。两件都已指明时，不必追问玩家选哪件。失败或部分完成按 settled_actions.outcome 原样区分。对 hearsay 明确保留‘听说/你曾告诉我’的来源，不得转成亲历或确证。没有清楚的行动回执时，不编尝试次数、陌生人物反应、因果副作用或物理环境改造。实物只有当前保管信息时，只谈谁在何时保管；不得据此说谁改了物件或改了地图。"
                 )),
@@ -635,8 +736,22 @@ class DialogueHandlers:
         if testimony_grounding_requested:
             dialogue_context = json.loads(reply_request.messages[-1].content)
             grounded_context = ground_testimony_context(dialogue_context)
+            if reference:
+                grounded_context["previous_turn_reference"] = reference
+            system = reply_request.messages[:-1]
+            if clarify_turn:
+                grounded_context = _clarification_view(grounded_context, previous_reply, anchor)
+                boundary = (
+                    "玩家指代不够明确。请把上句作为一个话题，问他想了解其中哪一点。不要把上句中不同动作拆成不同事件，"
+                    "不透露其他经历，也不暗示事情发生过几次。先前已拒绝透露细节时，可以沿用自己的界限。"
+                    if anchor["candidate_count"] > 1 else
+                    "玩家在追问你的上一句话，但你还没有讲一件具体的事。别另找一件事来讲，也别把没提过说成记不清。"
+                )
+                system = (*system, ChatMessage("system", boundary + (
+                    "previous_utterance_only 只是你刚才说的话。按你自己的口气问清所指，或守住你不想谈的界限。"
+                )))
             reply_request = replace(reply_request, messages=(
-                *reply_request.messages[:-1],
+                *system,
                 ChatMessage("user", json.dumps(grounded_context, default=str, ensure_ascii=False)),
             ))
         try:
@@ -656,7 +771,7 @@ class DialogueHandlers:
         dialogue_candidate = _remove_unverified_navigation_clauses(model_utterance)
         model_testimony_focus = reply_result.normalized_output.get("testimony_focus", "none")
         autobiography_needed = (
-            testimony_focus == "self_experience"
+            referring or testimony_focus == "self_experience"
             or (bool(npc_experience["settled_actions"]) and asks_open_personal_history(request.text))
             or selection.get("requests_compound_testimony_coverage") is True
             or model_testimony_focus == "self_experience"
@@ -679,10 +794,17 @@ class DialogueHandlers:
                             "settled_actions 只证明 NPC 本人明确记录的行动和 outcome；不能由此推断额外副作用、因果、陌生人反应、动物或环境改变。heard_claims 记录当前玩家对 NPC 说过的话；玩家的陈述可以被引用为‘你告诉我/我听你说’，但它仍不证明外部事实。问题、请求、猜测、条件和引号中的设问前提，不能作为其中事实的证词；只可准确说玩家问过、猜过或请求过。混合发言只取明确陈述句，并保留发言人归属。intentions 只支持投影中的已披露或公共打算，不能支持完成、约定、日程或其他人同意。artifact_custody 只证明指定时点的当前保管者。artifact_description 可以支持双方眼前可见的外观或内容细节，但不能支持作者身份、何时改动、从未改动、物品来历或地图改造。"
                             "对有叙述文本的本人行动和亲眼见闻，按 candidate_sentence_spans 给出的 claim_spans 逐项提供 claim_support；其他类型或 replace 返回空列表。claim_text 逐字取该子句，evidence_ref 指向对应凭据，source_excerpt 逐字摘录凭据中支持它的最短连续原文。只写做过检查的凭据不能支持检查所得的结论。不要引用待审台词或玩家问题作为证据。没有相应原文就 replace，不为凑齐原文编造摘录。本人做过一件事也不能佐证未写明的感官细节、用过或没用过的工具、对方反应或当时只有一次。若一个句子含多个事实，必须每一部分都被同一种 basis 的引用支持，否则 action=replace；不要让一条行动收据替无关细节背书。每个条目只能引用对应证据的 evidence_ref。情绪、拒绝、态度和当下个人愿望可用 basis=non_factual 且不引用；不要把新愿望写成已有计划或承诺。没有依据的回忆不要统一改成失忆，只替换没有依据的句子。严格按原句全局 index 输出所有 sentence，不输出解释。"
                             "逐项核对谁提出、谁接受、谁实际行动；原话的主语和宾语互换时替换该分句。邀请、口头接受、当前打算、出席登记和物件检查是不同语义类别。接收者回应、到场、完成或检查须有同一事件中明确以该接收者为主体的独立来源；邀约、说过愿意或说话者自己的计划都不支持接收者已到场或完成。pair_meeting_attendance 只证明对应人物登记了该次出席，不证明地点、准时、交谈、物件检查或接受邀约。遇到缺失依据时只替换缺证分句；不要删掉同一回答中另有证据支持的正向结果。"
+                            + (
+                                "本次只是在澄清上一句。previous_utterance_only 是同一人刚才的原话。"
+                                "仅说明上句在寒暄、反问、谢绝或没讲具体事件，且与原话相符的，可保留为 non_factual，"
+                                "不附引用。不得以此确认任何外部事实或新的亲历。"
+                                if clarify_turn else ""
+                            )
                         )),
                         ChatMessage("user", json.dumps({
                             "candidate_sentence_spans": autobiography_review_spans(candidate),
-                            "npc_experience": npc_experience,
+                            "npc_experience": {} if clarify_turn else npc_experience,
+                            **({"previous_utterance_only": previous_reply[:480]} if clarify_turn else {}),
                         }, ensure_ascii=False)),
                     ), AUTOBIOGRAPHY_REVIEW_SCHEMA,
                 )
@@ -717,6 +839,7 @@ class DialogueHandlers:
                     "navigation_intent": navigation_intent,
                     "speech": request.text,
                     **({"world_constraints": dialogue_world_constraints} if dialogue_world_constraints else {}),
+                    **({"previous_turn_reference": reference} if reference else {}),
                     "previously_cleared_statements": [
                         {
                             "text": row.text + row.ending,
@@ -730,12 +853,21 @@ class DialogueHandlers:
                 # A retry starts from the scoped, evidence-only context. It does
                 # not receive stale speculative dialogue that caused the echo.
                 retry_context = ground_testimony_context(retry_context)
+                if clarify_turn:
+                    retry_context = _clarification_view(retry_context, previous_reply, anchor)
+                if not referring and (selected_activity := volunteered_action_for_review(
+                    request.text, target.name or "", dialogue_candidate, npc_experience,
+                )):
+                    retry_context["optional_dated_activity"] = selected_activity
                 retry_request = replace(reply_request, messages=(
                     *reply_request.messages[:-1],
                     ChatMessage("system", (
                         "本轮重写只使用新的 evidence-only context。保留 previously_cleared_statements 的事实和说话语气，"
                         "讲述本人亲历必须用第一人称‘我’，不得用自己的姓名或第三人称复述本人行动。同一件事的不确定只说一次。"
                         "保留有人物凭据的动作。逐项核对方法、感觉和结果，别从“已检查”推测“发现了什么”。对玩家问到的后续事件，若无法确认就点出他说的是哪个事件，只说一次；保留拒答、玩笑和个人态度。"
+                        "如有 optional_dated_activity，其中是从你本人已结算的行动提取的一段可选回忆。"
+                        "愿意提起时，用第一人称，按原句保留动词与宾语。把不同动作各写成短句，个人态度和未知后果另说。"
+                        "不必把不想多说写成忘记做过什么。不要为了填满答复而编新的事件或细节。"
                         "不得补充外部结果、听闻内容或意图的后续，也不要复述先前未经核实的对白。"
                     )),
                     ChatMessage("user", json.dumps(retry_context, default=str, ensure_ascii=False)),
@@ -822,11 +954,6 @@ class DialogueHandlers:
             if navigation_reply is not None and dialogue_candidate:
                 joiner = " " if not any("\u3400" <= char <= "\u9fff" for char in final_utterance) else ""
                 final_utterance = final_utterance + joiner + navigation_reply
-        material_or_report_requested = (
-            selection.get("requests_material_or_report_source") is True
-            or asks_for_item_or_source(request.text, npc_experience)
-            or bool(listener_quote_match(request.text, npc_experience))
-        )
         missing_activity_answer = (
             bool(npc_experience["settled_actions"]) and asks_open_personal_history(request.text)
             and not any(row.action == "keep" and row.basis == "settled_action" and row.text in final_utterance
@@ -836,19 +963,48 @@ class DialogueHandlers:
             bool(npc_experience["settled_actions"])
             and has_scoped_actor_outcome_uncertainty(request.text, final_utterance)
         )
-        if (autobiography_needed and (
+        before_recovery = final_utterance
+        final_utterance = restore_mentioned_activity(
+            request.text, final_utterance, reference, npc_experience, target.name or "", autobiography_review,
+        )
+        recovered_activity = before_recovery != final_utterance
+        # Silence and a request for clarification already answer a topicless
+        # follow-up. A facet repair must not invent an unmentioned incident.
+        no_episode = clarify_turn or respect_clarification(final_utterance, reference) or (
+            not material_or_report_requested
+            and ((missing_activity_answer and no_episode_reply(final_utterance) and "没" in final_utterance)
+                 or (reference and not reference["prior_statement_only"] and reference["candidate_count"] == 0))
+        )
+        verified_pair = None
+        if (reference and not no_episode and navigation_intent == "none"
+                and not asks_for_item_or_source(request.text, npc_experience)
+                and not listener_quote_match(request.text, npc_experience)):
+            verified_pair = verified_followup_answer(
+                request.text, final_utterance, reference, npc_experience, autobiography_review,
+            )
+        if verified_pair:
+            final_utterance = verified_pair
+        elif not no_episode and (recovered_activity or (autobiography_needed and (
             missing_activity_answer or (
                 material_or_report_requested and (npc_experience["artifacts"] or npc_experience["heard_claims"])
-            ) or selection.get("requests_compound_testimony_coverage") is True
-        )) or scoped_outcome_recovery:
-            reviewed_utterance = final_utterance
-            final_utterance = await self._answer_from_material_sources(
-                scope, request, target, actor, npc_experience, autobiography_review, final_utterance,
-                compound_question=(selection.get("requests_compound_testimony_coverage") is True
-                                   or scoped_outcome_recovery),
-                navigation_requested=navigation_intent != "none", material_requested=material_or_report_requested,
-                previously_cleared_action_refs=previously_cleared_action_refs,
-            )
+            ) or (selection.get("requests_compound_testimony_coverage") is True
+                  and (not reference or reference["prior_statement_only"]))
+        )) or scoped_outcome_recovery):
+            reviewed_utterance = before_recovery
+            if not recovered_activity or material_or_report_requested:
+                final_utterance = await self._answer_from_material_sources(
+                    scope, request, target, actor, npc_experience, autobiography_review, final_utterance,
+                    compound_question=(selection.get("requests_compound_testimony_coverage") is True
+                                       or scoped_outcome_recovery),
+                    navigation_requested=navigation_intent != "none", material_requested=material_or_report_requested,
+                    previously_cleared_action_refs=previously_cleared_action_refs,
+                )
+                if not recovered_activity:
+                    final_utterance = restore_mentioned_activity(
+                        request.text, final_utterance, reference, npc_experience, target.name or "", autobiography_review,
+                    )
+            if reviewed_utterance != final_utterance:
+                final_utterance = order_qualification(final_utterance)
             if final_utterance != reviewed_utterance and navigation_reply is None:
                 async def generate_voice(system_prompt, payload, schema):
                     model_request = ConversationApplication._model_request(
@@ -869,6 +1025,17 @@ class DialogueHandlers:
                     generate_voice, final_utterance, request.text, target.name or "", voice_sample,
                 )
             final_utterance = drop_redundant_doubt(final_utterance)
+        if reference:
+            final_utterance = remove_spurious_comparison(final_utterance, request.text, reference)
+            final_utterance = remove_duplicate_witness_fallback(
+                request.text, final_utterance, reference, npc_experience,
+            )
+            final_utterance = qualify_verified_reply(
+                request.text, final_utterance, reference, npc_experience, autobiography_review,
+            )
+            final_utterance = retain_qualified_uncertainty(
+                request.text, final_utterance, reference, autobiography_review,
+            )
         from .dialogue_events import exchange_events
 
         command, events = exchange_events(

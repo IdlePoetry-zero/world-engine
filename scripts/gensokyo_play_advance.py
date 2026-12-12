@@ -203,6 +203,7 @@ def _new_plan(view, *, target_tick: int, activity: str | None, route_id: UUID | 
         target_tick=target_tick,
         activity=activity,
         route_id=selected_route,
+        depart_immediately=selected_route is not None,
         commitment_conflict_preference=commitment_conflict_preference,
     )
 
@@ -666,6 +667,15 @@ async def advance(
             job = await asyncio.to_thread(repo.read_job, scope, job.job_id)
             if job.status != JobStatus.RUNNING:
                 break
+            following = getattr(outcome, "decision_requests", ())
+            if (pending and len(pending) == 1 and getattr(outcome, "outcome", None) == "decision_required"
+                    and len(following) == 1 and following[0].decision_owner == "model"
+                    and (following[0].kind == "npc.plan_review" or following[0].options)
+                    and following[0].request_id != pending[0].request_id):
+                # A persisted reflection can expose the next actor at the
+                # same tick. Match the production worker, without resending
+                # an identical request or consuming a player's choice.
+                continue
             if isinstance(outcome, dict):
                 # JobRecord is a Pydantic object, not a dict. Keep this branch
                 # for compatible repository wrappers that return plain maps.

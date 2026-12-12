@@ -1032,17 +1032,30 @@ class ConversationApplication:
                 references.extend(ident for ident, _ in named_people)
         comparison = continuity.get("scene_comparison")
         if comparison:
+            # Keep each bounded sample independent. A crowd must not suppress
+            # the only item, or vice versa. Counts are already actor-scoped.
+            omitted = comparison.get("omitted_counts", {})
+
+            def summarize_remainder(key, rows, shown, label):
+                remaining = max(0, len(rows) - shown) + omitted.get(key, 0)
+                if remaining:
+                    paragraphs.append(f"另有 {remaining} 条{label}变化未在此列出，可到「记忆」核对概况。")
+
             for prefix, suffix in (("newly_visible", "这次能在这里看到"),
                                    ("no_longer_visible", "上次在这里看见，这次没看见")):
-                rows = comparison.get(f"{prefix}_people", []) + comparison.get(f"{prefix}_items", [])
-                if rows:
-                    names = "、".join(row["name"] for row in rows[:8])
-                    paragraphs.append(f"{names}，{suffix}。")
-            # Reuse the same observer-filtered diff as the scene card. Never
-            # look up the actor's private reason for a visible change.
-            for change in comparison.get("changes", ())[:6]:
+                for category, label in (("people", "人物"), ("items", "物件")):
+                    key = f"{prefix}_{category}"
+                    rows = comparison.get(key, ())
+                    if rows:
+                        names = "、".join(row["name"] for row in rows[:8])
+                        paragraphs.append(f"{names}，{suffix}。")
+                    summarize_remainder(key, rows, 8, label)
+            # Never look up the actor's private reason for a visible change.
+            changes = comparison.get("changes", ())
+            for change in changes[:6]:
                 paragraphs.append(f"{change['name']} · {change['description']}")
                 references.append(change["id"])
+            summarize_remainder("changes", changes, 6, "公开")
             references.extend(comparison.get("evidence_ids", []))
         for notice in continuity.get("since_return", ())[-3:]:
             paragraphs.append(notice["description"])

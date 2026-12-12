@@ -638,7 +638,7 @@ def _finish_training(state, plan, context, before_hash, engine, active: ActiveNp
         world_id=context.world_id, branch_id=context.branch_id, command_id=context.command_id,
         actor_id=actor.id, ruleset_version=context.ruleset_version,
     )
-    progress = engine._training_progress(actor, intent, rule_context, trained_at_tick=state.current_tick)
+    progress = engine._training_progress(state, actor, intent, rule_context, trained_at_tick=state.current_tick)
     return _settle_timed_action(state, plan, context, before_hash, "training", progress.outcome.code, progress)
 
 

@@ -1,3 +1,4 @@
+import { PricePreview } from './PricePreview'
 import { Icon } from './Icon'
 import { type Unit } from './useLongActionDurationForm'
 import { formatWorldDuration, formatWorldRelativeTick } from '../worldTime'
@@ -345,6 +346,7 @@ export function LongActionForm({ source, status, plan }: {
         {progressMode === 'character' && currentActivity === 'travel' && !activeJourney && selectedTravelMode === 'itinerary' && itineraryTotalTicks !== null && <small>计划纯路线移动时间 {formatTickDurationDetail(itineraryTotalTicks, dayLength, yearLength)}；玩家授权窗口 {formatSafeWorldDuration(durationSeconds, dayLength, yearLength)}（{durationSeconds.toLocaleString('zh-HK')} 秒）；路线外可用余量（休息、粮水与停留）{itinerarySlackTicks === null ? '待窗口有效后计算' : formatTickDurationDetail(itinerarySlackTicks, dayLength, yearLength)}。余量不代表预计的自理或停留耗时。</small>}
         {progressMode === 'world' && validDuration && targetTickPreview !== null && tickInRange && <small>预计目标 {formatWorldRelativeTick(targetTickPreview, dayLength, yearLength)}</small>}
       </div>
+      <PricePreview />
       <button className="button button-primary long-action-start" onClick={begin} disabled={!canStart}>
         {submitting ? <><Icon name="spinner" size={14} />正在提交</> : <><Icon name="arrow-right" size={14} />{progressMode === 'world' ? '开始全世界快进' : activeJourney ? '继续旅程' : currentActivity === 'travel' ? '开始旅程' : currentActivity === 'study' ? '开始学习' : currentActivity === 'work' ? '提交重复工作授权' : '开始行动'}</>}
       </button>

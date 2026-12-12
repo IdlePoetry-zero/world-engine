@@ -175,3 +175,15 @@ def test_progress_counts_only_this_job_and_calendar_without_disclosing_actors():
             "current_date": "世界历第 2 年第 1 日 00:01:01", "current_tick": str(now),
             "stage": stage, "processed_beats": 1, "pending_beats": 2,
         }
+
+
+def test_defaults_admit_one_whole_batch_but_obey_lower_operator_bound(monkeypatch):
+    from world_engine.simulation.prefetch import NpcBeatPrefetchPolicy
+
+    for field in ("CONCURRENCY", "BATCH_SIZE", "TOTAL_BUDGET"):
+        monkeypatch.delenv(f"WORLD_ENGINE_LIVING_NPC_PREFETCH_{field}", raising=False)
+    default = NpcBeatPrefetchPolicy.from_environment()
+    assert default.max_concurrency == default.max_batch_size == 4
+    assert default.max_total_prefetch_calls == 12
+    monkeypatch.setenv("WORLD_ENGINE_LIVING_NPC_PREFETCH_CONCURRENCY", "1")
+    assert NpcBeatPrefetchPolicy.from_environment().max_concurrency == 1

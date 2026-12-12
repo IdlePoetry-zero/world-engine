@@ -70,12 +70,26 @@ class MessageRequest(RequestModel):
     scene_observation: Literal[True] | SceneObservationFocus | None = Field(default=None, exclude_if=lambda value: value is None)
     case_anchor_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     dialogue_target_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    dialogue_context_kind: Literal["followup", "continuity"] | None = Field(default=None, exclude_if=lambda value: value is None)
+    dialogue_context_id: str | None = Field(default=None, min_length=1, max_length=240, exclude_if=lambda value: value is None)
+    dialogue_target_cleared: StrictBool = Field(default=False, exclude_if=lambda value: value is False)
     scene_action: CreditResolutionSelection | SceneActionSelection | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_structured_message(self) -> MessageRequest:
         if self.dialogue_target_id is not None and (self.mode != "roleplay" or self.draft is not None):
             raise ValueError("A dialogue recipient belongs to a roleplay message only.")
+        if (self.dialogue_context_kind is None) != (self.dialogue_context_id is None):
+            raise ValueError("A dialogue context requires both its type and ID.")
+        if self.dialogue_context_id is not None and (
+            self.mode != "roleplay" or self.draft is not None or self.dialogue_target_id is None
+        ):
+            raise ValueError("A dialogue context requires a roleplay recipient.")
+        if self.dialogue_target_cleared and (
+            self.mode != "roleplay" or self.draft is not None
+            or self.dialogue_target_id is not None or self.dialogue_context_id is not None
+        ):
+            raise ValueError("A cleared dialogue recipient cannot include a recipient or context.")
         if self.scene_observation and (self.mode != "ask_gm" or self.draft is not None or self.case_anchor_id is not None):
             raise ValueError("Scene observation requires its own GM query.")
         if self.case_anchor_id is not None and (self.mode != "action" or self.draft is not None):

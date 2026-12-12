@@ -13,6 +13,7 @@ from typing import Any
 from uuid import UUID
 
 from world_engine.agents import AgentKnowledge, AgentVisibleEntity
+from world_engine.application.observable_affect import observable_affect
 from world_engine.domain.async_letters import project_async_letters_for_actor
 from world_engine.domain.components import (
     GovernanceComponent, KnowledgeRecord, LifeComponent, MarketComponent, NpcInnerStateComponent, OpenStateTagsComponent, SkillsComponent,
@@ -115,7 +116,8 @@ def _own_study_skills(actor: dict[str, Any]) -> list[dict[str, str]]:
     except Exception:
         return []
     return [
-        {"skill_id": skill_id, "level": format(skill.level, "f")}
+        {"skill_id": skill_id, "level": format(skill.level, "f"),
+         **({"required_training_tool": skill.required_training_tool} if skill.required_training_tool else {})}
         for skill_id, skill in sorted(skills.skills.items())
     ]
 
@@ -394,7 +396,10 @@ def project_player_state(state: dict[str, Any], actor_id: str) -> dict[str, Any]
                 else:
                     # Only observable mood and explicitly public reputation cross the projection boundary;
                     # the player's own unread async inbox notes are projected solely to themselves.
-                    projected_inner: dict[str, Any] = {"mood": inner.mood}
+                    projected_inner: dict[str, Any] = {}
+                    mood = inner.mood if own else observable_affect(inner.mood)
+                    if mood is not None:
+                        projected_inner["mood"] = mood
                     if inner.public_reputation:
                         projected_inner["public_reputation"] = list(inner.public_reputation)
                     if own and inner.inbox_notes:
@@ -410,7 +415,8 @@ def project_player_state(state: dict[str, Any], actor_id: str) -> dict[str, Any]
                         ]
                         if unread:
                             projected_inner["unread_notes"] = unread
-                    entry["components"]["inner_state"] = projected_inner
+                    if projected_inner:
+                        entry["components"]["inner_state"] = projected_inner
         if (
             not traveling
             and entity_id == location
@@ -731,17 +737,30 @@ def project_player_state(state: dict[str, Any], actor_id: str) -> dict[str, Any]
             )
             for item in assignments if item["actor_id"] == actor_id
         ]
-        result["local_work_postings"] = [
-            {key: deepcopy(posting[key]) for key in ("posting_id", "title", "required_skill", "revision")}
-            for posting in state.get("work_postings", [])
-            if posting["location_id"] == location and location in projected_entities and posting["status"] == "open"
-            and posting["valid_from_tick"] <= tick
-            and (posting.get("valid_until_tick") is None or tick < posting["valid_until_tick"])
-            and filled[posting["posting_id"]] < posting["slots"]
-            and entities.get(posting["employer_id"], {}).get("status") == "active"
-            and (not entities[posting["employer_id"]].get("components", {}).get("hidden")
-                 or posting["employer_id"] in projected_entities)
-        ]
+        result["local_work_postings"] = []
+        for posting in state.get("work_postings", []):
+            if not (
+                posting["location_id"] == location and location in projected_entities and posting["status"] == "open"
+                and posting["valid_from_tick"] <= tick
+                and (posting.get("valid_until_tick") is None or tick < posting["valid_until_tick"])
+                and filled[posting["posting_id"]] < posting["slots"]
+                and entities.get(posting["employer_id"], {}).get("status") == "active"
+                and (not entities[posting["employer_id"]].get("components", {}).get("hidden")
+                     or posting["employer_id"] in projected_entities)
+            ):
+                continue
+            projected_posting = {
+                key: deepcopy(posting[key])
+                for key in ("posting_id", "title", "required_skill", "revision")
+            }
+            terms = shift_terms.get(posting["posting_id"])
+            if terms is not None:
+                projected_posting["work_shift"] = {
+                    "duration_seconds": terms.duration_seconds,
+                    "resource_id": str(terms.resource_id),
+                    "wage": format(terms.wage, "f"),
+                }
+            result["local_work_postings"].append(projected_posting)
     if not traveling and location and actor_id == state.get("player_id"):
         revisit = _scene_revisit(own_journeys, location, tick, result.get("local_ambient_observations", []))
         if revisit is not None:
@@ -765,6 +784,58 @@ def _scene_revisit(journeys, location, tick, visible_observations):
     return {"departed_tick": str(departed), "returned_tick": str(returned),
             "observations": [{"id": row["id"], "title": row["title"]} for row in visible_observations
                              if departed < int(row["start_tick"]) <= returned]}
+
+
+def scene_revisit_from_movements(movements, actor_id, location, tick, visible_observations):
+    """Describe a return using branch-ordered proof for direct moves and completed journeys."""
+    completed = []
+    for row in movements if isinstance(movements, (list, tuple)) else ():
+        if not isinstance(row, dict) or str(row.get("actor_id", "")) != actor_id:
+            continue
+        try:
+            departure_sequence = int(row["departure_sequence"])
+            arrival_sequence = int(row["arrival_sequence"])
+            departed_tick = int(row["departed_tick"])
+            arrived_tick = int(row["arrived_tick"])
+        except (KeyError, TypeError, ValueError, OverflowError):
+            continue
+        if (
+            departure_sequence <= 0 or arrival_sequence < departure_sequence
+            or departed_tick >= arrived_tick or arrived_tick > tick
+            or not isinstance(row.get("from_place_id"), str)
+            or not isinstance(row.get("to_place_id"), str)
+            or row["from_place_id"] == row["to_place_id"]
+            or not isinstance(row.get("departure_event_id"), str)
+            or not isinstance(row.get("arrival_event_id"), str)
+        ):
+            continue
+        completed.append({
+            "departure_sequence": departure_sequence, "arrival_sequence": arrival_sequence,
+            "departed_tick": departed_tick, "arrived_tick": arrived_tick,
+            "from_place_id": row["from_place_id"], "to_place_id": row["to_place_id"],
+            "departure_event_id": row["departure_event_id"], "arrival_event_id": row["arrival_event_id"],
+            "movement_id": str(row.get("movement_id", "")),
+        })
+    arrivals = [row for row in completed if row["to_place_id"] == location]
+    incoming = max(arrivals, key=lambda row: (row["arrival_sequence"], row["movement_id"]), default=None)
+    if incoming is None:
+        return None
+    departed = max((row for row in completed
+                    if row["from_place_id"] == location
+                    and row["arrival_sequence"] <= incoming["departure_sequence"]),
+                   key=lambda row: (row["arrival_sequence"], row["movement_id"]), default=None)
+    if departed is None:
+        return None
+    return {
+        "departed_tick": str(departed["departed_tick"]),
+        "returned_tick": str(incoming["arrived_tick"]),
+        "departure_event_id": departed["departure_event_id"],
+        "arrival_event_id": incoming["arrival_event_id"],
+        "departure_sequence": str(departed["departure_sequence"]),
+        "arrival_sequence": str(incoming["arrival_sequence"]),
+        "observations": [{"id": row["id"], "title": row["title"]} for row in visible_observations
+                         if departed["departed_tick"] < int(row["start_tick"]) <= incoming["arrived_tick"]],
+    }
 
 
 def _registered_shift_terms(state: dict[str, Any]) -> dict[str, WorkShiftTerms]:

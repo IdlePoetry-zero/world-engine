@@ -121,6 +121,10 @@ def project_scene_followups(
             if stable_id in claimed_ids:
                 continue
             summary = _compact(claim, _MAX_SUMMARY_LENGTH)
+            if source_label == "共同见闻" and row.get("action_outcome"):
+                label = {"failed": "尝试未成", "partial": "部分落实", "succeeded": "已有结果"}.get(row["action_outcome"])
+                if label:
+                    summary = _compact(f"{label} · {summary}", _MAX_SUMMARY_LENGTH)
             result.append({
                 "id": stable_id,
                 "person_id": person_id,
@@ -280,6 +284,8 @@ def _source_label(record: Mapping[str, Any]) -> str:
 
 
 def _question(summary: str, source_label: str, person_name: str) -> str:
+    if source_label == "共同见闻" and summary.startswith(("尝试未成 · ", "部分落实 · ", "已有结果 · ")):
+        return f"{person_name}，关于「{summary}」，后来有变化吗？你知道还影响到谁了吗？"
     if source_label == "当面交谈":
         return f"我问{person_name}：你之前提到「{summary}」；后来有新情况吗？"
     return f"我问{person_name}：我之前了解到「{summary}」，想再问问这件事当时的情况。你愿意说说吗？"

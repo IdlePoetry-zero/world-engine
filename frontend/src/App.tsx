@@ -7,6 +7,8 @@ import { HistoryPage } from './pages/HistoryPage'
 import { LibraryPage } from './pages/LibraryPage'
 import { parseAppLocation, serializeAppLocation, type AppPage } from './appLocation'
 import { RenderErrorBoundary } from './components/RenderErrorBoundary'
+import { emptyPlayDraftState, type PlayDraftState } from './sceneDraft'
+import { clearLastPlayedBranch, readLastPlayedBranch, saveLastPlayedBranch } from './lastPlayedBranchStore'
 import { errorMessage, toError, initials } from './utils'
 import './App.css'
 import './theme.css'
@@ -56,7 +58,7 @@ export default function App() {
   const [notice, setNotice] = useState<Notice | null>(null)
   const [initialPackId, setInitialPackId] = useState<string>()
   const [createOpen, setCreateOpen] = useState(false)
-  const [playDrafts, setPlayDrafts] = useState<Record<string, string>>({})
+  const [playDrafts, setPlayDrafts] = useState<Record<string, PlayDraftState>>({})
   const routeSync = useRef({ initialized: false, fromHistory: false, replaceNext: false })
   const [historyRevision, setHistoryRevision] = useState(0)
   const mobileDrawerOpen = mobile && drawerOpen
@@ -127,6 +129,7 @@ export default function App() {
   const branches = selectedBranches?.items ?? []
   const expectedBranchId = branchId ?? selectedWorld?.active_branch_id ?? null
   const viewMatchesSelection = Boolean(view && view.world.world_id === selectedWorldId && (!expectedBranchId || view.branch.branch_id === expectedBranchId))
+  const selectedActorId = viewMatchesSelection ? view?.state.player_id ?? null : null
   const viewKey = `${selectedWorldId ?? ''}:${expectedBranchId ?? ''}`
   const selectedViewError = viewFailure?.key === viewKey ? viewFailure.error : null
   const connected = session !== null && error === null
@@ -201,7 +204,12 @@ export default function App() {
           ?? branchResult.value.items[0]
         if (!requestedBranchExists) {
           routeSync.current.replaceNext = true
-          flash({ kind: 'info', text: '链接中的分支不可用，已打开此世界的当前分支。' })
+          const saved = readLastPlayedBranch(session?.principal.id, selectedWorldId)
+          if (saved && saved === branchId) clearLastPlayedBranch(session?.principal.id, selectedWorldId)
+          flash({ kind: 'info', text: '所选分支不可用，已回退到默认分支。请核对分支进度后继续。' })
+        }
+        if (branchId && requestedBranchExists && page === 'play') {
+          saveLastPlayedBranch(session?.principal.id, selectedWorldId, branchId)
         }
         if (current && current.branch_id !== branchId) {
           if (!branchId) routeSync.current.replaceNext = true
@@ -217,7 +225,7 @@ export default function App() {
       else setViewFailure({ key: requestedKey, error: toError(viewResult.reason) })
     })
     return () => { active = false }
-  }, [selectedWorldId, branchId, worlds, branchRefresh, flash])
+  }, [selectedWorldId, branchId, worlds, branchRefresh, flash, page, session?.principal.id])
 
   useEffect(() => {
     const listener = (event: Event) => {
@@ -228,13 +236,15 @@ export default function App() {
     return () => window.removeEventListener('world-engine:navigate', listener)
   }, [])
 
-  const openWorld = (id: string) => {
+  const openWorld = (id: string, requestedBranchId?: string | null) => {
     const world = worlds.find((item) => item.world_id === id)
-    activeSelection.current = { worldId: id, branchId: world?.active_branch_id ?? null }
+    const nextBranchId = requestedBranchId ?? world?.active_branch_id ?? null
+    activeSelection.current = { worldId: id, branchId: nextBranchId }
     setSelectedWorldId(id)
-    setBranchId(world?.active_branch_id ?? null)
+    setBranchId(nextBranchId)
     setPage('play')
     setDrawerOpen(false)
+    if (nextBranchId) saveLastPlayedBranch(session?.principal.id, id, nextBranchId)
   }
 
   const createWorld = async (draft: CreateWorldDraft, idempotencyKey: string) => {
@@ -265,6 +275,7 @@ export default function App() {
     if (!branches.some((branch) => branch.branch_id === id)) return
     activeSelection.current = { ...activeSelection.current, branchId: id }
     setBranchId(id)
+    if (selectedWorldId) saveLastPlayedBranch(session?.principal.id, selectedWorldId, id)
   }
   const refreshBranchesAndSelect = useCallback(async (worldId: string, createdBranchId: string, label: string, sourceBranchId: string) => {
     if (activeSelection.current.worldId !== worldId || activeSelection.current.branchId !== sourceBranchId) return
@@ -277,17 +288,21 @@ export default function App() {
     if (activeSelection.current.worldId !== worldId || activeSelection.current.branchId !== sourceBranchId) return
     activeSelection.current = { worldId, branchId: createdBranchId }
     setBranchId(createdBranchId)
+    saveLastPlayedBranch(session?.principal.id, worldId, createdBranchId)
     flash({ kind: 'success', text: `分支「${label}」已创建并打开。` })
-  }, [flash])
-  const playDraftKey = `${selectedWorldId ?? ''}:${branchId ?? ''}`
-  const playDraft = playDrafts[playDraftKey] ?? ''
-  const updatePlayDraft = useCallback((value: string | ((current: string) => string)) => {
+  }, [flash, session?.principal.id])
+  const playDraftKey = `${session?.principal.id ?? ''}:${selectedWorldId ?? ''}:${branchId ?? ''}:${selectedActorId ?? ''}`
+  const playDraft = playDrafts[playDraftKey] ?? emptyPlayDraftState()
+  const updatePlayDraft = useCallback((value: PlayDraftState | ((current: PlayDraftState) => PlayDraftState)) => {
     setPlayDrafts((drafts) => {
-      const current = drafts[playDraftKey] ?? ''
+      const current = drafts[playDraftKey] ?? emptyPlayDraftState()
       const next = typeof value === 'function' ? value(current) : value
       return { ...drafts, [playDraftKey]: next }
     })
   }, [playDraftKey])
+  const lastPlayedBranchIds = Object.fromEntries(worlds.map((world) => [
+    world.world_id, readLastPlayedBranch(session?.principal.id, world.world_id),
+  ]))
   const selectedPage = navigation.find((item) => item.page === page)?.label ?? '模型与运行'
 
   return (
@@ -311,11 +326,18 @@ export default function App() {
             <div className="inline-error" role="status"><span>未能读取当前世界的分支。</span><button onClick={() => { setBranchList(null); setBranchRefresh((value) => value + 1) }}>重试分支</button></div>}
           <RenderErrorBoundary
             key={`${page}:${selectedWorldId ?? 'none'}:${branchId ?? 'none'}`}
-            fallback={({ retry }) => <PageRenderFailure page={page} draft={playDraft} onDraftChange={updatePlayDraft} onRetry={retry} onLibrary={() => setPage('library')} />}
+            fallback={({ retry }) => <PageRenderFailure page={page} draft={playDraft.text}
+              onDraftChange={(text) => updatePlayDraft((current) => ({ ...current, text }))}
+              onRetry={retry} onLibrary={() => setPage('library')} />}
           >
             <Suspense fallback={<p className="quiet-loading" role="status">正在打开页面…</p>}>
-              {page === 'library' && <LibraryPage worlds={worlds} packs={packs} loading={loading} error={error} onSelect={openWorld} onCreate={id => { setInitialPackId(id); setCreateOpen(true) }} onRetry={refreshWorkspace} onRecommendedWorldCreated={openRecommendedWorld} />}
-              {page === 'play' && <PlayPage key={`${selectedWorldId ?? 'none'}:${branchId ?? 'none'}`} principalId={session?.principal.id ?? null} world={selectedWorld} view={viewMatchesSelection ? view : null} viewError={selectedViewError?.message ?? null} branches={branches} branchId={branchId} loading={Boolean(selectedWorldId && !viewMatchesSelection && !selectedViewError)} draftText={playDraft} onDraftTextChange={updatePlayDraft} onSelectWorld={() => setPage('library')} onOpenHistory={() => setPage('history')} onBranchChange={setBranch} onNotice={flash} onRefresh={refreshWorkspace} />}
+              {page === 'library' && <LibraryPage worlds={worlds} lastPlayedBranchIds={lastPlayedBranchIds} packs={packs} loading={loading} error={error}
+                onSelect={(id, selectedBranchId) => openWorld(id, selectedBranchId)} onCreate={id => { setInitialPackId(id); setCreateOpen(true) }}
+                onRetry={refreshWorkspace} onRecommendedWorldCreated={openRecommendedWorld} />}
+              {page === 'play' && <PlayPage key={`${selectedWorldId ?? 'none'}:${branchId ?? 'none'}`} principalId={session?.principal.id ?? null}
+                world={selectedWorld} view={viewMatchesSelection ? view : null} viewError={selectedViewError?.message ?? null} branches={branches} branchId={branchId}
+                loading={Boolean(selectedWorldId && !viewMatchesSelection && !selectedViewError)} draftState={playDraft} onDraftStateChange={updatePlayDraft}
+                onSelectWorld={() => setPage('library')} onOpenHistory={() => setPage('history')} onBranchChange={setBranch} onNotice={flash} onRefresh={refreshWorkspace} />}
               {page === 'world' && <EditorPage key={`${selectedWorldId ?? 'none'}:${branchId ?? 'none'}`} world={selectedWorld} branchId={branchId} onSelectWorld={() => setPage('library')} onNotice={flash} />}
               {page === 'history' && <HistoryPage key={`${selectedWorldId ?? 'none'}:${branchId ?? 'none'}`} world={selectedWorld} branches={branches} branchId={branchId} onBranchChange={setBranch} onBranchCreated={refreshBranchesAndSelect} />}
               {page === 'operations' && <OperationsPage onNotice={flash} />}

@@ -3,6 +3,8 @@ from __future__ import annotations
 from decimal import Decimal
 from uuid import uuid4
 
+import pytest
+
 from world_engine.domain.components import (
     DailyRoutineComponent,
     DailyRoutineWindow,
@@ -26,7 +28,13 @@ from world_engine.domain.components import (
     SkillsComponent,
     TreasuryComponent,
 )
-from world_engine.domain.models import ResourceAccount, WorldEntity, WorldState
+from world_engine.domain.errors import InvalidEvent
+from world_engine.domain.models import ResourceAccount, TimeAdvancedEvent, WorldEntity, WorldState
+from world_engine.domain.npc_attendance import plan_npc_attendance_start
+from world_engine.domain.npc_attendance_events import (
+    NpcAttendanceSettledEvent, NpcAttendanceStartedEvent, npc_attendance_event_id,
+)
+from world_engine.domain.npc_work_shift import plan_npc_work_shift
 from world_engine.domain.npc_goal_completion import (
     NPC_GOAL_CHOICE_IGNITION_POLICY,
     build_npc_goal_ignition_candidates,
@@ -36,7 +44,7 @@ from world_engine.domain.npc_plans import NpcPlan, NpcPlanStep
 from world_engine.application.npc_planning import _semantic_review_steps
 from world_engine.domain.occupation_events import OccupationAppointedEvent
 from world_engine.domain.occupations import OccupationSkillRequirement, WorkPosting
-from world_engine.domain.reducers import apply_event
+from world_engine.domain.reducers import apply_event, ledger_postings
 from world_engine.domain.work_shift import WorkShiftTerms
 from world_engine.domain.npc_personal_initiative import (
     NPC_PERSONAL_INITIATIVE_COOLDOWN_DAYS,
@@ -50,6 +58,7 @@ from world_engine.domain.npc_personal_initiative import (
     npc_personal_initiative_goals,
     npc_work_application_goal,
     own_work_application_outcomes,
+    work_application_opportunity_for_posting,
 )
 from world_engine.rules.contracts import RuleContext
 from world_engine.simulation.npc_capabilities import capability_id_for_action, preflight_npc_plan_step
@@ -463,6 +472,139 @@ def test_local_job_application_is_a_single_eligible_choice_and_uses_the_occupati
     assert appointed.work_assignments[0].posting_id == posting_id
 
 
+def test_open_application_does_not_reserve_a_slot_and_live_commit_revalidates_before_payroll():
+    state, ids = _state_with_local_paid_posting()
+    invited_id, second_id, posting_id = ids["actor"], ids["counterpart"], ids["posting"]
+    invited_goal = npc_work_application_goal(state, invited_id)
+    assert invited_goal is not None
+    state = state.model_copy(update={"goals": [invited_goal]})
+    selected_second = work_application_opportunity_for_posting(state, posting_id)
+    assert selected_second is not None and selected_second[0] == second_id
+    second_goal = selected_second[1]
+    state = state.model_copy(update={"goals": [invited_goal, second_goal]})
+
+    # Both candidates may prepare against the same snapshot. The first valid
+    # appointment commits; the stale concurrent appointment cannot oversubscribe.
+    take_job = NpcPlanStep(
+        capability_id=capability_id_for_action("take_job"),
+        arguments={"posting_id": str(posting_id)},
+    )
+    invited_context = RuleContext(
+        world_id=uuid4(), branch_id=uuid4(), command_id=uuid4(), actor_id=invited_id,
+        ruleset_version="test.work-application.v1",
+    )
+    second_context = RuleContext(
+        world_id=uuid4(), branch_id=uuid4(), command_id=uuid4(), actor_id=second_id,
+        ruleset_version="test.work-application.v1",
+    )
+    invited_proposal = preflight_npc_plan_step(state, invited_id, take_job, invited_context)
+    second_proposal = preflight_npc_plan_step(state, second_id, take_job, second_context)
+    assert invited_proposal.status == second_proposal.status == "instant"
+    stale_invited_appointment = invited_proposal.proposed_events[0]
+    second_appointment = second_proposal.proposed_events[0]
+
+    before_resources = state.resources
+    appointed = apply_event(state, second_appointment)
+    assert len(appointed.work_assignments) == 1
+    assignment = appointed.work_assignments[0]
+    assert assignment.actor_id == second_id
+    assert appointed.resources == before_resources
+    with pytest.raises(InvalidEvent):
+        apply_event(appointed, stale_invited_appointment)
+    assert len(appointed.work_assignments) == 1
+
+    outcomes = {row["goal_id"]: row for row in own_work_application_outcomes(appointed, second_id)}
+    accepted = outcomes[str(second_goal.id)]
+    assert accepted["outcome"] == "accepted"
+    assert accepted["decision_state"] == "appointed"
+    assert accepted["appointment"]["assignment_id"] == str(assignment.assignment_id)
+    assert accepted["appointment"]["status"] == "active"
+    invited_outcome, = own_work_application_outcomes(appointed, invited_id)
+    assert invited_outcome["outcome"] == "blocked"
+    assert "posting_full" in invited_outcome["current_blockers"]
+    invited_account = next(
+        account_id for account_id, account in appointed.resources.items() if account.owner_id == invited_id
+    )
+    invited_balance = appointed.resources[invited_account].balance
+
+    # Appointment alone is unpaid. Only registered attendance and exact-end
+    # settlement move the worker/employer balances.
+    shift_start = 11 * 3_600
+    at_shift = apply_event(appointed, TimeAdvancedEvent(to_tick=shift_start))
+    attendance = plan_npc_attendance_start(at_shift, assignment.assignment_id)
+    assert attendance is not None
+    start_context = RuleContext(
+        world_id=uuid4(), branch_id=uuid4(), command_id=uuid4(), actor_id=second_id,
+        ruleset_version="test.work-attendance.v1",
+    )
+    started = NpcAttendanceStartedEvent(
+        event_id=npc_attendance_event_id(
+            start_context.command_id, start_context.ruleset_version, "started", assignment.assignment_id,
+        ),
+        world_id=start_context.world_id,
+        branch_id=start_context.branch_id,
+        command_id=start_context.command_id,
+        actor_id=second_id,
+        ruleset_version=start_context.ruleset_version,
+        attendance=attendance,
+    )
+    attending = apply_event(at_shift, started)
+    attendance_outcome, = own_work_application_outcomes(attending, second_id)
+    assert attendance_outcome["attendance"]["status"] == "in_progress"
+    at_end = apply_event(attending, TimeAdvancedEvent(to_tick=attendance.ends_at_tick))
+    payment = plan_npc_work_shift(at_end, assignment.assignment_id)
+    assert payment is not None
+    settle_context = RuleContext(
+        world_id=uuid4(), branch_id=uuid4(), command_id=uuid4(), actor_id=second_id,
+        ruleset_version="test.work-attendance.v1",
+    )
+    settled_event = NpcAttendanceSettledEvent(
+        event_id=npc_attendance_event_id(
+            settle_context.command_id, settle_context.ruleset_version, "settled", assignment.assignment_id,
+        ),
+        world_id=settle_context.world_id,
+        branch_id=settle_context.branch_id,
+        command_id=settle_context.command_id,
+        actor_id=second_id,
+        ruleset_version=settle_context.ruleset_version,
+        attendance=attendance,
+        effective_tick=attendance.ends_at_tick,
+        payment=payment,
+    )
+    settled = apply_event(at_end, settled_event)
+    assert settled.npc_attendance == []
+    assert sum((row.delta for row in ledger_postings(settled_event)), Decimal("0")) == 0
+    assert settled.resources[invited_account].balance == invited_balance
+    worker_entry, employer_entry = payment.ledger_entries
+    assert settled.resources[worker_entry.account_id].balance == before_resources[worker_entry.account_id].balance + 10
+    assert settled.resources[employer_entry.account_id].balance == before_resources[employer_entry.account_id].balance - 10
+
+
+def test_old_revision_application_does_not_block_a_revised_posting_and_deadline_is_capped():
+    state, ids = _state_with_local_paid_posting()
+    invited_id, posting_id = ids["actor"], ids["posting"]
+    old_goal = npc_work_application_goal(state, invited_id)
+    assert old_goal is not None
+    state = state.model_copy(update={"goals": [old_goal]})
+    revised_posting = state.work_postings[0].model_copy(update={"revision": 2})
+    revised = state.model_copy(update={"work_postings": [revised_posting]})
+    selected = work_application_opportunity_for_posting(revised, posting_id)
+    assert selected is not None and selected[0] == invited_id
+    assert selected[1].id != old_goal.id
+
+    short_posting = state.work_postings[0].model_copy(update={"valid_until_tick": state.current_tick + 10})
+    short_window = state.model_copy(update={"work_postings": [short_posting], "goals": []})
+    short_goal = npc_work_application_goal(short_window, invited_id)
+    assert short_goal is not None
+    assert short_goal.deadline == short_posting.valid_until_tick - 1
+    personal_goals = npc_personal_initiative_goals(short_window, invited_id, limit=8)
+    personal_application = next(
+        goal for goal in personal_goals
+        if any(condition.capability_id == "world.action.take_job.v1" for condition in goal.conditions)
+    )
+    assert personal_application.deadline == short_posting.valid_until_tick - 1
+
+
 def test_job_application_choice_requires_a_real_matching_routine_and_funded_terms():
     state, ids = _state_with_local_paid_posting()
     actor = state.entities[ids["actor"]]
@@ -774,3 +916,76 @@ def test_workshop_project_can_begin_without_a_food_or_water_need():
         place.id, "recipe_id", "work.bind_book",
     )
     assert state.goals == []  # an opportunity alone has no world effects
+
+
+def test_interest_and_minor_forecast_can_compete_with_current_obligation():
+    state, ids = _state_with_water_shortage()
+    who = ids["actor"]
+    responsibility = GoalRecord(
+        id=uuid4(), owner_id=who, title="a current obligation", priority=80,
+        created_tick=state.current_tick, updated_tick=state.current_tick,
+    )
+    state = state.model_copy(update={
+        "metadata": state.metadata | {"npc_choice_context_v2": True, NPC_NEED_SUPPLY_PRIORITY_POLICY: True},
+        "goals": [responsibility],
+    })
+    choices = build_npc_goal_ignition_candidates(state, who, allow_goal_less=True)
+    assert {g.priority for g in choices} == {6, 42}
+    assert state.goals == [responsibility]
+    assert choices[0].priority == 42
+    # One change to the person's situation, no story event and no forced action.
+    poor, ids2 = _state_with_water_shortage(stock=Decimal("1"))
+    poor = poor.model_copy(update={"metadata": state.metadata})
+    assert npc_need_supply_goals(poor, ids2["actor"])[0].priority == 64
+    rich, ids3 = _state_with_water_shortage(stock=Decimal("120"))
+    assert not npc_need_supply_goals(rich, ids3["actor"])
+    actor = state.entities[who]
+    components = actor.components | {
+        "need_pressure": NeedPressureComponent(rates_per_day={"water": 0, "food": 0}).model_dump(mode="json"),
+    }
+    exempt = state.model_copy(update={"entities": state.entities | {who: actor.model_copy(update={"components": components})}})
+    assert not npc_need_supply_goals(exempt, who)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("attempt", ["known", "another_goal", "unknown", "closed"])
+async def test_application_reaches_execution_only_for_selected_visible_posting(attempt):
+    from types import SimpleNamespace
+    from world_engine.application.npc_planning import NpcPlanningApplication
+    from world_engine.domain.models import AccessScope
+
+    state, ids = _state_with_local_paid_posting()
+    actor = ids["actor"]
+    goal = npc_work_application_goal(state, actor)
+    assert goal is not None
+    other = GoalRecord(
+        id=uuid4(), owner_id=actor, title="Speak with a neighbour",
+        created_tick=state.current_tick, updated_tick=state.current_tick,
+    )
+    state = state.model_copy(update={"goals": [goal, other]})
+    if attempt == "closed":
+        state = state.model_copy(update={
+            "work_postings": [state.work_postings[0].model_copy(update={"status":"closed"})],
+        })
+
+    class Models:
+        async def generate(self, scope, request):
+            return SimpleNamespace(normalized_output={
+                "kind":"plan", "reason":"The posted hours work for me.",
+                "goal_ids":[str(other.id if attempt == "another_goal" else goal.id)],
+                "steps":[{"capability_id":"world.action.take_job.v1",
+                          "arguments":{"posting_id":str(uuid4() if attempt == "unknown" else ids["posting"])}}],
+            })
+
+    proposal = await NpcPlanningApplication(Models()).propose(
+        AccessScope(tenant_id=uuid4(), user_id=uuid4()),
+        SimpleNamespace(request_id=uuid4(), world_id=uuid4(), branch_id=uuid4()),
+        state, actor, state_version=1,
+    )
+    if attempt=="known":
+        assert proposal.status == "ready", proposal
+        assert proposal.first_step_preflight.status == "instant"
+        assert not state.work_assignments
+    else:
+        assert proposal.status == "invalid"
+        assert proposal.error_code in ("invalid_npc_plan_steps", "npc_plan_goal_not_available")

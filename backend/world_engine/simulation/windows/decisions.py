@@ -25,7 +25,11 @@ from world_engine.domain.world_constraints import (
 )
 from world_engine.domain.components import PlaceComponent
 from world_engine.domain.models import TimeAdvancedEvent
-from world_engine.domain.npc_plan_review import NPC_GOAL_CHOICE_IGNITION_POLICY
+from world_engine.domain.npc_plan_review import (
+    NPC_GOAL_CHOICE_IGNITION_POLICY,
+    NPC_REVIEW_NO_ACTIONABLE_OPPORTUNITY_REASON,
+    npc_review_dispatch_settings,
+)
 from world_engine.domain.reducers import apply_event, state_hash
 from world_engine.rules.contracts import RuleContext, RuleOutcome, RuleResolution
 from ..contracts import DecisionRequest, Interruption, SimulationPlan, SimulationContext, SimulationResolution
@@ -65,10 +69,23 @@ class DecisionGates:
                 and "social_request_id" in review_schedule.payload
             )
             skip_reason = None
-            if actor is None or actor.status != "active" or request.actor_id == state.player_id:
+            opportunity_candidate_count = None
+            if actor is None or actor.status != "active":
                 skip_reason = "npc_review_actor_unavailable"
+            elif request.actor_id == state.player_id:
+                # A live role handed to the player keeps its private question.
+                # Historical policies still replay their original disposition.
+                skip_reason = (
+                    "npc_review_actor_user_controlled"
+                    if social_response_review and npc_review_dispatch_settings(state) is not None
+                    else "npc_review_actor_unavailable"
+                )
             elif request.actor_id in context.externally_controlled_actor_ids:
                 skip_reason = "npc_review_actor_user_controlled"
+            elif social_response_review and review_schedule.payload.get("retry_exhausted") is True:
+                from world_engine.domain.npc_plan_review import NPC_SOCIAL_RESPONSE_RETRY_EXHAUSTED_REASON
+
+                skip_reason = NPC_SOCIAL_RESPONSE_RETRY_EXHAUSTED_REASON
             elif social_response_review:
                 from world_engine.domain.npc_social_response import (
                     NPC_SINGLE_ACTIVE_RESPONSE_POLICY,
@@ -92,9 +109,38 @@ class DecisionGates:
             elif any(plan.actor_id == request.actor_id and plan.status in {"ready", "running"}
                      for plan in state.npc_plans) and not social_response_review:
                 skip_reason = "npc_review_existing_plan_in_progress"
+            elif allow_goal_less and not social_response_review:
+                dispatch = npc_review_dispatch_settings(state)
+                if dispatch is not None:
+                    active_goals = any(
+                        goal.owner_id == request.actor_id and goal.status == "active"
+                        and goal.created_tick <= state.current_tick
+                        and (goal.deadline is None or goal.deadline >= state.current_tick)
+                        for goal in state.goals
+                    )
+                    due_blocked_plan = any(
+                        plan.actor_id == request.actor_id and plan.status == "blocked"
+                        and plan.next_review_tick is not None and plan.next_review_tick <= state.current_tick
+                        for plan in state.npc_plans
+                    )
+                    from world_engine.domain.npc_personal_initiative import npc_need_supply_review_interval
+
+                    shortage_review = npc_need_supply_review_interval(state, request.actor_id) is not None
+                    if not active_goals and not due_blocked_plan and not shortage_review:
+                        from world_engine.domain.npc_goal_completion import build_npc_goal_ignition_candidates
+
+                        actionable = build_npc_goal_ignition_candidates(
+                            state, request.actor_id, allow_goal_less=True,
+                        )
+                        opportunity_candidate_count = len(actionable)
+                        fallback_every = dispatch[3]
+                        occurrence = review_schedule.completed_runs + 1 if review_schedule is not None else 1
+                        if not actionable and occurrence % fallback_every:
+                            skip_reason = NPC_REVIEW_NO_ACTIONABLE_OPPORTUNITY_REASON
             if skip_reason is not None:
                 return self._resolve_npc_plan_review(
                     state, context, request, None, continuation, policy_reason=skip_reason,
+                    opportunity_candidate_count=opportunity_candidate_count,
                 )
         if response is None:
             return self._empty(

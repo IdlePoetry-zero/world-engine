@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Annotated, Literal, TYPE_CHECKING
 from uuid import UUID, uuid5
 
-from pydantic import BaseModel, ConfigDict, Field, StrictInt, StrictStr, TypeAdapter, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StrictBool, StrictInt, StrictStr, TypeAdapter, field_validator, model_validator
 
 from .components import GoalRecord, ScheduledEventRecord
 from .errors import InvalidEvent
@@ -17,6 +17,8 @@ from .npc_plan_review import (
     NPC_PLAN_REVIEW_PHASE,
     NPC_MODEL_UNAVAILABLE_REASON,
     NPC_MODEL_OUTPUT_DEFER_REASONS,
+    NPC_PLANNING_REJECTIONS,
+    NPC_SOCIAL_RESPONSE_RETRY_EXHAUSTED_REASON,
     NPC_GOAL_CHOICE_IGNITION_POLICY,
     build_npc_plan_review_schedule,
     build_npc_provider_unavailable_review,
@@ -158,6 +160,10 @@ class NpcPlanReviewResolvedEvent(NpcPlanReviewEventModel):
     model_call_id: Annotated[StrictStr, Field(min_length=1, max_length=128)] | None = None
     reason: Annotated[StrictStr, Field(min_length=1, max_length=80, pattern=_REASON_PATTERN)]
     decision_note: Annotated[StrictStr, Field(min_length=1, max_length=1200)] | None = None
+    opportunity_candidate_count: StrictInt | None = Field(
+        default=None, ge=0, le=1000, exclude_if=lambda value: value is None,
+    )
+    retryable_failure: StrictBool = Field(default=False, exclude_if=lambda value: not value)
     visibility: dict[str, str] = Field(default_factory=lambda: dict(_AUTHOR_ONLY))
 
     def require_author_visibility(self) -> None:
@@ -216,6 +222,25 @@ class NpcPlanReviewResolvedEvent(NpcPlanReviewEventModel):
             self.source != "model" or self.model_call_id is None
         ):
             raise ValueError("An unusable model planning result must retain its model call as a defer")
+        if self.retryable_failure:
+            provider_failure = (
+                self.source == "policy" and self.outcome == "defer"
+                and self.reason == NPC_MODEL_UNAVAILABLE_REASON
+            )
+            unusable_output = (
+                self.source == "model" and self.outcome == "defer"
+                and self.reason in NPC_MODEL_OUTPUT_DEFER_REASONS and self.model_call_id is not None
+            )
+            invalid_proposal = (
+                self.source == "model" and self.outcome == "invalid"
+                and self.reason in NPC_PLANNING_REJECTIONS and self.model_call_id is not None
+            )
+            if not (provider_failure or unusable_output or invalid_proposal):
+                raise ValueError("A retryable NPC failure must name an exact provider or proposal failure.")
+        if self.reason == NPC_SOCIAL_RESPONSE_RETRY_EXHAUSTED_REASON and (
+            self.source != "policy" or self.outcome != "skipped" or self.retryable_failure
+        ):
+            raise ValueError("An exhausted private-response retry must be a local policy skip.")
         self.require_author_visibility()
         return self
 
@@ -328,6 +353,17 @@ def apply_npc_plan_review_resolved(
         actor = state.entities.get(parsed.actor_id)
         if actor is None or actor.kind not in _CHARACTER_KINDS:
             raise InvalidEvent("NPC plan review actor must be an existing person.")
+        social_request_id = schedule.payload.get("social_request_id")
+        if parsed.retryable_failure and social_request_id is None:
+            raise InvalidEvent("Retryable model failures are valid only for a scheduled private response.")
+        if parsed.retryable_failure:
+            from .npc_plan_review import npc_review_dispatch_enabled
+
+            if not npc_review_dispatch_enabled(state):
+                raise InvalidEvent("Versioned private-response retries require the v1 review-dispatch policy.")
+        if (parsed.reason == NPC_SOCIAL_RESPONSE_RETRY_EXHAUSTED_REASON
+                and (social_request_id is None or schedule.payload.get("retry_exhausted") is not True)):
+            raise InvalidEvent("A response retry exhaustion must match its exact deadline-only wake.")
 
         actor_eligible = (
             actor.status == "active"
@@ -414,6 +450,28 @@ def apply_npc_plan_review_resolved(
             visibility=dict(_AUTHOR_ONLY),
         )
         updated = _apply_scheduled_event_completion(state, completion, npc_review_validated=True)
+        commitment_resume = schedule.payload.get("commitment_resume")
+        if commitment_resume is not None:
+            from .models import WorldState as RuntimeWorldState
+
+            completed_review = next((row for row in updated.scheduled_events if row.id == schedule.id), None)
+            if completed_review is None:
+                raise InvalidEvent("A preempted NPC review lost its regular schedule receipt.")
+            resumed_payload = dict(schedule.payload)
+            resumed_payload.pop("commitment_resume", None)
+            resumed = completed_review.model_copy(update={
+                "revision": completed_review.revision + 1,
+                "status": "queued",
+                "due_tick": commitment_resume["due_tick"],
+                "repeat_ticks": commitment_resume["repeat_ticks"],
+                "max_runs": commitment_resume["max_runs"],
+                "completed_runs": commitment_resume["completed_runs"],
+                "payload": resumed_payload,
+            })
+            schedules = [resumed if row.id == resumed.id else row for row in updated.scheduled_events]
+            updated = RuntimeWorldState.model_validate(
+                updated.model_dump(mode="python") | {"scheduled_events": schedules},
+            )
         if parsed.outcome == "declined":
             goal = _declined_application_goal(updated, parsed)
             if parsed.event_id in goal.evidence_refs:
@@ -430,8 +488,30 @@ def apply_npc_plan_review_resolved(
             from .models import WorldState as RuntimeWorldState
 
             updated = RuntimeWorldState.model_validate(updated.model_dump(mode="python") | {"goals": goals})
-        social_request_id = schedule.payload.get("social_request_id")
-        if social_request_id is not None and parsed.outcome != "ready" and not response_plan_defer:
+        retry_exhausted = parsed.reason == NPC_SOCIAL_RESPONSE_RETRY_EXHAUSTED_REASON
+        if retry_exhausted:
+            request = next((row for row in updated.social_requests
+                            if str(row.request_id) == str(social_request_id)), None)
+            if (request is None or request.revision != schedule.payload.get("social_request_revision")
+                    or request.response_owner_id != parsed.actor_id
+                    or request.status not in {"pending", "countered", "deferred"}
+                    or request.due_tick > state.current_tick):
+                raise InvalidEvent("A deadline-only response wake requires the exact expired private request.")
+            from .models import WorldState as RuntimeWorldState
+
+            unavailable = request.model_copy(update={
+                "status": "unable_to_reply", "updated_tick": state.current_tick,
+                "response_owner_id": None, "response_opportunity_tick": None,
+                "deferred_until_tick": None, "unavailable_reason": "response_expired",
+                "revision": request.revision + 1,
+            })
+            requests = [unavailable if row.request_id == request.request_id else row
+                        for row in updated.social_requests]
+            updated = RuntimeWorldState.model_validate(
+                updated.model_dump(mode="python") | {"social_requests": requests},
+            )
+        if (social_request_id is not None and parsed.outcome != "ready" and not response_plan_defer
+                and not parsed.retryable_failure and not retry_exhausted):
             request = next((row for row in updated.social_requests
                             if str(row.request_id) == str(social_request_id)), None)
             if (request is not None and request.response_owner_id == parsed.actor_id
@@ -458,7 +538,40 @@ def apply_npc_plan_review_resolved(
                 updated = RuntimeWorldState.model_validate(
                     intermediate.model_dump(mode="python") | {"scheduled_events": scheduled_events},
                 )
-        if parsed.reason == NPC_SOCIAL_RESPONSE_SAME_TICK_RETRY_REASON:
+        if parsed.retryable_failure:
+            from .models import WorldState as RuntimeWorldState
+            request = next((row for row in updated.social_requests
+                            if str(row.request_id) == str(social_request_id)), None)
+            if (request is None or request.revision != schedule.payload.get("social_request_revision")
+                    or request.response_owner_id != parsed.actor_id
+                    or request.status not in {"pending", "countered", "deferred"}
+                    or request.technical_retry_count >= 5):
+                raise InvalidEvent("A retryable NPC failure requires the same live private request version.")
+            # Validate the consumed schedule against *its* receipt. The next
+            # schedule and request must then advance together, including when
+            # another request temporarily takes the actor's only queue slot.
+            from .npc_plan_review import build_npc_social_response_retry_review
+
+            completed = next((row for row in updated.scheduled_events if row.id == schedule.id), None)
+            retry = (build_npc_social_response_retry_review(updated, parsed.world_id, completed)
+                     if completed is not None else None)
+            if retry is None:
+                raise InvalidEvent("A failed response must retain a bounded retry or a deadline wake.")
+            retried_request = request.model_copy(update={
+                "retry_policy_version": 1,
+                "technical_retry_count": request.technical_retry_count + 1,
+                "response_opportunity_tick": retry.due_tick,
+                "technical_retry_exhausted": retry.payload.get("retry_exhausted", False),
+            })
+            updated = RuntimeWorldState.model_validate(updated.model_dump(mode="python") | {
+                "social_requests": [retried_request if row.request_id == request.request_id else row
+                                    for row in updated.social_requests],
+                "scheduled_events": [retry if row.id == retry.id else row for row in updated.scheduled_events],
+            })
+            validate_npc_plan_review_schedule(updated, retry, parsed.world_id)
+        if parsed.retryable_failure or parsed.reason in {
+            NPC_SOCIAL_RESPONSE_SAME_TICK_RETRY_REASON, NPC_SOCIAL_RESPONSE_RETRY_EXHAUSTED_REASON,
+        }:
             from .models import WorldState as RuntimeWorldState
             from .npc_plan_review import reconcile_npc_social_request_reviews
 

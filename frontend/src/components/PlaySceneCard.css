@@ -206,6 +206,12 @@
 .play-scene-comparison-groups section > strong { color: var(--scene-green); font-size: 12px; font-weight: 500; }
 .play-scene-comparison-groups p { display: grid; gap: 2px; margin: 0; color: var(--scene-ink); font-size: 12px; line-height: 1.45; overflow-wrap: anywhere; }
 .play-scene-comparison-groups p > span { color: var(--scene-muted); }
+.play-scene-comparison-omitted { margin: 0; color: var(--scene-muted); font-size: 12px; line-height: 1.4; }
+.play-scene-public-changes { display: grid; gap: 7px; }
+.play-scene-public-changes > article { display: grid; gap: 6px; padding: 7px 0; border-top: 1px solid var(--scene-paper-line); color: var(--scene-ink); font-size: 12px; line-height: 1.45; }
+.play-scene-public-change-actions { display: flex; flex-wrap: wrap; gap: 5px; }
+.play-scene-changed-item-view { margin: 0; padding: 7px 8px; color: var(--scene-ink); background: var(--surface-2); border-radius: 4px; }
+.play-scene-deferred-changes { justify-self: start; }
 .play-scene-travel-progress { display: grid; gap: 5px; padding: 8px 9px; background: var(--surface-2); border: 1px solid var(--scene-paper-line); border-radius: 5px; }
 .play-scene-travel-progress > div { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 4px 9px; color: var(--scene-muted); font-size: 12px; }
 .play-scene-travel-progress strong { color: var(--scene-green); font-variant-numeric: tabular-nums; }

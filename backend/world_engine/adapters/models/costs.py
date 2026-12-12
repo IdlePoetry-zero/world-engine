@@ -32,6 +32,8 @@ def estimate_reservation_cost(
             item.input_per_million is None
             or item.output_per_million is None
             or item.other_per_unit
+            or (item.cache_write_per_million is not None and
+                (not item.cache_write_per_million.is_finite() or item.cache_write_per_million < 0))
             or not item.input_per_million.is_finite() or item.input_per_million < 0
             or not item.output_per_million.is_finite() or item.output_per_million < 0
             or (
@@ -43,7 +45,8 @@ def estimate_reservation_cost(
     ):
         return CostRecord()
     input_rate = max(
-        max(item.input_per_million, item.cached_input_per_million or item.input_per_million)
+        max(item.input_per_million, item.cached_input_per_million or item.input_per_million,
+            item.cache_write_per_million or item.input_per_million)
         for item in prices
     )
     output_rate = max(item.output_per_million for item in prices)
@@ -96,7 +99,21 @@ def estimate_cost(usage: ProviderUsage, price: PriceVersion | None) -> CostRecor
     if cached and price.cached_input_per_million is None:
         return CostRecord()
     cached_rate = price.cached_input_per_million or Decimal("0")
-    non_cached_cost = Decimal(non_cached) * price.input_per_million / _MILLION
+    # A cache write is part of the input, not an extra block of tokens.
+    # An implicit write without a breakdown is bounded at the higher rate.
+    write_rate = price.cache_write_per_million
+    write_count = usage.other_items.get("cache_write_tokens")
+    if "cache_write_tokens" in usage.other_items and (
+        type(write_count) is not int or not 0 <= write_count <= non_cached
+    ):
+        return CostRecord()
+    if write_count and write_rate is None:
+        return CostRecord()
+    unknown_writes = write_count is None and write_rate is not None
+    if write_count is None:
+        write_count = non_cached if write_rate is not None and write_rate > price.input_per_million else 0
+    write_cost = Decimal(write_count) * (write_rate or Decimal(0)) / _MILLION
+    non_cached_cost = Decimal(non_cached - write_count) * price.input_per_million / _MILLION
     cached_cost = Decimal(cached) * cached_rate / _MILLION
     output_cost = Decimal(usage.output_tokens) * price.output_per_million / _MILLION
     components = {
@@ -104,9 +121,11 @@ def estimate_cost(usage: ProviderUsage, price: PriceVersion | None) -> CostRecor
         "cached_input": cached_cost,
         "output": output_cost,
     }
+    if write_rate is not None:
+        components["cache_write_upper" if unknown_writes else "cache_write"] = write_cost
     return CostRecord(
         state=CostState.ESTIMATED,
-        amount=non_cached_cost + cached_cost + output_cost,
+        amount=non_cached_cost + cached_cost + write_cost + output_cost,
         currency=price.currency,
         source_url=price.source_url,
         price_effective_from=price.effective_from,

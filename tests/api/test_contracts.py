@@ -38,3 +38,26 @@ def test_message_version_must_not_arrive_as_rounded_json_number():
             expected_state_version=2**63-1,
             text="我只是询问当前情况",
         )
+
+
+def test_clearing_a_dialogue_target_is_explicit_and_roleplay_only():
+    base = {
+        "request_id": "00000000-0000-0000-0000-000000000001",
+        "world_id": "00000000-0000-0000-0000-000000000001",
+        "branch_id": "00000000-0000-0000-0000-000000000001",
+        "session_id": "00000000-0000-0000-0000-000000000001",
+        "actor_id": "00000000-0000-0000-0000-000000000001",
+        "expected_state_version": "0",
+        "text": "你还记得那张地图吗？",
+    }
+    legacy = MessageRequest(**base, mode="roleplay", dialogue_target_id=None)
+    assert legacy.dialogue_target_cleared is False
+    assert "dialogue_target_cleared" not in wire(legacy.model_dump(mode="json"))
+
+    cleared = MessageRequest(**base, mode="roleplay", dialogue_target_cleared=True)
+    assert wire(cleared.model_dump(mode="json"))["dialogue_target_cleared"] is True
+    with pytest.raises(ValidationError):
+        MessageRequest(**base, mode="ask_gm", dialogue_target_cleared=True)
+    with pytest.raises(ValidationError):
+        MessageRequest(**base, mode="roleplay", dialogue_target_cleared=True,
+                       dialogue_context_kind="followup", dialogue_context_id="followup-1")
