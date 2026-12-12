@@ -1,0 +1,3855 @@
+{
+  "ticks": [
+    0,
+    126000
+  ],
+  "day_seconds": 86400,
+  "event_types": {
+    "time_advanced": 15,
+    "background_routine_advanced": 15,
+    "social_contact_settled": 2,
+    "travel_journey_changed": 20,
+    "relation_established": 1,
+    "open_action_resolved": 1,
+    "relation_dimension_changed": 1,
+    "knowledge_acquired": 2,
+    "scheduled_event_completed": 8
+  },
+  "people": 272,
+  "institutions": 48,
+  "inactive_reviews": {},
+  "residents_with_review_or_open_action": 1,
+  "residents_with_plan": 0,
+  "evidence_changed_location": 2,
+  "person_component_changes": {
+    "public_role": 0,
+    "open_state_tags": 0,
+    "appearance": 0,
+    "health": 0,
+    "skills": 0
+  },
+  "mood_changed": 1,
+  "private_modifier_changes": 65,
+  "active_organizations_reviewed": 0,
+  "relation_dimensions_changed": 46,
+  "new_relations": 46,
+  "goal_created_or_status_changed": 0,
+  "new_items": 0,
+  "changed_asset_accounts": 3,
+  "linked_recollections": [],
+  "residents": [
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Mina Patel",
+      "first_due_at_opening": 1076400,
+      "next_tick": 1076400,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Andres Kaur"
+      ]
+    },
+    {
+      "name": "Micah Lopez",
+      "first_due_at_opening": 979200,
+      "next_tick": 979200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Rina Ward",
+      "first_due_at_opening": 1090800,
+      "next_tick": 1090800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "acknowledged"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Nadia Chen",
+      "first_due_at_opening": 464400,
+      "next_tick": 464400,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Caleb Ito",
+        "Camila Quinn"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Darius Green",
+      "first_due_at_opening": 1094400,
+      "next_tick": 1094400,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Dae Lin"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "acknowledged"
+        ],
+        [
+          24,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Zara Wright",
+      "first_due_at_opening": 2127600,
+      "next_tick": 2127600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Amira Santos",
+      "first_due_at_opening": 1162800,
+      "next_tick": 1162800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Luis Okafor",
+      "first_due_at_opening": 982800,
+      "next_tick": 982800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Ellis Carter",
+      "first_due_at_opening": 1076400,
+      "next_tick": 1076400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Priya Torres",
+      "first_due_at_opening": 986400,
+      "next_tick": 986400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Omar Lewis",
+      "first_due_at_opening": 1015200,
+      "next_tick": 1015200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Dae Ueda"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Vera Bennett",
+      "first_due_at_opening": 1094400,
+      "next_tick": 1094400,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Amina Castillo"
+      ]
+    },
+    {
+      "name": "Sam Diaz",
+      "first_due_at_opening": 1188000,
+      "next_tick": 1188000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Theo Khan",
+      "first_due_at_opening": 1098000,
+      "next_tick": 1098000,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Adrian Alvarez"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Sofia Reed",
+      "first_due_at_opening": 1267200,
+      "next_tick": 1267200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "June Park",
+      "first_due_at_opening": 1080000,
+      "next_tick": 1080000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Eden Bailey",
+      "first_due_at_opening": 1008000,
+      "next_tick": 1008000,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Aiko Kaur"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Jonah Bell",
+      "first_due_at_opening": 1011600,
+      "next_tick": 1011600,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Andres Parker"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Tariq Ali",
+      "first_due_at_opening": 1159200,
+      "next_tick": 1159200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Asha Cole"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Rafael Nguyen",
+      "first_due_at_opening": 1162800,
+      "next_tick": 1162800,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Camila Miller"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ],
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Asha Cole",
+      "first_due_at_opening": 1155600,
+      "next_tick": 1155600,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Amina Kaur",
+        "Amina Shah",
+        "Tariq Ali"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "acknowledged"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Harper Singh",
+      "first_due_at_opening": 644400,
+      "next_tick": 644400,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Abena Flores"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Lena Brooks",
+      "first_due_at_opening": 399600,
+      "next_tick": 399600,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Dae Nakamura"
+      ]
+    },
+    {
+      "name": "Anil James",
+      "first_due_at_opening": 320400,
+      "next_tick": 320400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Mae Kim",
+      "first_due_at_opening": 3492000,
+      "next_tick": 3492000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ],
+        [
+          3,
+          "acknowledged"
+        ]
+      ],
+      "name": "Rowan Price",
+      "first_due_at_opening": 756000,
+      "next_tick": 756000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Kei Morris",
+      "first_due_at_opening": 993600,
+      "next_tick": 993600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Noor Haddad",
+      "first_due_at_opening": 921600,
+      "next_tick": 921600,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Andres Baker"
+      ]
+    },
+    {
+      "name": "Celeste Morgan",
+      "first_due_at_opening": 374400,
+      "next_tick": 374400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Mateo Rivera",
+      "first_due_at_opening": 1162800,
+      "next_tick": 1162800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ]
+      ],
+      "name": "Inez Foster",
+      "first_due_at_opening": 1177200,
+      "next_tick": 1177200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Milo Washington",
+      "first_due_at_opening": 212400,
+      "next_tick": 212400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "action": [
+        [
+          28,
+          86400,
+          "social_gathering",
+          "succeeded"
+        ]
+      ],
+      "processed_initial_beat": [
+        [
+          32,
+          86400
+        ]
+      ],
+      "name": "Caleb Wilson",
+      "first_due_at_opening": 86400,
+      "next_tick": 345600,
+      "longest_observed_gap_seconds": 86400
+    },
+    {
+      "name": "Amina Quinn",
+      "first_due_at_opening": 658800,
+      "next_tick": 658800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Dae Robinson",
+      "first_due_at_opening": 1080000,
+      "next_tick": 1080000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Aiko Miller",
+      "first_due_at_opening": 1065600,
+      "next_tick": 1065600,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Aiko Parker"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ]
+      ],
+      "depart": [
+        10
+      ],
+      "arrive": [
+        13
+      ],
+      "name": "Anika Ito",
+      "first_due_at_opening": 147600,
+      "next_tick": 147600,
+      "locations": [
+        "Landing of Harbor Ward",
+        "Harbor Ward"
+      ],
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Abena Quinn",
+      "first_due_at_opening": 1090800,
+      "next_tick": 1090800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Amina Ito",
+      "first_due_at_opening": 1152000,
+      "next_tick": 1152000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Andres Flores",
+      "first_due_at_opening": 986400,
+      "next_tick": 986400,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Abena Shah"
+      ]
+    },
+    {
+      "name": "Beatriz Wilson",
+      "first_due_at_opening": 576000,
+      "next_tick": 576000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "acknowledged"
+        ],
+        [
+          24,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Andres Castillo",
+      "first_due_at_opening": 1774800,
+      "next_tick": 1774800,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Camila Evans"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Camila Quinn",
+      "first_due_at_opening": 1087200,
+      "next_tick": 1087200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Nadia Chen"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Camila Robinson",
+      "first_due_at_opening": 1090800,
+      "next_tick": 1090800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Adrian Ueda",
+      "first_due_at_opening": 982800,
+      "next_tick": 982800,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Andres Young"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Adrian Davis",
+      "first_due_at_opening": 828000,
+      "next_tick": 828000,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Aiko Johnson",
+        "Amina Wilson"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Beatriz Taylor",
+      "first_due_at_opening": 1155600,
+      "next_tick": 1155600,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Anika Wilson"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Camila Parker",
+      "first_due_at_opening": 1782000,
+      "next_tick": 1782000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Abena Castillo",
+      "first_due_at_opening": 990000,
+      "next_tick": 990000,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Camila Garcia"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Dae Johnson",
+      "first_due_at_opening": 1004400,
+      "next_tick": 1004400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Amina Lin",
+      "first_due_at_opening": 982800,
+      "next_tick": 982800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Andres Taylor",
+      "first_due_at_opening": 1184400,
+      "next_tick": 1184400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Andres Ito",
+      "first_due_at_opening": 2916000,
+      "next_tick": 2916000,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Camila Valdez"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Dae Flores",
+      "first_due_at_opening": 1177200,
+      "next_tick": 1177200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Adrian Ortiz",
+        "Caleb Johnson"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Abena Hughes",
+      "first_due_at_opening": 2628000,
+      "next_tick": 2628000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Camila Hughes",
+      "first_due_at_opening": 2977200,
+      "next_tick": 2977200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Caleb Parker",
+      "first_due_at_opening": 234000,
+      "next_tick": 234000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Anika Johnson",
+      "first_due_at_opening": 1188000,
+      "next_tick": 1188000,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Camila Castillo"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          3,
+          "acknowledged"
+        ]
+      ],
+      "name": "Beatriz Nakamura",
+      "first_due_at_opening": 1159200,
+      "next_tick": 1159200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Anika Nakamura"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Amina Castillo",
+      "first_due_at_opening": 295200,
+      "next_tick": 295200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Vera Bennett"
+      ]
+    },
+    {
+      "processed_initial_beat": [
+        [
+          54,
+          108000
+        ]
+      ],
+      "name": "Aiko Ueda",
+      "first_due_at_opening": 108000,
+      "next_tick": 367200,
+      "no_observed_review_or_action": "beat_processed_no_settled_action"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Dae Kaur",
+      "first_due_at_opening": 1004400,
+      "next_tick": 1004400,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Dae Baker"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Adrian Shah",
+      "first_due_at_opening": 2113200,
+      "next_tick": 2113200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Adrian Kaur",
+      "first_due_at_opening": 1162800,
+      "next_tick": 1162800,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Andres Shah"
+      ]
+    },
+    {
+      "name": "Adrian Nakamura",
+      "first_due_at_opening": 2131200,
+      "next_tick": 2131200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Caleb Lin",
+      "first_due_at_opening": 1170000,
+      "next_tick": 1170000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Anika Robinson",
+      "first_due_at_opening": 1180800,
+      "next_tick": 1180800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Dae Garcia",
+      "first_due_at_opening": 1069200,
+      "next_tick": 1069200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Dae Taylor",
+      "first_due_at_opening": 1879200,
+      "next_tick": 1879200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Amina Flores",
+      "first_due_at_opening": 1069200,
+      "next_tick": 1069200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Camila Young"
+      ]
+    },
+    {
+      "name": "Abena Davis",
+      "first_due_at_opening": 2383200,
+      "next_tick": 2383200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Caleb Kaur",
+      "first_due_at_opening": 1069200,
+      "next_tick": 1069200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Aiko Shah",
+      "first_due_at_opening": 1094400,
+      "next_tick": 1094400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Aiko Quinn",
+      "first_due_at_opening": 1177200,
+      "next_tick": 1177200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Andres Lin"
+      ]
+    },
+    {
+      "name": "Caleb Miller",
+      "first_due_at_opening": 1015200,
+      "next_tick": 1015200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Abena Johnson",
+      "first_due_at_opening": 1004400,
+      "next_tick": 1004400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Caleb Davis",
+      "first_due_at_opening": 1090800,
+      "next_tick": 1090800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Andres Parker",
+      "first_due_at_opening": 1090800,
+      "next_tick": 1090800,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Jonah Bell"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Amina Ortiz",
+      "first_due_at_opening": 205200,
+      "next_tick": 205200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Beatriz Ortiz",
+      "first_due_at_opening": 1843200,
+      "next_tick": 1843200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Abena Valdez",
+      "first_due_at_opening": 410400,
+      "next_tick": 410400,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Adrian Miller"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Aiko Kaur",
+      "first_due_at_opening": 151200,
+      "next_tick": 151200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Anika Kaur",
+        "Eden Bailey"
+      ]
+    },
+    {
+      "name": "Beatriz Castillo",
+      "first_due_at_opening": 2192400,
+      "next_tick": 2192400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "depart": [
+        18,
+        46
+      ],
+      "arrive": [
+        21,
+        62
+      ],
+      "name": "Adrian Baker",
+      "first_due_at_opening": 2977200,
+      "next_tick": 2977200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Amina Nakamura",
+      "first_due_at_opening": 478800,
+      "next_tick": 478800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Dae Wilson",
+      "first_due_at_opening": 471600,
+      "next_tick": 471600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "processed_initial_beat": [
+        [
+          58,
+          111600
+        ]
+      ],
+      "name": "Anika Castillo",
+      "first_due_at_opening": 111600,
+      "next_tick": 370800,
+      "no_observed_review_or_action": "beat_processed_no_settled_action",
+      "changed_directed_relations": [
+        "Abena Baker"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Caleb Robinson",
+      "first_due_at_opening": 147600,
+      "next_tick": 147600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Amina Shah",
+      "first_due_at_opening": 388800,
+      "next_tick": 388800,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Asha Cole"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Amina Valdez",
+      "first_due_at_opening": 993600,
+      "next_tick": 993600,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Anika Alvarez"
+      ]
+    },
+    {
+      "name": "Andres Alvarez",
+      "first_due_at_opening": 2397600,
+      "next_tick": 2397600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Adrian Young",
+      "first_due_at_opening": 572400,
+      "next_tick": 572400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Beatriz Lin",
+      "first_due_at_opening": 1098000,
+      "next_tick": 1098000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Abena Ortiz",
+      "first_due_at_opening": 1015200,
+      "next_tick": 1015200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Aiko Baker",
+      "first_due_at_opening": 129600,
+      "next_tick": 129600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Abena Parker",
+      "first_due_at_opening": 140400,
+      "next_tick": 140400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Aiko Robinson",
+      "first_due_at_opening": 1008000,
+      "next_tick": 1008000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Anika Young",
+      "first_due_at_opening": 756000,
+      "next_tick": 756000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Dae Nakamura",
+      "first_due_at_opening": 1065600,
+      "next_tick": 1065600,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Lena Brooks"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Abena Flores",
+      "first_due_at_opening": 475200,
+      "next_tick": 475200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Harper Singh"
+      ]
+    },
+    {
+      "name": "Anika Ortiz",
+      "first_due_at_opening": 1674000,
+      "next_tick": 1674000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Beatriz Miller",
+      "first_due_at_opening": 1094400,
+      "next_tick": 1094400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Anika Garcia",
+      "first_due_at_opening": 1072800,
+      "next_tick": 1072800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Beatriz Robinson",
+      "first_due_at_opening": 205200,
+      "next_tick": 205200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Beatriz Valdez",
+      "first_due_at_opening": 993600,
+      "next_tick": 993600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Camila Johnson",
+      "first_due_at_opening": 2293200,
+      "next_tick": 2293200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Aiko Alvarez"
+      ]
+    },
+    {
+      "name": "Beatriz Parker",
+      "first_due_at_opening": 1008000,
+      "next_tick": 1008000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          3,
+          "acknowledged"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Caleb Garcia",
+      "first_due_at_opening": 1879200,
+      "next_tick": 1879200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Anika Quinn"
+      ]
+    },
+    {
+      "name": "Dae Ito",
+      "first_due_at_opening": 1004400,
+      "next_tick": 1004400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Beatriz Baker",
+      "first_due_at_opening": 979200,
+      "next_tick": 979200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "acknowledged"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Amina Davis",
+      "first_due_at_opening": 982800,
+      "next_tick": 982800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Abena Robinson",
+      "first_due_at_opening": 907200,
+      "next_tick": 907200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Beatriz Evans"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Caleb Baker",
+      "first_due_at_opening": 1530000,
+      "next_tick": 1530000,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Anika Miller"
+      ]
+    },
+    {
+      "name": "Camila Taylor",
+      "first_due_at_opening": 2221200,
+      "next_tick": 2221200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Dae Young",
+      "first_due_at_opening": 1162800,
+      "next_tick": 1162800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Adrian Evans",
+      "first_due_at_opening": 1000800,
+      "next_tick": 1000800,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Caleb Young"
+      ]
+    },
+    {
+      "name": "Camila Wilson",
+      "first_due_at_opening": 986400,
+      "next_tick": 986400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Adrian Ito",
+      "first_due_at_opening": 1188000,
+      "next_tick": 1188000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Andres Nakamura",
+      "first_due_at_opening": 1072800,
+      "next_tick": 1072800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "processed_initial_beat": [
+        [
+          41,
+          97200
+        ]
+      ],
+      "name": "Abena Ito",
+      "first_due_at_opening": 97200,
+      "next_tick": 356400,
+      "no_observed_review_or_action": "beat_processed_no_settled_action"
+    },
+    {
+      "depart": [
+        8,
+        45
+      ],
+      "arrive": [
+        15,
+        55
+      ],
+      "name": "Adrian Lin",
+      "first_due_at_opening": 1173600,
+      "next_tick": 1173600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Aiko Wilson",
+      "first_due_at_opening": 1094400,
+      "next_tick": 1094400,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Adrian Castillo"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Amina Taylor",
+      "first_due_at_opening": 745200,
+      "next_tick": 745200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Camila Alvarez"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Anika Lin",
+      "first_due_at_opening": 2797200,
+      "next_tick": 2797200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Beatriz Quinn"
+      ]
+    },
+    {
+      "name": "Camila Ortiz",
+      "first_due_at_opening": 1000800,
+      "next_tick": 1000800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Abena Alvarez",
+      "first_due_at_opening": 741600,
+      "next_tick": 741600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Camila Kaur",
+      "first_due_at_opening": 1008000,
+      "next_tick": 1008000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Beatriz Hughes",
+      "first_due_at_opening": 1090800,
+      "next_tick": 1090800,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Dae Shah"
+      ]
+    },
+    {
+      "name": "Andres Garcia",
+      "first_due_at_opening": 1260000,
+      "next_tick": 1260000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Beatriz Alvarez",
+      "first_due_at_opening": 1177200,
+      "next_tick": 1177200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Aiko Evans",
+      "first_due_at_opening": 666000,
+      "next_tick": 666000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Beatriz Garcia",
+      "first_due_at_opening": 1170000,
+      "next_tick": 1170000,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Caleb Quinn"
+      ]
+    },
+    {
+      "name": "Abena Ueda",
+      "first_due_at_opening": 655200,
+      "next_tick": 655200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Dae Ortiz",
+      "first_due_at_opening": 1177200,
+      "next_tick": 1177200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Dae Alvarez"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Abena Taylor",
+      "first_due_at_opening": 2462400,
+      "next_tick": 2462400,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Andres Ueda"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ]
+      ],
+      "name": "Andres Wilson",
+      "first_due_at_opening": 1184400,
+      "next_tick": 1184400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Caleb Valdez",
+      "first_due_at_opening": 1872000,
+      "next_tick": 1872000,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Adrian Parker"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Beatriz Flores",
+      "first_due_at_opening": 1069200,
+      "next_tick": 1069200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Beatriz Ito",
+      "first_due_at_opening": 392400,
+      "next_tick": 392400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Abena Kaur",
+      "first_due_at_opening": 979200,
+      "next_tick": 979200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "processed_initial_beat": [
+        [
+          38,
+          93600
+        ]
+      ],
+      "name": "Camila Davis",
+      "first_due_at_opening": 93600,
+      "next_tick": 352800,
+      "no_observed_review_or_action": "beat_processed_no_settled_action",
+      "changed_directed_relations": [
+        "Caleb Wilson"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Amina Evans",
+      "first_due_at_opening": 2102400,
+      "next_tick": 2102400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Anika Davis",
+      "first_due_at_opening": 565200,
+      "next_tick": 565200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Aiko Parker",
+      "first_due_at_opening": 1177200,
+      "next_tick": 1177200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Aiko Miller"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ]
+      ],
+      "name": "Aiko Ito",
+      "first_due_at_opening": 1076400,
+      "next_tick": 1076400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ]
+      ],
+      "name": "Dae Miller",
+      "first_due_at_opening": 1065600,
+      "next_tick": 1065600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ],
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Anika Flores",
+      "first_due_at_opening": 1080000,
+      "next_tick": 1080000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Abena Shah",
+      "first_due_at_opening": 1173600,
+      "next_tick": 1173600,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Andres Flores"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Andres Kaur",
+      "first_due_at_opening": 550800,
+      "next_tick": 550800,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Mina Patel"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Dae Hughes",
+      "first_due_at_opening": 1965600,
+      "next_tick": 1965600,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Camila Evans"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Beatriz Young",
+      "first_due_at_opening": 1008000,
+      "next_tick": 1008000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Andres Ortiz",
+      "first_due_at_opening": 892800,
+      "next_tick": 892800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ],
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Andres Young",
+      "first_due_at_opening": 1170000,
+      "next_tick": 1170000,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Adrian Ueda",
+        "Aiko Valdez"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Amina Wilson",
+      "first_due_at_opening": 993600,
+      "next_tick": 993600,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Adrian Davis",
+        "Aiko Johnson"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Anika Wilson",
+      "first_due_at_opening": 140400,
+      "next_tick": 140400,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Beatriz Taylor"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Abena Garcia",
+      "first_due_at_opening": 2977200,
+      "next_tick": 2977200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Anika Parker"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Camila Garcia",
+      "first_due_at_opening": 979200,
+      "next_tick": 979200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Abena Castillo"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Dae Lin",
+      "first_due_at_opening": 2127600,
+      "next_tick": 2127600,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Darius Green"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Andres Robinson",
+      "first_due_at_opening": 993600,
+      "next_tick": 993600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Andres Quinn",
+      "first_due_at_opening": 1339200,
+      "next_tick": 1339200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Anika Ueda",
+      "first_due_at_opening": 1083600,
+      "next_tick": 1083600,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Camila Valdez"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Adrian Ortiz",
+      "first_due_at_opening": 1094400,
+      "next_tick": 1094400,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Dae Flores"
+      ]
+    },
+    {
+      "name": "Anika Hughes",
+      "first_due_at_opening": 648000,
+      "next_tick": 648000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Dae Valdez",
+      "first_due_at_opening": 990000,
+      "next_tick": 990000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Andres Davis",
+      "first_due_at_opening": 388800,
+      "next_tick": 388800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Camila Castillo",
+      "first_due_at_opening": 1166400,
+      "next_tick": 1166400,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Anika Johnson"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Anika Nakamura",
+      "first_due_at_opening": 1173600,
+      "next_tick": 1173600,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Beatriz Nakamura"
+      ]
+    },
+    {
+      "name": "Caleb Ortiz",
+      "first_due_at_opening": 1094400,
+      "next_tick": 1094400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Camila Flores",
+      "first_due_at_opening": 817200,
+      "next_tick": 817200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Dae Baker",
+      "first_due_at_opening": 374400,
+      "next_tick": 374400,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Dae Kaur"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Dae Ueda",
+      "first_due_at_opening": 1170000,
+      "next_tick": 1170000,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Omar Lewis"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Andres Shah",
+      "first_due_at_opening": 1080000,
+      "next_tick": 1080000,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Adrian Kaur"
+      ]
+    },
+    {
+      "name": "Adrian Johnson",
+      "first_due_at_opening": 1188000,
+      "next_tick": 1188000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Adrian Quinn",
+      "first_due_at_opening": 1015200,
+      "next_tick": 1015200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Anika Taylor",
+      "first_due_at_opening": 921600,
+      "next_tick": 921600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Amina Hughes",
+      "first_due_at_opening": 831600,
+      "next_tick": 831600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Abena Evans",
+      "first_due_at_opening": 212400,
+      "next_tick": 212400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Camila Young",
+      "first_due_at_opening": 730800,
+      "next_tick": 730800,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Amina Flores"
+      ]
+    },
+    {
+      "name": "Andres Evans",
+      "first_due_at_opening": 1072800,
+      "next_tick": 1072800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Camila Baker",
+      "first_due_at_opening": 208800,
+      "next_tick": 208800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Caleb Nakamura",
+      "first_due_at_opening": 1162800,
+      "next_tick": 1162800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Andres Lin",
+      "first_due_at_opening": 126000,
+      "next_tick": 126000,
+      "no_observed_review_or_action": "queued_at_stop",
+      "changed_directed_relations": [
+        "Aiko Quinn"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Adrian Alvarez",
+      "first_due_at_opening": 1087200,
+      "next_tick": 1087200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Theo Khan"
+      ]
+    },
+    {
+      "name": "Adrian Garcia",
+      "first_due_at_opening": 576000,
+      "next_tick": 576000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Caleb Taylor",
+      "first_due_at_opening": 1015200,
+      "next_tick": 1015200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Anika Evans",
+      "first_due_at_opening": 1335600,
+      "next_tick": 1335600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Amina Johnson",
+      "first_due_at_opening": 997200,
+      "next_tick": 997200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Amina Baker",
+      "first_due_at_opening": 1335600,
+      "next_tick": 1335600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Adrian Miller",
+      "first_due_at_opening": 1177200,
+      "next_tick": 1177200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Abena Valdez"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Anika Kaur",
+      "first_due_at_opening": 230400,
+      "next_tick": 230400,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Aiko Kaur"
+      ]
+    },
+    {
+      "depart": [
+        9,
+        51
+      ],
+      "arrive": [
+        17,
+        61
+      ],
+      "name": "Camila Lin",
+      "first_due_at_opening": 896400,
+      "next_tick": 896400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Aiko Ortiz",
+      "first_due_at_opening": 2023200,
+      "next_tick": 2023200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Dae Evans",
+      "first_due_at_opening": 288000,
+      "next_tick": 288000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Caleb Ueda",
+      "first_due_at_opening": 2988000,
+      "next_tick": 2988000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Abena Baker",
+      "first_due_at_opening": 907200,
+      "next_tick": 907200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Anika Castillo"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Caleb Shah",
+      "first_due_at_opening": 1101600,
+      "next_tick": 1101600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Amina Kaur",
+      "first_due_at_opening": 1962000,
+      "next_tick": 1962000,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Asha Cole"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Anika Alvarez",
+      "first_due_at_opening": 1177200,
+      "next_tick": 1177200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Amina Valdez"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Camila Miller",
+      "first_due_at_opening": 1328400,
+      "next_tick": 1328400,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Rafael Nguyen"
+      ]
+    },
+    {
+      "name": "Aiko Flores",
+      "first_due_at_opening": 201600,
+      "next_tick": 201600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Amina Parker",
+      "first_due_at_opening": 2278800,
+      "next_tick": 2278800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Beatriz Ueda",
+      "first_due_at_opening": 1101600,
+      "next_tick": 1101600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "depart": [
+        6,
+        50
+      ],
+      "arrive": [
+        16,
+        63
+      ],
+      "processed_initial_beat": [
+        [
+          49,
+          104400
+        ]
+      ],
+      "name": "Camila Ito",
+      "first_due_at_opening": 104400,
+      "next_tick": 363600,
+      "no_observed_review_or_action": "beat_processed_no_settled_action"
+    },
+    {
+      "social": [
+        [
+          24,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Adrian Hughes",
+      "first_due_at_opening": 309600,
+      "next_tick": 309600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Abena Wilson",
+      "first_due_at_opening": 320400,
+      "next_tick": 320400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Adrian Robinson",
+      "first_due_at_opening": 306000,
+      "next_tick": 306000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Abena Lin",
+      "first_due_at_opening": 1000800,
+      "next_tick": 1000800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Andres Valdez",
+      "first_due_at_opening": 1090800,
+      "next_tick": 1090800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Aiko Castillo",
+      "first_due_at_opening": 900000,
+      "next_tick": 900000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Abena Young",
+      "first_due_at_opening": 1011600,
+      "next_tick": 1011600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Anika Shah",
+      "first_due_at_opening": 2556000,
+      "next_tick": 2556000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "depart": [
+        7
+      ],
+      "arrive": [
+        14
+      ],
+      "name": "Dae Parker",
+      "first_due_at_opening": 745200,
+      "next_tick": 745200,
+      "locations": [
+        "Landing of West Exchange",
+        "West Exchange"
+      ],
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Adrian Valdez",
+      "first_due_at_opening": 1180800,
+      "next_tick": 1180800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Aiko Alvarez",
+      "first_due_at_opening": 1184400,
+      "next_tick": 1184400,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Camila Johnson"
+      ]
+    },
+    {
+      "name": "Andres Miller",
+      "first_due_at_opening": 399600,
+      "next_tick": 399600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          3,
+          "acknowledged"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Anika Quinn",
+      "first_due_at_opening": 1947600,
+      "next_tick": 1947600,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Caleb Garcia"
+      ]
+    },
+    {
+      "name": "Andres Johnson",
+      "first_due_at_opening": 1008000,
+      "next_tick": 1008000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Caleb Castillo",
+      "first_due_at_opening": 1065600,
+      "next_tick": 1065600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Beatriz Shah",
+      "first_due_at_opening": 1080000,
+      "next_tick": 1080000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Beatriz Evans",
+      "first_due_at_opening": 925200,
+      "next_tick": 925200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Abena Robinson"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Anika Miller",
+      "first_due_at_opening": 1083600,
+      "next_tick": 1083600,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Caleb Baker"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Andres Baker",
+      "first_due_at_opening": 1170000,
+      "next_tick": 1170000,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Noor Haddad"
+      ]
+    },
+    {
+      "name": "Caleb Evans",
+      "first_due_at_opening": 2379600,
+      "next_tick": 2379600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Caleb Young",
+      "first_due_at_opening": 565200,
+      "next_tick": 565200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Adrian Evans"
+      ]
+    },
+    {
+      "name": "Aiko Garcia",
+      "first_due_at_opening": 1846800,
+      "next_tick": 1846800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Amina Young",
+      "first_due_at_opening": 475200,
+      "next_tick": 475200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Camila Ueda",
+      "first_due_at_opening": 982800,
+      "next_tick": 982800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Aiko Young",
+      "first_due_at_opening": 1083600,
+      "next_tick": 1083600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Dae Quinn",
+      "first_due_at_opening": 1098000,
+      "next_tick": 1098000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Adrian Castillo",
+      "first_due_at_opening": 306000,
+      "next_tick": 306000,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Aiko Wilson"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Camila Alvarez",
+      "first_due_at_opening": 1170000,
+      "next_tick": 1170000,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Amina Taylor"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Beatriz Quinn",
+      "first_due_at_opening": 1008000,
+      "next_tick": 1008000,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Anika Lin"
+      ]
+    },
+    {
+      "name": "Beatriz Johnson",
+      "first_due_at_opening": 133200,
+      "next_tick": 133200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Adrian Flores",
+      "first_due_at_opening": 1875600,
+      "next_tick": 1875600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Amina Alvarez",
+      "first_due_at_opening": 1004400,
+      "next_tick": 1004400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Dae Shah",
+      "first_due_at_opening": 921600,
+      "next_tick": 921600,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Beatriz Hughes"
+      ]
+    },
+    {
+      "name": "Aiko Taylor",
+      "first_due_at_opening": 1162800,
+      "next_tick": 1162800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ]
+      ],
+      "name": "Abena Miller",
+      "first_due_at_opening": 730800,
+      "next_tick": 730800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Aiko Hughes",
+      "first_due_at_opening": 1335600,
+      "next_tick": 1335600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Caleb Quinn",
+      "first_due_at_opening": 1011600,
+      "next_tick": 1011600,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Beatriz Garcia"
+      ]
+    },
+    {
+      "name": "Anika Valdez",
+      "first_due_at_opening": 741600,
+      "next_tick": 741600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Dae Alvarez",
+      "first_due_at_opening": 1098000,
+      "next_tick": 1098000,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Dae Ortiz"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Andres Ueda",
+      "first_due_at_opening": 1184400,
+      "next_tick": 1184400,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Abena Taylor"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ]
+      ],
+      "name": "Camila Nakamura",
+      "first_due_at_opening": 1072800,
+      "next_tick": 1072800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Adrian Parker",
+      "first_due_at_opening": 986400,
+      "next_tick": 986400,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Caleb Valdez"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Amina Miller",
+      "first_due_at_opening": 295200,
+      "next_tick": 295200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Adrian Wilson",
+      "first_due_at_opening": 738000,
+      "next_tick": 738000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Andres Hughes",
+      "first_due_at_opening": 2134800,
+      "next_tick": 2134800,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "processed_initial_beat": [
+        [
+          35,
+          90000
+        ]
+      ],
+      "name": "Beatriz Davis",
+      "first_due_at_opening": 90000,
+      "next_tick": 349200,
+      "no_observed_review_or_action": "beat_processed_no_settled_action"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Amina Garcia",
+      "first_due_at_opening": 1152000,
+      "next_tick": 1152000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Camila Shah",
+      "first_due_at_opening": 2725200,
+      "next_tick": 2725200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Dae Castillo",
+      "first_due_at_opening": 1083600,
+      "next_tick": 1083600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Adrian Taylor",
+      "first_due_at_opening": 1598400,
+      "next_tick": 1598400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Caleb Hughes",
+      "first_due_at_opening": 2793600,
+      "next_tick": 2793600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Dae Davis",
+      "first_due_at_opening": 1184400,
+      "next_tick": 1184400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "name": "Abena Nakamura",
+      "first_due_at_opening": 1872000,
+      "next_tick": 1872000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Aiko Davis",
+      "first_due_at_opening": 295200,
+      "next_tick": 295200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          3,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Camila Evans",
+      "first_due_at_opening": 1011600,
+      "next_tick": 1011600,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Andres Castillo",
+        "Dae Hughes"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Caleb Ito",
+      "first_due_at_opening": 306000,
+      "next_tick": 306000,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Nadia Chen"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Amina Ueda",
+      "first_due_at_opening": 1101600,
+      "next_tick": 1101600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Aiko Valdez",
+      "first_due_at_opening": 1702800,
+      "next_tick": 1702800,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Andres Young"
+      ]
+    },
+    {
+      "social": [
+        [
+          3,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Aiko Johnson",
+      "first_due_at_opening": 1101600,
+      "next_tick": 1101600,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Adrian Davis",
+        "Amina Wilson"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Caleb Flores",
+      "first_due_at_opening": 1170000,
+      "next_tick": 1170000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ],
+        [
+          24,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Anika Parker",
+      "first_due_at_opening": 1180800,
+      "next_tick": 1180800,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Abena Garcia"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Aiko Lin",
+      "first_due_at_opening": 1152000,
+      "next_tick": 1152000,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "acknowledged"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Anika Baker",
+      "first_due_at_opening": 565200,
+      "next_tick": 565200,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Beatriz Kaur",
+      "first_due_at_opening": 831600,
+      "next_tick": 831600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          3,
+          "kept_to_self"
+        ],
+        [
+          3,
+          "kept_to_self"
+        ],
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Amina Robinson",
+      "first_due_at_opening": 1101600,
+      "next_tick": 1101600,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ],
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "name": "Camila Valdez",
+      "first_due_at_opening": 1177200,
+      "next_tick": 1177200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "Andres Ito",
+        "Anika Ueda"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "exchanged_words"
+        ]
+      ],
+      "processed_initial_beat": [
+        [
+          44,
+          100800
+        ]
+      ],
+      "name": "Caleb Johnson",
+      "first_due_at_opening": 100800,
+      "next_tick": 360000,
+      "no_observed_review_or_action": "beat_processed_no_settled_action",
+      "changed_directed_relations": [
+        "Dae Flores"
+      ]
+    },
+    {
+      "social": [
+        [
+          24,
+          "kept_to_self"
+        ]
+      ],
+      "name": "Caleb Alvarez",
+      "first_due_at_opening": 554400,
+      "next_tick": 554400,
+      "no_observed_review_or_action": "not_yet_due"
+    },
+    {
+      "social": [
+        [
+          24,
+          "acknowledged"
+        ]
+      ],
+      "name": "Aiko Nakamura",
+      "first_due_at_opening": 1162800,
+      "next_tick": 1162800,
+      "no_observed_review_or_action": "not_yet_due"
+    }
+  ],
+  "organizations": [
+    {
+      "name": "Harbor Federation",
+      "next_tick": 172800,
+      "first_due_at_opening": 172800,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "North Transit Authority",
+      "next_tick": 259200,
+      "first_due_at_opening": 259200,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Old Town Municipality",
+      "next_tick": 345600,
+      "first_due_at_opening": 345600,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "University Quarter District",
+      "next_tick": 432000,
+      "first_due_at_opening": 432000,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "East Works Borough",
+      "next_tick": 518400,
+      "first_due_at_opening": 518400,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Civic Center City",
+      "next_tick": 604800,
+      "first_due_at_opening": 604800,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "South Gardens Borough",
+      "next_tick": 691200,
+      "first_due_at_opening": 691200,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "West Exchange State",
+      "next_tick": 777600,
+      "first_due_at_opening": 777600,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Riverline District",
+      "next_tick": 864000,
+      "first_due_at_opening": 864000,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Hillview Borough",
+      "next_tick": 950400,
+      "first_due_at_opening": 950400,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Airport Loop Authority",
+      "next_tick": 1036800,
+      "first_due_at_opening": 1036800,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "South Market Municipality",
+      "next_tick": 1123200,
+      "first_due_at_opening": 1123200,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "North Coast State",
+      "next_tick": 1209600,
+      "first_due_at_opening": 1209600,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Midline Republic",
+      "next_tick": 1296000,
+      "first_due_at_opening": 1296000,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Lake District Government",
+      "next_tick": 1382400,
+      "first_due_at_opening": 1382400,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Central Counties",
+      "next_tick": 1468800,
+      "first_due_at_opening": 1468800,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Riverside Republic",
+      "next_tick": 1555200,
+      "first_due_at_opening": 1555200,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Greenbelt Region",
+      "next_tick": 1641600,
+      "first_due_at_opening": 1641600,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Port Union",
+      "next_tick": 1728000,
+      "first_due_at_opening": 1728000,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Industrial Compact",
+      "next_tick": 1814400,
+      "first_due_at_opening": 1814400,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Upper Valley State",
+      "next_tick": 1900800,
+      "first_due_at_opening": 1900800,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "South Coast Republic",
+      "next_tick": 172800,
+      "first_due_at_opening": 172800,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Highland District",
+      "next_tick": 259200,
+      "first_due_at_opening": 259200,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Market Belt Federation",
+      "next_tick": 345600,
+      "first_due_at_opening": 345600,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Harbor Mutual Aid Network",
+      "next_tick": 432000,
+      "first_due_at_opening": 432000,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Night Rail Workers Union",
+      "next_tick": 518400,
+      "first_due_at_opening": 518400,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Old Town Tenants' Assembly",
+      "next_tick": 604800,
+      "first_due_at_opening": 604800,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Campus Clinic Cooperative",
+      "next_tick": 691200,
+      "first_due_at_opening": 691200,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "East Works Repair Collective",
+      "next_tick": 777600,
+      "first_due_at_opening": 777600,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Civic Records Watch",
+      "next_tick": 864000,
+      "first_due_at_opening": 864000,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "South Gardens Food Hub",
+      "next_tick": 950400,
+      "first_due_at_opening": 950400,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "West Exchange Credit Union",
+      "next_tick": 1036800,
+      "first_due_at_opening": 1036800,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Riverline Ferry Service",
+      "next_tick": 1123200,
+      "first_due_at_opening": 1123200,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Hillview Caregivers Network",
+      "next_tick": 1209600,
+      "first_due_at_opening": 1209600,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Airport Loop Logistics Union",
+      "next_tick": 1296000,
+      "first_due_at_opening": 1296000,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "South Market Vendor Council",
+      "next_tick": 1382400,
+      "first_due_at_opening": 1382400,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Public Water Lab",
+      "next_tick": 1468800,
+      "first_due_at_opening": 1468800,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Midline Transit Riders",
+      "next_tick": 1555200,
+      "first_due_at_opening": 1555200,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Lake District Energy Co-op",
+      "next_tick": 1641600,
+      "first_due_at_opening": 1641600,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Central Counties Clinic Exchange",
+      "next_tick": 1728000,
+      "first_due_at_opening": 1728000,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Riverside Legal Aid Desk",
+      "next_tick": 1814400,
+      "first_due_at_opening": 1814400,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Greenbelt Trail Stewards",
+      "next_tick": 1900800,
+      "first_due_at_opening": 1900800,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Port Union Freight Cooperative",
+      "next_tick": 172800,
+      "first_due_at_opening": 172800,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Industrial Air Monitor Team",
+      "next_tick": 259200,
+      "first_due_at_opening": 259200,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Upper Valley Repair Bank",
+      "next_tick": 345600,
+      "first_due_at_opening": 345600,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "South Coast Evacuation Volunteers",
+      "next_tick": 432000,
+      "first_due_at_opening": 432000,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Highland Access Coalition",
+      "next_tick": 518400,
+      "first_due_at_opening": 518400,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "Market Belt Small Suppliers",
+      "next_tick": 604800,
+      "first_due_at_opening": 604800,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    }
+  ],
+  "initial_hash": "9e2e1a3be314ad928281054d303618dc3acee8ddf76f927a3643d92aa8c0a4a5",
+  "replayed_hash": "d987018728b90ac02dcdce9c95393f52ec508fb163ba036c0d53bf112af44e0e",
+  "steps": [
+    {
+      "name": "daily_life",
+      "seconds": 80.35,
+      "tick": 126000,
+      "status": "paused",
+      "head": 65
+    }
+  ],
+  "phase": "paused_before_target",
+  "place_at_stop": "Central of Harbor Ward",
+  "theme": "modern",
+  "line": "stay",
+  "version": "2.18.0",
+  "before_questions": 65,
+  "visible_changes": [],
+  "interviews": [],
+  "model_calls": 9,
+  "attempts": 9,
+  "elapsed_seconds_per_call": {
+    "p50": 0.156,
+    "p95": 5.712
+  },
+  "first_token_seconds": null,
+  "attempt_status": {
+    "completed": 1,
+    "not_sent": 8
+  },
+  "total_attempt_seconds": 14.692,
+  "calls_by_role": {
+    "social_adjudication": 7,
+    "npc_decision": 2
+  },
+  "providers": {
+    "deepseek-flash": 1,
+    "None": 8
+  },
+  "errors": {
+    "network": 2,
+    "client": 6
+  },
+  "timing": {
+    "windows": 45,
+    "events": 65,
+    "read_ns": 1106387300,
+    "prepare_ns": 1060830600,
+    "resolve_ns": 20135451800,
+    "commit_ns": 43202214300
+  },
+  "tokens": {
+    "input_tokens": 6822,
+    "output_tokens": 345,
+    "cached_input_tokens": 4480
+  }
+}

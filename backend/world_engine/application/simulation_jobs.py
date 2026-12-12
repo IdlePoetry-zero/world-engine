@@ -1,5 +1,6 @@
 """Commit one simulation window under a repository-owned job lease."""
 
+from time import perf_counter_ns
 from uuid import UUID, uuid5
 
 from world_engine.adapters.models import DepthProfile, SpeedProfile, execution_profile
@@ -150,7 +151,7 @@ class SimulationJobs:
             raise TypeError("enqueue_world_advance requires a WorldAdvancePlan.")
         return self.enqueue(scope, world_id, branch_id, plan, **kwargs)
 
-    def update_progress(self, scope, lease, *, stage: str):
+    def update_progress(self, scope, lease, *, stage: str, timings=None):
         """Persist a public progress checkpoint while the worker holds its lease."""
 
         job = self.repository.read_job(scope, lease.job_id)
@@ -166,7 +167,10 @@ class SimulationJobs:
         progress = build_simulation_job_progress_for_target(
             view.state, target_tick=target_tick, stage=stage, baseline=baseline,
         )
-        self.repository.update_job_progress(lease, progress)
+        if timings is not None:
+            self.repository.update_job_progress(lease, progress, timings=timings)
+        else:
+            self.repository.update_job_progress(lease, progress)
         return progress
 
     def update_progress_stage(self, scope, lease, *, stage: str):
@@ -191,11 +195,13 @@ class SimulationJobs:
         return self.repository.settle_living_npc_prefetch_budget(lease)
 
     def advance(self, scope, lease, *, model_decision=None) -> SimulationResolution | JobRecord:
+        started = perf_counter_ns()
         job = self.repository.read_job(scope, lease.job_id)
         if job.job_type not in {"simulation.long_action", "simulation.world_advance"}:
             raise Conflict("This worker only handles registered simulation jobs.")
         read_state = self._borrow_simulation_input or self.repository.read_world
         view = read_state(scope, lease.world_id, lease.branch_id)
+        loaded = perf_counter_ns()
         paused_for_interrupt = self._pause_if_external_player_interrupt(scope, lease, job, view)
         if paused_for_interrupt is not None:
             return paused_for_interrupt
@@ -207,7 +213,7 @@ class SimulationJobs:
             return self.repository.finish_job(
                 lease, JobStatus.FAILED, result={"error": "BRANCH_CLOCK_CHANGED"},
             )
-        return self._advance_owned_job(scope, lease, job, view, model_decision)
+        return self._advance_owned_job(scope, lease, job, view, model_decision, started, loaded)
 
     def _pause_if_external_player_interrupt(self, scope, lease, job, view):
         """Honor a saved player interrupt committed outside this job's last window."""
@@ -238,9 +244,9 @@ class SimulationJobs:
             reference_id=condition.contact_id,
         )
 
-    def _advance_owned_job(self, scope, lease, job, view, model_decision):
+    def _advance_owned_job(self, scope, lease, job, view, model_decision, started, loaded):
         try:
-            return self._plan_and_commit(scope, lease, job, view, model_decision)
+            return self._plan_and_commit(scope, lease, job, view, model_decision, started, loaded)
         except (InsufficientStorage, MemoryError) as error:
             # A window rolls back without advancing its checkpoint. If the pause
             # receipt cannot be persisted, the original lease remains recoverable.
@@ -265,7 +271,7 @@ class SimulationJobs:
                 pass
             raise
 
-    def _plan_and_commit(self, scope, lease, job, view, model_decision):
+    def _plan_and_commit(self, scope, lease, job, view, model_decision, started, loaded):
         if model_decision is not None:
             commitment_preference = None
             if job.job_type == "simulation.long_action":
@@ -332,6 +338,28 @@ class SimulationJobs:
         else:
             self._authorize_actor(scope, view, plan.actor_id)
             command_actor_id = plan.actor_id
+        receipt = job.payload.get("pending_window_finish")
+        if receipt is not None:
+            if (receipt["version"] != view.branch.state_version
+                    or receipt["command_id"] != str(uuid5(job.job_id, f"window:{view.branch.state_version - 1}"))
+                    or receipt["result"]["next_tick"] != job.committed_through_tick):
+                raise Conflict("Saved window completion does not match the committed branch.")
+            if not receipt["check_meetings"] or not self._attendance_remains(scope, job, view, plan):
+                status = JobStatus(receipt["status"])
+                progress = self.update_progress(
+                    scope, lease, stage="waiting_player_authorization" if status is JobStatus.WAITING_INPUT else "replaying",
+                )
+                # A recovered completion has already committed all its events.
+                # Preserve the worker's normal resolution contract without re-emitting them.
+                data = receipt["result"]
+                recovered = SimulationResolution.model_validate({
+                    **{key: data[key] for key in SimulationResolution.model_fields if key in data}, "events": (),
+                })
+                self.repository.finish_job(
+                    lease, status, committed_through_tick=job.committed_through_tick,
+                    result={**data, "simulation_progress": progress.model_dump(mode="json")},
+                )
+                return recovered
         itinerary = plan.travel_itinerary if isinstance(plan, LongActionPlan) else None
         itinerary_step = None
         itinerary_completed = False
@@ -452,6 +480,7 @@ class SimulationJobs:
         simulation_context._itinerary_transit_projection_binding = (
             lease.job_id, lease.worker_id, lease.fencing_token, view.branch.state_hash,
         )
+        prepared = perf_counter_ns()
         review_after_arrival = getattr(self.engine, "resolve_autonomous_vacancy", None)
         if itinerary_completed:
             resolution = review_after_arrival(view.state, engine_plan, simulation_context) if review_after_arrival else None
@@ -513,6 +542,21 @@ class SimulationJobs:
             and status in {None, JobStatus.SUCCEEDED}
             and any(event.type in _NPC_REFLECTION_SOURCE_TYPES for event in resolution.events)
         )
+        check_meetings = (
+            status is JobStatus.SUCCEEDED and simulation_context.allow_autonomous_meeting_attendance
+            and (not isinstance(plan, LongActionPlan) or plan.consumption is None)
+            and any(row.status == "accepted" and row.meeting is not None
+                    and row.meeting.start_tick <= resolution.next_tick < row.meeting.end_tick
+                    for row in view.state.relationship_invitations)
+        )
+        result_fields = {}
+        if status is not None:
+            result_fields = resolution.model_dump(mode="json", exclude={"events"})
+            if status is JobStatus.PAUSED and resolution.interruption is not None:
+                result_fields["reason_code"] = resolution.interruption.reason_code
+            if itinerary is not None and status is JobStatus.SUCCEEDED:
+                result_fields["reason_code"] = "travel_itinerary_completed"
+        committing = perf_counter_ns()
         commit_result = None
         if resolution.events:
             causes = list(dict.fromkeys(
@@ -559,6 +603,10 @@ class SimulationJobs:
                 command_type = "action.work_shift"
                 command_payload = {"kind": "work_shift", "assignment_id": str(paid_shift.plan.assignment_id)}
             commit_kwargs = {"lease": lease}
+            if status is not None:
+                commit_kwargs["window_finish"] = {
+                    "status": status.value, "result": result_fields, "check_meetings": check_meetings,
+                }
             itinerary_care_receipt = resolution._itinerary_care_receipt
             if itinerary_care_receipt is not None:
                 commit_kwargs["itinerary_care_receipt"] = itinerary_care_receipt
@@ -583,7 +631,14 @@ class SimulationJobs:
             "waiting_player_authorization" if status is JobStatus.WAITING_INPUT else "replaying"
         )
         try:
-            progress = self.update_progress(scope, lease, stage=progress_stage)
+            # Count only measured resolution windows. Model time and queueing
+            # are recorded separately by the provider attempt ledger.
+            timings = {
+                "windows": 1, "events": len(resolution.events),
+                "read_ns": loaded - started, "prepare_ns": prepared - loaded,
+                "resolve_ns": committing - prepared, "commit_ns": perf_counter_ns() - committing,
+            }
+            progress = self.update_progress(scope, lease, stage=progress_stage, timings=timings)
         except InvalidLease:
             # Some established stop paths finish the job inside commit_command.
             pass
@@ -595,28 +650,15 @@ class SimulationJobs:
                 # The final source is already durable. Resolve its zero-time
                 # follow-up before finishing the saved plan on its next pass.
                 return resolution.model_copy(update={"outcome": "advanced", "continuation": plan})
-        if (status is JobStatus.SUCCEEDED and commit_result is not None
-                and simulation_context.allow_autonomous_meeting_attendance
-                and (not isinstance(plan, LongActionPlan) or plan.consumption is None)
-                and any(row.status == "accepted" and row.meeting is not None
-                        and row.meeting.start_tick <= resolution.next_tick < row.meeting.end_tick
-                        for row in view.state.relationship_invitations)):
-            from world_engine.simulation.npc_meeting_attendance import next_npc_meeting_attendance_candidate
-
+        if check_meetings and commit_result is not None:
             after = self.repository.read_world(scope, job.world_id, job.branch_id)
-            excluded = controlled_actor_ids | ({plan.actor_id} if isinstance(plan, LongActionPlan) else set())
-            if next_npc_meeting_attendance_candidate(after.state, externally_controlled_actor_ids=excluded) is not None:
+            if self._attendance_remains(scope, job, after, plan):
                 if capture_history_context:
                     self.repository.discard_terminal_player_history_context_candidate(job.job_id)
                 return resolution.model_copy(update={"outcome": "advanced", "continuation": plan})
         if status is not None:
-            result_fields = resolution.model_dump(mode="json", exclude={"events"})
             if progress is not None:
                 result_fields["simulation_progress"] = progress.model_dump(mode="json")
-            if status is JobStatus.PAUSED and resolution.interruption is not None:
-                result_fields["reason_code"] = resolution.interruption.reason_code
-            if itinerary is not None and status is JobStatus.SUCCEEDED:
-                result_fields["reason_code"] = "travel_itinerary_completed"
             try:
                 finished = self.repository.finish_job(
                     lease, status, committed_through_tick=resolution.next_tick,
@@ -629,6 +671,14 @@ class SimulationJobs:
             if capture_history_context and commit_result is not None:
                 self.repository.publish_terminal_player_history_context_candidate(scope, finished)
         return resolution
+
+    def _attendance_remains(self, scope, job, view, plan):
+        from world_engine.simulation.npc_meeting_attendance import next_npc_meeting_attendance_candidate
+
+        excluded = self.repository.world_actor_control_ids(scope, job.world_id)
+        if isinstance(plan, LongActionPlan):
+            excluded = excluded | {plan.actor_id}
+        return next_npc_meeting_attendance_candidate(view.state, externally_controlled_actor_ids=excluded) is not None
 
     def _advance_npc_reflection(self, scope, lease, job, tick):
         pending = self.repository.read_pending_npc_reflection_source(scope, lease)

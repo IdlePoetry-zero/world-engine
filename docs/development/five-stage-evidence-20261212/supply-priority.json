@@ -1,0 +1,110 @@
+{
+  "highest_candidate": "first item returned by build_npc_goal_ignition_candidates(limit=8)",
+  "method": "fresh 2.18.0 modern_city world (world_name=初来街区, player_name=林禾); toggle only npc_need_supply_priority_v1 in memory",
+  "results": [
+    {
+      "comparisons": [
+        {
+          "candidate_context": {
+            "mixed": 23,
+            "no_new_offer_with_existing_goal": 125,
+            "non_supply_only": 19,
+            "only_supply_with_existing_goal": 105
+          },
+          "distribution_total": 272,
+          "npc_need_supply_priority_v1": true,
+          "people_with_supply_as_top_candidate": 105,
+          "people_with_supply_forecast": 128,
+          "priority_policy": "enabled",
+          "top_candidate_type_distribution": {
+            "action:world.action.produce.v1": 6,
+            "action:world.action.take_job.v1": 10,
+            "action:world.action.trade.v1": 1,
+            "condition:skill_practice_minimum": 25,
+            "none": 125,
+            "supply": 105
+          }
+        },
+        {
+          "candidate_context": {
+            "mixed": 23,
+            "no_new_offer_with_existing_goal": 125,
+            "non_supply_only": 19,
+            "only_supply_with_existing_goal": 105
+          },
+          "distribution_total": 272,
+          "npc_need_supply_priority_v1": false,
+          "people_with_supply_as_top_candidate": 128,
+          "people_with_supply_forecast": 128,
+          "priority_policy": "legacy_default",
+          "top_candidate_type_distribution": {
+            "action:world.action.produce.v1": 8,
+            "action:world.action.take_job.v1": 5,
+            "condition:skill_practice_minimum": 6,
+            "none": 125,
+            "supply": 128
+          }
+        }
+      ],
+      "pack_id": "modern_city",
+      "pack_version": "2.18.0",
+      "people_count": 272,
+      "player_name": "林禾",
+      "seed": 1,
+      "world_name": "初来街区"
+    },
+    {
+      "comparisons": [
+        {
+          "candidate_context": {
+            "mixed": 29,
+            "no_new_offer_with_existing_goal": 123,
+            "non_supply_only": 13,
+            "only_supply_with_existing_goal": 107
+          },
+          "distribution_total": 272,
+          "npc_need_supply_priority_v1": true,
+          "people_with_supply_as_top_candidate": 107,
+          "people_with_supply_forecast": 136,
+          "priority_policy": "enabled",
+          "top_candidate_type_distribution": {
+            "action:world.action.produce.v1": 9,
+            "action:world.action.take_job.v1": 10,
+            "action:world.action.trade.v1": 5,
+            "condition:skill_practice_minimum": 18,
+            "none": 123,
+            "supply": 107
+          }
+        },
+        {
+          "candidate_context": {
+            "mixed": 29,
+            "no_new_offer_with_existing_goal": 123,
+            "non_supply_only": 13,
+            "only_supply_with_existing_goal": 107
+          },
+          "distribution_total": 272,
+          "npc_need_supply_priority_v1": false,
+          "people_with_supply_as_top_candidate": 136,
+          "people_with_supply_forecast": 136,
+          "priority_policy": "legacy_default",
+          "top_candidate_type_distribution": {
+            "action:world.action.produce.v1": 3,
+            "action:world.action.take_job.v1": 2,
+            "action:world.action.trade.v1": 1,
+            "condition:skill_practice_minimum": 7,
+            "none": 123,
+            "supply": 136
+          }
+        }
+      ],
+      "pack_id": "modern_city",
+      "pack_version": "2.18.0",
+      "people_count": 272,
+      "player_name": "林禾",
+      "seed": 40837,
+      "world_name": "初来街区"
+    }
+  ],
+  "schema_version": 1
+}

@@ -47,3 +47,34 @@ test('each worker phase includes the date and announced beat counts', () => {
     assert.match(html, /已处理 3 个节拍，尚有 2 个待处理/)
   }
 })
+
+
+test('single-leg travel interruption requires a new route and cannot be resumed directly', () => {
+  const job = { job_type: 'simulation.long_action', status: 'paused', reason_code: 'route_hazard', travel_replan_required: true }
+  assert.equal(values.isNonresumableTravelPause(job), true)
+  assert.equal(values.canResumeJob(job), false)
+  assert.equal(values.isBlockingOpenJob(job), true)
+  assert.match(values.singleLegTravelReplanGuidance(job), /已折返/)
+  assert.match(values.singleLegTravelReplanGuidance(job), /世界时间和角色伤势都会保留/)
+  assert.match(values.singleLegTravelReplanGuidance(job), /不会自动重走/)
+  const itinerary = { ...job, travel_replan_required: false, itinerary_requires_replan: true }
+  assert.equal(values.isNonresumableTravelPause(itinerary), false)
+  assert.equal(values.canResumeJob(itinerary), false)
+})
+
+
+test('chat job status is tracked alongside a manually selected job and can recover outside the jobs list', () => {
+  const selected = { job_id: 'manual-job', status: 'running' }
+  assert.deepEqual(values.jobStatusPollTargets(selected, 'chat-job', 'queued'), ['manual-job', 'chat-job'])
+  assert.deepEqual(values.jobStatusPollTargets(selected, 'chat-job', null), ['manual-job', 'chat-job'])
+  assert.deepEqual(values.jobStatusPollTargets({ job_id: 'chat-job', status: 'running' }, 'chat-job', 'running'), ['chat-job'])
+  assert.deepEqual(values.jobStatusPollTargets(selected, 'chat-job', 'succeeded'), ['manual-job'])
+})
+
+test('a chat job fetched by ID is merged when the branch jobs list is stale', () => {
+  const listed = [{ job_id: 'old-job', job_type: 'simulation.long_action', status: 'succeeded', updated_at: '2026-12-12T00:00:00Z' }]
+  const fetched = { job_id: 'chat-job', job_type: 'simulation.long_action', status: 'succeeded', updated_at: '2026-12-12T00:01:00Z' }
+  const merged = values.mergeTrackedProgressJob(listed, 'chat-job', fetched)
+  assert.deepEqual(merged.map((job) => job.job_id), ['chat-job', 'old-job'])
+  assert.equal(values.mergeTrackedProgressJob(listed, 'different-job', fetched).length, 1)
+})

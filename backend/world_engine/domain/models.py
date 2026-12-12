@@ -284,6 +284,9 @@ class StoryArrival(ContractModel):
     trigger_id: UUID
     outcome: Annotated[str, Field(pattern=r"^[a-z][a-z0-9_.-]{0,79}$")] | None = None
     actor: WorldEntity
+    # Opt-in schedule starts at admission, never at the opening of the story.
+    living_interval_days: int | None = Field(default=None, strict=True, ge=1, le=3650,
+                                             exclude_if=lambda value: value is None)
     relations: tuple[RelationRecord, ...] = Field(default=(), max_length=24)
     goals: tuple[GoalRecord, ...] = Field(default=(), max_length=8)
     knowledge: tuple[KnowledgeRecord, ...] = Field(default=(), max_length=16, exclude_if=lambda records: not records)

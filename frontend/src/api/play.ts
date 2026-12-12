@@ -21,6 +21,7 @@ export const playApi = {
   changeContest: (worldId: string, body: { branch_id: string; actor_id: string; expected_state_version: string; action: ContestAction }, key: string) =>
     post<ContestResult & { state_version: string }>(`/worlds/${encodeURIComponent(worldId)}/contests`, body, key),
   command: (commandId: string) => get<CommandStatus>(`/commands/${encodeURIComponent(commandId)}`),
+  commandByRequest: (requestId: string) => get<CommandStatus>(`/commands/${encodeURIComponent(requestId)}`),
   startLongAction: (worldId: string, body: LongActionRequest, idempotencyKey: string) => post<LongActionAccepted>(`/worlds/${encodeURIComponent(worldId)}/long-actions`, body, idempotencyKey),
   startWorldAdvance: (worldId: string, body: WorldAdvanceRequest, idempotencyKey: string) => post<LongActionAccepted>(`/worlds/${encodeURIComponent(worldId)}/world-advance`, body, idempotencyKey),
   listJobs: (worldId: string, branchId: string) => get<{ items: JobStatusRecord[] }>(`/worlds/${encodeURIComponent(worldId)}/jobs?branch_id=${encodeURIComponent(branchId)}`),

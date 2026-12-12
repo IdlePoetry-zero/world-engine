@@ -1,6 +1,6 @@
 import { type Ref } from 'react'
 import {
-  type CharacterEntity, type ItineraryRouteOption, type LongActionRequest, type MarketOfferQuote,
+  type CharacterEntity, type ItineraryRouteOption, type JobStatusRecord, type LongActionRequest, type MarketOfferQuote,
   type OwnActiveTravel, type OwnStudySkill, type OwnWorkAssignment, type Settings, type TravelOption,
   type WorldAdvanceRequest,
 } from '../api/client'
@@ -31,6 +31,7 @@ export type LongActionProps = {
   marketCurrency?: string | null
   actorId?: string | null
   chatLongActionJob?: { jobId: string; worldId: string; branchId: string; actorId: string } | null
+  onChatJobStatus?: (job: JobStatusRecord) => void
   profile: Pick<Settings, 'speed' | 'depth'> | null
   profileLoading: boolean
   profileError: string | null

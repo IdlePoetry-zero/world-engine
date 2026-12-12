@@ -9,10 +9,52 @@ import { formatTick, formatWorldDuration, formatWorldRelativeTick, isValidCalend
 
 export const OPEN_STATUSES = new Set(['queued', 'running', 'paused', 'waiting_input'])
 export const POLLED_STATUSES = new Set(['queued', 'running', 'waiting_input'])
+
+export function jobStatusPollTargets(
+  selectedJob: Pick<JobStatusRecord, 'job_id' | 'status'> | null,
+  scopedChatJobId: string | null,
+  scopedChatJobStatus: string | null,
+): string[] {
+  const ids: string[] = []
+  if (selectedJob && POLLED_STATUSES.has(selectedJob.status)) ids.push(selectedJob.job_id)
+  if (scopedChatJobId && (scopedChatJobStatus === null || POLLED_STATUSES.has(scopedChatJobStatus))) {
+    ids.push(scopedChatJobId)
+  }
+  return [...new Set(ids)]
+}
+
+export function mergeTrackedProgressJob(
+  items: JobStatusRecord[],
+  scopedChatJobId: string | null,
+  fetchedChatJob: JobStatusRecord | null,
+): JobStatusRecord[] {
+  const progressJobs = items.filter((job) => job.job_type === 'simulation.long_action' || job.job_type === 'simulation.world_advance')
+  if (scopedChatJobId && fetchedChatJob?.job_id === scopedChatJobId
+    && (fetchedChatJob.job_type === 'simulation.long_action' || fetchedChatJob.job_type === 'simulation.world_advance')
+    && !progressJobs.some((job) => job.job_id === scopedChatJobId)) {
+    progressJobs.push(fetchedChatJob)
+  }
+  return progressJobs.sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
+}
 export function isNonresumableItineraryPause(job: JobStatusRecord): boolean {
   return job.job_type === 'simulation.long_action'
     && job.status === 'paused'
     && job.itinerary_requires_replan === true
+}
+export function isNonresumableTravelPause(job: JobStatusRecord): boolean {
+  return job.job_type === 'simulation.long_action'
+    && job.status === 'paused'
+    && job.travel_replan_required === true
+}
+export function singleLegTravelReplanGuidance(job: JobStatusRecord): string | null {
+  return isNonresumableTravelPause(job)
+    ? '旅程已折返；已推进的世界时间和角色伤势都会保留，此任务不会自动重走。请结束旧作业后重新选择路线。'
+    : null
+}
+export function canResumeJob(job: JobStatusRecord): boolean {
+  return job.status === 'paused'
+    && !isNonresumableItineraryPause(job)
+    && !isNonresumableTravelPause(job)
 }
 export function isBlockingOpenJob(job: JobStatusRecord): boolean {
   return OPEN_STATUSES.has(job.status) && !isNonresumableItineraryPause(job)

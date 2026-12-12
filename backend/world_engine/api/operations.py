@@ -7,7 +7,7 @@ from fastapi import APIRouter, Query, Request
 
 from world_engine.application.operations import ModelOperations
 from world_engine.domain.errors import InvalidEvent
-from .contracts import ProviderRequest, SettingsRequest
+from .contracts import AttemptReconciliationRequest, ProviderRequest, SettingsRequest
 
 
 def operations_router(operations: ModelOperations, scope: Callable) -> APIRouter:
@@ -64,6 +64,32 @@ def operations_router(operations: ModelOperations, scope: Callable) -> APIRouter
         return {"status": "discovered", "models": [_model_view(model) for model in discovered],
                 "detail": "已读取供应商模型目录；这不代表生成能力已验证。"}
 
+    @router.get("/operations/attempts")
+    def attempts(request: Request, limit: int = Query(100, ge=1, le=500), cursor: str | None = None):
+        try:
+            page = operations.store.list_attempts_page(scope(request), limit=limit, cursor=cursor)
+        except ValueError as error:
+            raise InvalidEvent("Invalid attempt cursor") from error
+        return {
+            "items": page["items"],
+            "next_cursor": page["next_cursor"],
+            "has_more": page["has_more"],
+        }
+
+    @router.get("/operations/budget")
+    def budget(request: Request):
+        return operations.store.budget_usage(scope(request))
+
+    @router.post("/operations/attempts/{attempt_id}/reconcile")
+    def reconcile_attempt(request: Request, attempt_id: str, body: AttemptReconciliationRequest):
+        try:
+            return operations.store.reconcile_attempt(
+                scope(request), attempt_id, billed=body.result == "billed",
+                amount=body.amount, currency=body.currency,
+            )
+        except ValueError as error:
+            raise InvalidEvent("Invalid attempt reconciliation") from error
+
     @router.get("/operations/calls")
     def calls(request: Request, limit: int = Query(100, ge=1, le=500), cursor: str | None = None):
         try:
@@ -90,11 +116,23 @@ def _model_view(model):
 
 def _call_view(trace):
     provider_seconds = (datetime.fromisoformat(trace["ended_at"]) - datetime.fromisoformat(trace["started_at"])).total_seconds()
-    queue_seconds = trace.get("queue_seconds") or 0
-    duration_ms = (max(0, provider_seconds) + queue_seconds) * 1000
+    queue_seconds = trace.get("queue_seconds")
+    preparation_seconds = trace.get("preparation_seconds")
+    duration_ms = (
+        max(0, provider_seconds) + (queue_seconds or 0) + (preparation_seconds or 0)
+    ) * 1000
     return {
         "request_id": trace["request_id"], "role": trace["role_task"], "provider": trace["provider_id"],
         "model": trace["reported_model"] or trace["requested_model"], "started_at": trace["started_at"],
-        "duration_ms": duration_ms, "usage": trace["usage"], "cost": trace["cost"],
+        "duration_ms": duration_ms,
+        "timings": {
+            "preparation_ms": preparation_seconds * 1000 if preparation_seconds is not None else None,
+            "queue_ms": queue_seconds * 1000 if queue_seconds is not None else None,
+            "first_token_ms": trace.get("first_token_seconds") * 1000 if trace.get("first_token_seconds") is not None else None,
+            "provider_ms": max(0, provider_seconds) * 1000,
+            "retry_wait_ms": trace.get("retry_wait_seconds") * 1000 if trace.get("retry_wait_seconds") is not None else None,
+            "validation_ms": trace.get("validation_seconds") * 1000 if trace.get("validation_seconds") is not None else None,
+        },
+        "usage": trace["usage"], "cost": trace["cost"],
         "status": trace["end_reason"], "trace": trace,
     }

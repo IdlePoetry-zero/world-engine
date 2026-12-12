@@ -5,6 +5,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any
 
+from .scene_changes import change_matters, visible_changes
+
 
 _PERSON_KINDS = frozenset({"character", "person"})
 _ORG_KINDS = frozenset({"organization", "polity", "faction", "company", "government"})
@@ -63,6 +65,25 @@ def project_scene_continuity(
         state, visible_entities, location_id, visible_notices,
     )
     matters.extend(_discovered_topic_matters(player_projection, visible_entities, location_id))
+    # A newly made object can be examined without knowing who made it.
+    # Do not infer witnesses, provenance or historical ownership from presence.
+    for key, item in visible_entities.items():
+        if (not isinstance(item, Mapping) or item.get("kind") != "item"
+                or item.get("location_id") != location_id or item.get("status") != "active"):
+            continue
+        raw = raw_entities.get(key, {})
+        tracking = raw.get("components", {}).get("narrative_artifact") or {}
+        if not tracking.get("origin_event_id") or str(tracking.get("holder_id")) != location_id:
+            continue
+        title = item.get("name")
+        if not title:
+            continue
+        matters.append({
+            "id": key, "kind": "public_change", "title": title,
+            "summary": str(item.get("components", {}).get("public_description") or "一件留在当地的物品。")[:360],
+            "people": [], "evidence_ids": [key],
+            "followup": {"mode": "ask_gm", "text": f"我能在这里看到「{title}」的什么细节？哪些来历还无法确认？"},
+        })
     matters.extend(_public_opportunity_matters(
         state, player_projection, visible_entities, location_id,
     ))
@@ -96,6 +117,12 @@ def project_scene_continuity(
         )
         if comparison is not None:
             result["scene_comparison"] = comparison
+            extra = change_matters(comparison.get("changes", ()), visible_entities)
+            additions = list(extra)
+            changed_ids = {r["id"] for r in additions}
+            result["continuing_matters"] = [
+                *additions, *(row for row in deduplicated if row["id"] not in changed_ids),
+            ][:_MAX_MATTERS]
     return result
 
 
@@ -421,6 +448,9 @@ def _compare_visible_scene(
             key=lambda row: row["id"],
         )[:24],
     }
+    changes = visible_changes(previous_projection, current_projection, actor_id, location_id)
+    if changes:
+        comparison["changes"] = changes
     if isinstance(evidence_id, str) and evidence_id:
         comparison["evidence_ids"] = [evidence_id]
     return comparison

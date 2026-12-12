@@ -87,6 +87,23 @@ def _story_resolution_updates(
     ]
     if arrival_knowledge:
         updates["knowledge"] = [*state.knowledge, *event.delivered_knowledge, *arrival_knowledge]
+    if any(arrival.living_interval_days for arrival in arrivals):
+        from ..open_actions import build_living_npc_beat_schedule
+
+        staged = state.model_copy(update=updates)
+        active_ids = {row.id for row in schedules}
+        for arrival in arrivals:
+            days = arrival.living_interval_days
+            if days is None:
+                continue
+            # Stable distribution avoids having the entire cast wake on one tick.
+            due = state.current_tick + (1 + arrival.actor.id.int % days) * state.calendar.day_seconds
+            if due > 2**63 - 1:
+                continue
+            beat = build_living_npc_beat_schedule(staged, arrival.actor.id, first_tick=due, check_every_days=days)
+            if beat.id not in active_ids:
+                schedules.append(beat)
+                active_ids.add(beat.id)
     if event.arrival_world_id is not None:
         from ..npc_plan_review import build_npc_recurrent_arrival_review_schedule
 

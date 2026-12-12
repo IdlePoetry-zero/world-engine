@@ -8,7 +8,7 @@ from dataclasses import dataclass, replace
 from typing import Any
 from uuid import UUID
 
-from .testimony_context import asks_open_personal_history, retell_selected_action
+from .testimony_context import asks_for_recent_example, asks_open_personal_history, retell_selected_action
 from .testimony_facets import TESTIMONY_FACETS
 from .testimony_readback import render_testimony_readback
 
@@ -338,6 +338,7 @@ def complete_testimony_coverage(
         for request in requests:
             if (
                 request.facet == "personal_action"
+                and not selection.get("declines") and request.answer_kind != "refused"
                 and (request.facet, request.scope) not in refusals
                 and not _request_has_explicit_refusal(request, original)
                 and not _answer_covers_facet(
@@ -780,6 +781,16 @@ def _source_matches_scope(scope: str, excerpt: str, rows: Sequence[Mapping[str, 
     return any(term in source for term in terms)
 
 
+def _general_activity_example(question: str, speaker_name: str, row: Mapping[str, Any]) -> bool:
+    """A request for an example has no topic to match. Never broaden a specific question."""
+    if not _valid_actor_action_receipt(row):
+        return False
+    days = row.get("days_before_current_date")
+    if type(days) is not int or not 0 <= days <= 7:
+        return False
+    return asks_for_recent_example(question, speaker_name)
+
+
 def _best_scoped_actor_action(
     request: _FacetRequest,
     question: str,
@@ -800,6 +811,10 @@ def _best_scoped_actor_action(
     rows = experience.get("settled_actions")
     if not isinstance(rows, list):
         return None
+
+    if request.facet == "personal_action" and len(rows) == 1 and isinstance(rows[0], Mapping):
+        if _general_activity_example(question, speaker_name, rows[0]):
+            return rows[0]
 
     candidates: list[tuple[int, int, Mapping[str, Any]]] = []
     seen_refs: set[str] = set()
@@ -1405,7 +1420,8 @@ def _render_facet(
         if facet == "personal_action" and (
             source is None
             or not (_valid_actor_action_receipt(source) or _valid_settled_travel_journey(source))
-            or not _source_matches_scope(request.scope, "", [source])
+            or not (_source_matches_scope(request.scope, "", [source])
+                    or _general_activity_example(question, speaker_name, source))
         ):
             # Pair attendance and third-party witness receipts have their own
             # facets; they are not a substitute for the speaker's activity.

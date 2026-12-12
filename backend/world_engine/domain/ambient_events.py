@@ -221,10 +221,56 @@ def validate_ambient_follow_up(
         raise ValueError("The proposed character cannot take up an inspection at this location")
 
 
+def public_vacancies(state: WorldState, locations: set[UUID]):
+    """Hints about advertised work only. The actual employer still checks the applicant."""
+    from collections import Counter
+
+    occupied = Counter(a.posting_id for a in state.work_assignments if a.ended_tick is None)
+    for row in state.work_postings:
+        if row.location_id not in locations or row.status != "open" or row.valid_from_tick > state.current_tick:
+            continue
+        if row.valid_until_tick is not None and row.valid_until_tick <= state.current_tick:
+            continue
+        place = state.entities.get(row.location_id)
+        employer = state.entities.get(row.employer_id)
+        if not place or not employer or employer.status != "active" or place.status != "active":
+            continue
+        if place.components.get("place", {}).get("access_policy", "open") != "open":
+            continue
+        if occupied[row.posting_id] < row.slots:
+            yield row
+
+
+def ambient_chance(state: WorldState, policy: AmbientEventPolicy) -> int:
+    """Adjust the chance of asking, never the model's decision or the action result."""
+    base = policy.chance_basis_points
+    if not state.metadata.get("ambient_opportunity_v1") or base in {0, 10_000}:
+        return base
+    participants = ambient_participants(state, policy)
+    if not participants:
+        return base
+    locations = set(participants.values())
+    # Work and public frictions create openings. An already lively area needs
+    # fewer incidental prompts. No private relationship is exposed by a roll.
+    signals = int(any(public_vacancies(state, locations)))
+    recent = max(0, state.current_tick - policy.check_every_days * state.calendar.day_seconds)
+    for bond in state.relations:
+        if (bond.visibility.policy == "public" and bond.from_id in participants
+                and participants.get(bond.to_id) == participants[bond.from_id]
+                and recent <= bond.updated_tick <= state.current_tick
+                and any(v < 0 for v in bond.dimensions.values())):
+            signals += 1
+            break
+    crowded = sum(row.end_tick > state.current_tick and row.proposal.place_id in locations
+                  for row in state.ambient_events)
+    scale = max(50, 100 + 20 * signals - min(75, 25 * crowded))
+    return min(9_999, max(1, base * scale // 100))
+
+
 def ambient_policy_result(
     state: WorldState, schedule: ScheduledEventRecord, policy: AmbientEventPolicy, roll: int,
 ) -> Literal["missed", "cooldown", "capacity", "empty_scope"] | None:
-    if roll >= policy.chance_basis_points:
+    if roll >= ambient_chance(state, policy):
         return "missed"
     current = [row for row in state.ambient_events if row.schedule_id == schedule.id]
     if sum(row.end_tick > state.current_tick for row in current) >= policy.concurrent_limit:

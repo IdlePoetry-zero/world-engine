@@ -720,6 +720,7 @@ class OpenActionIntent(IntentModel):
 
     kind: Literal["open_action"] = "open_action"
     category: OpenActionCategory = "daily_life"
+    basis_memory_ids: tuple[UUID, ...] = Field(default=(), max_length=4, exclude_if=lambda rows: not rows)
     action_summary: str = Field(min_length=1, max_length=240)
     duration_seconds: StrictInt = Field(default=1800, ge=MIN_OPEN_ACTION_DURATION, le=MAX_OPEN_ACTION_DURATION)
     difficulty: OpenActionDifficulty = "standard"

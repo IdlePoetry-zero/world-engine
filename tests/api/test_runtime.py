@@ -224,6 +224,13 @@ def test_restore_confirmation_reuses_verified_copy(tmp_path, compact_ledger):
         assert first["duplicate"] is False and retry["duplicate"] is True
         assert first["data_directory"] == retry["data_directory"]
         assert list((tmp_path / "restored").iterdir()) == [Path(first["data_directory"])]
+        assert retry["existing_tick"] == first["original_tick"]
+        copy_headers = headers | {"Restore-Copy-Id": "24c6db57-08a7-41f6-88e9-b3dd6bb04566"}
+        fresh = client.post("/api/v1/restores", headers=copy_headers, content=archive).raise_for_status().json()
+        repeated = client.post("/api/v1/restores", headers=copy_headers, content=archive).raise_for_status().json()
+        assert not fresh["duplicate"] and repeated["duplicate"]
+        assert fresh["data_directory"] != first["data_directory"]
+        assert repeated["data_directory"] == fresh["data_directory"]
     copy = build_application(data_directory=Path(first["data_directory"]), catalog=EmptyTestCatalog(),
                              run_simulation_worker=False, port=8001)
     with TestClient(copy, base_url="http://127.0.0.1:8001") as client:

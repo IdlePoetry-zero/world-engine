@@ -327,3 +327,28 @@ def test_media_source_cannot_widen_private_or_author_only_event_audience():
             authorized_description="An unsupported audience policy.",
             visibility=AssetScope(policy="participants", subject_ids=(first,)),
         )
+
+
+def test_host_replacement_cannot_reuse_pending_job_or_publish_old_receipt():
+    manifest = MediaManifest(
+        id="test-engine", version="1", capabilities={"speech"},
+        subscriptions=[MediaSubscription(event_type="core.market_trade_executed.v1", kind="speech")],
+        maximum_asset_bytes=4096,
+    )
+    registry = MediaRegistry()
+    registry.register(manifest, object())
+    source = AuthorizedMediaSource(
+        event=_event_record(), recipient_id=uuid4(), authorized_description="Trade",
+        visibility=AssetScope(policy="public"),
+    )
+    before, = registry.plan_requests(source)
+    with pytest.raises(ValueError, match="new manifest version"):
+        registry.with_replacement(manifest, object())
+    updated = registry.with_replacement(manifest.model_copy(update={"version": "2"}), object())
+    after, = updated.plan_requests(source)
+    registry.validate_plan(before)
+    updated.validate_plan(after)
+    with pytest.raises(ValueError, match="no longer registered"):
+        updated.validate_plan(before)
+    assert before.request.request_id != after.request.request_id
+    assert before.request.visibility == after.request.visibility

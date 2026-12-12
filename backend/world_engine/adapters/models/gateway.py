@@ -11,6 +11,7 @@ import json
 import random
 import time
 from typing import Any
+from uuid import uuid4
 
 import httpx
 from jsonschema import Draft202012Validator, SchemaError, ValidationError, validators
@@ -43,7 +44,7 @@ from .contracts import (
     UsageSource,
     utc_now,
 )
-from .costs import estimate_cost
+from .costs import estimate_cost, estimate_reservation_cost
 from .errors import ProviderError, ProviderErrorCode, TransportFailureKind
 from .ollama import OllamaAdapter
 from .secrets import SecretResolver
@@ -125,6 +126,7 @@ class ModelGateway:
         )
         raw: RawModelResult | None = None
         final_error: ProviderError | None = None
+        retry_wait_seconds = 0.0
         for attempt_number in range(1, config.max_retries + 2):
             request = replace(request, data_policy=request.current_data_policy())
             if not config.permits_data_policy(request.data_policy):
@@ -134,12 +136,15 @@ class ModelGateway:
             if remaining <= 0:
                 final_error = ProviderError(ProviderErrorCode.TIMEOUT, "Model call exceeded its deadline", retryable=False, possibly_billed=bool(attempts))
                 break
+            attempt_id = str(uuid4())
+            if request.reserve_attempt is not None:
+                request.reserve_attempt(attempt_id, config, request, attempt_number)
             attempt_started_at = utc_now()
             attempt_started_clock = time.perf_counter()
             try:
                 raw = await asyncio.wait_for(adapter.generate_once(config, request, model), timeout=remaining)
                 attempt_ended_at = utc_now()
-                attempts.append(AttemptRecord(
+                attempt = AttemptRecord(
                     attempt_number=attempt_number,
                     started_at=attempt_started_at,
                     ended_at=attempt_ended_at,
@@ -150,10 +155,17 @@ class ModelGateway:
                     retryable=False,
                     possibly_billed=True,
                     usage=raw.usage,
-                ))
+                    attempt_id=attempt_id,
+                    reported_model=raw.reported_model,
+                    cost=self._cost(config, model, raw.reported_model, raw.usage, attempt_started_at),
+                    route_reason=request.route_reason,
+                )
+                attempts.append(attempt)
+                if request.record_attempt is not None:
+                    request.record_attempt(config, request, attempt)
                 break
             except asyncio.CancelledError as exc:
-                attempts.append(AttemptRecord(
+                attempt = AttemptRecord(
                     attempt_number=attempt_number,
                     started_at=attempt_started_at,
                     ended_at=utc_now(),
@@ -163,14 +175,19 @@ class ModelGateway:
                     possibly_billed=True,
                     usage=ProviderUsage(),
                     error_code=ProviderErrorCode.CANCELLED.value,
-                ))
+                    attempt_id=attempt_id,
+                    route_reason=request.route_reason,
+                )
+                attempts.append(attempt)
+                if request.record_attempt is not None:
+                    request.record_attempt(config, request, attempt)
                 cancelled = ProviderError(ProviderErrorCode.CANCELLED, "Model call was cancelled", possibly_billed=True)
-                setattr(exc, "call_trace", self._trace(config, request, model=model, started_at=started_at, attempts=attempts, usage=ProviderUsage(), error=cancelled, end_reason="cancelled"))
+                setattr(exc, "call_trace", self._trace(config, request, model=model, started_at=started_at, attempts=attempts, usage=ProviderUsage(), error=cancelled, end_reason="cancelled", retry_wait_seconds=retry_wait_seconds))
                 raise
             except (ProviderError, httpx.RequestError, TimeoutError) as exc:
                 error = _normalize_exception(exc)
                 attempt_ended_at = utc_now()
-                attempts.append(AttemptRecord(
+                attempt = AttemptRecord(
                     attempt_number=attempt_number,
                     started_at=attempt_started_at,
                     ended_at=attempt_ended_at,
@@ -184,23 +201,31 @@ class ModelGateway:
                     usage=ProviderUsage(),
                     error_code=error.code.value,
                     transport_failure_kind=error.transport_failure_kind,
-                ))
+                    attempt_id=attempt_id,
+                    route_reason=request.route_reason,
+                )
+                attempts.append(attempt)
+                if request.record_attempt is not None:
+                    request.record_attempt(config, request, attempt)
                 final_error = error
                 if not error.retryable or attempt_number > config.max_retries:
                     break
                 delay = self._retry_delay(error, attempt_number)
                 if deadline - time.perf_counter() <= delay:
                     break
+                wait_started = time.perf_counter()
                 try:
                     await _maybe_await(self._sleep(delay))
+                    retry_wait_seconds += max(0.0, time.perf_counter() - wait_started)
                 except asyncio.CancelledError as cancelled_exc:
+                    retry_wait_seconds += max(0.0, time.perf_counter() - wait_started)
                     cancelled = ProviderError(ProviderErrorCode.CANCELLED, "Model retry wait was cancelled", possibly_billed=error.possibly_billed)
-                    setattr(cancelled_exc, "call_trace", self._trace(config, request, model=model, started_at=started_at, attempts=attempts, usage=ProviderUsage(), error=cancelled, end_reason="cancelled"))
+                    setattr(cancelled_exc, "call_trace", self._trace(config, request, model=model, started_at=started_at, attempts=attempts, usage=ProviderUsage(), error=cancelled, end_reason="cancelled", retry_wait_seconds=retry_wait_seconds))
                     raise
 
         if raw is None:
             assert final_error is not None
-            trace = self._trace(config, request, model=model, started_at=started_at, attempts=attempts, usage=ProviderUsage(), error=final_error, end_reason="provider_error")
+            trace = self._trace(config, request, model=model, started_at=started_at, attempts=attempts, usage=ProviderUsage(), error=final_error, end_reason="provider_error", retry_wait_seconds=retry_wait_seconds)
             final_error.call_trace = trace
             raise final_error
 
@@ -209,13 +234,13 @@ class ModelGateway:
             normalized, validation = self._validate_output(raw, request)
         except ProviderError as exc:
             validation_seconds = max(0.0, time.perf_counter() - validation_started)
-            trace = self._trace(config, request, model=model, started_at=started_at, attempts=attempts, usage=raw.usage, error=exc, cost=self._cost(config, model, raw.reported_model, raw.usage, attempt_started_at), end_reason="output_rejected", validation_seconds=validation_seconds, raw=raw)
+            trace = self._trace(config, request, model=model, started_at=started_at, attempts=attempts, usage=raw.usage, error=exc, cost=self._cost(config, model, raw.reported_model, raw.usage, attempt_started_at), end_reason="output_rejected", validation_seconds=validation_seconds, raw=raw, retry_wait_seconds=retry_wait_seconds)
             exc.call_trace = trace
             raise
         validation_seconds = max(0.0, time.perf_counter() - validation_started)
         cost = self._cost(config, model, raw.reported_model, raw.usage, attempt_started_at)
         ended_at = utc_now()
-        trace = self._trace(config, request, model=model, started_at=started_at, attempts=attempts, usage=raw.usage, raw=raw, validation_seconds=validation_seconds, cost=cost, ended_at=ended_at, end_reason="completed")
+        trace = self._trace(config, request, model=model, started_at=started_at, attempts=attempts, usage=raw.usage, raw=raw, validation_seconds=validation_seconds, cost=cost, ended_at=ended_at, end_reason="completed", retry_wait_seconds=retry_wait_seconds)
         return ModelResult(
             normalized_output=normalized,
             provider_usage=raw.usage,
@@ -275,6 +300,7 @@ class ModelGateway:
         final_reason: FinishReason | None = None
         final_error: ProviderError | None = None
         completed = False
+        retry_wait_seconds = 0.0
 
         for attempt_number in range(1, config.max_retries + 2):
             request = replace(request, data_policy=request.current_data_policy())
@@ -285,6 +311,9 @@ class ModelGateway:
             if remaining <= 0:
                 final_error = ProviderError(ProviderErrorCode.TIMEOUT, "Model stream exceeded its deadline", retryable=False, possibly_billed=bool(attempts))
                 break
+            attempt_id = str(uuid4())
+            if request.reserve_attempt is not None:
+                request.reserve_attempt(attempt_id, config, request, attempt_number)
             attempt_started_at = utc_now()
             attempt_started_clock = time.perf_counter()
             saw_event = False
@@ -327,7 +356,7 @@ class ModelGateway:
                             provider_request_id = raw_event.provider_request_id or provider_request_id
                             reported_model = raw_event.reported_model or reported_model
                 ended = utc_now()
-                attempts.append(AttemptRecord(
+                attempt = AttemptRecord(
                     attempt_number=attempt_number,
                     started_at=attempt_started_at,
                     ended_at=ended,
@@ -339,13 +368,24 @@ class ModelGateway:
                     possibly_billed=True,
                     usage=usage,
                     error_code=None if completed else ProviderErrorCode.TRUNCATED.value,
-                ))
+                    attempt_id=attempt_id,
+                    reported_model=reported_model,
+                    cost=self._cost(config, model, reported_model, usage, attempt_started_at) if completed else CostRecord(),
+                    route_reason=request.route_reason,
+                )
+                attempts.append(attempt)
+                if request.record_attempt is not None:
+                    request.record_attempt(config, request, attempt)
                 if not completed:
                     final_error = ProviderError(ProviderErrorCode.TRUNCATED, "Provider stream ended without completion", possibly_billed=True, provider_request_id=provider_request_id)
+                else:
+                    # A previous transport failure is history, not the result
+                    # of this route after a later attempt completed cleanly.
+                    final_error = None
                 break
             except (ProviderError, httpx.RequestError, TimeoutError) as exc:
                 error = _normalize_exception(exc)
-                attempts.append(AttemptRecord(
+                attempt = AttemptRecord(
                     attempt_number=attempt_number,
                     started_at=attempt_started_at,
                     ended_at=utc_now(),
@@ -359,21 +399,30 @@ class ModelGateway:
                     usage=usage,
                     error_code=error.code.value,
                     transport_failure_kind=error.transport_failure_kind,
-                ))
+                    attempt_id=attempt_id,
+                    reported_model=reported_model,
+                    route_reason=request.route_reason,
+                )
+                attempts.append(attempt)
+                if request.record_attempt is not None:
+                    request.record_attempt(config, request, attempt)
                 final_error = error
                 if saw_event or not error.retryable or attempt_number > config.max_retries:
                     break
                 delay = self._retry_delay(error, attempt_number)
                 if deadline - time.perf_counter() <= delay:
                     break
+                wait_started = time.perf_counter()
                 try:
                     await _maybe_await(self._sleep(delay))
+                    retry_wait_seconds += max(0.0, time.perf_counter() - wait_started)
                 except asyncio.CancelledError as cancelled_exc:
+                    retry_wait_seconds += max(0.0, time.perf_counter() - wait_started)
                     cancelled = ProviderError(ProviderErrorCode.CANCELLED, "Model stream retry wait was cancelled", possibly_billed=error.possibly_billed)
-                    setattr(cancelled_exc, "call_trace", self._trace(config, request, model=model, started_at=started_at, attempts=attempts, usage=usage, error=cancelled, end_reason="cancelled", first_token_seconds=first_token_seconds))
+                    setattr(cancelled_exc, "call_trace", self._trace(config, request, model=model, started_at=started_at, attempts=attempts, usage=usage, error=cancelled, end_reason="cancelled", first_token_seconds=first_token_seconds, retry_wait_seconds=retry_wait_seconds))
                     raise
             except asyncio.CancelledError as exc:
-                attempts.append(AttemptRecord(
+                attempt = AttemptRecord(
                     attempt_number=attempt_number,
                     started_at=attempt_started_at,
                     ended_at=utc_now(),
@@ -384,16 +433,22 @@ class ModelGateway:
                     possibly_billed=True,
                     usage=usage,
                     error_code=ProviderErrorCode.CANCELLED.value,
-                ))
+                    attempt_id=attempt_id,
+                    reported_model=reported_model,
+                    route_reason=request.route_reason,
+                )
+                attempts.append(attempt)
+                if request.record_attempt is not None:
+                    request.record_attempt(config, request, attempt)
                 cancelled = ProviderError(ProviderErrorCode.CANCELLED, "Model stream was cancelled", possibly_billed=True)
-                setattr(exc, "call_trace", self._trace(config, request, model=model, started_at=started_at, attempts=attempts, usage=usage, error=cancelled, end_reason="cancelled", first_token_seconds=first_token_seconds))
+                setattr(exc, "call_trace", self._trace(config, request, model=model, started_at=started_at, attempts=attempts, usage=usage, error=cancelled, end_reason="cancelled", first_token_seconds=first_token_seconds, retry_wait_seconds=retry_wait_seconds))
                 raise
 
         if not completed or final_error is not None:
             error = final_error or ProviderError(ProviderErrorCode.TRUNCATED, "Provider stream did not complete", possibly_billed=True)
             error.call_trace = self._trace(
                 config, request, model=model, started_at=started_at, attempts=attempts,
-                usage=usage, error=error, end_reason="stream_failed", first_token_seconds=first_token_seconds,
+                usage=usage, error=error, end_reason="stream_failed", first_token_seconds=first_token_seconds, retry_wait_seconds=retry_wait_seconds,
             )
             raise error
 
@@ -413,6 +468,7 @@ class ModelGateway:
                 usage=usage, raw=raw, error=exc, cost=self._cost(config, model, reported_model, usage, attempt_started_at), end_reason="output_rejected",
                 first_token_seconds=first_token_seconds,
                 validation_seconds=max(0.0, time.perf_counter() - validation_started),
+                retry_wait_seconds=retry_wait_seconds,
             )
             raise
         validation_seconds = max(0.0, time.perf_counter() - validation_started)
@@ -421,6 +477,7 @@ class ModelGateway:
             config, request, model=model, started_at=started_at, attempts=attempts,
             usage=usage, raw=raw, cost=cost, end_reason="completed",
             first_token_seconds=first_token_seconds, validation_seconds=validation_seconds,
+            retry_wait_seconds=retry_wait_seconds,
         )
         result = ModelResult(
             normalized_output=normalized,
@@ -548,16 +605,62 @@ class ModelGateway:
                                         first["type"]) from None
         return parsed, {"requested": True, "valid": True, "schema_ref": request.schema_ref, "validator": "jsonschema"}
 
+    def _price(self, config: ProviderConfig, model: str, at: datetime) -> PriceVersion | None:
+        price = self._prices.get((config.provider_id, model))
+        if price is None and self._price_resolver is not None:
+            price = self._price_resolver(config, model, at)
+        if price is None or price.effective_from.tzinfo is None or price.effective_from > at:
+            return None
+        return price
+
+    def reservation_estimate(
+        self, config: ProviderConfig, request: ModelRequest, *, at: datetime | None = None,
+    ) -> CostRecord:
+        """Estimate a per-send ceiling across price cards registered for this provider."""
+        model = request.model or config.default_model or "unknown"
+        attempted_at = at or utc_now()
+        price = self._price(config, model, attempted_at)
+        if request.profile.max_output_tokens is None or price is None:
+            return CostRecord()
+        prices = {model: price}
+        # Explicit price cards are the enumerable set of aliases known to this
+        # gateway. Keep the requested model usable when unrelated cards use
+        # another currency or have incomplete billing fields. An unrecognized
+        # actual model is marked unresolved after response and blocks strict sends.
+        for (provider_id, candidate_model) in self._prices:
+            if provider_id != config.provider_id or candidate_model == model:
+                continue
+            candidate = self._price(config, candidate_model, attempted_at)
+            if (
+                candidate is not None
+                and candidate.currency == price.currency
+                and candidate.input_per_million is not None
+                and candidate.output_per_million is not None
+                and not candidate.other_per_unit
+            ):
+                prices[candidate_model] = candidate
+        messages = [
+            {"role": message.role, "content": message.content}
+            for message in request.messages
+        ]
+        request_shape = {
+            "messages": messages,
+            "schema_ref": request.schema_ref,
+            "output_schema": request.output_schema,
+            "capabilities": sorted(item.value for item in request.capability_requirements),
+        }
+        encoded = json.dumps(request_shape, ensure_ascii=False, separators=(",", ":"), allow_nan=False).encode("utf-8")
+        # The request text is a conservative byte-based token upper bound with
+        # fixed headroom for provider framing and adapter-generated fields.
+        input_token_ceiling = len(encoded) + 512
+        return estimate_reservation_cost(input_token_ceiling, request.profile.max_output_tokens, tuple(prices.values()))
+
     def _cost(self, config: ProviderConfig, requested_model: str, reported_model: str | None,
               usage: ProviderUsage, attempt_started_at) -> CostRecord:
         model_for_price = reported_model or requested_model
         # If a provider changed the model behind an alias, do not apply a stale
         # requested-model price card to the unknown actual model.
-        price = self._prices.get((config.provider_id, model_for_price))
-        if price is None and self._price_resolver is not None:
-            price = self._price_resolver(config, model_for_price, attempt_started_at)
-        if price is None or price.effective_from.tzinfo is None or price.effective_from > attempt_started_at:
-            return CostRecord()
+        price = self._price(config, model_for_price, attempt_started_at)
         return estimate_cost(usage, price)
 
     def _trace(
@@ -576,6 +679,7 @@ class ModelGateway:
         first_token_seconds: float | None = None,
         validation_seconds: float | None = None,
         ended_at: datetime | None = None,
+        retry_wait_seconds: float = 0.0,
     ) -> CallTrace:
         return CallTrace(
             request_id=request.trace_context.request_id,
@@ -606,6 +710,8 @@ class ModelGateway:
             end_reason=end_reason,
             max_output_tokens=request.profile.max_output_tokens,
             transport_failure_kind=error.transport_failure_kind if error else None,
+            retry_wait_seconds=retry_wait_seconds,
+            correlation_id=request.trace_context.correlation_id,
         )
 
     def _retry_delay(self, error: ProviderError, attempt_number: int) -> float:

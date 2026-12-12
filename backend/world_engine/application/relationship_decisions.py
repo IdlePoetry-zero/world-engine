@@ -37,6 +37,8 @@ from world_engine.adapters.models import ChatMessage, ModelRequest, RoleTask
 from world_engine.domain.components import LifeComponent, PersonalityComponent
 from world_engine.domain.models import AccessScope, WorldState
 from world_engine.domain.promise_trust import promise_trust_relation_id
+from world_engine.domain.relationship_policy import relationship_dimensions_for_holder
+from world_engine.domain.social_contact_settlement import SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY
 from world_engine.domain.promise_trust_state import PromiseTrustBond
 from world_engine.domain.relationship_invitations import RelationshipInvitation
 from world_engine.domain.relationship_partnerships import PartnershipTerms, RelationshipPartnership
@@ -550,7 +552,10 @@ def _own_directed_relation(state: WorldState, invitee_id: UUID, proposer_id: UUI
         return {}
     return {
         key: str(value)
-        for key, value in sorted(relations[0].dimensions.items())
+        for key, value in sorted(relationship_dimensions_for_holder(
+            relations[0], invitee_id,
+            additive_private_dimensions=state.metadata.get(SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY) is True,
+        ).items())
         if key in _RELATION_DIMENSIONS
     }
 

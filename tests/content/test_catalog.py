@@ -118,6 +118,17 @@ def test_catalog_lists_three_distinct_full_packs(catalog: ContentCatalog) -> Non
         "other_named_living_characters": 240,
         "places": 120,
     } for pack in packs)
+    assert all(set(pack["simulation_profiles"]) == set(pack["available_versions"] + pack["sustained_available_versions"])
+               for pack in packs)
+    assert all(pack["simulation_profiles"]["2.13.0"] == {
+        "standing_reviews": False, "ambient": False, "organization_reviews": True,
+    } for pack in packs)
+    assert all(pack["simulation_profiles"]["2.15.0"] == {
+        "standing_reviews": True, "ambient": True, "organization_reviews": True,
+    } for pack in packs)
+    assert all(pack["simulation_profiles"]["2.18.0"] == {
+        "standing_reviews": True, "ambient": True, "organization_reviews": True,
+    } for pack in packs)
 
 
 @pytest.mark.parametrize("pack", BACKGROUNDS, ids=lambda pack: pack.pack_id)

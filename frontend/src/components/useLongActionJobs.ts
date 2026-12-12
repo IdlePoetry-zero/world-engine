@@ -1,17 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 import { api, ApiError, type JobDecision, type JobStatusRecord } from '../api/client'
-import { errorMessage, FOREGROUND_STATUS_POLL_INTERVAL_MS, jobReasonLabel } from '../utils'
+import { errorMessage, jobReasonLabel } from '../utils'
+import { nextStatusPollDelay, STATUS_POLL_BASE_DELAY_MS } from './statusPollTiming'
 import { type ProgressRequest, type LongActionProps } from './longActionTypes'
 import {
-  OPEN_STATUSES, POLLED_STATUSES, isNonresumableItineraryPause, isBlockingOpenJob,
-  isStructuralItineraryPause, itineraryPauseGuidance, readWorkProgress, readWorkPurchaseTarget,
+  OPEN_STATUSES, POLLED_STATUSES, isNonresumableItineraryPause, isNonresumableTravelPause, isBlockingOpenJob,
+  isStructuralItineraryPause, itineraryPauseGuidance, canResumeJob, singleLegTravelReplanGuidance, readWorkProgress, readWorkPurchaseTarget,
   readWorkPurchaseAffordability, readWorkResume, readItineraryProgress, parseTick, jobRefreshCursor,
-  jobTickProgress, isStudySafetyThreshold,
+  jobTickProgress, isStudySafetyThreshold, jobStatusPollTargets, mergeTrackedProgressJob,
 } from './longActionValues'
 
 export function useLongActionJobs(props: LongActionProps) {
   const {
-    worldId, branchId, currentTick, stateVersion, actorId, chatLongActionJob, onRefresh, onNotice,
+    worldId, branchId, currentTick, stateVersion, actorId, chatLongActionJob, onChatJobStatus, onRefresh, onNotice,
   } = props
   const scopeKey = branchId ? `${worldId}:${branchId}` : ''
 
@@ -36,6 +37,8 @@ export function useLongActionJobs(props: LongActionProps) {
   const refreshedCommitCursors = useRef(new Map<string, string>())
   const lastRefreshAt = useRef(0)
   const mounted = useRef(true)
+  const notifiedChatMilestones = useRef(new Set<string>())
+  const trackedChatJob = useRef<{ scopeKey: string; job: JobStatusRecord } | null>(null)
   const latestScopeKey = useRef(scopeKey)
   const jobs = jobsLoad?.key === scopeKey ? jobsLoad.items : []
   const jobsLoading = Boolean(scopeKey && (!jobsLoad || jobsLoad.key !== scopeKey || jobsLoad.attempt !== listAttempt || jobsLoad.loading))
@@ -86,13 +89,16 @@ export function useLongActionJobs(props: LongActionProps) {
     ? itineraryDeadline > itineraryReferenceTick ? itineraryDeadline - itineraryReferenceTick : 0n
     : null
   const currentJobRequiresItineraryReplan = currentJob ? isNonresumableItineraryPause(currentJob) : false
-  const currentJobCanOpenItineraryReplan = currentJobRequiresItineraryReplan || isStructuralItineraryPause(currentJob)
-  const currentJobPauseGuidance = currentJob?.reason_code
-    ? currentItineraryProgress
-      ? itineraryPauseGuidance(currentJob.reason_code)
-      : currentJob.reason_code === 'work_purchase_target_unavailable'
-        ? '商品储蓄目标当前无法核验；工作已暂停'
-        : jobReasonLabel(currentJob.reason_code)
+  const currentJobRequiresTravelReplan = currentJob ? isNonresumableTravelPause(currentJob) : false
+  const currentJobCanOpenItineraryReplan = currentJobRequiresItineraryReplan || currentJobRequiresTravelReplan || isStructuralItineraryPause(currentJob)
+  const currentJobPauseGuidance = currentJob
+    ? singleLegTravelReplanGuidance(currentJob) ?? (currentJob.reason_code
+      ? currentItineraryProgress
+        ? itineraryPauseGuidance(currentJob.reason_code)
+        : currentJob.reason_code === 'work_purchase_target_unavailable'
+          ? '商品储蓄目标当前无法核验；工作已暂停'
+          : jobReasonLabel(currentJob.reason_code)
+      : null)
     : null
   const currentJobStudySafetyThreshold = currentJob
     && isStudySafetyThreshold(currentJob.study_stop_safety_at_or_below)
@@ -116,35 +122,55 @@ export function useLongActionJobs(props: LongActionProps) {
   useEffect(() => {
     latestScopeKey.current = scopeKey
   }, [scopeKey])
+  const notifyChatJobStatus = useCallback((job: JobStatusRecord) => {
+    if (!scopedChatJobId || job.job_id !== scopedChatJobId) return
+    const milestone = ['paused', 'waiting_input', 'succeeded', 'failed', 'cancelled'].includes(job.status)
+    if (milestone) {
+      const key = `${scopeKey}:${job.job_id}:${job.status}:${job.updated_at}`
+      if (notifiedChatMilestones.current.has(key)) return
+      notifiedChatMilestones.current.add(key)
+    }
+    onChatJobStatus?.(job)
+  }, [onChatJobStatus, scopeKey, scopedChatJobId])
+
   useEffect(() => {
     if (!scopeKey || !branchId) return
     let active = true
     void api.listJobs(worldId, branchId).then(({ items }) => {
       if (!active) return
-      const progressJobs = items.filter((job) => job.job_type === 'simulation.long_action' || job.job_type === 'simulation.world_advance')
+      const cachedChatJob = trackedChatJob.current?.scopeKey === scopeKey
+        ? trackedChatJob.current.job : null
+      const progressJobs = mergeTrackedProgressJob(items, scopedChatJobId, cachedChatJob)
+      const chatJob = progressJobs.find((job) => job.job_id === scopedChatJobId)
+      if (chatJob && !POLLED_STATUSES.has(chatJob.status)) notifyChatJobStatus(chatJob)
       setStatusError(null)
       setJobsLoad({ key: scopeKey, attempt: listAttempt, items: progressJobs, loading: false })
       setSelectedJob((current) => {
         if (current?.key === scopeKey && current.manual && progressJobs.some((job) => job.job_id === current.id)) return current
-        const active = progressJobs.find(isBlockingOpenJob)
-        const chatJob = progressJobs.find((job) => job.job_id === scopedChatJobId && OPEN_STATUSES.has(job.status))
-        const preferred = active ?? chatJob ?? progressJobs.find((job) => OPEN_STATUSES.has(job.status)) ?? progressJobs[0]
+        const activeJob = progressJobs.find(isBlockingOpenJob)
+        const preferred = activeJob ?? chatJob ?? progressJobs.find((job) => OPEN_STATUSES.has(job.status)) ?? progressJobs[0]
         return preferred ? { key: scopeKey, id: preferred.job_id, manual: false } : null
       })
     }).catch((reason) => {
       if (active) setJobsLoad({ key: scopeKey, attempt: listAttempt, items: [], loading: false, error: errorMessage(reason) })
     })
     return () => { active = false }
-  }, [worldId, branchId, scopeKey, listAttempt, scopedChatJobId])
+  }, [worldId, branchId, scopeKey, listAttempt, scopedChatJobId, notifyChatJobStatus])
   const applyJobStatus = useCallback((job: JobStatusRecord) => {
-    if (!mounted.current || scopeKey !== latestScopeKey.current) return
+    if (!mounted.current || scopeKey !== latestScopeKey.current || job.world_id !== worldId || job.branch_id !== branchId) return
+    if (job.job_id === scopedChatJobId) trackedChatJob.current = { scopeKey, job }
     setJobsLoad((current) => {
-      if (current?.key !== scopeKey) return current
-      const items = [job, ...current.items.filter((item) => item.job_id !== job.job_id)]
+      if (current?.key && current.key !== scopeKey) return current
+      const previousItems = current?.key === scopeKey ? current.items : []
+      const items = [job, ...previousItems.filter((item) => item.job_id !== job.job_id)]
         .sort((a, b) => Date.parse(b.updated_at) - Date.parse(a.updated_at))
-      return { ...current, attempt: listAttempt, items, loading: false, error: undefined }
+      return { key: scopeKey, attempt: listAttempt, items, loading: false, error: undefined }
     })
+    if (job.job_id === scopedChatJobId) {
+      setSelectedJob((current) => current?.key === scopeKey ? current : { key: scopeKey, id: job.job_id, manual: false })
+    }
     setStatusError(null)
+    notifyChatJobStatus(job)
     const candidate = jobRefreshCursor(job, currentTick, stateVersion)
     if (candidate?.ahead) {
       const key = `${scopeKey}:${job.job_id}`
@@ -160,24 +186,51 @@ export function useLongActionJobs(props: LongActionProps) {
         onRefresh()
       }
     }
-  }, [currentTick, listAttempt, onRefresh, scopeKey, stateVersion])
+  }, [branchId, currentTick, listAttempt, notifyChatJobStatus, onRefresh, scopeKey, scopedChatJobId, stateVersion, worldId])
+  const scopedChatJob = jobs.find((job) => job.job_id === scopedChatJobId) ?? null
+  const statusPollKey = jobStatusPollTargets(
+    currentJob ? { job_id: currentJob.job_id, status: currentJob.status } : null,
+    scopedChatJobId,
+    scopedChatJob?.status ?? null,
+  ).join('|')
   useEffect(() => {
-    if (!currentJobId || !currentJobStatus || !POLLED_STATUSES.has(currentJobStatus)) return
+    const pollJobIds = statusPollKey ? statusPollKey.split('|') : []
+    if (!pollJobIds.length) return
     let active = true
     let inFlight = false
-    const poll = () => {
-      if (inFlight) return
+    let timer: number | undefined
+    let delay = STATUS_POLL_BASE_DELAY_MS
+    let lastSnapshot = ''
+    const poll = async () => {
+      if (!active || inFlight) return
       inFlight = true
-      void api.jobStatus(currentJobId).then((job) => {
-        if (active) applyJobStatus(job)
-      }).catch((reason) => {
+      try {
+        const results = await Promise.all(pollJobIds.map(async (jobId) => {
+          try { return { jobId, job: await api.jobStatus(jobId), error: null as unknown } }
+          catch (reason) { return { jobId, job: null, error: reason } }
+        }))
+        if (!active) return
+        const snapshot = JSON.stringify(results.map(({ jobId, job }) => job
+          ? [jobId, job.status, job.updated_at, job.simulation_progress, job.committed_through_tick,
+            job.target_tick, job.reason_code, job.work_progress, job.itinerary_progress]
+          : [jobId, 'unavailable']))
+        delay = nextStatusPollDelay(delay, snapshot !== lastSnapshot)
+        lastSnapshot = snapshot
+        for (const result of results) {
+          if (result.job && result.job.job_id === result.jobId && result.job.world_id === worldId && result.job.branch_id === branchId) applyJobStatus(result.job)
+          else if (result.jobId === currentJobId && active) setStatusError(errorMessage(result.error))
+        }
+      } catch (reason) {
         if (active) setStatusError(errorMessage(reason))
-      }).finally(() => { inFlight = false })
+        delay = nextStatusPollDelay(delay, false)
+      } finally {
+        inFlight = false
+        if (active) timer = window.setTimeout(() => { void poll() }, delay)
+      }
     }
-    poll()
-    const timer = window.setInterval(poll, FOREGROUND_STATUS_POLL_INTERVAL_MS)
-    return () => { active = false; window.clearInterval(timer) }
-  }, [applyJobStatus, currentJobId, currentJobStatus])
+    void poll()
+    return () => { active = false; if (timer !== undefined) window.clearTimeout(timer) }
+  }, [applyJobStatus, branchId, currentJobId, scopeKey, statusPollKey, worldId])
   useEffect(() => {
     if (!currentJobId || currentJobStatus !== 'waiting_input') return
     let active = true
@@ -312,7 +365,7 @@ export function useLongActionJobs(props: LongActionProps) {
   if (currentJob && !statusError && !controlBusy) {
     if (currentJob.status === 'queued' || currentJob.status === 'running') controlActions.push('pause', 'cancel')
     if (currentJob.status === 'paused') {
-      if (!currentJobRequiresItineraryReplan) controlActions.push('resume')
+      if (canResumeJob(currentJob)) controlActions.push('resume')
       controlActions.push('cancel')
     }
     if (currentJob.status === 'waiting_input') controlActions.push('cancel')
@@ -325,7 +378,7 @@ export function useLongActionJobs(props: LongActionProps) {
     currentJobHasOwnWorkReadback, currentWorkPurchaseTarget, currentWorkPurchaseAffordability,
     currentPurchaseTargetAffordable, currentPurchaseTargetUnavailable, currentWorkResume,
     currentItineraryProgress, itineraryWindowRemaining, currentJobRequiresItineraryReplan,
-    currentJobCanOpenItineraryReplan, currentJobPauseGuidance, currentJobStudySafetyThreshold,
+    currentJobCanOpenItineraryReplan, currentJobPauseGuidance, currentJobRequiresTravelReplan, currentJobStudySafetyThreshold,
     decisionsLoading, decisionLoadError, decisionItems, currentDecisionAction, currentDecisionActionError,
     blockingJobs, activeJob, applyJobStatus, submit, retrySubmission, control, answerDecision,
     controlActions,

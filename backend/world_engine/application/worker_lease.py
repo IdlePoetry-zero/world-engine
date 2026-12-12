@@ -23,7 +23,12 @@ async def resolve_many_under_lease(
     lease, decisions, resolve, renew, *, concurrency=3, seconds=120, deadline_seconds=90,
     on_renew=None,
 ):
-    """Resolve a bounded read-only decision batch while renewing its writer lease."""
+    """Resolve a bounded read-only decision batch while renewing its writer lease.
+
+    The decision deadline is measured at each decision's completion, not when
+    the renewal thread returns. A slow lease renewal therefore cannot make a
+    late model result look timely.
+    """
 
     ordered = tuple(decisions)
     if not ordered:
@@ -34,17 +39,41 @@ async def resolve_many_under_lease(
         raise ValueError("Parallel decision batch deadline must be between 1 and 180 seconds.")
 
     semaphore = asyncio.Semaphore(concurrency)
+    deadline = time.monotonic() + deadline_seconds
+    outcomes = {}
 
-    async def bounded(decision):
+    async def bounded(index, decision):
         async with semaphore:
-            return await resolve(lease, decision)
+            if time.monotonic() >= deadline:
+                raise TimeoutError("Prefetched living NPC decision exceeded its wall-time budget.")
+            try:
+                result = await resolve(lease, decision)
+            except Exception as error:
+                finished_at = time.monotonic()
+                outcomes[index] = (finished_at, error, True)
+                if finished_at > deadline:
+                    raise TimeoutError("Prefetched living NPC decision exceeded its wall-time budget.") from None
+                raise
+            finished_at = time.monotonic()
+            outcomes[index] = (finished_at, result, False)
+            if finished_at > deadline:
+                raise TimeoutError("Prefetched living NPC decision exceeded its wall-time budget.")
+            return result
 
-    tasks = [asyncio.create_task(bounded(decision)) for decision in ordered]
+    tasks = [asyncio.create_task(bounded(index, decision)) for index, decision in enumerate(ordered)]
 
     async def gather_results():
         return await asyncio.gather(*tasks, return_exceptions=True)
 
-    def task_outcome(task, timed_out):
+    gather_task = asyncio.create_task(gather_results())
+
+    def task_outcome(index, task, timed_out):
+        completed = outcomes.get(index)
+        if completed is not None:
+            finished_at, value, is_error = completed
+            if finished_at > deadline:
+                return TimeoutError("Prefetched living NPC decision exceeded its wall-time budget.")
+            return value
         if timed_out:
             return TimeoutError("Prefetched living NPC decision exceeded its wall-time budget.")
         try:
@@ -52,21 +81,27 @@ async def resolve_many_under_lease(
         except BaseException as error:
             return error
 
-    gather_task = asyncio.create_task(gather_results())
-    deadline = time.monotonic() + deadline_seconds
     try:
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                timed_out = tuple(not task.done() for task in tasks)
+                timed_out = tuple(index not in outcomes or outcomes[index][0] > deadline
+                                  for index in range(len(tasks)))
                 for task, pending in zip(tasks, timed_out, strict=True):
-                    if pending:
+                    if pending and not task.done():
                         task.cancel()
                 await asyncio.gather(*tasks, return_exceptions=True)
-                return lease, tuple(task_outcome(task, pending) for task, pending in zip(tasks, timed_out, strict=True))
+                return lease, tuple(
+                    task_outcome(index, task, pending)
+                    for index, (task, pending) in enumerate(zip(tasks, timed_out, strict=True))
+                )
             done, _ = await asyncio.wait({gather_task}, timeout=min(seconds / 3, remaining))
             if done:
-                return lease, gather_task.result()
+                # Unwrap model values and retain provider exceptions as values,
+                # matching asyncio.gather(return_exceptions=True)'s contract.
+                return lease, tuple(
+                    task_outcome(index, task, False) for index, task in enumerate(tasks)
+                )
             lease = await asyncio.to_thread(renew, lease, lease_seconds=seconds)
             if on_renew is not None:
                 on_renew(lease)

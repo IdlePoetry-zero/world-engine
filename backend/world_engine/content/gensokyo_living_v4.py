@@ -54,7 +54,7 @@ from .gensokyo_world import actor_id, build_opening as build_base_opening
 from .living_world_profiles import GENSOKYO_LIVING_WORLD_PROFILE
 
 LIVING_V4_PACK_ID = "author.gensokyo-living-v4"
-LIVING_V4_PACK_VERSION = "2.2.0"
+LIVING_V4_PACK_VERSION = "2.2.1"
 LIVING_V4_PACK_TITLE = "东方幻想乡·活世界典藏版"
 
 
@@ -378,6 +378,10 @@ def attach_gensokyo_living_v4(
     now = state.current_tick
 
     metadata = dict(state.metadata)
+    metadata["resident_opportunity_days"] = 12
+    metadata["ambient_opportunity_v1"] = True
+    metadata["ambient_followup_v1"] = True
+    metadata["ambient_mission_context_v1"] = True
     metadata["pack_id"] = LIVING_V4_PACK_ID
     metadata["pack_version"] = LIVING_V4_PACK_VERSION
     metadata["public_title"] = LIVING_V4_PACK_TITLE
@@ -477,9 +481,11 @@ def attach_gensokyo_living_v4(
     # 1. Promote ALL active canon named characters to Tier-1 (`core`) with full persona & haunts.
     canon_keys = list(dict.fromkeys([*CANON_CAST_PROFILES.keys(), *HABITATS.keys()]))
     core_scheduled = 0
+    staged_by_id = {arrival.actor.id: arrival for arrival in state.story_arrivals}
     for key in canon_keys:
         aid = actor_id(key)
-        npc = entities.get(aid)
+        pending = staged_by_id.get(aid)
+        npc = entities.get(aid) or (pending.actor if pending is not None else None)
         if npc is None or npc.status != "active" or aid == state.player_id:
             continue
 
@@ -536,7 +542,15 @@ def attach_gensokyo_living_v4(
             home_location_id=home_id,
             revision=1,
         ).model_dump(mode="json")
-        entities[aid] = npc.model_copy(update={"components": components})
+        enriched = npc.model_copy(update={"components": components})
+        if pending is not None and aid not in entities:
+            # Only the author's dormant profile is enriched. Do not register
+            # the actor, leak future knowledge or start a clock before entry.
+            staged_by_id[aid] = pending.model_copy(update={
+                "actor": enriched, "living_interval_days": CANON_BEAT_INTERVAL_DAYS.get(key, 18),
+            })
+            continue
+        entities[aid] = enriched
 
         # Current echoes get the shorter cadence; otherwise each persona uses its authored
         # activity rhythm. Special story, meeting, arrival, and letter events remain independent.
@@ -768,9 +782,29 @@ def attach_gensokyo_living_v4(
             fallback_place_key="human-village",
         )
 
+    from world_engine.content.ambient_openings import gathering_opportunities
+
+    scheduled.extend(gathering_opportunities(state, existing_schedule_ids))
     return state.model_copy(
-        update={"entities": entities, "scheduled_events": scheduled, "metadata": metadata},
+        update={"entities": entities, "scheduled_events": scheduled, "metadata": metadata,
+                "story_arrivals": [staged_by_id[row.actor.id] for row in state.story_arrivals]},
     )
+
+
+def living_player_profiles(profiles):
+    # These optional player starting proficiencies are authored gameplay choices.
+    # They describe neither canon characters nor a required route through the story.
+    proficiencies = {
+        "village-visitor": ("gensokyo.observation", "开局擅长观察"),
+        "food-independent": ("gensokyo.youkai", "开局熟悉妖力运用"),
+    }
+    result = [dict(row) for row in profiles]
+    for profile in result:
+        if profile["profile_id"] in proficiencies:
+            skill, label = proficiencies[profile["profile_id"]]
+            profile["skill_floors"] = {skill: 14}
+            profile["description"] += f"（玩法设定，{label}，起始等级至少 14。）"
+    return result
 
 
 def build_living_v4_opening(chapter: Chapter) -> dict[str, Any]:
@@ -778,6 +812,7 @@ def build_living_v4_opening(chapter: Chapter) -> dict[str, Any]:
     opening = build_base_opening(chapter, causal_world=True)
     base_state = WorldState.model_validate(opening["scenario"])
     upgraded = attach_gensokyo_living_v4(base_state, chapter)
+    opening["player_profiles"] = living_player_profiles(opening.get("player_profiles", ()))
     return {
         **opening,
         "scenario": upgraded.model_dump(mode="json"),

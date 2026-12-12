@@ -794,3 +794,20 @@ def test_one_generic_nonanswer_cannot_fill_both_the_inspection_and_invitation():
     result = _complete(own + inspection + relation, selection, generic, experience={"settled_actions": [action]})
     assert "检查过水泵" in result and "邀约" in result
     assert "我亲眼见到什么" not in result
+
+
+def test_recent_unscoped_question_can_recall_partial_result_with_attribution_only():
+    row = _actor_action(uuid4(), "看板少了一张告示，有人说是风吹的，原因还不确定。",
+                        at_tick=38, days_before_current_date=4) | {"outcome": "partial"}
+    question = "小雨，最近你自己在忙什么？有什么你愿意说的吗？"
+    answer = "我说不准。"
+    def reply(prompt, rows, **selection):
+        menu = {"requested_facets": [_facet("personal_action", prompt)], **selection}
+        return _complete(prompt, menu, answer, experience={"settled_actions": rows}, speaker_name="小雨")
+
+    for selection in ({}, {"retell_event_ref": row["evidence_ref"]}):
+        assert row["text"] in reply(question, [row], **selection)
+    assert row["text"] not in reply(question, [row], declines=True)
+    assert row["text"] not in reply(question, [row | {"days_before_current_date": 50}])
+    assert row["text"] not in reply("你最近帮车站忙了些什么？", [row])
+    assert row["text"] not in reply(question, [row, row | {"event_id": str(uuid4())}])

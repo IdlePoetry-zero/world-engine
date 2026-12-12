@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from decimal import Decimal
 import json
 from uuid import uuid4
 
@@ -18,7 +19,7 @@ from world_engine.application.errors import ApplicationFailure
 from world_engine.application.operations import ModelOperations, OperationsStore
 from world_engine.adapters.models.contracts import (
     AttemptRecord, CallTrace, ChatMessage, DataPolicy, DepthProfile, FinishReason, GenerationProfile, ModelRequest,
-    ProviderKind, ProviderUsage, RoleTask, SpeedProfile, TraceContext, utc_now,
+    PriceVersion, ProviderKind, ProviderUsage, RoleTask, SpeedProfile, TraceContext, utc_now,
 )
 from world_engine.adapters.models.errors import ProviderError, ProviderErrorCode, TransportFailureKind
 from world_engine.adapters.models.gateway import ModelGateway
@@ -70,6 +71,34 @@ class _SyntheticCallTrace:
 class _StubResult:
     normalized_output: str
     call_trace: CallTrace
+
+
+def _budget_request(request_id: str) -> ModelRequest:
+    return ModelRequest(
+        role_task=RoleTask.GM_ANSWER,
+        messages=(ChatMessage("user", "fixture budget input"),),
+        profile=GenerationProfile(SpeedProfile.BALANCED, DepthProfile.DEEP, 8),
+        trace_context=TraceContext(request_id=request_id, correlation_id="budget-test"),
+    )
+
+
+def _fixture_price(provider_id: str) -> PriceVersion:
+    return PriceVersion(
+        provider_id=provider_id, model_id="fixture", currency="USD",
+        source_url="https://prices.example/fixture",
+        effective_from=datetime(2026, 1, 1, tzinfo=timezone.utc),
+        input_per_million=Decimal("1000"), cached_input_per_million=Decimal("1000"),
+        output_per_million=Decimal("1000"),
+    )
+
+def _configure_cloud_route(store: OperationsStore, user, provider, *, budget=None) -> None:
+    settings = {
+        "cloud_allowed": True, "local_only": False,
+        "routes": {"gm_answer": {"provider_id": provider["provider_id"], "max_output_tokens": 8}},
+    }
+    if budget is not None:
+        settings["budget"] = budget
+    store.save_settings(user, settings)
 
 
 def _stub_trace(config, request, *, error=None):
@@ -702,7 +731,11 @@ def test_configuration_persists_and_is_account_scoped(tmp_path):
                 "routes": {"gm_answer": {"provider_id": provider["provider_id"], "model": "fixture"}}}
     store.save_settings(user, settings)
     reopened = OperationsStore(path)
-    assert reopened.settings(user) == settings | {"revision": 1}
+    assert reopened.settings(user) == settings | {
+        "cloud_allowed": False,
+        "budget": {"mode": "unlimited", "amount": None, "currency": None},
+        "revision": 1,
+    }
     assert reopened.provider(user, provider["provider_id"])["name"] == "Test endpoint"
     another_user = AccessScope(tenant_id=user.tenant_id, user_id=uuid4())
     assert reopened.list_providers(another_user) == []
@@ -717,7 +750,12 @@ def test_settings_compare_and_swap_serializes_concurrent_writers_on_legacy_row(t
     initial = {"speed": "balanced", "depth": "deep", "local_only": False, "routes": {}}
     with store.connect() as db:
         db.execute("INSERT INTO preferences VALUES(?,?,?)", (*store.identity(user), json.dumps(initial)))
-    assert store.settings(user) == initial | {"revision": 0}
+    assert store.settings(user) == initial | {
+        "local_only": True,
+        "cloud_allowed": False,
+        "budget": {"mode": "unlimited", "amount": None, "currency": None},
+        "revision": 0,
+    }
 
     def save(patch):
         try:
@@ -744,7 +782,10 @@ def test_http_settings_refresh_and_reapply_only_the_stale_tabs_intent(tmp_path):
         updated = client.put("/api/v1/settings", json=initial | {"local_only": True, "routes": route})
         assert updated.status_code == 200
         for stale in [initial, {key: value for key, value in initial.items() if key != "revision"}]:
-            response = client.put("/api/v1/settings", json=stale | {"speed": "fast"})
+            response = client.put(
+                "/api/v1/settings",
+                json=stale | {"speed": "fast", "cloud_allowed": True, "local_only": False},
+            )
             assert response.status_code == 409
             assert response.json()["error"]["code"] == "SETTINGS_STALE"
         assert client.get("/api/v1/settings").json() == updated.json()
@@ -905,7 +946,9 @@ def test_local_policy_blocks_remote_catalogue_probe_and_generation_at_transport(
             ("127.0.0.1", "/v1/models", "GET", False),
             ("127.0.0.1", "/v1/chat/completions", "POST", True),
         ]
-        assert client.put("/api/v1/settings", json=local_mode | {"local_only": False}).status_code == 200
+        assert client.put(
+            "/api/v1/settings", json=local_mode | {"cloud_allowed": True, "local_only": False},
+        ).status_code == 200
         assert client.get("/api/v1/models", params={"provider_id": remote["provider_id"]}).status_code == 200
         assert outbound[-1] == ("cloud.example", "/v1/models", "GET", False)
 
@@ -919,7 +962,7 @@ async def test_enabling_local_policy_during_call_blocks_next_cloud_attempt(tmp_p
     routes = {"gm_answer": {
         "provider_id": primary["provider_id"], "fallbacks": [{"provider_id": fallback["provider_id"]}],
     }}
-    store.save_settings(user, {"routes": routes})
+    store.save_settings(user, {"routes": routes, "cloud_allowed": True})
     outbound_hosts = []
 
     async def handle(request):
@@ -975,3 +1018,386 @@ def test_http_configuration_rejects_secret_values_and_unknown_roles(tmp_path):
         response = client.put("/api/v1/settings", json={"routes": {"typo_role": {}}})
         assert response.status_code == 422
         assert client.get("/api/v1/settings").json()["routes"] == {}
+
+
+@pytest.mark.asyncio
+async def test_strict_budget_atomic_reservation_blocks_second_concurrent_send(tmp_path):
+    entered, release = asyncio.Event(), asyncio.Event()
+    outbound = []
+
+    async def handle(request):
+        outbound.append(request.url.host)
+        entered.set()
+        await release.wait()
+        return httpx.Response(200, json={
+            "id": "budget-call", "model": "fixture",
+            "choices": [{"message": {"content": "answer"}, "finish_reason": "stop"}],
+            "usage": {
+                "prompt_tokens": 9, "completion_tokens": 2, "total_tokens": 11,
+                "prompt_tokens_details": {"cached_tokens": 0},
+            },
+        })
+
+    store, user = OperationsStore(tmp_path / "budget.db"), scope()
+    provider = store.save_provider(user, provider_document("https://cloud.example/v1") | {"max_retries": 0})
+    price = _fixture_price(provider["provider_id"])
+    gateway = ModelGateway(
+        transports={ProviderKind.OPENAI_COMPATIBLE: httpx.MockTransport(handle)},
+        price_versions={(provider["provider_id"], "fixture"): price},
+    )
+    quote = gateway.reservation_estimate(store.config(provider), _budget_request("quote"))
+    assert quote.amount is not None
+    _configure_cloud_route(store, user, provider, budget={
+        "mode": "strict", "amount": format(quote.amount, "f"), "currency": "USD",
+    })
+    operations = ModelOperations(store, gateway)
+
+    first = asyncio.create_task(operations.generate(user, _budget_request("first-request")))
+    await asyncio.wait_for(entered.wait(), timeout=2)
+    with pytest.raises(ApplicationFailure) as blocked:
+        await operations.generate(user, _budget_request("second-request"))
+    assert blocked.value.code == "MODEL_BUDGET_EXCEEDED"
+    release.set()
+    result = await first
+
+    assert result.normalized_output == "answer"
+    assert outbound == ["cloud.example"]
+    rows = store.list_attempts_page(user)["items"]
+    by_request = {row["request_id"]: row for row in rows}
+    assert by_request["second-request"]["status"] == "not_sent"
+    assert by_request["second-request"]["blocked_reason"] == "MODEL_BUDGET_EXCEEDED"
+    assert by_request["first-request"]["reservation_state"] == "settled"
+    budget = store.budget_usage(user)
+    assert Decimal(budget["spent"]) == result.cost.amount
+    assert Decimal(budget["reserved"]) == 0
+
+
+@pytest.mark.asyncio
+async def test_strict_budget_blocks_unpriced_remote_attempt_before_transport(tmp_path):
+    outbound = []
+
+    def handle(request):
+        outbound.append(request.url.host)
+        return httpx.Response(200, json={})
+
+    store, user = OperationsStore(tmp_path / "unpriced.db"), scope()
+    provider = store.save_provider(user, provider_document("https://cloud.example/v1") | {"max_retries": 0})
+    _configure_cloud_route(store, user, provider, budget={"mode": "strict", "amount": "1", "currency": "USD"})
+    operations = ModelOperations(
+        store, ModelGateway(transports={ProviderKind.OPENAI_COMPATIBLE: httpx.MockTransport(handle)}),
+    )
+
+    with pytest.raises(ApplicationFailure) as blocked:
+        await operations.generate(user, _budget_request("unpriced-request"))
+
+    assert blocked.value.code == "MODEL_BUDGET_UNPRICEABLE"
+    assert outbound == []
+    row = store.list_attempts_page(user)["items"][0]
+    assert row["status"] == "not_sent"
+    assert row["possibly_billed"] is False
+
+
+@pytest.mark.asyncio
+async def test_unknown_provider_fee_keeps_budget_hold_until_user_reconciles(tmp_path):
+    outbound = []
+
+    async def handle(request):
+        outbound.append(request.url.host)
+        raise httpx.ReadTimeout("response was lost after send", request=request)
+
+    store, user = OperationsStore(tmp_path / "unknown-fee.db"), scope()
+    provider = store.save_provider(user, provider_document("https://cloud.example/v1") | {"max_retries": 0})
+    price = _fixture_price(provider["provider_id"])
+    gateway = ModelGateway(
+        transports={ProviderKind.OPENAI_COMPATIBLE: httpx.MockTransport(handle)},
+        price_versions={(provider["provider_id"], "fixture"): price},
+    )
+    quote = gateway.reservation_estimate(store.config(provider), _budget_request("quote"))
+    _configure_cloud_route(store, user, provider, budget={
+        "mode": "strict", "amount": format(quote.amount, "f"), "currency": "USD",
+    })
+    operations = ModelOperations(store, gateway)
+
+    with pytest.raises(ProviderError):
+        await operations.generate(user, _budget_request("unknown-fee-request"))
+
+    row = store.list_attempts_page(user)["items"][0]
+    assert row["status"] == "unknown"
+    assert row["possibly_billed"] is True
+    assert row["reservation_state"] == "unknown"
+    assert Decimal(store.budget_usage(user)["reserved"]) == quote.amount
+    reconciled = store.reconcile_attempt(user, row["attempt_id"], billed=False)
+    assert reconciled["reservation_state"] == "released"
+    assert reconciled["reconciliation"]["source"] == "user_confirmed"
+    assert Decimal(store.budget_usage(user)["reserved"]) == 0
+    assert outbound == ["cloud.example"]
+
+
+@pytest.mark.asyncio
+async def test_retry_physical_attempts_have_distinct_append_only_ledger_rows(tmp_path):
+    sent = []
+
+    def handle(request):
+        sent.append(request.url.host)
+        if len(sent) == 1:
+            return httpx.Response(503, json={"error": "temporarily unavailable"})
+        return httpx.Response(200, json={
+            "id": "retry-call", "model": "fixture",
+            "choices": [{"message": {"content": "recovered"}, "finish_reason": "stop"}],
+            "usage": {
+                "prompt_tokens": 9, "completion_tokens": 2, "total_tokens": 11,
+                "prompt_tokens_details": {"cached_tokens": 0},
+            },
+        })
+
+    store, user = OperationsStore(tmp_path / "retry-ledger.db"), scope()
+    provider = store.save_provider(user, provider_document("https://cloud.example/v1") | {"max_retries": 1})
+    _configure_cloud_route(store, user, provider)
+    gateway = ModelGateway(
+        transports={ProviderKind.OPENAI_COMPATIBLE: httpx.MockTransport(handle)}, sleeper=lambda _: None,
+    )
+
+    result = await ModelOperations(store, gateway).generate(user, _budget_request("retry-request"))
+
+    assert result.normalized_output == "recovered"
+    rows = store.list_attempts_page(user)["items"]
+    assert len(rows) == 2
+    assert {row["request_id"] for row in rows} == {"retry-request"}
+    assert [row["attempt_number"] for row in sorted(rows, key=lambda row: row["attempt_number"])] == [1, 2]
+    assert len({row["attempt_id"] for row in rows}) == 2
+    assert all(row["route_reason"] == "primary" for row in rows)
+    assert len(sent) == 2
+
+
+def test_expired_pending_attempt_blocks_strict_budget_until_reconciled(tmp_path):
+    outbound = []
+    store, user = OperationsStore(tmp_path / "expired-attempt.db"), scope()
+    provider = store.save_provider(user, provider_document("https://cloud.example/v1") | {"max_retries": 0})
+    price = _fixture_price(provider["provider_id"])
+    gateway = ModelGateway(
+        transports={ProviderKind.OPENAI_COMPATIBLE: httpx.MockTransport(
+            lambda request: (outbound.append(request.url.host), httpx.Response(200, json={}))[1],
+        )},
+        price_versions={(provider["provider_id"], "fixture"): price},
+    )
+    request = _budget_request("interrupted-request")
+    quote = gateway.reservation_estimate(store.config(provider), request)
+    _configure_cloud_route(store, user, provider, budget={
+        "mode": "strict", "amount": format(quote.amount * 2, "f"), "currency": "USD",
+    })
+    attempt_id = str(uuid4())
+    store.reserve_attempt(
+        user, store.config(provider), request, attempt_id=attempt_id,
+        attempt_number=1, route_reason="primary", quote=quote,
+    )
+    with store.connect() as db:
+        db.execute(
+            "UPDATE model_attempts SET expires_at=? WHERE tenant=? AND principal=? AND id=?",
+            ("2000-01-01T00:00:00+00:00", *store.identity(user), attempt_id),
+        )
+
+    budget = store.budget_usage(user)
+    row = next(item for item in store.list_attempts_page(user)["items"] if item["attempt_id"] == attempt_id)
+    assert row["status"] == "unknown"
+    assert row["reservation_reconciliation_required"] is True
+    assert budget["unpriced_unknown_attempts"] == 1
+    assert Decimal(budget["reserved"]) == quote.amount
+    with pytest.raises(ApplicationFailure) as blocked:
+        import asyncio
+        asyncio.run(ModelOperations(store, gateway).generate(user, _budget_request("after-expiry")))
+    assert blocked.value.code == "MODEL_BUDGET_UNRECONCILED"
+    assert outbound == []
+
+
+@pytest.mark.asyncio
+async def test_unexpected_reported_alias_cost_is_recorded_and_blocks_strict_sends(tmp_path):
+    outbound = []
+    effective = datetime(2026, 1, 1, tzinfo=timezone.utc)
+
+    def resolve_price(config, model, _at):
+        rates = {
+            "fixture": Decimal("0.01"),
+            "fixture-expensive-alias": Decimal("1000000"),
+        }
+        rate = rates.get(model)
+        if rate is None:
+            return None
+        return PriceVersion(
+            provider_id=config.provider_id, model_id=model, currency="USD",
+            source_url=f"https://prices.example/{model}", effective_from=effective,
+            input_per_million=rate, cached_input_per_million=rate, output_per_million=rate,
+        )
+
+    def handle(request):
+        outbound.append(request.url.host)
+        return httpx.Response(200, json={
+            "id": "alias-overrun", "model": "fixture-expensive-alias",
+            "choices": [{"message": {"content": "answer"}, "finish_reason": "stop"}],
+            "usage": {
+                "prompt_tokens": 9, "completion_tokens": 2, "total_tokens": 11,
+                "prompt_tokens_details": {"cached_tokens": 0},
+            },
+        })
+
+    store, user = OperationsStore(tmp_path / "alias-overrun.db"), scope()
+    provider = store.save_provider(user, provider_document("https://cloud.example/v1") | {"max_retries": 0})
+    gateway = ModelGateway(
+        transports={ProviderKind.OPENAI_COMPATIBLE: httpx.MockTransport(handle)},
+        price_resolver=resolve_price,
+    )
+    request = _budget_request("alias-overrun-request")
+    quote = gateway.reservation_estimate(store.config(provider), request)
+    assert quote.amount is not None
+    _configure_cloud_route(store, user, provider, budget={
+        "mode": "strict", "amount": format(quote.amount * 2, "f"), "currency": "USD",
+    })
+    operations = ModelOperations(store, gateway)
+
+    result = await operations.generate(user, request)
+
+    assert result.normalized_output == "answer"
+    row = store.list_attempts_page(user)["items"][0]
+    assert row["status"] == "completed"
+    assert row["reservation_state"] == "unknown"
+    assert row["reservation_reconciliation_required"] is True
+    assert row["reservation_overrun"]["reason"] == "estimated_cost_exceeded_reservation"
+    assert Decimal(row["reservation_overrun"]["estimated_amount"]) > quote.amount
+    budget = store.budget_usage(user)
+    assert budget["unpriced_unknown_attempts"] == 1
+    assert budget["remaining"] == "0"
+    with pytest.raises(ApplicationFailure) as blocked:
+        await operations.generate(user, _budget_request("after-alias-overrun"))
+    assert blocked.value.code == "MODEL_BUDGET_UNRECONCILED"
+    assert outbound == ["cloud.example"]
+
+@pytest.mark.asyncio
+async def test_historical_unlimited_spend_counts_after_strict_mode_is_enabled(tmp_path):
+    outbound = []
+
+    def handle(request):
+        outbound.append(request.url.host)
+        return httpx.Response(200, json={
+            "id": f"metered-{len(outbound)}", "model": "fixture",
+            "choices": [{"message": {"content": "answer"}, "finish_reason": "stop"}],
+            "usage": {
+                "prompt_tokens": 9, "completion_tokens": 2, "total_tokens": 11,
+                "prompt_tokens_details": {"cached_tokens": 0},
+            },
+        })
+
+    store, user = OperationsStore(tmp_path / "historical-spend.db"), scope()
+    provider = store.save_provider(user, provider_document("https://cloud.example/v1") | {"max_retries": 0})
+    price = _fixture_price(provider["provider_id"])
+    gateway = ModelGateway(
+        transports={ProviderKind.OPENAI_COMPATIBLE: httpx.MockTransport(handle)},
+        price_versions={(provider["provider_id"], "fixture"): price},
+    )
+    _configure_cloud_route(store, user, provider)
+    operations = ModelOperations(store, gateway)
+    first_result = await operations.generate(user, _budget_request("unlimited-history"))
+    row = store.list_attempts_page(user)["items"][0]
+    assert row["reservation_state"] == "settled"
+
+    store.save_settings(user, {"budget": {
+        "mode": "strict", "amount": str(first_result.cost.amount), "currency": "USD",
+    }})
+    assert Decimal(store.budget_usage(user)["spent"]) == first_result.cost.amount
+    with pytest.raises(ApplicationFailure) as blocked:
+        await operations.generate(user, _budget_request("after-budget-enabled"))
+
+    assert blocked.value.code == "MODEL_BUDGET_EXCEEDED"
+    assert outbound == ["cloud.example"]
+
+
+@pytest.mark.asyncio
+async def test_unpriced_unknown_unlimited_attempt_blocks_later_strict_spend(tmp_path):
+    outbound = []
+
+    async def handle(request):
+        outbound.append(request.url.host)
+        raise httpx.ReadTimeout("response was lost after send", request=request)
+
+    store, user = OperationsStore(tmp_path / "historical-unknown.db"), scope()
+    provider = store.save_provider(user, provider_document("https://cloud.example/v1") | {"max_retries": 0})
+    gateway = ModelGateway(transports={ProviderKind.OPENAI_COMPATIBLE: httpx.MockTransport(handle)})
+    _configure_cloud_route(store, user, provider)
+    operations = ModelOperations(store, gateway)
+    with pytest.raises(ProviderError):
+        await operations.generate(user, _budget_request("unlimited-unknown"))
+
+    row = store.list_attempts_page(user)["items"][0]
+    assert row["reservation_state"] == "unknown"
+    assert store.budget_usage(user)["unpriced_unknown_attempts"] == 1
+    store.save_settings(user, {"budget": {"mode": "strict", "amount": "100", "currency": "USD"}})
+    with pytest.raises(ApplicationFailure) as blocked:
+        await operations.generate(user, _budget_request("strict-after-unknown"))
+
+    assert blocked.value.code == "MODEL_BUDGET_UNRECONCILED"
+    assert len(outbound) == 1
+
+
+@pytest.mark.asyncio
+async def test_billed_reconciliation_with_currency_mismatch_retains_original_hold(tmp_path):
+    async def handle(request):
+        raise httpx.ReadTimeout("response was lost after send", request=request)
+
+    store, user = OperationsStore(tmp_path / "mismatch-fee.db"), scope()
+    provider = store.save_provider(user, provider_document("https://cloud.example/v1") | {"max_retries": 0})
+    price = _fixture_price(provider["provider_id"])
+    gateway = ModelGateway(
+        transports={ProviderKind.OPENAI_COMPATIBLE: httpx.MockTransport(handle)},
+        price_versions={(provider["provider_id"], "fixture"): price},
+    )
+    quote = gateway.reservation_estimate(store.config(provider), _budget_request("quote"))
+    _configure_cloud_route(store, user, provider, budget={
+        "mode": "strict", "amount": format(quote.amount, "f"), "currency": "USD",
+    })
+    with pytest.raises(ProviderError):
+        await ModelOperations(store, gateway).generate(user, _budget_request("currency-mismatch"))
+    row = store.list_attempts_page(user)["items"][0]
+
+    mismatched = store.reconcile_attempt(user, row["attempt_id"], billed=True, amount="0.50", currency="EUR")
+    assert mismatched["reservation_state"] == "unknown"
+    assert mismatched["reconciliation_required"] is True
+    assert Decimal(store.budget_usage(user)["reserved"]) == quote.amount
+
+    settled = store.reconcile_attempt(user, row["attempt_id"], billed=True, amount="0.04", currency="USD")
+    assert settled["reservation_state"] == "settled"
+    assert Decimal(store.budget_usage(user)["spent"]) == Decimal("0.04")
+    assert Decimal(store.budget_usage(user)["reserved"]) == 0
+
+
+@pytest.mark.asyncio
+async def test_replayed_stable_request_id_keeps_both_physical_attempts(tmp_path):
+    sent = []
+
+    def handle(request):
+        sent.append(request.url.host)
+        return httpx.Response(200, json={
+            "id": f"replay-{len(sent)}", "model": "fixture",
+            "choices": [{"message": {"content": f"answer-{len(sent)}"}, "finish_reason": "stop"}],
+            "usage": {
+                "prompt_tokens": 9, "completion_tokens": 2, "total_tokens": 11,
+                "prompt_tokens_details": {"cached_tokens": 0},
+            },
+        })
+
+    store, user = OperationsStore(tmp_path / "replayed-call.db"), scope()
+    provider = store.save_provider(user, provider_document("https://cloud.example/v1") | {"max_retries": 0})
+    price = _fixture_price(provider["provider_id"])
+    _configure_cloud_route(store, user, provider)
+    gateway = ModelGateway(
+        transports={ProviderKind.OPENAI_COMPATIBLE: httpx.MockTransport(handle)},
+        price_versions={(provider["provider_id"], "fixture"): price},
+    )
+    operations = ModelOperations(store, gateway)
+    first = await operations.generate(user, _budget_request("stable-logical-request"))
+    second = await operations.generate(user, _budget_request("stable-logical-request"))
+
+    assert first.normalized_output != second.normalized_output
+    rows = store.list_attempts_page(user)["items"]
+    assert len(rows) == 2
+    assert {row["request_id"] for row in rows} == {"stable-logical-request"}
+    assert {row["attempt_number"] for row in rows} == {1}
+    assert len({row["attempt_id"] for row in rows}) == 2
+    assert len(sent) == 2

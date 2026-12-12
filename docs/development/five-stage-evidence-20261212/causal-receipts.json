@@ -1,0 +1,260 @@
+{
+  "G1-away": [
+    {
+      "link": "recalled_own_or_seen_record",
+      "events": [
+        {
+          "seq": 437,
+          "tick": 518400,
+          "kind": "knowledge_acquired"
+        },
+        {
+          "seq": 486,
+          "tick": 604800,
+          "kind": "open_action_resolved"
+        },
+        {
+          "seq": 489,
+          "tick": 604800,
+          "kind": "knowledge_acquired"
+        }
+      ]
+    },
+    {
+      "link": "reverse_familiarity",
+      "events": [
+        {
+          "seq": 487,
+          "tick": 604800,
+          "kind": "relation_dimension_changed"
+        },
+        {
+          "seq": 488,
+          "tick": 604800,
+          "kind": "relation_dimension_changed"
+        }
+      ]
+    }
+  ],
+  "G2-away": [
+    {
+      "link": "recalled_own_or_seen_record",
+      "events": [
+        {
+          "seq": 208,
+          "tick": 88200,
+          "kind": "knowledge_acquired"
+        },
+        {
+          "seq": 261,
+          "tick": 174600,
+          "kind": "open_action_resolved"
+        },
+        {
+          "seq": 262,
+          "tick": 174600,
+          "kind": "knowledge_acquired"
+        }
+      ]
+    },
+    {
+      "link": "recalled_own_or_seen_record",
+      "events": [
+        {
+          "seq": 434,
+          "tick": 518400,
+          "kind": "knowledge_acquired"
+        },
+        {
+          "seq": 483,
+          "tick": 604800,
+          "kind": "open_action_resolved"
+        },
+        {
+          "seq": 485,
+          "tick": 604800,
+          "kind": "knowledge_acquired"
+        }
+      ]
+    },
+    {
+      "link": "recalled_own_or_seen_record",
+      "events": [
+        {
+          "seq": 300,
+          "tick": 259200,
+          "kind": "knowledge_acquired"
+        },
+        {
+          "seq": 332,
+          "tick": 345600,
+          "kind": "open_action_resolved"
+        },
+        {
+          "seq": 333,
+          "tick": 345600,
+          "kind": "knowledge_acquired"
+        }
+      ]
+    },
+    {
+      "link": "speaker_partial_observation",
+      "events": [
+        {
+          "seq": 302,
+          "tick": 259200,
+          "kind": "open_action_resolved"
+        },
+        {
+          "seq": 303,
+          "tick": 259200,
+          "kind": "knowledge_acquired"
+        },
+        {
+          "seq": 304,
+          "tick": 259200,
+          "kind": "scheduled_event_completed"
+        }
+      ]
+    },
+    {
+      "link": "ensemble_experience",
+      "events": [
+        {
+          "seq": 261,
+          "tick": 174600,
+          "kind": "open_action_resolved"
+        },
+        {
+          "seq": 262,
+          "tick": 174600,
+          "kind": "knowledge_acquired"
+        },
+        {
+          "seq": 263,
+          "tick": 174600,
+          "kind": "knowledge_acquired"
+        },
+        {
+          "seq": 264,
+          "tick": 174600,
+          "kind": "knowledge_acquired"
+        }
+      ]
+    }
+  ],
+  "M1-away": [
+    {
+      "link": "request_answer",
+      "events": [
+        {
+          "seq": 399,
+          "tick": 306000,
+          "kind": "social_request_changed"
+        },
+        {
+          "seq": 432,
+          "tick": 309600,
+          "kind": "social_request_changed"
+        }
+      ]
+    },
+    {
+      "link": "request_answer",
+      "events": [
+        {
+          "seq": 371,
+          "tick": 295202,
+          "kind": "social_request_changed"
+        },
+        {
+          "seq": 414,
+          "tick": 309600,
+          "kind": "social_request_changed"
+        }
+      ]
+    },
+    {
+      "link": "gift_delivered",
+      "events": [
+        {
+          "seq": 421,
+          "tick": 309600,
+          "kind": "private_gift_changed"
+        },
+        {
+          "seq": 438,
+          "tick": 309600,
+          "kind": "private_gift_changed"
+        },
+        {
+          "seq": 439,
+          "tick": 309600,
+          "kind": "goal_updated"
+        }
+      ]
+    },
+    {
+      "link": "requester_decides",
+      "events": [
+        {
+          "seq": 398,
+          "tick": 306000,
+          "kind": "knowledge_acquired"
+        },
+        {
+          "seq": 405,
+          "tick": 309600,
+          "kind": "npc_plan_created"
+        },
+        {
+          "seq": 421,
+          "tick": 309600,
+          "kind": "private_gift_changed"
+        },
+        {
+          "seq": 428,
+          "tick": 309600,
+          "kind": "npc_plan_created"
+        },
+        {
+          "seq": 438,
+          "tick": 309600,
+          "kind": "private_gift_changed"
+        }
+      ]
+    }
+  ],
+  "M1-stay": [
+    {
+      "link": "institution_plan_training",
+      "events": [
+        {
+          "seq": 162,
+          "tick": 172800,
+          "kind": "organization_strategy_review_resolved"
+        },
+        {
+          "seq": 165,
+          "tick": 172802,
+          "kind": "npc_plan_created"
+        },
+        {
+          "seq": 170,
+          "tick": 172802,
+          "kind": "npc_plan_revised"
+        },
+        {
+          "seq": 179,
+          "tick": 176402,
+          "kind": "component_replaced"
+        },
+        {
+          "seq": 181,
+          "tick": 176402,
+          "kind": "npc_plan_revised"
+        }
+      ]
+    }
+  ]
+}

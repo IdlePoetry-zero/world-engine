@@ -389,6 +389,40 @@ async def test_local_only_policy_rejects_remote_provider_before_sending():
     assert error.value.call_trace.attempts == ()
 
 
+def test_reservation_estimate_uses_highest_same_provider_same_currency_alias_rates():
+    from world_engine.adapters.models.contracts import GenerationProfile
+
+    provider = ProviderConfig("prices", ProviderKind.OPENAI_COMPATIBLE, "https://prices.example/v1", default_model="requested")
+    effective = datetime(2026, 11, 1, tzinfo=timezone.utc)
+
+    def price(model, currency, input_rate, cached_rate, output_rate):
+        return PriceVersion(
+            provider_id="prices", model_id=model, currency=currency,
+            source_url=f"https://prices.example/{model}", effective_from=effective,
+            input_per_million=Decimal(input_rate),
+            cached_input_per_million=Decimal(cached_rate),
+            output_per_million=Decimal(output_rate),
+        )
+
+    gateway = ModelGateway(price_versions={
+        ("prices", "requested"): price("requested", "USD", "1", "2", "3"),
+        ("prices", "resolved-alias"): price("resolved-alias", "USD", "4", "8", "10"),
+        ("prices", "other-currency"): price("other-currency", "EUR", "1000", "1000", "1000"),
+        ("another-provider", "expensive"): price("expensive", "USD", "1000", "1000", "1000"),
+    })
+
+    quote = gateway.reservation_estimate(
+        provider,
+        _text_request(profile=GenerationProfile(max_output_tokens=5)),
+        at=datetime(2026, 12, 1, tzinfo=timezone.utc),
+    )
+
+    assert quote.state is CostState.ESTIMATED
+    assert quote.currency == "USD"
+    assert quote.components["input_rate_ceiling"] == Decimal("8")
+    assert quote.components["output_rate_ceiling"] == Decimal("10")
+    assert quote.components["price_cards_considered"] == Decimal("2")
+
 def test_usage_and_cost_keep_unknown_separate_from_estimated():
     unknown = estimate_cost(ProviderUsage(), None)
     assert unknown.state is CostState.UNKNOWN
@@ -746,3 +780,35 @@ async def test_unresolved_schema_ref_is_a_traced_preflight_failure():
     assert error.value.call_trace.attempts == ()
     assert error.value.call_trace.end_reason == "preflight_rejected"
 
+
+
+@pytest.mark.asyncio
+async def test_deepseek_stream_retry_clears_transient_error_and_records_both_attempts():
+    calls = 0
+    stream_body = (
+        'data: {"id":"retry-stream","model":"deepseek-flash","choices":[{"delta":{"content":"Recovered"},"finish_reason":null}]}\n\n'
+        'data: {"id":"retry-stream","model":"deepseek-flash","choices":[{"delta":{},"finish_reason":"stop"}],"usage":{"prompt_tokens":8,"completion_tokens":1,"total_tokens":9}}\n\n'
+        'data: [DONE]\n\n'
+    )
+
+    async def handler(request: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        if calls == 1:
+            return httpx.Response(503, json={"error": "temporarily unavailable"})
+        return httpx.Response(200, text=stream_body, headers={"content-type": "text/event-stream"})
+
+    gateway = ModelGateway(
+        secret_resolver=EnvironmentSecretResolver({"TEST_DEEPSEEK_KEY"}, environ={"TEST_DEEPSEEK_KEY": "fake"}),
+        transports={ProviderKind.DEEPSEEK: httpx.MockTransport(handler)},
+        sleeper=lambda _: None,
+    )
+    events = [event async for event in gateway.stream(_deepseek_config(max_retries=1), _text_request())]
+
+    assert calls == 2
+    assert events[-1].kind is StreamEventKind.COMPLETED
+    assert events[-1].result.normalized_output == "Recovered"
+    attempts = events[-1].result.call_trace.attempts
+    assert [attempt.attempt_number for attempt in attempts] == [1, 2]
+    assert attempts[0].status_code == 503
+    assert attempts[1].outcome == "stream_completed"

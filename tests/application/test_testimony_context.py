@@ -4,6 +4,8 @@ from world_engine.application.testimony_context import asks_open_personal_histor
 def test_broad_recent_activity_question_is_recognized_as_personal_history():
     question = "这几天你自己忙了些什么事？"
     assert asks_open_personal_history(question)
+    assert asks_open_personal_history("阿林，你这几天做了些什么？")
+    assert asks_open_personal_history("您这周干过什么呢？")
 
     from world_engine.application.npc_autobiography import is_npc_autobiographical_question
 

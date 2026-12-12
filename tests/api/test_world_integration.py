@@ -861,7 +861,12 @@ def test_world_library_returns_active_header_without_materializing_world_state(s
     response = client.get("/api/v1/worlds")
 
     assert response.status_code == 200
-    assert response.json() == {"items": [expected]}
+    from datetime import datetime
+
+    [entry] = response.json()["items"]
+    assert entry.pop("active_branch_label") == "main"
+    assert datetime.fromisoformat(entry.pop("last_updated_at")).tzinfo is not None
+    assert entry == expected
 
 
 def test_player_projection_and_explicit_author_view(service):

@@ -73,14 +73,19 @@ class TrainingHandlers:
             prior_ticks, total_ticks = trained_at_tick - duration - start, trained_at_tick - start
             if not 0 <= prior_ticks < total_ticks <= end - start:
                 return self._rejected(context, "training_window_invalid", "Training must stay within its authorized interval.")
-            earned = total_ticks // 300
-            if trained_at_tick == end:
-                earned = max(1, earned)
-            experience_gained = earned - prior_ticks // 300
-        elif context.continuous_training:
-            experience_gained = (current.trained_ticks + duration) // 300 - current.trained_ticks // 300
-        else:
-            experience_gained = max(1, duration // 300)
+        # Scheduling boundaries, save/resume and independent chat commands
+        # share one per-skill clock. A short completed first lesson earns an
+        # advance against the first unit, not another point on each submit.
+        total = current.trained_ticks + duration
+        complete_lesson = (
+            trained_at_tick == context.explicit_training_window[1]
+            if context.explicit_training_window is not None else not context.continuous_training
+        )
+        advance = total < 300 and (current.first_point_advanced or complete_lesson)
+        experience_gained = (
+            total // 300 + int(advance) - current.trained_ticks // 300
+            - int(current.first_point_advanced and current.trained_ticks < 300)
+        )
         with localcontext() as decimal_context:
             decimal_context.prec = 50
             level = min(Decimal("100"), current.level + Decimal(experience_gained) / Decimal("100"))
@@ -88,7 +93,8 @@ class TrainingHandlers:
             update={
                 "level": level,
                 "experience": current.experience + experience_gained,
-                "trained_ticks": current.trained_ticks + duration,
+                "trained_ticks": total,
+                "first_point_advanced": advance,
                 "last_practiced_tick": trained_at_tick,
                 "revision": current.revision + 1,
             }

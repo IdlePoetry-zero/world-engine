@@ -430,7 +430,24 @@ def create_app(
                 committed_version = job.payload.get("initial_state_version")
             if type(committed_version) is int and 0 <= committed_version <= 2**63 - 1:
                 view["committed_state_version"] = str(committed_version)
-            raw_progress = result.get("simulation_progress") or job.payload.get("simulation_progress")
+            from world_engine.domain.travel_journeys import needs_fresh_departure
+
+            if getattr(job.status, "value", job.status) == "paused" and needs_fresh_departure(plan, reason_code):
+                view["travel_replan_required"] = True
+            measured = job.payload.get("window_timings")
+            if isinstance(measured, dict) and all(
+                type(measured.get(k)) is int and 0 <= measured[k] <= 2**63 - 1
+                for k in ("windows", "events", "read_ns", "prepare_ns", "resolve_ns", "commit_ns")
+            ):
+                view["window_timings"] = {
+                    "windows": measured["windows"], "events": measured["events"],
+                    **{k + "_ms": round(measured[k + "_ns"] / 1_000_000, 3)
+                       for k in ("read", "prepare", "resolve", "commit")},
+                }
+            current = job.payload.get("simulation_progress")
+            # A resumed worker must not inherit the previous attempt's authorization prompt.
+            raw_progress = (current if getattr(job.status, "value", job.status) in ("running", "queued")
+                            else result.get("simulation_progress") or current)
             if isinstance(raw_progress, dict):
                 try:
                     view["simulation_progress"] = SimulationJobProgress.model_validate(
@@ -924,7 +941,9 @@ def create_app(
         async def confirm_world_restore(
             request: Request, preview_id: Annotated[str, Header(pattern=r"^[a-f0-9]{64}$")],
             target_ruleset_version: Annotated[str | None, Header(max_length=40)] = None,
+            restore_copy_id: Annotated[UUID | None, Header()] = None,
         ):
+            copy_options = {"copy_id": restore_copy_id} if restore_copy_id is not None else {}
             with await read_restore_archive(request) as verified:
                 if target_ruleset_version is not None:
                     if restore_ruleset_copy is None:
@@ -933,8 +952,8 @@ def create_app(
                 if not hmac.compare_digest(preview_id, restore_preview_id(verified, target_ruleset_version)):
                     raise ApplicationFailure("RESTORE_PREVIEW_MISMATCH", "归档与当前预览不符，请重新预览。")
                 if target_ruleset_version is not None:
-                    return await run_in_threadpool(restore_ruleset_copy, scope(request), verified, upgrade)
-                return await run_in_threadpool(restore_copy, scope(request), verified)
+                    return await run_in_threadpool(restore_ruleset_copy, scope(request), verified, upgrade, **copy_options)
+                return await run_in_threadpool(restore_copy, scope(request), verified, **copy_options)
 
     if operations is not None:
         from .operations import operations_router

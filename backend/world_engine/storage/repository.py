@@ -172,6 +172,7 @@ from .domain_batch_validation import (
     validate_replay_relationship_batches,
 )
 from .event_rows import append_event_row, read_event_payload
+from .commit_rows import OUTBOX_STORAGE_KEY, OUTBOX_STORAGE_KIND, append_commit_rows
 from .models import (
     ActorControlRow,
     Base,
@@ -181,7 +182,6 @@ from .models import (
     EventPayloadRow,
     EventRow,
     JobRow,
-    LedgerPostingRow,
     MAX_WORLD_PACK_ARCHIVE_BYTES,
     MembershipRow,
     OutboxRow,
@@ -379,12 +379,18 @@ class WorldHead(NamedTuple):
     world: WorldRecord
     current_tick: int
     state_version: int
+    active_branch_label: str
+    last_updated_at: datetime
+
+
 MAX_SHIPMENT_RELIEF_HISTORY = 40
 MUTATING_ROLES = {MembershipRole.OWNER, MembershipRole.EDITOR, MembershipRole.PLAYER}
 AUTHOR_ROLES = {MembershipRole.OWNER, MembershipRole.EDITOR}
 MEDIA_JOB_TYPE = "media.generate"
 _MUTABLE_SIMULATION_JOB_PAYLOAD_KEYS = frozenset({
     "simulation_progress",
+    "pending_window_finish",
+    "window_timings",
     "living_npc_beat_run_baseline",
     "living_npc_prefetch_budget_remaining",
     "living_npc_prefetch_calls_used",
@@ -406,8 +412,7 @@ class MediaJobClaim(NamedTuple):
     lease: JobLease
 EVENT_STORAGE_KEY = "events_storage"
 EVENT_STORAGE_KIND = "world_event_rows"
-OUTBOX_STORAGE_KEY = "payload_storage"
-OUTBOX_STORAGE_KIND = "world_event_record"
+
 SIMULATION_NPC_REFLECTION_COMMAND = "simulation.npc_reflection"
 NPC_REFLECTION_MODES = frozenset({
     "salient_events",
@@ -980,7 +985,8 @@ class WorldRepository:
         """List visible worlds and active-head counters without loading state JSON."""
         with self._transaction() as session:
             rows = session.execute(
-                select(WorldRow, BranchRow.current_tick, BranchRow.state_version)
+                select(WorldRow, BranchRow.current_tick, BranchRow.state_version, BranchRow.name,
+                       func.coalesce(EventRow.committed_at, BranchRow.created_at))
                 .join(
                     MembershipRow,
                     and_(
@@ -995,6 +1001,11 @@ class WorldRepository:
                         BranchRow.branch_id == WorldRow.active_branch_id,
                     ),
                 )
+                .outerjoin(EventRow, and_(
+                    EventRow.branch_id == BranchRow.branch_id,
+                    EventRow.sequence == BranchRow.head_seq,
+                    EventRow.world_id == WorldRow.world_id,
+                ))
                 .where(
                     WorldRow.tenant_id == scope.tenant_id,
                     MembershipRow.tenant_id == scope.tenant_id,
@@ -1003,12 +1014,13 @@ class WorldRepository:
                 .order_by(WorldRow.created_at, WorldRow.world_id)
             ).all()
             heads = []
-            for world, current_tick, state_version in rows:
+            for world, current_tick, state_version, label, updated_at in rows:
                 if current_tick is None or state_version is None:
                     # Match read_world's behavior for a missing/wrong-world active branch.
                     raise NotFound("Branch does not exist in this world.")
                 heads.append(WorldHead(
                     self._world_record(world), int(current_tick), int(state_version),
+                    label, normalize_datetime(updated_at),
                 ))
             return heads
 
@@ -1789,7 +1801,7 @@ class WorldRepository:
             job.updated_at = utc_now()
             return "pending"
 
-    def update_job_progress(self, lease, progress):
+    def update_job_progress(self, lease, progress, *, timings=None):
         """Persist typed public simulation progress under the active worker lease."""
 
         from world_engine.simulation.contracts import SimulationJobProgress
@@ -1801,8 +1813,18 @@ class WorldRepository:
                 raise InvalidLease("Progress updates require a simulation job.")
             if job.status != JobStatus.RUNNING.value:
                 raise InvalidLease("Progress can only be updated while the simulation job is running.")
+            payload = dict(job.payload_json)
+            if timings is not None:
+                keys = ("windows", "events", "read_ns", "prepare_ns", "resolve_ns", "commit_ns")
+                previous = payload.get("window_timings")
+                if not isinstance(previous, dict):
+                    previous = {}
+                payload["window_timings"] = {
+                    k: timings[k] + (previous[k] if type(previous.get(k)) is int and previous[k] >= 0 else 0)
+                    for k in keys
+                }
             job.payload_json = {
-                **job.payload_json,
+                **payload,
                 "simulation_progress": parsed.model_dump(mode="json"),
             }
             job.updated_at = utc_now()
@@ -2901,6 +2923,7 @@ class WorldRepository:
         itinerary_transit_projection_receipt: object | None = None,
         capture_player_history_candidate: bool = False,
         capture_npc_reflection: bool = False,
+        window_finish: Mapping[str, Any] | None = None,
         _template_fork: _TemplateFork | None = None,
     ) -> CommitResult:
         """Atomically append typed events, update projection, ledger, command, and outbox."""
@@ -3958,8 +3981,22 @@ class WorldRepository:
                         decision = leased_job.payload_json.get("pending_decision")
                         leased_job.payload_json = {
                             key: value for key, value in leased_job.payload_json.items()
-                            if key != "pending_decision"
+                            if key not in {"pending_decision", "pending_window_finish"}
                         } | {"committed_state_version": version_after}
+                        # A writer may lose its lease between committing a terminal
+                        # window and publishing its result. Store the exact receipt
+                        # in this transaction, fenced by job, command and branch head.
+                        if window_finish is not None and queued_npc_reflection is None:
+                            if (command.correlation_id != leased_job.job_id
+                                    or window_finish["result"]["next_tick"] != next_state_tick):
+                                raise InvalidLease("Window finish does not identify this checkpoint.")
+                            leased_job.payload_json = {
+                                **leased_job.payload_json,
+                                "pending_window_finish": {
+                                    **window_finish, "command_id": str(command.command_id),
+                                    "version": version_after,
+                                },
+                            }
                         if decision is not None:
                             leased_job.payload_json = {**leased_job.payload_json, "last_decision": decision}
                         if waypoint_choice is not None and waypoint_choice.record.choice == "stop":
@@ -4133,58 +4170,11 @@ class WorldRepository:
                         next_state_tick,
                     )
 
-                for event, record, event_postings in zip(
-                    typed_events, event_records, event_postings_by_event, strict=True,
-                ):
-                    append_event_row(session,
-                        EventRow(
-                            branch_id=branch_id,
-                            sequence=record.sequence,
-                            event_id=record.event_id,
-                            world_id=world_id,
-                            tick=record.tick,
-                            event_type=record.type,
-                            command_id=record.command_id,
-                            actor_id=record.actor_id,
-                            causation_json=[str(item) for item in record.causation_ids],
-                            correlation_id=record.correlation_id,
-                            ruleset_version=record.ruleset_version,
-                            payload_json=record.payload,
-                            visibility_json=record.visibility,
-                            state_version_after=record.state_version_after,
-                            commit_boundary=record.commit_boundary,
-                            committed_at=now,
-                        )
-                    )
-                    for posting_index, posting in enumerate(event_postings):
-                        session.add(
-                            LedgerPostingRow(
-                                posting_id=uuid4(),
-                                event_id=event.event_id,
-                                posting_index=posting_index,
-                                account_id=posting.account_id,
-                                resource_id=posting.resource_id,
-                                delta=format(posting.delta, "f"),
-                                created_at=now,
-                            )
-                        )
-                    session.add(
-                        OutboxRow(
-                            outbox_id=uuid4(),
-                            event_id=record.event_id,
-                            world_id=world_id,
-                            branch_id=branch_id,
-                            topic=record.type,
-                            payload_json={OUTBOX_STORAGE_KEY: {
-                                "kind": OUTBOX_STORAGE_KIND,
-                                "version": 1,
-                                "event_id": str(record.event_id),
-                            }},
-                            attempts=0,
-                            created_at=now,
-                            published_at=None,
-                        )
-                    )
+                append_commit_rows(
+                    session, world_id=world_id, branch_id=branch_id, now=now, typed_events=typed_events,
+                    event_records=event_records, event_postings_by_event=event_postings_by_event,
+                    append_event_row=append_event_row,
+                )
 
                 commit_result = CommitResult(
                     command_id=command.command_id,
@@ -5071,6 +5061,8 @@ class WorldRepository:
             if job is None or current is None or job.status != JobStatus.RUNNING.value:
                 raise InvalidLease("The job is no longer running under this lease.")
             job.status = status.value
+            if "pending_window_finish" in job.payload_json:
+                job.payload_json = {k: v for k, v in job.payload_json.items() if k != "pending_window_finish"}
             if status is JobStatus.PAUSED and (result or {}).get("reason_code") == "waypoint_opportunity_stale":
                 job.payload_json = {key: value for key, value in job.payload_json.items() if key != "pending_decision"}
             if status is JobStatus.PAUSED and (result or {}).get("reason_code") == "known_commitment_interrupt":
@@ -5481,6 +5473,12 @@ class WorldRepository:
         if plan.get("travel_itinerary") is not None:
             self._resume_itinerary_from_current_checkpoint(session, branch, job, now)
             return
+        from world_engine.domain.travel_journeys import needs_fresh_departure
+
+        result = job.result_json or {}
+        reason = (result.get("interruption") or {}).get("reason_code") or result.get("reason_code")
+        if needs_fresh_departure(plan, reason):
+            raise Conflict("这次行程已经中断或超出原定时间，请核对位置和身体状况，结束旧行程再重新选路。")
         job_tick = job.committed_through_tick
         if committed_version is None or job_tick is None:
             return

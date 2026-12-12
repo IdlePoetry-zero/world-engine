@@ -216,6 +216,28 @@ async def test_hypothetical_query_never_changes_world_and_retry_does_not_call_mo
 
 
 @pytest.mark.asyncio
+async def test_observe_scene_reports_projected_changes_without_inventing_a_cause(setup_conversation, monkeypatch):
+    identity, _, service, prototype, calls = setup_conversation
+    original = service.worlds.player_projection_for_view
+
+    def changed(*args):
+        projection = original(*args)
+        projection["scene_continuity"] = {"scene_comparison": {
+            "changes": [{"id": "public", "name": "公告栏", "description": "少了一张告示。"}],
+            "evidence_ids": ["visit"],
+        }}
+        return projection
+
+    monkeypatch.setattr(service.worlds, "player_projection_for_view", changed)
+    request = prototype.model_copy(update={"mode": "ask_gm", "scene_observation": True, "text": "观察"})
+    result = await service.send(identity, request)
+    assert not result["world_effect"] and not calls
+    assert "公告栏 · 少了一张告示。" in result["content"]
+    assert {"visit", "public"} <= set(result["references"])
+    assert "HIDDEN_CONSPIRACY" not in result["content"]
+
+
+@pytest.mark.asyncio
 async def test_scene_observation_and_selected_case_bypass_model_and_remain_idempotent(setup_conversation):
     identity, repository, service, prototype, captured = setup_conversation
     opening = ContentCatalog().build_world("modern_city", "Structured opening", "Traveler", seed=7)

@@ -9,6 +9,9 @@ import binascii
 from dataclasses import replace
 import ipaddress
 import json
+import re
+from datetime import timedelta
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 import sqlite3
 from time import perf_counter
@@ -17,7 +20,8 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from world_engine.adapters.models.contracts import (
-    CallTrace, DataPolicy, FinishReason, ModelRequest, ProviderConfig, ProviderKind, ProviderUsage, RoleTask, utc_now,
+    AttemptRecord, CallTrace, CostRecord, CostState, DataPolicy, FinishReason, ModelRequest, ProviderConfig,
+    ProviderKind, ProviderUsage, RoleTask, UsageSource, to_jsonable, utc_now,
 )
 from world_engine.adapters.models.errors import ProviderError, ProviderErrorCode, TransportFailureKind
 from world_engine.domain.errors import Conflict, NotFound
@@ -36,6 +40,14 @@ _NPC_REFLECTION_SCHEMA_REFS = frozenset({
 })
 
 
+
+def _replace_trace(trace: Any, **updates: Any):
+    """Enrich native traces while tolerating gateway test doubles and adapters."""
+    declared = getattr(type(trace), "__dataclass_fields__", None)
+    if declared is not None:
+        updates = {name: value for name, value in updates.items() if name in declared}
+    return replace(trace, **updates) if updates else trace
+
 class OperationsStore:
     """Versioned operations and player discussions; no provider credentials.
 
@@ -52,7 +64,7 @@ class OperationsStore:
         with self.connect() as db:
             db.execute("BEGIN IMMEDIATE")
             version = db.execute("PRAGMA user_version").fetchone()[0]
-            if version > 4:
+            if version > 7:
                 raise RuntimeError("Operational database requires a newer application")
             if version == 0:
                 for statement in """
@@ -99,6 +111,33 @@ class OperationsStore:
                     CHECK ((claim_id IS NULL) != (text IS NULL))
                 )""")
                 db.execute("PRAGMA user_version = 4")
+            if version < 5:
+                db.execute("""CREATE TABLE model_attempts (
+                    tenant TEXT NOT NULL, principal TEXT NOT NULL, id TEXT NOT NULL,
+                    started_at TEXT NOT NULL, request_id TEXT NOT NULL, status TEXT NOT NULL,
+                    reservation_state TEXT NOT NULL, reserved_amount TEXT, charged_amount TEXT,
+                    currency TEXT, document TEXT NOT NULL,
+                    PRIMARY KEY(tenant, principal, id)
+                )""")
+                db.execute("""CREATE INDEX model_attempts_recent_page
+                    ON model_attempts(tenant, principal, started_at DESC, id DESC)""")
+                db.execute("""CREATE INDEX model_attempts_request
+                    ON model_attempts(tenant, principal, request_id, started_at)""")
+                db.execute("""CREATE TABLE model_attempt_events (
+                    tenant TEXT NOT NULL, principal TEXT NOT NULL, id TEXT NOT NULL,
+                    attempt_id TEXT NOT NULL, created_at TEXT NOT NULL, event_type TEXT NOT NULL,
+                    document TEXT NOT NULL,
+                    PRIMARY KEY(tenant, principal, id)
+                )""")
+                db.execute("""CREATE INDEX model_attempt_events_by_attempt
+                    ON model_attempt_events(tenant, principal, attempt_id, created_at, id)""")
+                db.execute("PRAGMA user_version = 5")
+            if version < 6:
+                db.execute("ALTER TABLE model_attempts ADD COLUMN expires_at TEXT")
+                db.execute("PRAGMA user_version = 6")
+            if version < 7:
+                db.execute("ALTER TABLE model_attempts ADD COLUMN unresolved_blocker INTEGER NOT NULL DEFAULT 0")
+                db.execute("PRAGMA user_version = 7")
             db.execute("CREATE INDEX IF NOT EXISTS calls_recent_page ON calls(tenant, principal, started_at DESC, id DESC)")
 
     @contextmanager
@@ -219,8 +258,50 @@ class OperationsStore:
         row = db.execute(
             "SELECT document FROM preferences WHERE tenant=? AND principal=?", self.identity(scope),
         ).fetchone()
-        defaults = {"speed": "balanced", "depth": "deep", "routes": {}, "local_only": False, "revision": 0}
-        return defaults | json.loads(row[0]) if row else defaults
+        defaults = {
+            "speed": "balanced", "depth": "deep", "routes": {}, "local_only": True,
+            "cloud_allowed": False, "budget": {"mode": "unlimited", "amount": None, "currency": None},
+            "revision": 0,
+        }
+        stored = json.loads(row[0]) if row else {}
+        saved = defaults | stored
+        # Old settings rows did not record user consent. Treat them as local
+        # only until the user explicitly opts in, even when local_only was false.
+        if "cloud_allowed" not in stored:
+            saved["cloud_allowed"] = False
+            saved["local_only"] = True
+        elif "local_only" not in stored:
+            saved["local_only"] = not saved["cloud_allowed"]
+        saved.setdefault("budget", defaults["budget"])
+        saved["budget"] = self._validate_budget(saved["budget"])
+        return saved
+
+    @staticmethod
+    def _validate_budget(budget: Any) -> dict[str, Any]:
+        if not isinstance(budget, dict) or set(budget) - {"mode", "amount", "currency"}:
+            raise ValueError("budget must contain only mode, amount, and currency")
+        mode = budget.get("mode", "unlimited")
+        if mode not in {"unlimited", "strict"}:
+            raise ValueError("budget mode must be unlimited or strict")
+        amount, currency = budget.get("amount"), budget.get("currency")
+        if mode == "unlimited":
+            if amount is not None or currency is not None:
+                raise ValueError("an unlimited budget cannot have an amount or currency")
+            return {"mode": "unlimited", "amount": None, "currency": None}
+        if not isinstance(amount, str) or not re.fullmatch(r"\d+(?:\.\d{1,8})?", amount):
+            raise ValueError("a strict budget requires a plain decimal amount string")
+        try:
+            value = Decimal(amount)
+        except InvalidOperation as error:
+            raise ValueError("budget amount must be a finite nonnegative decimal") from error
+        if not value.is_finite() or value < 0 or value.as_tuple().exponent < -8:
+            raise ValueError("budget amount must be a finite nonnegative decimal with at most eight decimal places")
+        if (
+            not isinstance(currency, str) or len(currency) != 3 or not currency.isascii()
+            or not currency.isalpha() or currency != currency.upper()
+        ):
+            raise ValueError("budget currency must be an uppercase three-letter code")
+        return {"mode": "strict", "amount": format(value, "f"), "currency": currency}
 
     def save_settings(
         self, scope: AccessScope, settings: dict[str, Any], *, expected_revision: int | None = None,
@@ -232,9 +313,28 @@ class OperationsStore:
             revision = current["revision"]
             if expected_revision is not None and revision != expected_revision:
                 raise ApplicationFailure("SETTINGS_STALE", "运行设置已在另一处更改，请刷新后重试。")
-            if protect_local_only and expected_revision is None and current["local_only"] and settings.get("local_only") is False:
-                raise ApplicationFailure("SETTINGS_STALE", "关闭仅本地策略需要最新版本的运行设置。")
-            saved = current | settings | {"revision": revision + 1}
+            if protect_local_only and expected_revision is None:
+                requested_cloud = settings.get("cloud_allowed")
+                requested_local_only = settings.get("local_only")
+                if requested_cloud is None and requested_local_only is not None:
+                    requested_cloud = not requested_local_only
+                enabling_cloud = requested_cloud is True and not current["cloud_allowed"]
+                if enabling_cloud:
+                    raise ApplicationFailure("SETTINGS_STALE", "启用外部模型服务需要最新版本的运行设置。")
+            updates = dict(settings)
+            if "cloud_allowed" in updates:
+                if type(updates["cloud_allowed"]) is not bool:
+                    raise ValueError("cloud_allowed must be a boolean")
+                updates.setdefault("local_only", not updates["cloud_allowed"])
+            elif "local_only" in updates:
+                if type(updates["local_only"]) is not bool:
+                    raise ValueError("local_only must be a boolean")
+                # Legacy clients use the explicit local-only switch as their
+                # cloud consent control. Its write is an explicit user choice.
+                updates["cloud_allowed"] = not updates["local_only"]
+            if "budget" in updates:
+                updates["budget"] = self._validate_budget(updates["budget"])
+            saved = current | updates | {"revision": revision + 1}
             self._validate_routes(db, scope, current["routes"], saved["routes"])
             db.execute(
                 "INSERT INTO preferences VALUES(?,?,?) ON CONFLICT(tenant,principal) DO UPDATE SET document=excluded.document",
@@ -279,11 +379,550 @@ class OperationsStore:
                     raise ValueError("A role route cannot repeat a provider/model target")
                 seen_targets.add(identity)
 
+    @staticmethod
+    def _attempt_document(
+        request: ModelRequest, config: ProviderConfig, attempt_id: str, attempt_number: int,
+        route_reason: str, quote: CostRecord, *, status: str, reservation_state: str,
+    ) -> dict[str, Any]:
+        context = request.trace_context
+        reservation = None
+        if quote.amount is not None and quote.currency:
+            reservation = {
+                "amount": str(quote.amount),
+                "currency": quote.currency,
+                "price_source": quote.source_url,
+                "price_effective_from": quote.price_effective_from.isoformat() if quote.price_effective_from else None,
+            }
+        return {
+            "attempt_id": attempt_id,
+            "request_id": context.request_id,
+            "parent_trace": context.parent_trace,
+            "correlation_id": context.correlation_id,
+            "world_id": context.world_id,
+            "branch_id": context.branch_id,
+            "job_id": context.job_id,
+            "role_task": request.role_task.value,
+            "provider_id": config.provider_id,
+            "provider_kind": config.kind.value,
+            "is_local_endpoint": config.is_local_endpoint,
+            "requested_model": request.model or config.default_model or "unknown",
+            "attempt_number": attempt_number,
+            "route_reason": route_reason,
+            "started_at": utc_now().isoformat(),
+            "ended_at": None,
+            "elapsed_seconds": None,
+            "status": status,
+            "possibly_billed": None,
+            "usage": to_jsonable(ProviderUsage()),
+            "cost": quote.to_public_dict() if quote.state is not CostState.UNKNOWN else CostRecord().to_public_dict(),
+            "reservation": reservation,
+            "reservation_state": reservation_state,
+            "error_code": None,
+            "status_code": None,
+            "provider_request_id": None,
+            "retryable": False,
+            "transport_failure_kind": None,
+        }
+
+    def _append_attempt_event(
+        self, db: sqlite3.Connection, scope: AccessScope, attempt_id: str,
+        event_type: str, document: dict[str, Any],
+    ) -> None:
+        db.execute(
+            "INSERT INTO model_attempt_events VALUES(?,?,?,?,?,?,?)",
+            (*self.identity(scope), str(uuid4()), attempt_id, utc_now().isoformat(), event_type,
+             json.dumps(document, ensure_ascii=False, allow_nan=False)),
+        )
+
+    def _budget_totals(
+        self, db: sqlite3.Connection, scope: AccessScope, currency: str,
+    ) -> tuple[Decimal, Decimal]:
+        spent = Decimal("0")
+        reserved = Decimal("0")
+        rows = db.execute(
+            "SELECT reservation_state,reserved_amount,charged_amount FROM model_attempts "
+            "WHERE tenant=? AND principal=? AND currency=?",
+            (*self.identity(scope), currency),
+        )
+        for state, reserved_amount, charged_amount in rows:
+            if state == "settled" and charged_amount is not None:
+                spent += Decimal(charged_amount)
+            elif state in {"held", "unknown"} and reserved_amount is not None:
+                reserved += Decimal(reserved_amount)
+        return spent, reserved
+
+    def _unpriced_unknown_count(self, db: sqlite3.Connection, scope: AccessScope) -> int:
+        row = db.execute(
+            "SELECT COUNT(*) FROM model_attempts WHERE tenant=? AND principal=? "
+            "AND reservation_state='unknown' AND (reserved_amount IS NULL OR unresolved_blocker=1)",
+            self.identity(scope),
+        ).fetchone()
+        return int(row[0])
+
+    def _unresolved_other_currency_count(self, db: sqlite3.Connection, scope: AccessScope, currency: str) -> int:
+        row = db.execute(
+            "SELECT COUNT(*) FROM model_attempts WHERE tenant=? AND principal=? "
+            "AND reservation_state IN ('held','unknown') AND currency IS NOT NULL AND currency<>?",
+            (*self.identity(scope), currency),
+        ).fetchone()
+        return int(row[0])
+
+    def _expire_pending_attempts(self, db: sqlite3.Connection, scope: AccessScope) -> None:
+        now = utc_now()
+        rows = db.execute(
+            "SELECT id,document FROM model_attempts "
+            "WHERE tenant=? AND principal=? AND status='reserved' AND expires_at IS NOT NULL AND expires_at<=?",
+            (*self.identity(scope), now.isoformat()),
+        ).fetchall()
+        for row in rows:
+            document = json.loads(row["document"])
+            document["status"] = "unknown"
+            document["reservation_state"] = "unknown"
+            document["possibly_billed"] = True
+            document["ended_at"] = now.isoformat()
+            document["error_code"] = "worker_interrupted"
+            document["reconciliation_required"] = True
+            document["reservation_reconciliation_required"] = True
+            db.execute(
+                "UPDATE model_attempts SET status='unknown',reservation_state='unknown',document=?,unresolved_blocker=1 "
+                "WHERE tenant=? AND principal=? AND id=?",
+                (json.dumps(document, ensure_ascii=False, allow_nan=False), *self.identity(scope), row["id"]),
+            )
+            self._append_attempt_event(db, scope, row["id"], "expired_unknown", document)
+
+    def reserve_attempt(
+        self, scope: AccessScope, config: ProviderConfig, request: ModelRequest, *,
+        attempt_id: str, attempt_number: int, route_reason: str, quote: CostRecord,
+    ) -> None:
+        identity = self.identity(scope)
+        blocked: tuple[str, str] | None = None
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._expire_pending_attempts(db, scope)
+            settings = self._read_settings(db, scope)
+            if not config.is_local_endpoint and (
+                not settings["cloud_allowed"] or settings["local_only"]
+                or request.data_policy is DataPolicy.LOCAL_ONLY
+            ):
+                blocked = (
+                    "MODEL_CLOUD_PERMISSION_REQUIRED",
+                    "允许外部模型服务后才能发送此请求；当前请求尚未发送。",
+                )
+                reservation_state = "none"
+            else:
+                budget = settings["budget"]
+                reservation_state = "none"
+                if not config.is_local_endpoint and budget["mode"] == "strict":
+                    amount = quote.amount
+                    currency = quote.currency
+                    if self._unpriced_unknown_count(db, scope):
+                        blocked = (
+                            "MODEL_BUDGET_UNRECONCILED",
+                            "存在待核销、定价未知或超出预留的模型尝试；处理后才能继续严格预算请求。",
+                        )
+                    elif quote.state is CostState.UNKNOWN or amount is None or currency is None:
+                        blocked = (
+                            "MODEL_BUDGET_UNPRICEABLE",
+                            "严格预算无法估价此模型请求；请求尚未发送。",
+                        )
+                    elif currency != budget["currency"]:
+                        blocked = (
+                            "MODEL_BUDGET_CURRENCY_MISMATCH",
+                            "当前模型价格币种与严格预算币种不同；请求尚未发送。",
+                        )
+                    elif self._unresolved_other_currency_count(db, scope, budget["currency"]):
+                        blocked = (
+                            "MODEL_BUDGET_CURRENCY_UNRECONCILED",
+                            "存在其他币种的待核销模型尝试；处理后才能继续严格预算请求。",
+                        )
+                    else:
+                        spent, reserved = self._budget_totals(db, scope, currency)
+                        if spent + reserved + amount > Decimal(budget["amount"]):
+                            blocked = (
+                                "MODEL_BUDGET_EXCEEDED",
+                                "当前模型请求超过剩余严格预算；请求尚未发送。",
+                            )
+                        else:
+                            reservation_state = "held"
+                elif not config.is_local_endpoint:
+                    # Unlimited mode does not block sends, but retain a price
+                    # ceiling so later strict mode can account for unresolved
+                    # outcomes and historical spend.
+                    reservation_state = (
+                        "held" if quote.amount is not None and quote.currency is not None
+                        and quote.state is not CostState.UNKNOWN else "unknown"
+                    )
+
+            status = "not_sent" if blocked else "reserved"
+            document = self._attempt_document(
+                request, config, attempt_id, attempt_number, route_reason, quote,
+                status=status, reservation_state=reservation_state,
+            )
+            reservation = document["reservation"]
+            reserved_amount = reservation["amount"] if reservation_state == "held" and reservation else None
+            currency = reservation["currency"] if reservation_state == "held" and reservation else None
+            expires_at = (utc_now() + timedelta(
+                seconds=request.timeout_policy.deadline_seconds + 120,
+            )).isoformat()
+            document["expires_at"] = expires_at
+            if blocked:
+                document["possibly_billed"] = False
+                document["blocked_reason"] = blocked[0]
+            db.execute(
+                """INSERT INTO model_attempts
+                   (tenant,principal,id,started_at,request_id,status,reservation_state,reserved_amount,charged_amount,currency,document,expires_at)
+                   VALUES(?,?,?,?,?,?,?,?,?,?,?,?)""",
+                (*identity, attempt_id, document["started_at"], request.trace_context.request_id,
+                 document["status"], reservation_state, reserved_amount, None, currency,
+                 json.dumps(document, ensure_ascii=False, allow_nan=False), expires_at),
+            )
+            self._append_attempt_event(db, scope, attempt_id, "not_sent" if blocked else "reserved", document)
+        if blocked is not None:
+            code, message = blocked
+            status_code = 403 if code == "MODEL_CLOUD_PERMISSION_REQUIRED" else 402
+            raise ApplicationFailure(code, message, status_code=status_code)
+
+    def _persist_attempt(
+        self, db: sqlite3.Connection, scope: AccessScope, trace: CallTrace, attempt: AttemptRecord,
+    ) -> dict[str, Any]:
+        identity = self.identity(scope)
+        row = db.execute(
+            "SELECT document,reservation_state,reserved_amount,charged_amount,currency,unresolved_blocker FROM model_attempts "
+            "WHERE tenant=? AND principal=? AND id=?",
+            (*identity, attempt.attempt_id),
+        ).fetchone()
+        if row is None:
+            context = {
+                "request_id": trace.request_id,
+                "parent_trace": trace.parent_trace,
+                "correlation_id": trace.correlation_id,
+                "world_id": trace.world_id,
+                "branch_id": trace.branch_id,
+                "job_id": trace.job_id,
+                "role_task": trace.role_task.value,
+                "provider_id": trace.provider_id,
+                "provider_kind": trace.provider_kind.value,
+                "requested_model": trace.requested_model,
+                "attempt_number": attempt.attempt_number,
+                "route_reason": attempt.route_reason,
+                "started_at": attempt.started_at.isoformat(),
+                "ended_at": None,
+                "elapsed_seconds": None,
+                "status": "reserved",
+                "possibly_billed": None,
+                "usage": to_jsonable(ProviderUsage()),
+                "cost": CostRecord().to_public_dict(),
+                "reservation": None,
+                "reservation_state": "none",
+                "error_code": None,
+                "status_code": None,
+                "provider_request_id": None,
+                "retryable": False,
+                "transport_failure_kind": None,
+            }
+            old_reservation_state, reserved_amount, charged_amount, currency = "none", None, None, None
+            old_unresolved_blocker = False
+        else:
+            context = json.loads(row["document"])
+            old_reservation_state = row["reservation_state"]
+            reserved_amount = row["reserved_amount"]
+            charged_amount = row["charged_amount"] if row["reservation_state"] == "settled" else None
+            currency = row["currency"]
+            old_unresolved_blocker = bool(row["unresolved_blocker"])
+
+        if attempt.outcome in {"response_received", "stream_completed"}:
+            status = "completed"
+        elif attempt.possibly_billed is False:
+            status = "not_sent"
+        elif attempt.cost.amount is not None:
+            status = "failed"
+        else:
+            status = "unknown"
+        reservation_state = old_reservation_state
+        unresolved_blocker = old_unresolved_blocker
+        reconciliation_required = bool(context.get("reconciliation_required", old_unresolved_blocker))
+        reservation_overrun = context.get("reservation_overrun")
+        if not context.get("is_local_endpoint", False):
+            if attempt.possibly_billed is False:
+                if old_reservation_state in {"held", "unknown"}:
+                    reservation_state = "released"
+                    reserved_amount = None
+                    currency = None
+                unresolved_blocker = False
+                reconciliation_required = False
+            elif attempt.cost.amount is not None and attempt.cost.state is not CostState.UNKNOWN:
+                has_reservation = (
+                    old_reservation_state in {"held", "unknown"}
+                    and reserved_amount is not None and currency is not None
+                )
+                exceeds_reservation = has_reservation and attempt.cost.currency != currency
+                if has_reservation and not exceeds_reservation:
+                    exceeds_reservation = attempt.cost.amount > Decimal(reserved_amount)
+                if exceeds_reservation:
+                    reservation_state = "unknown"
+                    charged_amount = None
+                    unresolved_blocker = True
+                    reconciliation_required = True
+                    reservation_overrun = reservation_overrun or {
+                        "reason": (
+                            "reported_currency_differs_from_reservation"
+                            if attempt.cost.currency != currency else "estimated_cost_exceeded_reservation"
+                        ),
+                        "reserved_amount": str(reserved_amount),
+                        "reserved_currency": currency,
+                        "estimated_amount": str(attempt.cost.amount),
+                        "estimated_currency": attempt.cost.currency,
+                    }
+                else:
+                    reservation_state = "settled"
+                    charged_amount = str(attempt.cost.amount)
+                    currency = attempt.cost.currency or currency
+                    unresolved_blocker = False
+                    reconciliation_required = False
+            elif old_reservation_state in {"held", "unknown"}:
+                # A timeout or missing price/use data cannot prove that the
+                # provider did not charge. Keep the quote and block strict
+                # sends until this physical attempt is reconciled.
+                reservation_state = "unknown"
+                unresolved_blocker = True
+                reconciliation_required = True
+            else:
+                # An unpriced attempt may later be followed by strict mode.
+                # Do not let it disappear merely because no quote was known.
+                reservation_state = "unknown"
+                quote = context.get("reservation") or {}
+                reserved_amount = quote.get("amount")
+                currency = quote.get("currency")
+                unresolved_blocker = True
+                reconciliation_required = True
+
+        document = context | {
+            "attempt_id": attempt.attempt_id,
+            "request_id": trace.request_id,
+            "parent_trace": trace.parent_trace,
+            "correlation_id": trace.correlation_id,
+            "world_id": trace.world_id,
+            "branch_id": trace.branch_id,
+            "job_id": trace.job_id,
+            "role_task": trace.role_task.value,
+            "provider_id": trace.provider_id,
+            "provider_kind": trace.provider_kind.value,
+            "requested_model": trace.requested_model,
+            "reported_model": attempt.reported_model,
+            "attempt_number": attempt.attempt_number,
+            "route_reason": attempt.route_reason,
+            "started_at": attempt.started_at.isoformat(),
+            "ended_at": attempt.ended_at.isoformat(),
+            "elapsed_seconds": attempt.elapsed_seconds,
+            "status": status,
+            "possibly_billed": attempt.possibly_billed,
+            "usage": to_jsonable(attempt.usage),
+            "cost": attempt.cost.to_public_dict(),
+            "reservation_state": reservation_state,
+            "error_code": attempt.error_code,
+            "status_code": attempt.status_code,
+            "provider_request_id": attempt.provider_request_id,
+            "retryable": attempt.retryable,
+            "transport_failure_kind": attempt.transport_failure_kind.value if attempt.transport_failure_kind else None,
+            "reservation_reconciliation_required": reconciliation_required,
+            "reconciliation_required": reconciliation_required,
+            "reservation_overrun": reservation_overrun,
+        }
+        encoded = json.dumps(document, ensure_ascii=False, allow_nan=False)
+        changed = row is None or row["document"] != encoded
+        db.execute(
+            """INSERT INTO model_attempts
+               (tenant,principal,id,started_at,request_id,status,reservation_state,reserved_amount,charged_amount,currency,document,unresolved_blocker)
+               VALUES(?,?,?,?,?,?,?,?,?,?,?,?)
+               ON CONFLICT(tenant,principal,id) DO UPDATE SET
+                 status=excluded.status,reservation_state=excluded.reservation_state,
+                 reserved_amount=excluded.reserved_amount,charged_amount=excluded.charged_amount,
+                 currency=excluded.currency,document=excluded.document,
+                 unresolved_blocker=excluded.unresolved_blocker""",
+            (*identity, attempt.attempt_id, attempt.started_at.isoformat(), trace.request_id,
+             status, reservation_state, reserved_amount, charged_amount, currency, encoded, int(unresolved_blocker)),
+        )
+        if changed:
+            self._append_attempt_event(db, scope, attempt.attempt_id, "observed", document)
+        return document
+
+    def record_attempt(
+        self, scope: AccessScope, config: ProviderConfig, request: ModelRequest, attempt: AttemptRecord,
+    ) -> dict[str, Any]:
+        trace = CallTrace(
+            request_id=request.trace_context.request_id,
+            parent_trace=request.trace_context.parent_trace,
+            world_id=request.trace_context.world_id,
+            branch_id=request.trace_context.branch_id,
+            job_id=request.trace_context.job_id,
+            role_task=request.role_task,
+            speed_profile=request.profile.speed,
+            depth_profile=request.profile.depth,
+            data_policy=request.data_policy,
+            provider_id=config.provider_id,
+            provider_kind=config.kind,
+            requested_model=request.model or config.default_model or "unknown",
+            reported_model=attempt.reported_model,
+            started_at=attempt.started_at,
+            ended_at=attempt.ended_at,
+            queue_seconds=None,
+            first_token_seconds=None,
+            validation_seconds=None,
+            attempts=(attempt,),
+            finish_reason=None,
+            usage=attempt.usage,
+            cost=attempt.cost,
+            error_code=attempt.error_code,
+            end_reason=attempt.outcome,
+            max_output_tokens=request.profile.max_output_tokens,
+            transport_failure_kind=attempt.transport_failure_kind,
+            correlation_id=request.trace_context.correlation_id,
+        )
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            return self._persist_attempt(db, scope, trace, attempt)
+
     def record_trace(self, scope: AccessScope, trace: CallTrace):
         data = trace.to_public_dict()
         with self.connect() as db:
-            db.execute("INSERT INTO calls VALUES(?,?,?,?,?) ON CONFLICT(tenant,principal,id) DO UPDATE SET document=excluded.document",
-                       (*self.identity(scope), trace.request_id, trace.started_at.isoformat(), json.dumps(data, allow_nan=False)))
+            db.execute("BEGIN IMMEDIATE")
+            db.execute(
+                "INSERT INTO calls VALUES(?,?,?,?,?) ON CONFLICT(tenant,principal,id) DO UPDATE SET document=excluded.document",
+                (*self.identity(scope), trace.request_id, trace.started_at.isoformat(),
+                 json.dumps(data, allow_nan=False)),
+            )
+            for attempt in getattr(trace, "attempts", ()):
+                self._persist_attempt(db, scope, trace, attempt)
+
+    def list_attempts_page(
+        self, scope: AccessScope, *, limit: int = 100, cursor: str | None = None,
+    ) -> dict[str, Any]:
+        page_size = min(500, max(1, limit))
+        cursor_key = self._decode_calls_cursor(cursor) if cursor is not None else None
+        query = "SELECT started_at,id,document FROM model_attempts WHERE tenant=? AND principal=?"
+        params: tuple[Any, ...] = self.identity(scope)
+        if cursor_key is not None:
+            started_at, attempt_id = cursor_key
+            query += " AND (started_at < ? OR (started_at = ? AND id < ?))"
+            params += (started_at, started_at, attempt_id)
+        query += " ORDER BY started_at DESC,id DESC LIMIT ?"
+        params += (page_size + 1,)
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._expire_pending_attempts(db, scope)
+            rows = db.execute(query, params).fetchall()
+        has_more = len(rows) > page_size
+        page = rows[:page_size]
+        next_cursor = self._encode_calls_cursor(page[-1][0], page[-1][1]) if has_more and page else None
+        return {
+            "items": [json.loads(row[2]) for row in page],
+            "next_cursor": next_cursor,
+            "has_more": has_more,
+        }
+
+    def budget_usage(self, scope: AccessScope) -> dict[str, Any]:
+        settings = self.settings(scope)
+        budget = settings["budget"]
+        result = {"mode": budget["mode"], "amount": budget["amount"], "currency": budget["currency"]}
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            self._expire_pending_attempts(db, scope)
+            unpriced_unknown = self._unpriced_unknown_count(db, scope)
+            if budget["mode"] == "unlimited":
+                return result | {
+                    "spent": None, "reserved": None, "remaining": None,
+                    "unpriced_unknown_attempts": unpriced_unknown,
+                    "other_currency_unknown_attempts": 0,
+                }
+            other_currency_unknown = self._unresolved_other_currency_count(db, scope, budget["currency"])
+            spent, reserved = self._budget_totals(db, scope, budget["currency"])
+        limit = Decimal(budget["amount"])
+        remaining = max(Decimal("0"), limit - spent - reserved)
+        return result | {
+            "spent": str(spent),
+            "reserved": str(reserved),
+            "remaining": str(Decimal("0") if unpriced_unknown or other_currency_unknown else remaining),
+            "unpriced_unknown_attempts": unpriced_unknown,
+            "other_currency_unknown_attempts": other_currency_unknown,
+        }
+
+    def reconcile_attempt(
+        self, scope: AccessScope, attempt_id: str, *, billed: bool,
+        amount: str | None = None, currency: str | None = None,
+    ) -> dict[str, Any]:
+        if type(billed) is not bool:
+            raise ValueError("billed must be a boolean")
+        if billed:
+            checked = self._validate_budget({"mode": "strict", "amount": amount, "currency": currency})
+            amount, currency = checked["amount"], checked["currency"]
+        elif amount is not None or currency is not None:
+            raise ValueError("a non-billed reconciliation cannot include amount or currency")
+
+        with self.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            row = db.execute(
+                "SELECT document,reservation_state,reserved_amount,currency,unresolved_blocker FROM model_attempts WHERE tenant=? AND principal=? AND id=?",
+                (*self.identity(scope), attempt_id),
+            ).fetchone()
+            if row is None:
+                raise NotFound("Model attempt does not exist")
+            reservation_state = row["reservation_state"]
+            if reservation_state in {"settled", "released"}:
+                raise Conflict("Model attempt was already reconciled")
+            document = json.loads(row["document"])
+            if billed:
+                document["cost"] = CostRecord(
+                    state=CostState.REPORTED,
+                    amount=Decimal(amount),
+                    currency=currency,
+                    components={"manual_reconciliation": Decimal(amount)},
+                ).to_public_dict()
+                currency_mismatch = row["currency"] is not None and currency != row["currency"]
+                if currency_mismatch:
+                    new_state, reserved_amount, charged_amount = (
+                        "unknown", row["reserved_amount"], None,
+                    )
+                    new_currency = row["currency"]
+                    document["reconciliation_required"] = True
+                    document["reconciliation"] = {
+                        "result": "billed", "source": "user_confirmed", "at": utc_now().isoformat(),
+                        "reported_amount": amount, "reported_currency": currency,
+                        "reservation_retained_reason": "currency_mismatch",
+                    }
+                    unresolved_blocker = True
+                else:
+                    new_state, reserved_amount, charged_amount = (
+                        "settled", row["reserved_amount"], amount,
+                    )
+                    new_currency = currency
+                    document["reconciliation_required"] = False
+                    unresolved_blocker = False
+                    document["reconciliation"] = {"result": "billed", "source": "user_confirmed", "at": utc_now().isoformat()}
+                document["possibly_billed"] = True
+            else:
+                new_state, reserved_amount, charged_amount = "released", None, None
+                new_currency = None
+                unresolved_blocker = False
+                document["cost"] = CostRecord(
+                    state=CostState.REPORTED,
+                    amount=Decimal("0"),
+                    currency=row["currency"],
+                    components={"manual_reconciliation": Decimal("0")},
+                ).to_public_dict()
+                document["possibly_billed"] = False
+                document["reconciliation_required"] = False
+                document["reconciliation"] = {"result": "not_billed", "source": "user_confirmed", "at": utc_now().isoformat()}
+            document["reservation_state"] = new_state
+            document["reservation_reconciliation_required"] = unresolved_blocker
+            db.execute(
+                "UPDATE model_attempts SET reservation_state=?,reserved_amount=?,charged_amount=?,currency=?,document=?,unresolved_blocker=? "
+                "WHERE tenant=? AND principal=? AND id=?",
+                (new_state, reserved_amount, charged_amount, new_currency,
+                 json.dumps(document, ensure_ascii=False, allow_nan=False), int(unresolved_blocker),
+                 *self.identity(scope), attempt_id),
+            )
+            self._append_attempt_event(db, scope, attempt_id, "reconciled", document)
+        return document
 
     def list_calls(self, scope: AccessScope, limit: int = 100) -> list[dict[str, Any]]:
         with self.connect() as db:
@@ -385,9 +1024,9 @@ class ModelOperations:
         request = replace(request, refresh_data_policy=lambda: self._effective_policy(self.store.settings(scope), policy))
         target_specs = [primary, *primary.get("fallbacks", [])]
         has_alternatives = len(target_specs) > 1
-        eligible: list[tuple[dict[str, Any], dict[str, Any], ProviderConfig]] = []
+        eligible: list[tuple[int, dict[str, Any], dict[str, Any], ProviderConfig]] = []
         unavailable_errors: list[Exception] = []
-        for target in target_specs:
+        for route_index, target in enumerate(target_specs):
             try:
                 document = self.store.provider(scope, target["provider_id"])
             except NotFound as error:
@@ -405,7 +1044,7 @@ class ModelOperations:
             if not config.permits_data_policy(policy):
                 unavailable_errors.append(self._local_policy_error(config, self._target_request(request, target, document, policy)))
                 continue
-            eligible.append((target, document, config))
+            eligible.append((route_index, target, document, config))
 
         if not eligible:
             # Preserve the primary route's historical error when every saved
@@ -417,8 +1056,10 @@ class ModelOperations:
                 raise first_error
             raise ApplicationFailure("MODEL_ROUTE_REQUIRED", "尚未配置当前任务的模型。请在模型后台选择供应商和模型后重试。")
 
-        for index, (target, document, config) in enumerate(eligible):
+        preparation_seconds = max(0.0, perf_counter() - request_started)
+        for index, (route_index, target, document, config) in enumerate(eligible):
             target_request = self._target_request(request, target, document, policy)
+            target_request = replace(target_request, route_reason="primary" if route_index == 0 else "fallback")
             if index > 0:
                 original_context = target_request.trace_context
                 target_request = replace(
@@ -430,7 +1071,10 @@ class ModelOperations:
                     ),
                 )
             try:
-                return await self._generate_target(scope, target_request, config)
+                return await self._generate_target(
+                    scope, target_request, config,
+                    preparation_seconds=preparation_seconds if index == 0 else 0.0,
+                )
             except ProviderError as error:
                 hint = getattr(error, "repair_hint", None)
                 attempts = len(error.call_trace.attempts) if error.call_trace else 0
@@ -442,7 +1086,10 @@ class ModelOperations:
                         raise
                     # Both attempts enter the scheduler and are costed independently.
                     # A failed correction exhausts this request, including fallback.
-                    return await self._generate_target(scope, repair, replace(config, max_retries=0))
+                    return await self._generate_target(
+                        scope, replace(repair, route_reason="repair"), replace(config, max_retries=0),
+                        preparation_seconds=0.0,
+                    )
                 if index + 1 >= len(eligible) or not self._allows_cross_provider_fallback(error):
                     raise
         # The list is non-empty and every call either returns or raises at its
@@ -451,7 +1098,10 @@ class ModelOperations:
 
     @staticmethod
     def _effective_policy(settings: dict[str, Any], request_policy: DataPolicy = DataPolicy.CLOUD_ALLOWED) -> DataPolicy:
-        return DataPolicy.LOCAL_ONLY if settings["local_only"] else request_policy
+        cloud_allowed = settings.get("cloud_allowed", not settings.get("local_only", False))
+        if request_policy is DataPolicy.LOCAL_ONLY or settings.get("local_only", False) or not cloud_allowed:
+            return DataPolicy.LOCAL_ONLY
+        return DataPolicy.CLOUD_ALLOWED
 
     @staticmethod
     def _disabled_provider_error() -> ApplicationFailure:
@@ -513,6 +1163,7 @@ class ModelOperations:
             error_message=error.safe_message,
             end_reason="preflight_rejected",
             max_output_tokens=request.profile.max_output_tokens,
+            correlation_id=context.correlation_id,
         )
         return error
 
@@ -529,11 +1180,28 @@ class ModelOperations:
             ProviderErrorCode.SERVER,
         }
 
-    async def _generate_target(self, scope: AccessScope, request: ModelRequest, config: ProviderConfig):
+    async def _generate_target(
+        self, scope: AccessScope, request: ModelRequest, config: ProviderConfig, *, preparation_seconds: float = 0.0,
+    ):
         enqueued_at = perf_counter()
         started_at = utc_now()
         queue_seconds = None
         provider_started = False
+
+        def reserve(attempt_id: str, target_config: ProviderConfig, target_request: ModelRequest, attempt_number: int) -> None:
+            estimate = CostRecord()
+            estimate_fn = getattr(self.gateway, "reservation_estimate", None)
+            if callable(estimate_fn):
+                estimate = estimate_fn(target_config, target_request, at=utc_now())
+            self.store.reserve_attempt(
+                scope, target_config, target_request, attempt_id=attempt_id,
+                attempt_number=attempt_number, route_reason=request.route_reason, quote=estimate,
+            )
+
+        def record(target_config: ProviderConfig, target_request: ModelRequest, attempt: AttemptRecord) -> None:
+            self.store.record_attempt(scope, target_config, target_request, attempt)
+
+        request = replace(request, reserve_attempt=reserve, record_attempt=record)
         try:
             async with self.scheduler.slot(
                 config,
@@ -559,12 +1227,15 @@ class ModelOperations:
             elif trace is not None:
                 trace = replace(trace, queue_seconds=queue_seconds)
             if trace is not None:
-                error.call_trace = trace
-                self.store.record_trace(scope, trace)
+                error.call_trace = _replace_trace(trace, preparation_seconds=preparation_seconds)
+                self.store.record_trace(scope, error.call_trace)
             raise
         except ProviderError as error:
             if error.call_trace is not None:
-                error.call_trace = replace(error.call_trace, queue_seconds=queue_seconds)
+                error.call_trace = _replace_trace(
+                    error.call_trace, queue_seconds=queue_seconds,
+                    preparation_seconds=preparation_seconds,
+                )
                 self.store.record_trace(scope, error.call_trace)
             raise
         except TimeoutError:
@@ -581,9 +1252,20 @@ class ModelOperations:
                 queue_seconds=queue_seconds if queue_seconds is not None else elapsed,
                 possibly_billed=provider_started,
             )
+            timed_out.call_trace = replace(
+                timed_out.call_trace, preparation_seconds=preparation_seconds,
+            )
             self.store.record_trace(scope, timed_out.call_trace)
             raise timed_out from None
-        result = replace(result, call_trace=replace(result.call_trace, queue_seconds=queue_seconds))
+        trace = _replace_trace(
+            result.call_trace, queue_seconds=queue_seconds,
+            preparation_seconds=preparation_seconds,
+        )
+        timings = dict(getattr(result, "timings", {})) | {
+            "queue_seconds": queue_seconds,
+            "preparation_seconds": preparation_seconds,
+        }
+        result = replace(result, call_trace=trace, **({"timings": timings} if hasattr(result, "timings") else {}))
         self.store.record_trace(scope, result.call_trace)
         return result
 
@@ -599,6 +1281,7 @@ class ModelOperations:
             reported_model=None, started_at=now, ended_at=now, queue_seconds=queue_seconds,
             first_token_seconds=None, validation_seconds=None, attempts=(), finish_reason=FinishReason.ABORTED,
             usage=ProviderUsage(), end_reason="cancelled", max_output_tokens=request.profile.max_output_tokens,
+            correlation_id=context.correlation_id,
         )
 
     @staticmethod
@@ -644,6 +1327,7 @@ class ModelOperations:
             error_message=error.safe_message,
             end_reason="deadline_exceeded",
             max_output_tokens=request.profile.max_output_tokens,
+            correlation_id=context.correlation_id,
         )
         return error
 

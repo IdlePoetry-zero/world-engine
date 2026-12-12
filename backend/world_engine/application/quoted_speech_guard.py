@@ -110,3 +110,13 @@ def match_quoted_speech_frame(
     targets = present_targets if present_targets is not None else visible_dialogue_targets(state, actor_id)
     matched = [ident for ident, entity in targets.items() if frame.target in {entity.name, entity.public_role}]
     return QuotedSpeechFrame(kind=frame.kind, target=frame.target, target_id=matched[0] if len(matched) == 1 else None)
+
+
+def mismatched_salutation(text: str, targets: dict[str, AgentVisibleEntity], recipient_id: str) -> bool:
+    """Fail closed only on a direct form of address. Mentions need not be addressees."""
+    first = re.split(r"[,，:：！!、]", text.strip(), maxsplit=1)
+    if len(first) != 2:
+        return False
+    name = first[0].strip().strip("「」").casefold()
+    matches = {key for key, entity in targets.items() if entity.name.strip().casefold() == name}
+    return bool(matches) and recipient_id not in matches

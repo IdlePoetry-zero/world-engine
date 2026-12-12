@@ -1,4 +1,4 @@
-import { ApiError, type ConversationItem } from '../api/client'
+import { ApiError, type ConversationItem, type GameMessage } from '../api/client'
 
 export const MESSAGE_RECEIPT_AUTO_POLL_LIMIT = 8
 
@@ -32,4 +32,21 @@ export function canRestoreModelDraft(error: unknown): boolean {
   if (!(error instanceof ApiError) || error.committed_through_tick != null) return false
   if (error.code === 'INVALID_DIALOGUE_REPLY') return true
   return error.status === 502 && ['invalid_output', 'truncated', 'server', 'context_limit'].includes(error.code ?? '')
+}
+
+
+/** One stable transcript key per logical request keeps stream and status receipts in the same turn. */
+export function responseMessageId(requestId: string) {
+  return `response-${requestId}`
+}
+
+export function upsertGameMessage(messages: GameMessage[], next: GameMessage) {
+  const index = messages.findIndex((message) => message.id === next.id)
+  if (index < 0) return [...messages, next]
+  return messages.map((message, position) => position === index ? { ...message, ...next } : message)
+}
+
+
+export function shouldAutoScrollConversation(messageCount: number, followingLatestMessage: boolean): boolean {
+  return messageCount > 0 && followingLatestMessage
 }

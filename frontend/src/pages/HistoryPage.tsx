@@ -19,6 +19,9 @@ export function BackupPreview() {
   const [destination, setDestination] = useState('')
   const [restorePort, setRestorePort] = useState('8001')
   const [restoredVersion, setRestoredVersion] = useState('')
+  const [restoreReceipt, setRestoreReceipt] = useState<{ duplicate: boolean; original_tick?: string | null; existing_tick?: string | null } | null>(null)
+  const [restoreMode, setRestoreMode] = useState<'reuse' | 'separate'>('reuse')
+  const [restoreCopyId, setRestoreCopyId] = useState('')
   const [copyStatus, setCopyStatus] = useState('')
   const successRef = useRef<HTMLDivElement>(null)
   const commandRef = useRef<HTMLTextAreaElement>(null)
@@ -36,29 +39,28 @@ export function BackupPreview() {
   const launchCommand = destination && validRestorePort ? buildRestoreLaunchCommand(destination, parsedRestorePort) : ''
 
   async function verify(file: File) {
-    setSummary(null)
-    setArchive(null)
-    setTargetVersion('')
-    setDestination('')
-    setRestorePort('8001')
-    setRestoredVersion('')
-    setCopyStatus('')
-    setError('')
+    setSummary(null); setArchive(null); setTargetVersion(''); setDestination('')
+    setRestoreReceipt(null); setRestoreMode('reuse'); setRestoreCopyId('')
+    setRestorePort('8001'); setRestoredVersion(''); setCopyStatus(''); setError('')
     setPending('verify')
-    try {
-      setSummary(await previewRestore(file))
-      setArchive(file)
-    }
+    try { setSummary(await previewRestore(file)); setArchive(file) }
     catch (reason) { setError(errorMessage(reason)) }
     finally { setPending(null) }
   }
-  async function restore() {
-    if (!summary || !archive || busy || destination) return
-    setError('')
+  async function restore(mode: 'reuse' | 'separate' = 'reuse', newCopy = false) {
+    if (!summary || !archive || busy) return
+    if (destination && mode !== 'separate') return
+    const requestCopyId = mode === 'separate'
+      ? newCopy || !restoreCopyId ? crypto.randomUUID() : restoreCopyId
+      : undefined
+    if (mode === 'separate' && requestCopyId) setRestoreCopyId(requestCopyId)
+    setRestoreMode(mode); setDestination(''); setRestoreReceipt(null); setError(''); setCopyStatus('')
     setPending('restore')
     try {
-      const result = await confirmRestore(archive, selectedUpgrade?.preview_id ?? summary.preview_id, selectedUpgrade?.target_version)
+      const result = await confirmRestore(archive, selectedUpgrade?.preview_id ?? summary.preview_id,
+        selectedUpgrade?.target_version, requestCopyId)
       setDestination(result.data_directory)
+      setRestoreReceipt({ duplicate: result.duplicate, original_tick: result.original_tick, existing_tick: result.existing_tick })
       if (selectedUpgrade) setRestoredVersion(result.ruleset_version ?? selectedUpgrade.target_version)
     } catch (reason) { setError(errorMessage(reason)) }
     finally { setPending(null) }
@@ -71,8 +73,7 @@ export function BackupPreview() {
       await navigator.clipboard.writeText(launchCommand)
       setCopyStatus('启动命令已复制。请在仓库根目录的 PowerShell 中粘贴并运行；源数据库环境设置只对启动的子进程生效。')
     } catch {
-      commandRef.current?.focus()
-      commandRef.current?.select()
+      commandRef.current?.focus(); commandRef.current?.select()
       setCopyStatus('无法访问剪贴板，命令已选中；请按 Ctrl+C 复制。')
     }
   }
@@ -80,37 +81,34 @@ export function BackupPreview() {
   return <div>
     <label htmlFor="backup-preview-file">验证备份归档</label>
     <input id="backup-preview-file" type="file" accept=".webackup,application/zip" disabled={busy}
-      onChange={(event) => {
-        const file = event.currentTarget.files?.[0]
-        event.currentTarget.value = ''
-        if (file) void verify(file)
-      }} />
-    <p className="restore-port-note">副本从归档中最后提交的世界状态开始。进行中的本机作业和待确认草稿需要在副本中重新安排。</p>
+      onChange={(event) => { const file = event.currentTarget.files?.[0]; event.currentTarget.value = ''; if (file) void verify(file) }} />
+    <p className="restore-port-note">副本从归档的原始提交点恢复。进行中的本机作业和待确认草稿需要在副本中重新安排。</p>
     <div role="status">{pending === 'verify' ? '正在校验归档及回放…' : pending === 'restore' ? '正在恢复独立副本…' : summary ?
       `已验证「${summary.title}」，${summary.branch_count} 个分支，${summary.event_count} 条事件。` : ''}</div>
     {summary?.ruleset_version && summary.pack_version && <p className="restore-port-note">
-      {upgrades.length > 0
-        ? `归档使用规则 ${summary.ruleset_version} 和内容 ${summary.pack_version}。`
-        : `副本沿用规则 ${summary.ruleset_version} 和内容 ${summary.pack_version}。`}
+      {upgrades.length > 0 ? `归档使用规则 ${summary.ruleset_version} 和内容 ${summary.pack_version}。` : `副本沿用规则 ${summary.ruleset_version} 和内容 ${summary.pack_version}。`}
       {summary.has_source_world_pack ? '归档包含作者源世界包。' : ''}
     </p>}
     {summary && upgrades.length > 0 && !destination && <div>
       <label htmlFor="backup-restore-ruleset">副本规则版本</label>
       <select id="backup-restore-ruleset" className="branch-select" value={targetVersion} disabled={busy}
         aria-describedby={selectedUpgrade ? 'backup-restore-ruleset-summary' : undefined}
-        onChange={(event) => {
-          setTargetVersion(event.currentTarget.value)
-          setError('')
-        }}>
+        onChange={(event) => { setTargetVersion(event.currentTarget.value); setError('') }}>
         <option value="">沿用原规则{summary.ruleset_version ? ` ${summary.ruleset_version}` : ''}</option>
         {upgrades.map((upgrade) => <option key={upgrade.target_version} value={upgrade.target_version}>升级至 {upgrade.target_version}</option>)}
       </select>
       {selectedUpgrade && <p id="backup-restore-ruleset-summary" role="status">{selectedUpgrade.summary}</p>}
     </div>}
     {summary && archive && !destination && <button type="button" className="button button-secondary" disabled={busy}
-      onClick={() => void restore()}>{selectedUpgrade ? '升级规则并恢复独立副本' : '恢复为独立副本'}</button>}
+      onClick={() => void restore(restoreMode)}>{busy ? '正在恢复…' : restoreMode === 'separate' && restoreCopyId ? '使用相同副本请求安全重试' : selectedUpgrade ? '升级规则并恢复独立副本' : '恢复为独立副本'}</button>}
     {destination && <div className="restore-success" role="region" aria-labelledby="restore-success-title" tabIndex={-1} ref={successRef}>
-      <div className="restore-success-heading"><Icon name="check" size={17} /><div><h3 id="restore-success-title">独立副本已恢复</h3><p>源世界保持不变。恢复服务尚未启动；请按以下步骤手动运行副本。</p></div></div>
+      <div className="restore-success-heading"><Icon name="check" size={17} /><div><h3 id="restore-success-title">{restoreReceipt?.duplicate ? '已打开既有恢复副本' : '独立副本已恢复'}</h3><p>{restoreReceipt?.duplicate
+        ? '相同备份和恢复选项此前已恢复过。系统打开已有副本，没有把继续游玩的状态倒回去。'
+        : '源世界保持不变。恢复服务尚未启动；请按以下步骤手动运行副本。'}</p></div></div>
+      {restoreReceipt && <div className="restore-timeline-difference" role="status">
+        <span>备份原始时间 <strong>{restoreReceipt.original_tick ?? '未知'}</strong></span>
+        <span>副本当前时间 <strong>{restoreReceipt.existing_tick ?? restoreReceipt.original_tick ?? '未知'}</strong></span>
+      </div>}
       {restoredVersion && <div className="restore-directory"><span>副本规则版本</span><code>{restoredVersion}</code></div>}
       <div className="restore-directory"><span>数据目录</span><code>{destination}</code></div>
       <ol className="restore-launch-steps">
@@ -128,6 +126,7 @@ export function BackupPreview() {
       <textarea id="restore-launch-command" ref={commandRef} className="restore-command" value={launchCommand} readOnly rows={9} disabled={!validRestorePort} onFocus={(event) => event.currentTarget.select()} />
       <button type="button" className="button button-secondary button-small restore-copy-button" onClick={() => void copyLaunchCommand()} disabled={!launchCommand}><Icon name="copy" size={14} />复制启动命令</button>
       <p className="restore-copy-status" role="status" aria-live="polite">{copyStatus}</p>
+      {archive && <button type="button" className="button button-secondary button-small" disabled={busy} onClick={() => void restore('separate', true)}>从归档原始时间另建隔离副本</button>}
       <p className="restore-port-note">该副本使用独立数据目录和所选端口；启动进程会占用当前 PowerShell，停止时按 Ctrl+C。</p>
     </div>}
     {error && <p role="alert">{error}</p>}
@@ -138,11 +137,11 @@ type ForkPoint = { branchId: string; sequence: string; source: string }
 type ForkRequestBody = { branch_id: string; sequence: string; label: string }
 type ForkAttempt = { body: ForkRequestBody; key: string }
 const historyTrustLabels: Record<HistoryTrustKind, string> = {
-  fact: '已落盘事实', contract: '正式约定', transfer: '物件交接', inference: '传闻 / 推测', authoring: '作者修订',
+  fact: '已落盘事实', observation: '亲历观察', contract: '正式约定', transfer: '物件交接', communication: '通信记录', inference: '传闻 / 推测', authoring: '作者修订',
 }
 const historyTrustFilters: { id: 'all' | HistoryTrustKind; label: string }[] = [
-  { id: 'all', label: '全部' }, { id: 'fact', label: '事实' }, { id: 'contract', label: '约定' },
-  { id: 'transfer', label: '交接' }, { id: 'inference', label: '传闻 / 推测' }, { id: 'authoring', label: '作者修订' },
+  { id: 'all', label: '全部' }, { id: 'fact', label: '事实' }, { id: 'observation', label: '亲历观察' }, { id: 'contract', label: '约定' },
+  { id: 'transfer', label: '物件交接' }, { id: 'communication', label: '通信' }, { id: 'inference', label: '传闻 / 推测' }, { id: 'authoring', label: '作者修订' },
 ]
 
 export function HistoryPage({ world, branches, branchId, onBranchChange, onBranchCreated }: { world: World | null; branches: Branch[]; branchId: string | null; onBranchChange: (id: string) => void; onBranchCreated: (worldId: string, branchId: string, label: string, sourceBranchId: string) => Promise<void> }) {
@@ -414,7 +413,7 @@ const knownEventTitles: Record<string, string> = {
   entity_created: '创建实体', character_created: '创建人物', resource_produced: '增加资源',
   resource_consumed: '消耗资源', goal_created: '创建目标', relationship_established: '建立关系',
   relation_established: '建立关系', relation_dimension_changed: '调整关系数值',
-  knowledge_acquired: '获得知识',
+  knowledge_acquired: '获得知识', async_letter_changed: '信件状态更新',
   combat_exchange_resolved: '结算交战', combat_retreat_resolved: '撤离交战',
   combat_truce_changed: '遭遇停战',
   cultivation_breakthrough_resolved: '修炼突破',
@@ -438,6 +437,12 @@ function eventTitle(type: string) {
 function eventSummary(type: string, payload: unknown) {
   if (!payload || typeof payload !== 'object') return '事件载荷暂无摘要。'
   const fields = payload as Record<string, unknown>
+  if (type === 'core.async_letter_changed.v1') {
+    if (fields.operation === 'send') return '信件已寄出；寄出本身不表示收件人已经收到。'
+    if (fields.operation === 'pickup') return '收件人在指定地点取到了信。'
+    if (fields.operation === 'read') return '收件人已阅读这封信。'
+    if (fields.operation === 'reply') return '收件人写下回信；送达状态另行记录。'
+  }
   if (type === 'core.travel_journey_changed.v1') {
     if (typeof fields.routine_choice === 'object' && fields.routine_choice !== null) {
       const choice = fields.routine_choice as Record<string, unknown>

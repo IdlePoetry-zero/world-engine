@@ -22,6 +22,7 @@ from world_engine.domain.models import NewWorld, WorldState
 from world_engine.domain.living_world_profiles import LivingWorldProfile
 from world_engine.domain.ambient_events import AMBIENT_FOLLOWUP_POLICY, AmbientEventPolicy, build_ambient_event_schedule
 from world_engine.domain.npc_goal_completion import NPC_GOAL_COMPLETION_POLICY
+from world_engine.domain.npc_plan_review import NPC_GOAL_MILESTONE_POLICY
 from world_engine.domain.npc_plans import (
     NPC_SHARED_EXPLORATION_POLICY, NPC_SHARED_PRODUCTION_POLICY, NPC_SHARED_TRADE_POLICY, NPC_SHARED_TRAINING_POLICY,
 )
@@ -32,7 +33,12 @@ from world_engine.domain.npc_plan_review import (
 from world_engine.domain.population_seats import select_population_occupation_role
 from world_engine.domain.promise_trust_settlement import PROMISE_TRUST_POLICY_KEY
 from world_engine.domain.relationship_promises import PROMISE_TRUST_POLICY_ID
-from world_engine.domain.social_contact_settlement import build_social_contact_schedules
+from world_engine.domain.social_contact_settlement import (
+    SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY, build_social_contact_schedules,
+)
+from world_engine.domain.organization_strategy import (
+    ORGANIZATION_ACTION_NEED_POLICY, ORGANIZATION_STRATEGY_DIAGNOSTICS_POLICY,
+)
 from world_engine.domain.remote_contact import with_family_contact_directory
 
 from .definitions import (
@@ -60,6 +66,7 @@ from .recruitment_roles import RECRUITMENT_ROLES
 from .routine_openings import ROUTINE_OPENING_PACK_VERSION, ROUTINE_OPENINGS, RoutineOpening, prepare_routine_opening
 from .strategy_examples import mission_reserve_strategy, reserve_strategy, select_mission_focus_account
 from .organization_practices import (
+    NPC_CROSS_PACK_AUTONOMY_POLICY,
     install_versioned_organization_practices,
     install_versioned_organization_strategies,
 )
@@ -125,6 +132,34 @@ _REGION_COUNT = 12
 _SETTLEMENTS_PER_REGION = 9
 _POLITY_COUNT = 24
 _ORGANIZATION_COUNT = 24
+
+
+def _simulation_profile_map(pack_id: str) -> dict[str, dict[str, bool]]:
+    """Report simulation systems actually installed by each selectable version."""
+    versions = [
+        _CASE_PACK_VERSION, _TRUST_PACK_VERSION, _FAMILY_PACK_VERSION, _WAYPOINT_OPENING_PACK_VERSION,
+        ROUTINE_OPENING_PACK_VERSION, _ORGANIZATION_STRATEGY_PACK_VERSION, _SOCIAL_WORLD_PACK_VERSION,
+        _CAUSAL_WORLD_PACK_VERSION, _HETEROGENEOUS_WORLD_PACK_VERSION,
+        _SEMANTIC_GOALS_WORLD_PACK_VERSION, _SOCIETY_WORLD_PACK_VERSION,
+    ]
+    if pack_id == "modern_city":
+        sustained = [
+            _DENSE_SUSTAINED_PACK_VERSION, _MODERN_OCCUPATION_PACK_VERSION,
+            _MODERN_OCCUPATION_260_PACK_VERSION, _MODERN_CIVIC_OCCUPATION_PACK_VERSION,
+            _MODERN_CIVIC_RECRUITMENT_PACK_VERSION_210,
+        ]
+    elif pack_id == "low_magic_feudal":
+        sustained = [_DENSE_SUSTAINED_PACK_VERSION, _FEUDAL_OCCUPATION_PACK_VERSION_290]
+    else:
+        sustained = [_DENSE_SUSTAINED_PACK_VERSION, _CULTIVATION_OCCUPATION_PACK_VERSION_211]
+    return {
+        version: {
+            "standing_reviews": version in _CAUSAL_WORLD_PACK_VERSIONS,
+            "ambient": version in _SOCIAL_WORLD_PACK_VERSIONS,
+            "organization_reviews": version in _ORGANIZATION_STRATEGY_PACK_VERSIONS,
+        }
+        for version in dict.fromkeys((*versions, *sustained))
+    }
 
 _OPENING_DESCRIPTIONS = {
     "modern_city": ("现代都市", "在街区、车站和工作场所之间来往。通勤、工作安排、公共设施和人物关系都会影响一天怎么过。"),
@@ -203,6 +238,7 @@ class ContentCatalog:
             {
                 "pack_id": pack.pack_id,
                 "version": _CASE_PACK_VERSION,
+                "simulation_profiles": _simulation_profile_map(pack.pack_id),
                 "available_versions": [
                     _CASE_PACK_VERSION, _TRUST_PACK_VERSION, _FAMILY_PACK_VERSION, _WAYPOINT_OPENING_PACK_VERSION,
                     ROUTINE_OPENING_PACK_VERSION, _ORGANIZATION_STRATEGY_PACK_VERSION, _SOCIAL_WORLD_PACK_VERSION,
@@ -712,6 +748,15 @@ class _WorldSeedBuilder:
             })
         if self.pack.version == _SOCIETY_WORLD_PACK_VERSION:
             metadata.update({
+                NPC_CROSS_PACK_AUTONOMY_POLICY: True,
+                NPC_GOAL_MILESTONE_POLICY: True,
+                "npc_need_supply_priority_v1": True,
+                SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY: True,
+                ORGANIZATION_STRATEGY_DIAGNOSTICS_POLICY: True,
+                ORGANIZATION_ACTION_NEED_POLICY: True,
+                "ambient_opportunity_v1": True,
+                "harvest_delivery_policy": "local_pickup_v1",
+                "living_rules_revision": "2026.12.12",
                 "npc_proposal_repair_v1": True,
                 "npc_private_gift_choices_v1": True,
                 "npc_personal_goal_continuity_v1": True,

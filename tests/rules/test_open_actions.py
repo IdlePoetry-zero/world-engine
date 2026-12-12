@@ -126,10 +126,10 @@ def _context(actor_id: UUID, command_id: UUID) -> RuleContext:
     )
 
 
-def _find_command_for_outcome(state: WorldState, actor_id: UUID, target_outcome: str, **kwargs) -> UUID:
+def _find_command_for_outcome(state: WorldState, actor_id: UUID, target_outcome: str, *, start=1, **kwargs) -> UUID:
     actor = state.entities[actor_id]
     chance = open_action_chance(actor, **kwargs)
-    for seed in range(1, 500):
+    for seed in range(start, start + 499):
         cmd_id = UUID(int=1000 + seed)
         digest = open_action_roll_digest(
             world_id=UUID(int=10), branch_id=UUID(int=20), command_id=cmd_id, ruleset_version="1.0.0",
@@ -567,3 +567,36 @@ def test_open_action_echo_settlement_checks_actor_and_window_in_rules_and_reduce
                 if isinstance(event, OpenActionResolvedEvent):
                     event = event.model_copy(update={"settled_echo_id": invalid_echo_id})
                 replay = apply_event(replay, event)
+
+
+def test_custody_and_actor_only_motives_survive_an_independent_second_choice():
+    state, place, _, actor, other, *_ = _open_world_state()
+
+    def act(who, receiver, summary, effect, refs=()):
+        nonlocal state
+        command = _find_command_for_outcome(state, who, "succeeded", start=500 if refs else 1, difficulty="standard")
+        result = RuleEngine().evaluate(state, {
+            "kind": "open_action", "action_summary": summary, "participant_ids": [str(receiver)],
+            "basis_memory_ids": list(map(str, refs)), "on_success": effect,
+        }, _context(who, command))
+        assert result.outcome.code == "open_action_succeeded"
+        for event in result.events:
+            state = apply_event(state, event)
+
+    act(actor, other, "试做一份图样", {
+        "create_artifact": {"name": "图样", "description": "一页铅笔稿", "holder_id": str(other)},
+    })
+    prior = next(k for k in state.knowledge if k.owner_id == other and k.material_receipts)
+    someone_else = next(k for k in state.knowledge if k.owner_id == actor and k.material_receipts)
+    token = prior.material_receipts[0]
+    assert token.holder_id == other and token.item_id in state.entities
+    context = build_open_action_context(state, other)
+    assert any(str(prior.id) == k["memory_id"] for k in context["recent_memories"])
+    act(other, actor, "我想保管原件", {
+        "transfer_artifact": {"artifact_id": str(token.item_id), "new_holder_id": str(place)},
+    }, [prior.id, someone_else.id, uuid4()])
+    mine = next(k for k in state.knowledge if k.owner_id == other and k.decision_basis_ids)
+    assert mine.decision_basis_ids == (prior.id,)
+    assert mine.material_receipts[0].holder_id == place and "留在" in mine.claim
+    assert "我想保管原件" not in mine.summary
+    assert not any(k.decision_basis_ids for k in state.knowledge if k.owner_id == actor)

@@ -9,12 +9,16 @@ from world_engine.domain.components import (
     DailyRoutineComponent,
     DailyRoutineWindow,
     PlaceComponent,
+    RoutineMobilityCadence,
+    RoutineMobilityComponent,
     NeedPressureComponent,
     NeedsComponent,
     PopulationComponent,
     SkillsComponent,
 )
 from world_engine.domain.models import WorldEntity, WorldState
+
+NPC_CROSS_PACK_AUTONOMY_POLICY = "npc_cross_pack_autonomy_v1"
 
 _PERSONAL_PRESSURE_VERSION = (2, 16, 0)
 _HOUR_RATIO_STARTS = (8, 9, 10, 12, 13, 14, 0)
@@ -48,13 +52,14 @@ def install_versioned_organization_practices(
     if not isinstance(state, WorldState):
         raise TypeError("versioned personal practices require a WorldState")
     content_pack_id = pack_id or state.metadata.get("pack_id")
+    cross_pack_autonomy = state.metadata.get(NPC_CROSS_PACK_AUTONOMY_POLICY) is True
     is_gensokyo_19 = content_pack_id == "author.gensokyo-world" and pack_version == "1.9.0"
     is_gensokyo_110 = content_pack_id == "author.gensokyo-world" and pack_version == "1.10.0"
     is_modern_216 = (
         content_pack_id in {None, "modern_city"}
         and _parse_pack_version(pack_version) >= _PERSONAL_PRESSURE_VERSION
     )
-    if not (is_gensokyo_19 or is_gensokyo_110 or is_modern_216):
+    if not (is_gensokyo_19 or is_gensokyo_110 or is_modern_216 or cross_pack_autonomy):
         return state
 
     day_seconds = state.calendar.day_seconds
@@ -65,6 +70,8 @@ def install_versioned_organization_practices(
 
     for entity_id, entity in state.entities.items():
         if entity.kind not in {"character", "person"}:
+            continue
+        if cross_pack_autonomy and entity_id == state.player_id:
             continue
         components = dict(entity.components)
         profile_index = _profile_index(entity_id, len(pressure_profiles))
@@ -145,6 +152,9 @@ def install_versioned_organization_practices(
                 "population": updated_population.model_dump(mode="json"),
             },
         })
+
+    if cross_pack_autonomy:
+        entities = _install_cross_pack_lifestyles(state, entities)
 
     metadata = dict(state.metadata)
     metadata["personal_pressure_policy"] = "personal_pressure.v1"
@@ -858,6 +868,160 @@ def _first_free_start(
         ):
             return start
     return None
+
+
+def _install_cross_pack_lifestyles(
+    state: WorldState,
+    entities: dict[UUID, WorldEntity],
+) -> dict[UUID, WorldEntity]:
+    """Seed distinct optional routines and a small set of legal routine commutes."""
+    day_seconds = state.calendar.day_seconds
+    hour = max(1, day_seconds // 24)
+    shift_duration = max(1, min(hour, day_seconds))
+    postings_by_place: dict[UUID, list[object]] = {}
+    for posting in state.work_postings:
+        if posting.status == "open" and posting.valid_from_tick <= state.current_tick:
+            postings_by_place.setdefault(posting.location_id, []).append(posting)
+
+    for actor_id, original in tuple(entities.items()):
+        if (original.kind not in {"character", "person"} or original.status != "active"
+            or actor_id == state.player_id):
+            continue
+        home = entities.get(original.location_id) if original.location_id is not None else None
+        if home is None or home.kind not in {"place", "location"} or home.status != "active":
+            continue
+        try:
+            home_place = PlaceComponent.model_validate(home.components.get("place", {}))
+            routine = DailyRoutineComponent.model_validate(original.components.get("daily_routine", {}))
+        except (TypeError, ValueError):
+            continue
+        components = dict(original.components)
+        windows = list(routine.windows)
+        profile = uuid5(actor_id, "world-engine:cross-pack-lifestyle.v1").int % 56
+        role = str(components.get("public_role", "")).casefold()
+        local_postings = sorted(postings_by_place.get(home.id, ()), key=lambda row: str(row.posting_id))
+
+        compatible_index = next((
+            index for index, window in enumerate(windows)
+            if window.activity == "work" and window.place_id == home.id
+            and window.duration_seconds >= shift_duration
+            and window.start_second + window.duration_seconds <= day_seconds
+        ), None)
+        if local_postings and compatible_index is None:
+            start = _first_free_start(
+                windows,
+                tuple(dict.fromkeys((6 + profile % 8, 8 + profile % 7, 12, 14, 16, 18, 20))),
+                hour, shift_duration, day_seconds,
+            )
+            if start is not None:
+                work_window = DailyRoutineWindow(
+                    window_id=uuid5(actor_id, f"world-engine:cross-pack-work:{local_postings[0].posting_id}"),
+                    start_second=start,
+                    duration_seconds=shift_duration,
+                    activity="work",
+                    place_id=home.id,
+                    public=profile % 2 == 0,
+                    rest_strain_per_day=12 + profile % 20,
+                )
+                windows.append(work_window)
+                compatible_index = len(windows) - 1
+            else:
+                replace_index = next((
+                    index for index, window in enumerate(windows) if window.activity != "rest"
+                ), None)
+                if replace_index is not None:
+                    previous = windows[replace_index]
+                    windows[replace_index] = previous.model_copy(update={
+                        "activity": "work", "place_id": home.id,
+                        "duration_seconds": min(previous.duration_seconds, shift_duration),
+                        "rest_strain_per_day": 12 + profile % 20,
+                    })
+                    compatible_index = replace_index
+
+        if compatible_index is not None and local_postings:
+            current = windows[compatible_index]
+            other_windows = [window for index, window in enumerate(windows) if index != compatible_index]
+            start = _first_free_start(
+                other_windows,
+                tuple(dict.fromkeys((6 + profile % 8, 8 + profile % 8, 10 + profile % 6, 15, 17))),
+                hour, current.duration_seconds, day_seconds,
+            )
+            if start is not None:
+                windows[compatible_index] = current.model_copy(update={"start_second": start})
+
+        if not any(window.activity != "rest" for window in windows):
+            study_role = any(token in role for token in ("student", "teacher", "research", "scholar", "apprentice"))
+            activity = "study" if study_role or profile % 5 in {1, 4} else (
+                "socialize" if profile % 5 in {2, 3} else "work"
+            )
+            start = _first_free_start(
+                windows, tuple(dict.fromkeys((7 + profile % 7, 9, 11, 13, 15, 17, 19))),
+                hour, shift_duration, day_seconds,
+            )
+            if start is not None:
+                windows.append(DailyRoutineWindow(
+                    window_id=uuid5(actor_id, "world-engine:cross-pack-primary-activity.v1"),
+                    start_second=start, duration_seconds=shift_duration, activity=activity,
+                    place_id=home.id, public=profile % 2 == 1, rest_strain_per_day=12 + profile % 20,
+                ))
+
+        elif profile % 2 == 0 and len(windows) < 64:
+            activity = "study" if profile % 4 == 0 else "socialize"
+            start = _first_free_start(
+                windows, tuple(dict.fromkeys((14 + profile % 4, 16, 18, 20))),
+                hour, shift_duration, day_seconds,
+            )
+            if start is not None:
+                windows.append(DailyRoutineWindow(
+                    window_id=uuid5(actor_id, "world-engine:cross-pack-personal-activity.v1"),
+                    start_second=start, duration_seconds=shift_duration, activity=activity,
+                    place_id=home.id, public=True, rest_strain_per_day=12 + profile % 20,
+                ))
+
+        mobility: RoutineMobilityComponent | None = None
+        if profile % 7 == 0 and len(windows) < 64:
+            route_options = []
+            for route in home_place.routes:
+                destination = entities.get(route.to_place_id)
+                if (
+                    not route.is_open or route.travel_ticks > day_seconds
+                    or destination is None or destination.status != "active"
+                    or destination.kind not in {"place", "location"} or destination.id == home.id
+                ):
+                    continue
+                route_options.append((route.travel_ticks, (destination.name or "").casefold(), str(destination.id), destination))
+            if route_options:
+                route_options.sort(key=lambda item: item[:3])
+                destination = route_options[profile % len(route_options)][3]
+                start = _first_free_start(
+                    windows, tuple(dict.fromkeys((15 + profile % 4, 17, 19, 21))),
+                    hour, shift_duration, day_seconds,
+                )
+                if start is not None:
+                    window_id = uuid5(actor_id, "world-engine:cross-pack-mobile-activity.v1")
+                    mobile_activity = "socialize" if profile % 2 == 0 else "study"
+                    windows.append(DailyRoutineWindow(
+                        window_id=window_id, start_second=start, duration_seconds=shift_duration,
+                        activity=mobile_activity, place_id=destination.id, public=True,
+                        rest_strain_per_day=12 + profile % 20,
+                    ))
+                    cadence = RoutineMobilityCadence(
+                        every_days=7, phase_day=(profile // 7) % 7, priority=(profile % 3) - 1,
+                    )
+                    existing = components.get("routine_mobility", {})
+                    try:
+                        mobility = RoutineMobilityComponent.model_validate(existing)
+                    except (TypeError, ValueError):
+                        mobility = RoutineMobilityComponent()
+                    components["routine_mobility"] = mobility.model_copy(update={
+                        "cadences": {**mobility.cadences, window_id: cadence},
+                    }).model_dump(mode="json")
+
+        if windows and windows != routine.windows:
+            components["daily_routine"] = DailyRoutineComponent(windows=windows).model_dump(mode="json")
+        if components != original.components:
+            entities[actor_id] = original.model_copy(update={"components": components})
+    return entities
 
 
 def _parse_pack_version(value: str) -> tuple[int, int, int]:

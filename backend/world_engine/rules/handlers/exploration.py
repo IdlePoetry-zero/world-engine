@@ -137,19 +137,36 @@ class ExplorationHandlers:
                 message="The character examined the area but found no hidden target in that focus.",
                 details={"place_id": str(intent.place_id), "focus": intent.focus},
             ), [], []
-        target = sorted(hidden_targets, key=lambda item: str(item.id))[0]
-        skill = self._skill_level(actor, "skill.investigation") or self._skill_level(actor, "skill.local_knowledge")
-        difficulty = 50
-        chance = max(5, min(95, 30 + int(skill // Decimal("5")) - difficulty // 5))
+        from world_engine.domain.search_practice import choose_search_target, search_chance
+
+        target, difficulty, attempts = choose_search_target(
+            state, actor.id, place, hidden_targets, intent.focus,
+        )
+        skill = max(self._skill_level(actor, "skill.investigation"), self._skill_level(actor, "skill.local_knowledge"))
+        chance = search_chance(skill, difficulty, attempts, focused=intent.focus != "general",
+                               has_lead=intent.topic_record_id is not None)
         roll = self._roll(context, "explore.hidden_target", 100)
         if roll.value > chance:
             roll = roll.model_copy(update={"outcome": "missed"})
+            # Record searched scope, never the existence, name or ID of the concealed target.
+            audience = {"policy": "subject_ids", "subject_ids": [str(actor.id)]}
+            attempt = KnowledgeAcquiredEvent(
+                event_id=self._event_id(context, "explore.attempt"), visibility=audience,
+                record={
+                    "id": str(self._event_id(context, "explore.attempt.record")),
+                    "owner_id": str(actor.id), "subject_id": str(place.id),
+                    "kind": "observation", "received_tick": observed_tick, "visibility": audience,
+                    "claim": "这次搜寻没有确认新的线索，尚不能断定此处一无所有。",
+                    "search_focus": intent.focus,
+                    "provenance": [{"kind": "observation", "reference_id": str(context.command_id)}],
+                },
+            )
             return RuleOutcome(
                 status="failed",
                 code="search_failed",
                 message="The character searched carefully but did not find the hidden target.",
                 details={"place_id": str(intent.place_id), "focus": intent.focus},
-            ), [], [roll]
+            ), [attempt], [roll]
         roll = roll.model_copy(update={"outcome": "found"})
         discovery = EntityDiscoveredEvent(
             event_id=self._event_id(context, "explore.discovered"),

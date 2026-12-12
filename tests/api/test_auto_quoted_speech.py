@@ -172,7 +172,7 @@ def quoted_speech_app(tmp_path):
     database.dispose()
 
 
-def _post(harness, *, world, actor_id, text, mode="auto", expected_state_version="0"):
+def _post(harness, *, world, actor_id, text, mode="auto", expected_state_version="0", target=None):
     request = MessageRequest(
         request_id=uuid4(),
         world_id=world.world.world_id,
@@ -181,7 +181,7 @@ def _post(harness, *, world, actor_id, text, mode="auto", expected_state_version
         actor_id=actor_id,
         expected_state_version=expected_state_version,
         mode=mode,
-        text=text,
+        text=text, dialogue_target_id=target,
     )
     response = harness["client"].post(
         f"/api/v1/worlds/{request.world_id}/messages",
@@ -515,3 +515,15 @@ def test_compound_auto_input_can_return_classifier_clarification(quoted_speech_a
     assert harness["models"].calls[0].messages[0].content == INTENT_SYSTEM_PROMPT
     assert request.text == text
 
+
+
+def test_roleplay_rejects_stale_or_contradictory_target_before_model(quoted_speech_app):
+    harness = quoted_speech_app
+    harness["actions"].dry = False
+    world, player, neighbor = harness["create_world"](other_npc_id=uuid4())
+    for recipient, words in ((neighbor, "Gatekeeper，最近还好吗？"), (uuid4(), "你呢？")):
+        _, response = _post(harness, world=world, actor_id=player, text=words,
+                            mode="roleplay", target=recipient)
+        assert response.status_code == 200 and response.json()["kind"] == "clarification"
+        assert response.json()["world_effect"] is False
+    assert not harness["models"].calls

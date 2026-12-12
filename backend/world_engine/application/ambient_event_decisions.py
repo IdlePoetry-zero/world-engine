@@ -53,6 +53,7 @@ from world_engine.domain.ambient_events import (
 from world_engine.domain.errors import NotFound
 from world_engine.domain.institutional_finance import assess_institutional_finance
 from world_engine.domain.macro_evolution import project_public_macro_state
+from world_engine.domain.organization_strategy import diagnose_strategy_goal_evaluation
 from world_engine.domain.models import AccessScope, EventRecord, WorldEntity, WorldState
 
 
@@ -413,6 +414,12 @@ def _local_conditions(state: WorldState, place_id: UUID) -> dict[str, object] | 
             value = _bounded_text(conditions.get(key), 60)
             if value:
                 row[key] = value
+    if state.metadata.get("ambient_opportunity_v1") is True:
+        from world_engine.domain.ambient_events import public_vacancies
+
+        titles = sorted({post.title for post in public_vacancies(state, {place_id})})
+        if titles:
+            row["advertised_openings_not_offers"] = titles[:4]
     market = place.components.get("market")
     if isinstance(market, dict) and layout.get("access_policy", "open") == "open":
         listed = [
@@ -454,6 +461,7 @@ def _organization_strategy_context(state: WorldState, organization_id: UUID) -> 
         goals = []
         for goal in sorted(strategy.goals, key=lambda row: (-row.priority, row.goal_id))[:6]:
             evaluation = evaluated.get(goal.goal_id)
+            diagnostic = diagnose_strategy_goal_evaluation(evaluation) if evaluation is not None else None
             if goal.action.kind == "offer_work_application":
                 goals.append({
                     "title": goal.title[:120], "priority": goal.priority,
@@ -462,6 +470,9 @@ def _organization_strategy_context(state: WorldState, organization_id: UUID) -> 
                         review and review.work_application_offer
                         and review.work_application_offer.goal_id == goal.goal_id
                     ),
+                    "conditions_met_at_review": evaluation.conditions_satisfied if evaluation else None,
+                    "unmet_conditions": diagnostic["unmet_condition_ids"] if diagnostic else [],
+                    "action_blocker": diagnostic["blocker"] if diagnostic else "not_reviewed",
                     "selected_at_review": bool(review and goal.goal_id == review.selected_goal_id),
                 })
                 continue
@@ -469,6 +480,9 @@ def _organization_strategy_context(state: WorldState, organization_id: UUID) -> 
                 goals.append({
                     "title": goal.title[:120], "priority": goal.priority,
                     "action_kind": goal.action.kind, "skill_id": goal.action.skill_id,
+                    "conditions_met_at_review": evaluation.conditions_satisfied if evaluation else None,
+                    "unmet_conditions": diagnostic["unmet_condition_ids"] if diagnostic else [],
+                    "action_blocker": diagnostic["blocker"] if diagnostic else "not_reviewed",
                     "selected_at_review": bool(review and goal.goal_id == review.selected_goal_id),
                 })
                 continue
@@ -497,7 +511,9 @@ def _organization_strategy_context(state: WorldState, organization_id: UUID) -> 
                 "office_id": office_id,
                 "posting_id": str(posting_id) if posting_id is not None else None,
                 "conditions_met_at_review": evaluation.conditions_satisfied if evaluation else None,
+                "unmet_conditions": diagnostic["unmet_condition_ids"] if diagnostic else [],
                 "resources_available_at_review": evaluation.action_fundable if evaluation else None,
+                "action_blocker": diagnostic["blocker"] if diagnostic else "not_reviewed",
                 "selected_at_review": bool(review and goal.goal_id == review.selected_goal_id),
             })
         if strategy.rules_version == "organization_strategy.v3":

@@ -11,7 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StrictInt
 
 from .ambient_events import ambient_world_seed
 from .components import PersonalityComponent, RelationRecord, ScheduledEventRecord, SignedRelationValue, VisibilityScope
-from .relationship_policy import settle_relationship_change
+from .relationship_policy import relationship_dimensions_for_holder, settle_relationship_change
 from .social_contacts import SocialContactOpportunity, plan_social_contact_candidates
 
 if TYPE_CHECKING:
@@ -22,6 +22,8 @@ SOCIAL_CONTACT_HANDLER = "world.social_contact"
 SOCIAL_CONTACT_LEGACY_VERSION = "1.0.0"
 SOCIAL_CONTACT_VERSION = "1.1.0"
 SOCIAL_CONTACT_PERSONALITY_POLICY = "social_contact_personality_v2"
+SOCIAL_CONTACT_PRIVATE_EXPERIENCE_POLICY = "social_contact_private_experience_v1"
+SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY = "social_contact_private_experience_v2"
 SOCIAL_CONTACT_SETTLED = "core.social_contact_settled.v1"
 
 
@@ -54,7 +56,10 @@ class SocialContactSettledEvent(BaseModel):
     checked_actor_control_ids: tuple[UUID, ...] = Field(max_length=10_000)
     choices: tuple[SocialContactChoice, ...] = Field(max_length=64)
     relationship_effects: tuple[SocialContactRelationEffect, ...] = Field(default=(), max_length=128)
-    policy_version: Literal["social_contact_v1", "social_contact_personality_v2"] = "social_contact_v1"
+    policy_version: Literal[
+        "social_contact_v1", "social_contact_personality_v2", "social_contact_private_experience_v1",
+        "social_contact_private_experience_v2",
+    ] = "social_contact_v1"
     visibility: dict[str, Literal["author_only"]] = Field(default_factory=lambda: {"policy": "author_only"})
 
 
@@ -62,11 +67,12 @@ def build_social_contact_schedules(state: WorldState, namespace: UUID) -> tuple[
     day = state.calendar.day_seconds
     origin = state.current_tick - state.current_tick % day
     slots = sorted({day // 2, day * 4 // 5})
-    handler_version = (
-        SOCIAL_CONTACT_VERSION
-        if state.metadata.get(SOCIAL_CONTACT_PERSONALITY_POLICY) is True
-        else SOCIAL_CONTACT_LEGACY_VERSION
-    )
+    advanced_contact_policy = any(state.metadata.get(key) is True for key in (
+        SOCIAL_CONTACT_PERSONALITY_POLICY,
+        SOCIAL_CONTACT_PRIVATE_EXPERIENCE_POLICY,
+        SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY,
+    ))
+    handler_version = SOCIAL_CONTACT_VERSION if advanced_contact_policy else SOCIAL_CONTACT_LEGACY_VERSION
     schedules = []
     for slot in slots:
         first_tick = origin + slot
@@ -98,11 +104,22 @@ def _settle_contact_slot(
         or (schedule.status, schedule.due_tick, schedule.repeat_ticks)
         != ("queued", state.current_tick, state.calendar.day_seconds)):
         raise ValueError("Social contact requires its registered, due calendar slot")
-    personality_sensitive = (
-        schedule.handler_version == SOCIAL_CONTACT_VERSION
-        and state.metadata.get(SOCIAL_CONTACT_PERSONALITY_POLICY) is True
+    personality_sensitive = schedule.handler_version == SOCIAL_CONTACT_VERSION and (
+        state.metadata.get(SOCIAL_CONTACT_PERSONALITY_POLICY) is True
+        or state.metadata.get(SOCIAL_CONTACT_PRIVATE_EXPERIENCE_POLICY) is True
+        or state.metadata.get(SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY) is True
     )
-    if schedule.handler_version == SOCIAL_CONTACT_VERSION and not personality_sensitive:
+    private_experience_v1 = (
+        schedule.handler_version == SOCIAL_CONTACT_VERSION
+        and state.metadata.get(SOCIAL_CONTACT_PRIVATE_EXPERIENCE_POLICY) is True
+    )
+    private_experience_additive = (
+        schedule.handler_version == SOCIAL_CONTACT_VERSION
+        and state.metadata.get(SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY) is True
+    )
+    if schedule.handler_version == SOCIAL_CONTACT_VERSION and not (
+        personality_sensitive or private_experience_v1
+    ):
         raise ValueError("The personality-sensitive social contact schedule requires its world policy flag")
     world_seed = ambient_world_seed(state, world_id)
     seed = sha256(f"{world_seed}:{branch_id}:{schedule.id}:{schedule.completed_runs}".encode()).hexdigest()
@@ -124,8 +141,10 @@ def _settle_contact_slot(
         schedule_id=schedule.id, occurrence=schedule.completed_runs, checked_tick=state.current_tick,
         checked_actor_control_ids=tuple(sorted(controlled, key=str)), choices=tuple(choices), relationship_effects=effects,
         policy_version=(
-            SOCIAL_CONTACT_PERSONALITY_POLICY
-            if personality_sensitive else "social_contact_v1"
+            SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY if private_experience_additive
+            else SOCIAL_CONTACT_PRIVATE_EXPERIENCE_POLICY if private_experience_v1
+            else SOCIAL_CONTACT_PERSONALITY_POLICY if personality_sensitive
+            else "social_contact_v1"
         ),
     )
     return event, relations
@@ -183,7 +202,10 @@ def _social_contact_outcome(
     conscientiousness = mean("conscientiousness")
     neuroticism = mean("neuroticism")
     familiarity = max((
-        relation.dimensions.get("familiarity", Decimal(0))
+        relationship_dimensions_for_holder(
+            relation, relation.from_id,
+            additive_private_dimensions=state.metadata.get(SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY) is True,
+        ).get("familiarity", Decimal(0))
         for relation in state.relations
         if (relation.from_id, relation.to_id) in {
             (candidate.participant_ids[0], candidate.participant_ids[1]),
@@ -218,6 +240,9 @@ def _settle_contact_relations(
     state: WorldState, world_id: UUID, event_id: UUID, choices: list[SocialContactChoice],
 ) -> tuple[tuple[SocialContactRelationEffect, ...], list[RelationRecord] | None]:
     relations = {row.id: row for row in state.relations}
+    private_experience_v1 = state.metadata.get(SOCIAL_CONTACT_PRIVATE_EXPERIENCE_POLICY) is True
+    private_experience_additive = state.metadata.get(SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY) is True
+    private_experience = private_experience_v1 or private_experience_additive
     keys: dict[tuple[UUID, UUID], list[UUID]] = {}
     for row in state.relations:
         keys.setdefault((row.from_id, row.to_id), []).append(row.id)
@@ -232,27 +257,57 @@ def _settle_contact_relations(
                 continue
             if ids:
                 relation = relations[ids[0]]
-                if (relation.visibility.policy not in {"private", "subject_ids"}
-                    or not set(relation.visibility.subject_ids).issubset({a, b})):
+                is_public_edge = relation.visibility.policy == "public"
+                if is_public_edge:
+                    if not private_experience:
+                        continue
+                elif (relation.visibility.policy not in {"private", "subject_ids"}
+                      or not set(relation.visibility.subject_ids).issubset({a, b})):
                     continue
             else:
+                is_public_edge = False
                 relation = RelationRecord(
                     id=uuid5(world_id, f"relation:{observer}:{other}"), from_id=observer, to_id=other,
                     updated_tick=state.current_tick, visibility=VisibilityScope(policy="subject_ids", subject_ids=[a, b]),
                 )
             count = min(relation.routine_social_contacts + 1, 29)
+            public_familiarity = relation.dimensions.get("familiarity", Decimal(0))
+            if is_public_edge and private_experience_additive:
+                current_familiarity = min(
+                    Decimal("100"), max(Decimal("-100"),
+                    public_familiarity + relation.private_dimensions.get("familiarity", Decimal(0))),
+                )
+            elif is_public_edge and private_experience_v1:
+                current_familiarity = relation.private_dimensions.get("familiarity", Decimal(0))
+            else:
+                current_familiarity = public_familiarity
+            evidence = relation.private_evidence_refs if is_public_edge else relation.evidence_refs
             settlement = settle_relationship_change(
-                relation.dimensions.get("familiarity", Decimal(0)), Decimal("0.5"), routine_occurrence=count,
+                current_familiarity, Decimal("0.5"), routine_occurrence=count,
+                routine_decay_floor=Decimal("0.05") if private_experience else Decimal(0),
             )
-            if (not settlement.applied_delta or len(relation.evidence_refs) >= 10_000
+            if (not settlement.applied_delta or len(evidence) >= 10_000
                 or (relation.id in relations and not ids)):
                 continue
-            relations[relation.id] = RelationRecord.model_validate(relation.model_dump(mode="python") | {
+            changes = {
                 "updated_tick": state.current_tick, "routine_social_contacts": count,
                 "revision": relation.revision + 1 if ids else relation.revision,
-                "dimensions": {**relation.dimensions, "familiarity": settlement.resulting_score},
-                "evidence_refs": [*relation.evidence_refs, event_id],
-            })
+            }
+            if is_public_edge:
+                private_value = (
+                    settlement.resulting_score - public_familiarity
+                    if private_experience_additive else settlement.resulting_score
+                )
+                changes.update({
+                    "private_dimensions": {**relation.private_dimensions, "familiarity": private_value},
+                    "private_evidence_refs": [*relation.private_evidence_refs, event_id],
+                })
+            else:
+                changes.update({
+                    "dimensions": {**relation.dimensions, "familiarity": settlement.resulting_score},
+                    "evidence_refs": [*relation.evidence_refs, event_id],
+                })
+            relations[relation.id] = RelationRecord.model_validate(relation.model_dump(mode="python") | changes)
             effects.append(SocialContactRelationEffect(
                 from_id=observer, to_id=other, before=settlement.current_score, after=settlement.resulting_score,
             ))

@@ -27,7 +27,7 @@ export function LongActionOverview({ source, status, plan }: {
     currentJobHasOwnWorkReadback, currentWorkPurchaseTarget, currentWorkPurchaseAffordability,
     currentPurchaseTargetAffordable, currentPurchaseTargetUnavailable, currentWorkResume,
     currentItineraryProgress, itineraryWindowRemaining, currentJobRequiresItineraryReplan,
-    currentJobCanOpenItineraryReplan, currentJobPauseGuidance, currentJobStudySafetyThreshold,
+    currentJobCanOpenItineraryReplan, currentJobPauseGuidance, currentJobRequiresTravelReplan, currentJobStudySafetyThreshold,
     decisionsLoading, decisionLoadError, decisionItems, currentDecisionAction, currentDecisionActionError,
     applyJobStatus, answerDecision,
   } = status
@@ -136,14 +136,16 @@ export function LongActionOverview({ source, status, plan }: {
           {currentJob.status === 'paused' && !currentJobRequiresItineraryReplan && <div className="long-action-boundary" role="status">
             <Icon name="info" size={14} />
             <span>
-              {currentJobPauseGuidance && currentItineraryProgress
+              {currentJobRequiresTravelReplan
+                ? currentJobPauseGuidance ?? '旅程已折返，请结束旧作业后重新规划路线。'
+                : currentJobPauseGuidance && currentItineraryProgress
                 ? `连续行程暂停。${currentJobPauseGuidance}`
                 : currentJob.reason_code
                   ? `模拟在规则边界暂停（${currentJobPauseGuidance ?? jobReasonLabel(currentJob.reason_code)}）；该状态不表示行动已完成。`
                   : '行动已暂停；该状态不表示行动已完成。'}
               {currentJobHasOwnWorkReadback && <span>继续后将执行剩余授权班次；工资只在实际班次正式结算后计入。</span>}
               {currentItineraryProgress && currentItineraryProgress.legs_arrived > 0 && <span>已确认抵达的 {currentItineraryProgress.legs_arrived} 段后端进度回执已保留。</span>}
-              {!currentJobRequiresItineraryReplan && currentJobCanOpenItineraryReplan && <span>路线条件恢复、角色仍在原定下一段起点且未超过原时限时，可尝试继续；如改道，可提交替代行程并保留旧记录与已抵达回执。</span>}
+              {!currentJobRequiresItineraryReplan && !currentJobRequiresTravelReplan && currentJobCanOpenItineraryReplan && <span>路线条件恢复、角色仍在原定下一段起点且未超过原时限时，可尝试继续；如改道，可提交替代行程并保留旧记录与已抵达回执。</span>}
             </span>
             {currentJobCanOpenItineraryReplan && <button type="button" className="button button-secondary button-small" onClick={openItineraryReplan}>前往新行程规划</button>}
           </div>}

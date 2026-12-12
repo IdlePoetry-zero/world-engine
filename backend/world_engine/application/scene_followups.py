@@ -67,6 +67,15 @@ def project_scene_followups(
             continue
         paired_exchange_refs[(str(holder_id), str(subject_id))].update(_exchange_refs(row))
 
+    # Private copies of the same observed event are independent evidence of
+    # shared experience. Never surface a bystander's private account.
+    witnessed = {
+        (row.get("owner_id"), row.get("source_event_id"))
+        for row in records
+        if row.get("kind") == "observation" and row.get("action_outcome")
+        and row.get("source_event_id") and row.get("owner_id") in people
+        and _available_to(row, str(row["owner_id"]), tick)
+    }
     candidates: defaultdict[str, list[tuple[Mapping[str, Any], str]]] = defaultdict(list)
     for row in known_by_actor:
         kind = row.get("kind")
@@ -79,6 +88,9 @@ def project_scene_followups(
             and _exchange_refs(row).intersection(paired_exchange_refs.get((person_id, actor_id), set()))
         ):
             source_label = "当面交谈"
+        elif (kind == "observation" and row.get("action_outcome")
+              and (person_id, row.get("source_event_id")) in witnessed):
+            source_label = "共同见闻"
         elif kind in _FOLLOWUP_KINDS:
             source_person_id = _person_source_id(row, people)
             if source_person_id is not None and _visible_to_pair(row, actor_id, source_person_id):
@@ -102,7 +114,7 @@ def project_scene_followups(
                 break
             row, source_label = row
             record_id = row.get("id")
-            claim = row.get("summary") or row.get("claim")
+            claim = row.get("claim") if row.get("action_outcome") else row.get("summary") or row.get("claim")
             if record_id is None or not isinstance(claim, str) or not claim.strip():
                 continue
             stable_id = str(record_id)

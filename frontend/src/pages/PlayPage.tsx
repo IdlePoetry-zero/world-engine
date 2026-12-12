@@ -1,7 +1,7 @@
 import { sceneObservationFocusId, type SceneDraftSource } from '../sceneDraft'
-import { lazy, Suspense, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { KeyboardEvent } from 'react'
-import type { DraftControl, JobStatusRecord, SceneCreditAction, SceneRecordAction, SimulationProgress } from '../api/client'
+import type { DraftControl, JobStatusRecord, NavigationGuidance, SceneCreditAction, SceneRecordAction, SimulationProgress } from '../api/client'
 import { NarrativeRewriteText } from '../components/NarrativeRewriteText'
 import { narrativeRewriteSource } from '../narrativeRewriteSource'
 import { NarrativeText } from '../components/NarrativeText'
@@ -28,7 +28,10 @@ import { PrivateGiftsPanel } from '../components/PrivateGiftsPanel'
 import { ShipmentsPanel } from '../components/ShipmentsPanel'
 import { SimulationProgressCard } from '../components/SimulationProgressCard'
 import { WorldConstraintsPanel } from '../components/WorldConstraintsPanel'
-import { canRestoreModelDraft, canEditFailedMessage, canRetryFailedMessageFromReceipt, conversationErrorCode, isBranchBusyConflict, MESSAGE_RECEIPT_AUTO_POLL_LIMIT, shouldContinueMessageReceiptPolling } from '../components/messageRecovery'
+import { canRestoreModelDraft, canEditFailedMessage, canRetryFailedMessageFromReceipt, conversationErrorCode, isBranchBusyConflict, MESSAGE_RECEIPT_AUTO_POLL_LIMIT, responseMessageId, shouldAutoScrollConversation, shouldContinueMessageReceiptPolling, upsertGameMessage } from '../components/messageRecovery'
+import { clearPendingMessage, readPendingMessage, savePendingMessage } from '../components/pendingMessageStore'
+import { explicitlyAddressedPerson } from '../components/recipientTarget'
+import { nextStatusPollDelay, STATUS_POLL_BASE_DELAY_MS } from '../components/statusPollTiming'
 import type { Notice, Page } from '../App'
 import { errorMessage, FOREGROUND_STATUS_POLL_INTERVAL_MS, jobReasonLabel } from '../utils'
 import { formatWorldDuration, formatWorldRelativeTick } from '../worldTime'
@@ -41,6 +44,7 @@ type Mode = ComposerMode
 const CONTINUATION_SEARCH_THRESHOLD = 20
 type PlayChatJob = {
   commandId?: string
+  requestId?: string
   jobId?: string
   status: string
   worldId: string
@@ -48,9 +52,10 @@ type PlayChatJob = {
   actorId: string
   refreshLongActionList: boolean
   simulationProgress?: SimulationProgress | null
+  windowTimings?: JobStatusRecord['window_timings']
 }
 
-export function PlayPage({ world, view, viewError, branches, branchId, loading, sceneStage, draftText, onDraftTextChange, onSelectWorld, onOpenHistory, onBranchChange, onNotice, onRefresh }: { world: World | null; view: WorldView | null; viewError: string | null; branches: Branch[]; branchId: string | null; loading: boolean; sceneStage?: PlaySceneStage; draftText: string; onDraftTextChange: (value: string | ((current: string) => string)) => void; onSelectWorld: () => void; onOpenHistory: () => void; onBranchChange: (id: string) => void; onNotice: (notice: Notice) => void; onRefresh: () => void }) {
+export function PlayPage({ principalId, world, view, viewError, branches, branchId, loading, sceneStage, draftText, onDraftTextChange, onSelectWorld, onOpenHistory, onBranchChange, onNotice, onRefresh }: { principalId: string | null; world: World | null; view: WorldView | null; viewError: string | null; branches: Branch[]; branchId: string | null; loading: boolean; sceneStage?: PlaySceneStage; draftText: string; onDraftTextChange: (value: string | ((current: string) => string)) => void; onSelectWorld: () => void; onOpenHistory: () => void; onBranchChange: (id: string) => void; onNotice: (notice: Notice) => void; onRefresh: () => void }) {
   const [mode, setMode] = useState<Mode>('auto')
   const input = draftText
   const setInput = onDraftTextChange
@@ -66,6 +71,7 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
   const [receiptAttempt, setReceiptAttempt] = useState(0)
   const [checkingDelivery, setCheckingDelivery] = useState(false)
   const [failedRequest, setFailedRequest] = useState<MessageRequest | null>(null)
+  const [safeRetryRequestId, setSafeRetryRequestId] = useState<string | null>(null)
   const [job, setJob] = useState<PlayChatJob | null>(null)
   const [profileLoad, setProfileLoad] = useState<{ key: string; profile?: Pick<Settings, 'speed' | 'depth'>; error?: string } | null>(null)
   const [profileAttempt, setProfileAttempt] = useState(0)
@@ -149,7 +155,11 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
   const failedContinuationRequest = continuationSubmitState?.key === continuationRequestKey ? continuationSubmitState.failedRequest : null
   const modeForActor = characterCanAct ? mode : 'ask_gm'
   const playerPlaceId = typeof player?.location_id === 'string' ? player.location_id : null
-  const recoveredPending = conversation?.items.find((item) => item.status === 'running')?.request_id
+  const scopedFailedRequest = failedRequest && failedRequest.world_id === worldId && failedRequest.branch_id === branchId
+    && failedRequest.session_id === conversationSessionId && failedRequest.actor_id === conversation?.actor_id
+    ? failedRequest : null
+  const recoveredPending = scopedFailedRequest && conversation?.items.some((item) => item.request_id === scopedFailedRequest.request_id && item.status === 'running')
+    ? scopedFailedRequest.request_id : undefined
   const receiptRecoveryKey = `${worldId ?? ''}:${branchId ?? ''}:${conversationSessionId ?? ''}:${recoveredPending ?? ''}`
   const awaitingReply = sending || Boolean(recoveredPending) || Boolean(failedRequest)
   const hasUnsentSpeech = modeForActor === 'roleplay' && Boolean(input.trim())
@@ -180,13 +190,14 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
         && !state?.scene_continuity?.continuing_matters?.some((entry) => entry.id === sceneDraft.source.id && entry.kind === 'local_observation')
       : sceneDraft.source.kind === 'continuity'
       ? state?.scene_continuity?.location_id !== playerPlaceId
-        || !state?.scene_continuity?.continuing_matters?.some((entry) => entry.id === sceneDraft.source.id)
+        || (!state?.scene_continuity?.continuing_matters?.some((entry) => entry.id === sceneDraft.source.id)
+          && !state?.scene_continuity?.scene_comparison?.changes?.some((entry) => entry.id === sceneDraft.source.id))
       : !state?.available_case_anchors?.some((entry) => entry.anchor_id === sceneDraft.source.id
         && !state.case_files?.some((file) => file.case_id === entry.case_id))))
 
   useLayoutEffect(() => {
     const transcript = story.current
-    if (transcript && followStory.current) transcript.scrollTop = transcript.scrollHeight
+    if (transcript && shouldAutoScrollConversation(messages.length, followStory.current)) transcript.scrollTop = transcript.scrollHeight
   }, [messages.length, sending, conversationSessionId])
 
   useLayoutEffect(() => {
@@ -202,40 +213,123 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
         if (!active) return
         setConversationLoad({ key: conversationRequestKey, conversation: result })
         setMessages(messagesFromConversation(result.items))
-        const latestJob = result.items.filter((item) => item.status === 'succeeded' && item.result?.job_id).at(-1)?.result?.job_id
-        if (latestJob) setJob({ jobId: latestJob, status: 'queued', worldId, branchId, actorId: result.actor_id, refreshLongActionList: true })
+        const storedRequest = readPendingMessage(principalId, worldId, branchId, result.actor_id, result.session_id)
+        const storedReceipt = storedRequest && result.items.find((item) => item.request_id === storedRequest.request_id)
+        if (storedRequest && (!storedReceipt || storedReceipt.status === 'running' || canRetryFailedMessageFromReceipt(storedReceipt))) {
+          setFailedRequest(storedRequest)
+          setSafeRetryRequestId(storedReceipt && canRetryFailedMessageFromReceipt(storedReceipt) ? storedRequest.request_id : null)
+        } else if (storedRequest) {
+          clearPendingMessage(principalId, worldId, branchId, storedRequest.request_id)
+          setFailedRequest((current) => current?.request_id === storedRequest.request_id ? null : current)
+          setSafeRetryRequestId(null)
+        } else {
+          setFailedRequest((current) => current?.world_id === worldId && current.branch_id === branchId ? current : null)
+        }
+        const latest = result.items.filter((item) => item.status === 'succeeded' && item.result?.job_id).at(-1)
+        if (latest?.result?.job_id) setJob({ requestId: latest.request_id, jobId: latest.result.job_id, status: 'queued', worldId, branchId, actorId: result.actor_id, refreshLongActionList: true })
       })
       .catch((reason) => { if (active) setConversationLoad({ key: conversationRequestKey, error: errorMessage(reason) }) })
     return () => { active = false }
-  }, [worldId, branchId, conversationRequestKey])
+  }, [worldId, branchId, conversationRequestKey, principalId])
 
   useEffect(() => {
     if (!recoveredPending || !worldId || !branchId || !conversationSessionId) return
     let active = true
-    let timer: number
-    let polls = 0
+    let timer: number | undefined
     let inFlight = false
+    let polls = 0
+    let delay = STATUS_POLL_BASE_DELAY_MS
+    let lastSnapshot = ''
     const poll = async () => {
       if (!active || inFlight) return
       inFlight = true
       polls += 1
       setReceiptRecovery({ key: receiptRecoveryKey, status: 'polling', polls })
       try {
+        let durableReceipt: Awaited<ReturnType<typeof api.commandByRequest>> | null = null
+        let status: string | undefined
+        try {
+          durableReceipt = await api.commandByRequest(recoveredPending)
+          status = durableReceipt.status
+          const snapshot = JSON.stringify([durableReceipt.status, durableReceipt.result, durableReceipt.error])
+          delay = nextStatusPollDelay(delay, snapshot !== lastSnapshot)
+          lastSnapshot = snapshot
+        } catch (reason) {
+          if (!(reason instanceof ApiError && reason.status === 404)) throw reason
+        }
+        if (!active) return
         const result = await api.conversation(worldId, branchId)
         if (!active) return
         if (result.session_id !== conversationSessionId || result.actor_id !== conversation?.actor_id) {
-          setReceiptRecovery({ key: receiptRecoveryKey, status: 'error', polls, error: '当前会话身份已变化，请重新读取对话记录。' })
+          setReceiptRecovery({ key: receiptRecoveryKey, status: 'error', polls, error: '会话身份已变化，请重新读取对话记录。' })
           return
         }
         setConversationLoad({ key: conversationRequestKey, conversation: result })
         setMessages(messagesFromConversation(result.items))
-        if (!result.items.some((item) => item.request_id === recoveredPending && item.status === 'running')) {
-          onRefresh()
+        const row = result.items.find((item) => item.request_id === recoveredPending)
+        if (row?.status === 'succeeded') {
+          clearPendingMessage(principalId, worldId, branchId, recoveredPending)
+          setFailedRequest((current) => current?.request_id === recoveredPending ? null : current)
+          setSafeRetryRequestId(null)
           setReceiptRecovery(null)
+          onRefresh()
+          return
+        }
+        if (row?.status === 'failed') {
+          const request = readPendingMessage(principalId, worldId, branchId, result.actor_id, result.session_id)
+          if (canRetryFailedMessageFromReceipt(row) && request) {
+            setFailedRequest(request)
+            setSafeRetryRequestId(recoveredPending)
+          } else {
+            clearPendingMessage(principalId, worldId, branchId, recoveredPending)
+            setFailedRequest((current) => current?.request_id === recoveredPending ? null : current)
+            setSafeRetryRequestId(null)
+          }
+          setReceiptRecovery(null)
+          onRefresh()
+          return
+        }
+        if (!row && status === 'succeeded') {
+          const commandResult = durableReceipt?.result
+          const content = typeof commandResult === 'string' ? commandResult : commandResult?.content
+          setMessages((current) => {
+            const withPlayer = upsertGameMessage(current, { id: `request-${recoveredPending}`, role: 'player',
+              content: readPendingMessage(principalId, worldId, branchId, result.actor_id, result.session_id)?.text ?? '',
+              source: 'api', delivery: 'accepted' })
+            return content ? upsertGameMessage(withPlayer, { id: responseMessageId(recoveredPending), role: 'gm', content, source: 'api',
+              kind: typeof commandResult === 'string' ? undefined : commandResult?.kind,
+              worldEffect: typeof commandResult === 'string' ? undefined : commandResult?.world_effect,
+              elapsedTicks: typeof commandResult === 'string' ? undefined : commandResult?.elapsed_ticks,
+              references: typeof commandResult === 'string' ? undefined : commandResult?.references,
+              navigationGuidance: typeof commandResult === 'string' ? undefined : commandResult?.navigation_guidance }) : withPlayer
+          })
+          clearPendingMessage(principalId, worldId, branchId, recoveredPending)
+          setFailedRequest((current) => current?.request_id === recoveredPending ? null : current)
+          setSafeRetryRequestId(null); setReceiptRecovery(null); onRefresh()
+          return
+        }
+        if (!row && status === undefined) {
+          const storedRequest = readPendingMessage(principalId, worldId, branchId, result.actor_id, result.session_id)
+          if (storedRequest?.request_id === recoveredPending) {
+            setFailedRequest(storedRequest)
+            setSafeRetryRequestId(recoveredPending)
+          }
+          setReceiptRecovery({ key: receiptRecoveryKey, status: 'stalled', polls })
+          return
+        }
+        if (!row && ['failed', 'cancelled'].includes(status ?? '')) {
+          clearPendingMessage(principalId, worldId, branchId, recoveredPending)
+          setFailedRequest((current) => current?.request_id === recoveredPending ? null : current)
+          setSafeRetryRequestId(null)
+          setReceiptRecovery({ key: receiptRecoveryKey, status: 'error', polls, error: durableReceipt?.error?.message ?? '后端确认请求已结束；对话记录尚未同步。' })
+          return
+        }
+        if (row?.status !== 'running' && ['failed', 'cancelled'].includes(status ?? '')) {
+          setReceiptRecovery({ key: receiptRecoveryKey, status: 'error', polls, error: '命令已结束但对话记录尚未同步；请手动核对回执。' })
           return
         }
         if (shouldContinueMessageReceiptPolling('running', polls)) {
-          timer = window.setTimeout(() => { void poll() }, FOREGROUND_STATUS_POLL_INTERVAL_MS)
+          timer = window.setTimeout(() => { void poll() }, delay)
         } else {
           setReceiptRecovery({ key: receiptRecoveryKey, status: 'stalled', polls })
         }
@@ -246,8 +340,8 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
       }
     }
     void poll()
-    return () => { active = false; window.clearTimeout(timer) }
-  }, [recoveredPending, receiptAttempt, worldId, branchId, conversationSessionId, conversation?.actor_id, conversationRequestKey, receiptRecoveryKey, onRefresh])
+    return () => { active = false; if (timer !== undefined) window.clearTimeout(timer) }
+  }, [recoveredPending, receiptAttempt, worldId, branchId, principalId, conversationSessionId, conversation?.actor_id, conversationRequestKey, receiptRecoveryKey, onRefresh])
 
   useEffect(() => {
     if (!worldId || !branchId || !playerId || !playerDead) {
@@ -296,13 +390,14 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
         const commandResult = result.result
         if (result.status === 'succeeded' && commandResult) {
           const content = typeof commandResult === 'string' ? commandResult : commandResult.content
-          if (content) setMessages((current) => [...current, {
-            id: `cmd-${commandId}`, role: 'gm', content, source: 'api',
+          if (content) setMessages((current) => upsertGameMessage(current, {
+            id: job.requestId ? responseMessageId(job.requestId) : `cmd-${commandId}`, role: 'gm', content, source: 'api',
             kind: typeof commandResult === 'string' ? undefined : commandResult.kind,
             worldEffect: typeof commandResult === 'string' ? undefined : commandResult.world_effect,
             elapsedTicks: typeof commandResult === 'string' ? undefined : commandResult.elapsed_ticks,
             references: typeof commandResult === 'string' ? undefined : commandResult.references,
-          }])
+            navigationGuidance: typeof commandResult === 'string' ? undefined : commandResult.navigation_guidance,
+          }))
           if (result.committed_through_tick) { onNotice({ kind: 'success', text: `行动已完成 · 世界时间 ${result.committed_through_tick}` }); onRefresh() }
         }
         if (['failed', 'cancelled'].includes(result.status)) onNotice({ kind: 'error', text: result.error?.message ?? `任务${result.status === 'failed' ? '失败' : '已取消'}` })
@@ -310,51 +405,30 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
         .finally(() => { inFlight = false })
     }, FOREGROUND_STATUS_POLL_INTERVAL_MS)
     return () => { active = false; window.clearInterval(timer) }
-  }, [job?.commandId, job?.jobId, job?.status, onNotice, onRefresh])
+  }, [job?.commandId, job?.jobId, job?.requestId, job?.status, onNotice, onRefresh])
 
-  useEffect(() => {
-    if (!job?.jobId || job.worldId !== worldId || job.branchId !== branchId || job.actorId !== playerId
-      || !['queued', 'running', 'waiting_input', 'paused'].includes(job.status)) return
-    const jobId = job.jobId
-    let active = true
-    let pending = false
-    const poll = async () => {
-      if (pending) return
-      pending = true
-      try {
-        const result = await api.jobStatus(jobId)
-        if (!active) return
-        setJob((current) => current?.jobId === jobId
-          ? { ...current, status: result.status, simulationProgress: result.simulation_progress ?? current.simulationProgress }
-          : current)
-        if (['paused', 'waiting_input', 'succeeded', 'failed', 'cancelled'].includes(result.status)) {
-          const readback = describeLongAction(result, view?.state.calendar?.day_seconds, view?.state.calendar?.year_days)
-          const id = `job-${jobId}-readback`
-          setMessages((current) => [...current.filter((message) => message.id !== id), {
-            id, role: 'system', content: readback, source: 'api', jobId,
-          }])
-        }
-        if (result.status === 'succeeded') {
-          onNotice({ kind: 'success', text: '后台行动已结算' })
-        } else if (['failed', 'cancelled', 'paused'].includes(result.status)) {
-          onNotice({ kind: 'error', text: result.reason_code ? jobReasonLabel(result.reason_code) : jobStatusLabel(result.status) })
-        }
-        if (['paused', 'waiting_input', 'succeeded', 'failed', 'cancelled'].includes(result.status)) onRefresh()
-      } catch (reason) {
-        if (!active) return
-        setJob((current) => current?.jobId === jobId ? { ...current, status: 'unavailable' } : current)
-        onNotice({ kind: 'error', text: errorMessage(reason) })
-      } finally {
-        pending = false
-      }
+
+  const handleChatJobStatus = useCallback((result: JobStatusRecord) => {
+    setJob((current) => current?.jobId === result.job_id
+      ? { ...current, status: result.status, simulationProgress: result.simulation_progress ?? current.simulationProgress, windowTimings: result.window_timings ?? current.windowTimings }
+      : current)
+    if (['paused', 'waiting_input', 'succeeded', 'failed', 'cancelled'].includes(result.status)) {
+      const readback = describeLongAction(result, view?.state.calendar?.day_seconds, view?.state.calendar?.year_days)
+      setMessages((current) => upsertGameMessage(current, {
+        id: `job-${result.job_id}-readback`, role: 'system', content: readback, source: 'api', jobId: result.job_id,
+      }))
     }
-    void poll()
-    const timer = window.setInterval(() => { void poll() }, FOREGROUND_STATUS_POLL_INTERVAL_MS)
-    return () => { active = false; window.clearInterval(timer) }
-  }, [job, worldId, branchId, playerId, onNotice, onRefresh, view?.state.calendar?.day_seconds, view?.state.calendar?.year_days])
+    if (result.status === 'succeeded') {
+      onNotice({ kind: 'success', text: '后台行动已结束' })
+    } else if (['failed', 'cancelled', 'paused'].includes(result.status)) {
+      onNotice({ kind: 'error', text: result.reason_code ? jobReasonLabel(result.reason_code) : jobStatusLabel(result.status) })
+    }
+    if (['paused', 'waiting_input', 'succeeded', 'failed', 'cancelled'].includes(result.status)) onRefresh()
+  }, [onNotice, onRefresh, view?.state.calendar?.day_seconds, view?.state.calendar?.year_days])
 
   const executeRequest = async (request: MessageRequest, retry = false) => {
     const sendScope = sendScopeRevision.current
+    savePendingMessage(request, principalId)
     const controller = request.mode === 'ask_gm' ? new AbortController() : null
     readOnlyStream.current = controller
     setSendingRequest(request)
@@ -385,14 +459,16 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
           ? narrativeRewriteSource(item.request_id, item.result.kind, item.result.rewrites)
           : undefined
       }
-      setMessages((current) => current.map((message) => message.id === `local-${request.request_id}` ? { ...message, delivery: 'accepted' } : message))
-      setMessages((current) => result.content && !current.some((message) => message.id === result.message_id) ? [...current, {
-        id: result.message_id, role: 'gm', content: result.content, source: 'api', kind: result.kind,
+      setMessages((current) => current.map((message) => message.id === `request-${request.request_id}` ? { ...message, delivery: 'accepted' } : message))
+      setMessages((current) => result.content ? upsertGameMessage(current, {
+        id: responseMessageId(request.request_id), role: 'gm', content: result.content, source: 'api', kind: result.kind,
         worldEffect: result.world_effect, elapsedTicks: result.elapsed_ticks, references: result.references, rewriteSource,
-      }] : current)
+        navigationGuidance: result.navigation_guidance,
+      }) : current)
       if (result.job_id || result.command_id) {
         setJob({
           commandId: result.command_id,
+          requestId: request.request_id,
           jobId: result.job_id,
           status: 'queued',
           worldId: request.world_id,
@@ -402,26 +478,34 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
         })
         if (!result.content) setMessages((current) => current.some((message) => message.id === `pending-${result.message_id}`) ? current : [...current, { id: `pending-${result.message_id}`, role: 'system', content: '请求已提交，等待本地引擎处理。', source: 'api' }])
       }
+      clearPendingMessage(principalId, request.world_id, request.branch_id, request.request_id)
       setFailedRequest(null)
+      setSafeRetryRequestId(null)
       if (result.world_effect) onRefresh()
     } catch (reason) {
       if (sendScope !== sendScopeRevision.current) return
       if (controller?.signal.aborted) {
         setFailedRequest(request)
+        setSafeRetryRequestId(null)
         onNotice({ kind: 'info', text: '已停止等待，可以用原请求核对回执。' })
         return
       }
       const invalidDialogueReply = reason instanceof ApiError && reason.code === 'INVALID_DIALOGUE_REPLY'
       const branchBusy = isBranchBusyConflict(reason)
       if (canRestoreModelDraft(reason)) {
+        clearPendingMessage(principalId, request.world_id, request.branch_id, request.request_id)
         setFailedRequest(null)
+        setSafeRetryRequestId(null)
         setInput((current) => current || request.text)
       } else {
-        setFailedRequest(branchBusy ? null : !(reason instanceof ApiError) || reason.retryable || reason.code === 'REQUEST_IN_PROGRESS' ? request : null)
+        const uncertain = !(reason instanceof ApiError) || reason.retryable || reason.code === 'REQUEST_IN_PROGRESS' || reason.status >= 500
+        if (branchBusy || !uncertain) clearPendingMessage(principalId, request.world_id, request.branch_id, request.request_id)
+        setFailedRequest(branchBusy || !uncertain ? null : request)
+        setSafeRetryRequestId(null)
       }
       const content = invalidDialogueReply ? `${errorMessage(reason)} 模型调用可能产生费用。` : errorMessage(reason)
       setMessages((current) => [...current.filter((message) => message.id !== `error-${request.request_id}`), { id: `error-${request.request_id}`, role: 'error', content, source: 'api', errorCode: reason instanceof ApiError ? reason.code : undefined }])
-      setMessages((current) => current.map((message) => message.id === `local-${request.request_id}` ? { ...message, delivery: 'failed' } : message))
+      setMessages((current) => current.map((message) => message.id === `request-${request.request_id}` ? { ...message, delivery: 'failed' } : message))
     } finally {
       if (readOnlyStream.current === controller) readOnlyStream.current = null
       setSendingRequest((current) => current?.request_id === request.request_id ? null : current)
@@ -438,14 +522,24 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
     if (!scene && !close && (!input.trim() || sceneDraftStale)) return
     const text = scene?.text ?? (close ? (draft.operation === 'confirm' ? '确认执行这份草稿。' : '取消这份草稿。') : input.trim())
     const observationFocusId = scene || draft ? undefined : sceneObservationFocusId(sceneDraft?.source ?? null, sceneDraft?.text ?? '', input, modeForActor)
+    const selectedPersonId = sceneDraft?.source.kind === 'person' ? sceneDraft.source.id : null
+    const selectedPerson = selectedPersonId ? arrangementContacts.find((person) => person.id === selectedPersonId) : undefined
+    const explicitRecipient = modeForActor === 'roleplay'
+      ? explicitlyAddressedPerson(text, arrangementContacts, selectedPersonId ?? playerId ?? '')
+      : null
+    const sameSelectedName = Boolean(explicitRecipient && selectedPerson?.name && explicitRecipient.name === selectedPerson.name)
+    if (explicitRecipient && explicitRecipient.id !== selectedPersonId && !sameSelectedName
+      && !window.confirm(`这段角色对白将直接发给「${explicitRecipient.name}」。确认发送给这位角色？`)) return
+    const dialogueTargetId = modeForActor === 'roleplay' ? (sameSelectedName ? selectedPersonId : explicitRecipient?.id ?? selectedPersonId) : undefined
     const request: MessageRequest = {
       request_id: crypto.randomUUID(), world_id: world.world_id, branch_id: branchId,
       session_id: conversation.session_id, actor_id: conversation.actor_id,
       expected_state_version: view?.branch.state_version ?? world.state_version,
       mode: draft ? 'action' : modeForActor, text, profile, draft, ...scene,
+      ...(dialogueTargetId && !draft && !scene ? { dialogue_target_id: dialogueTargetId } : {}),
       ...(observationFocusId ? { scene_observation: { focus_id: observationFocusId } } : {}),
     }
-    setMessages((current) => [...current, { id: `local-${request.request_id}`, role: 'player', content: text, source: 'local', delivery: 'pending' }])
+    setMessages((current) => upsertGameMessage(current, { id: `request-${request.request_id}`, role: 'player', content: text, source: 'local', delivery: 'pending' }))
     if (!close) {
       setInput('')
       setSceneDraft(null)
@@ -500,26 +594,68 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
     if (!request || checkingDelivery || sending) return
     const scope = sendScopeRevision.current
     setCheckingDelivery(true)
+    setSafeRetryRequestId(null)
     try {
+      let durable: Awaited<ReturnType<typeof api.commandByRequest>> | null = null
+      try { durable = await api.commandByRequest(request.request_id) }
+      catch (reason) { if (!(reason instanceof ApiError && reason.status === 404)) throw reason }
       const result = await api.conversation(request.world_id, request.branch_id)
       if (scope !== sendScopeRevision.current || result.session_id !== request.session_id || result.actor_id !== request.actor_id) return
       const row = result.items.find((item) => item.request_id === request.request_id)
-      if (!row) {
-        onNotice({ kind: 'info', text: '当前对话记录里还没有这条消息的回执。可以用相同请求重试。' })
-        return
-      }
       setConversationLoad({ key: conversationRequestKey, conversation: result })
       setMessages(messagesFromConversation(result.items))
-      const retryCanRecover = canRetryFailedMessageFromReceipt(row)
-      if (!retryCanRecover) setFailedRequest(null)
-      if (row.status !== 'running') onRefresh()
+      if (row?.status === 'succeeded') {
+        clearPendingMessage(principalId, request.world_id, request.branch_id, request.request_id)
+        setFailedRequest(null); setSafeRetryRequestId(null)
+        onNotice({ kind: 'success', text: '这条消息已收到并完成。' }); onRefresh()
+      } else if (row?.status === 'running') {
+        setFailedRequest(request); setSafeRetryRequestId(null)
+        onNotice({ kind: 'info', text: '后端仍在处理这条消息；请等待完成后再继续。' })
+      } else if (row?.status === 'failed') {
+        if (canRetryFailedMessageFromReceipt(row)) {
+          setFailedRequest(request); setSafeRetryRequestId(request.request_id)
+          onNotice({ kind: 'info', text: '回执确认这条请求可恢复；重试会继续使用同一请求编号。' })
+        } else {
+          clearPendingMessage(principalId, request.world_id, request.branch_id, request.request_id)
+          setFailedRequest(null); setSafeRetryRequestId(null)
+          onNotice({ kind: 'error', text: row.result?.message ?? '后端确认这条请求已失败。' })
+        }
+      } else if (!durable) {
+        setFailedRequest(request); setSafeRetryRequestId(request.request_id)
+        onNotice({ kind: 'info', text: '没有找到已接收的请求回执；可以用同一请求编号安全重试。' })
+      } else if (['failed', 'cancelled'].includes(durable.status)) {
+        clearPendingMessage(principalId, request.world_id, request.branch_id, request.request_id)
+        setFailedRequest(null); setSafeRetryRequestId(null)
+        onNotice({ kind: 'error', text: durable.error?.message ?? '后端确认请求已结束；不会再次发送。' })
+      } else {
+        setFailedRequest(request); setSafeRetryRequestId(null)
+        onNotice({ kind: 'info', text: '后端已接收请求，仍在处理。' })
+      }
+      if (!row && durable?.status === 'succeeded' && durable.result) {
+        const commandResult = durable.result
+        const content = typeof commandResult === 'string' ? commandResult : commandResult.content
+        if (content) setMessages((current) => upsertGameMessage(upsertGameMessage(current, {
+          id: `request-${request.request_id}`, role: 'player', content: request.text, source: 'api', delivery: 'accepted',
+        }), {
+          id: responseMessageId(request.request_id), role: 'gm', content, source: 'api',
+          kind: typeof commandResult === 'string' ? undefined : commandResult.kind,
+          worldEffect: typeof commandResult === 'string' ? undefined : commandResult.world_effect,
+          elapsedTicks: typeof commandResult === 'string' ? undefined : commandResult.elapsed_ticks,
+          references: typeof commandResult === 'string' ? undefined : commandResult.references,
+          navigationGuidance: typeof commandResult === 'string' ? undefined : commandResult.navigation_guidance,
+        }))
+        clearPendingMessage(principalId, request.world_id, request.branch_id, request.request_id)
+        setFailedRequest(null); setSafeRetryRequestId(null)
+      }
     } catch (reason) {
       if (scope === sendScopeRevision.current) onNotice({ kind: 'error', text: errorMessage(reason) })
     } finally {
       setCheckingDelivery(false)
     }
   }
-  const retryFailedRequest = () => { if (failedRequest && !sending) void executeRequest(failedRequest, true) }
+  const retryFailedRequest = () => {
+    if (failedRequest && !sending && safeRetryRequestId === failedRequest.request_id) void executeRequest(failedRequest, true)
+  }
   const prepareDraft = (text: string, draftMode: 'ask_gm' | 'roleplay' | 'action', source?: SceneDraftSource) => {
     if (draftMode === 'ask_gm' ? !canPrepareQuery : !canPrepareAction) return
     setMode(draftMode)
@@ -567,6 +703,14 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
       return
     }
     openSceneTool(journeyStatus.current?.querySelector<HTMLElement>('#long-action-controls'))
+  }
+  const prepareGuidancePerson = (guidance: Extract<NavigationGuidance, { kind: 'person' }>) => {
+    const person = people.find((entry) => entry.id === guidance.person_id)
+    if (person?.status === 'active' && person.location_id === playerPlaceId) {
+      prepareDraft(`向「${guidance.person_name}」询问路线或当前状况。`, 'roleplay', { kind: 'person', id: guidance.person_id })
+    } else {
+      prepareGmQueryDraft(`如何在当前分支中找到「${guidance.person_name}」？请区分已确认路线和未知信息。`)
+    }
   }
   const onInputKey = (event: KeyboardEvent<HTMLTextAreaElement>) => { if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) { event.preventDefault(); void send() } }
 
@@ -681,6 +825,18 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
             followStory.current = transcript.scrollHeight - transcript.scrollTop - transcript.clientHeight < 48
           }}
         >
+          {scopedFailedRequest && <div className="message-recovery-panel" role="status">
+            <div><strong>上一条消息尚未确认</strong><p>“{scopedFailedRequest.text}”</p><span>先核对后端回执；可重试时会继续使用同一请求编号。</span></div>
+            <div className="message-recovery-actions">
+              <button type="button" className="button button-secondary button-small" onClick={() => void checkDelivery()} disabled={sending || checkingDelivery}>
+                {checkingDelivery ? '正在核对…' : '核对回执'}
+              </button>
+              <button type="button" className="button button-primary button-small" onClick={retryFailedRequest}
+                disabled={sending || checkingDelivery || safeRetryRequestId !== scopedFailedRequest.request_id}>
+                使用同一请求重试
+              </button>
+            </div>
+          </div>}
           {loading && <div className="conversation-blank"><span className="blank-symbol"><Icon name="spinner" size={22} /></span><strong>正在读取世界状态</strong><span>正在载入当前分支及角色的可见信息。</span></div>}
           {!loading && viewError && <InlineState icon="cloud-off" title="无法读取此分支" description={viewError} action={<button className="button button-secondary button-small" onClick={onRefresh}>重新连接</button>} />}
           {!loading && conversationLoading && <div className="conversation-blank"><span className="blank-symbol"><Icon name="spinner" size={22} /></span><strong>正在读取持久对话</strong><span>正在载入当前分支的会话与历史消息。</span></div>}
@@ -715,6 +871,9 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
                     scopeRevision={sendScopeRevision}
                   />
                 ) : message.role === 'gm' ? <NarrativeText text={message.content} /> : <p>{message.content}</p>}
+                {message.role === 'gm' && message.navigationGuidance && <NavigationGuidanceCard guidance={message.navigationGuidance}
+                  onPlanRoute={planRoute} onPreparePerson={prepareGuidancePerson}
+                  onCheckRumor={(text) => prepareGmQueryDraft(`核实这条尚未证实的传闻：${text}。请说明来源和不确定之处。`)} />}
                 <MessageReferences knowledge={state?.knowledge ?? []} references={message.references} entities={state?.entities ?? {}} promises={promises} marketOffers={marketOffers} />
                 {message.references?.filter((id) => state?.knowledge?.some((entry) => entry.id === id && entry.investigation)
                   || state?.case_files?.some((file) => file.id === id)
@@ -729,7 +888,7 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
                 )}
                 {message.role === 'error' && failedRequest?.request_id && message.id === `error-${failedRequest.request_id}` && (
                   <><button className="retry-send" onClick={() => void checkDelivery()} disabled={sending || checkingDelivery}>{checkingDelivery ? '正在核对…' : '核对回执'}</button>
-                    <button className="retry-send" onClick={retryFailedRequest} disabled={sending || checkingDelivery}><Icon name="refresh" size={13} />使用相同请求重试</button></>
+                    <button className="retry-send" onClick={retryFailedRequest} disabled={sending || checkingDelivery || safeRetryRequestId !== failedRequest?.request_id}><Icon name="refresh" size={13} />使用相同请求重试</button></>
                 )}
               </div>
             </article>
@@ -744,6 +903,7 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
               : `正在核对上次发送的消息（${receiptRecovery?.key === receiptRecoveryKey ? receiptRecovery.polls : 0}/${MESSAGE_RECEIPT_AUTO_POLL_LIMIT}），收到回执后会更新此处。`}</div>}
           {job && <div className="job-strip"><span className="job-pulse" /><span>后台任务 {job.jobId?.slice(0, 8) ?? job.commandId?.slice(0, 8) ?? ''}</span><strong>{jobStatusLabel(job.status)}</strong>
             {job.simulationProgress && <SimulationProgressCard progress={job.simulationProgress} compact />}
+            {job.windowTimings && <JobTimingSummary timings={job.windowTimings} />}
           </div>}
         </div>
         <PlayComposer
@@ -757,6 +917,9 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
           showDraftStale={!loading && !viewError && sceneDraftStale}
           pendingActionDraft={pendingActionDraft}
           failedRequest={failedRequest}
+          selectedRecipient={modeForActor === 'roleplay' && sceneDraft?.source.kind === 'person'
+            ? people.find((person) => person.id === sceneDraft.source.id)?.name ?? null : null}
+          onClearRecipient={() => { if (sceneDraft?.source.kind === 'person') setSceneDraft(null) }}
           conversationLoading={conversationLoading}
           conversationError={conversationError ?? null}
           playerDead={playerDead}
@@ -785,7 +948,7 @@ export function PlayPage({ world, view, viewError, branches, branchId, loading, 
         <section className="scene-tool-group" aria-labelledby="scene-tools-journey">
           <h3 id="scene-tools-journey">行动与调查</h3>
           {worldId && <div className="scene-journey-status" role="group" aria-labelledby="long-action-title" tabIndex={-1} ref={journeyStatus}>
-            <LongActionPanel worldId={worldId} branchId={branchId} currentTick={view?.branch.current_tick ?? world.current_tick} stateVersion={view?.branch.state_version ?? world.state_version} daySeconds={view?.state.calendar?.day_seconds} yearDays={view?.state.calendar?.year_days} travelOptions={state?.travel_options} travelDraftControls={travelDraftControls} itineraryRouteOptions={state?.itinerary_route_options} currentPlaceId={playerPlaceId} ownActiveTravel={state?.own_active_travel} visibleContacts={arrangementContacts} ownStudySkills={state?.own_study_skills} ownWorkAssignments={state?.own_work_assignments} marketOffers={marketOffers} marketCurrency={marketCurrency} actorId={playerId} chatLongActionJob={chatLongActionJob} profile={profile} profileLoading={profileLoading} profileError={profileError} disabled={loading || Boolean(viewError) || !view || !playerId || !characterCanAct || departureHeld} onRefresh={onRefresh} onNotice={onNotice} />
+            <LongActionPanel worldId={worldId} branchId={branchId} currentTick={view?.branch.current_tick ?? world.current_tick} stateVersion={view?.branch.state_version ?? world.state_version} daySeconds={view?.state.calendar?.day_seconds} yearDays={view?.state.calendar?.year_days} travelOptions={state?.travel_options} travelDraftControls={travelDraftControls} itineraryRouteOptions={state?.itinerary_route_options} currentPlaceId={playerPlaceId} ownActiveTravel={state?.own_active_travel} visibleContacts={arrangementContacts} ownStudySkills={state?.own_study_skills} ownWorkAssignments={state?.own_work_assignments} marketOffers={marketOffers} marketCurrency={marketCurrency} actorId={playerId} chatLongActionJob={chatLongActionJob} onChatJobStatus={handleChatJobStatus} profile={profile} profileLoading={profileLoading} profileError={profileError} disabled={loading || Boolean(viewError) || !view || !playerId || !characterCanAct || departureHeld} onRefresh={onRefresh} onNotice={onNotice} />
           </div>}
           <div className="scene-journey-status" role="group" aria-label="调查日志" tabIndex={-1} ref={investigationStatus}>
             <InvestigationJournal
@@ -1218,7 +1381,7 @@ function messagesFromConversation(items: ConversationItem[]): GameMessage[] {
     const messages: GameMessage[] = [playerMessage]
     if (status === 'succeeded' && item.result?.content) {
       messages.push({
-        id: item.result.message_id ?? `response-${item.request_id}`,
+        id: responseMessageId(item.request_id),
         role: 'gm',
         content: item.result.content,
         source: 'api',
@@ -1226,6 +1389,8 @@ function messagesFromConversation(items: ConversationItem[]): GameMessage[] {
         worldEffect: item.result.world_effect,
         elapsedTicks: item.result.elapsed_ticks,
         references: item.result.references,
+        jobId: item.result.job_id,
+        navigationGuidance: item.result.navigation_guidance,
         rewriteSource: narrativeRewriteSource(item.request_id, item.result.kind, item.result.rewrites),
       })
     } else if (status === 'running') {
@@ -1274,3 +1439,45 @@ function describeLongAction(job: JobStatusRecord, daySeconds = 0, yearDays = 0):
 }
 
 function jobStatusLabel(status: string) { return ({ queued: '等待中', running: '处理中', waiting_input: '等待输入', paused: '已暂停', succeeded: '已完成', failed: '失败', cancelled: '已取消', unavailable: '状态未知' } as Record<string, string>)[status] ?? status }
+
+
+function NavigationGuidanceCard({ guidance, onPlanRoute, onPreparePerson, onCheckRumor }: {
+  guidance: NavigationGuidance
+  onPlanRoute: (routeId: string) => void
+  onPreparePerson: (guidance: Extract<NavigationGuidance, { kind: 'person' }>) => void
+  onCheckRumor: (text: string) => void
+}) {
+  if (guidance.kind === 'destination') return <div className="navigation-guidance">
+    <span>建议目的地：{guidance.destination_name}。路线仍需预览和确认。</span>
+    <button type="button" className="text-button" onClick={() => onPlanRoute(guidance.route_id)}>预览路线</button>
+  </div>
+  if (guidance.kind === 'person') return <div className="navigation-guidance">
+    <span>可继续寻找或询问：{guidance.person_name}。</span>
+    <button type="button" className="text-button" onClick={() => onPreparePerson(guidance)}>准备询问</button>
+  </div>
+  if (guidance.kind === 'rumor') return <div className="navigation-guidance" data-status="unverified">
+    <span>未核实传闻：{guidance.text}</span>
+    <button type="button" className="text-button" onClick={() => onCheckRumor(guidance.text)}>向 GM 核实来源</button>
+  </div>
+  return <div className="navigation-guidance" data-status="unknown" role="status">
+    <span>路线信息尚未确认；请在到达前核对目的地和可用路线。</span>
+  </div>
+}
+
+
+function JobTimingSummary({ timings }: { timings: NonNullable<PlayChatJob['windowTimings']> }) {
+  const phases: [string, number][] = [
+    ['读取', timings.read_ms], ['准备', timings.prepare_ms], ['求解', timings.resolve_ms], ['提交', timings.commit_ms],
+  ]
+  return <details className="job-timing-summary">
+    <summary>阶段耗时</summary>
+    <dl><div><dt>窗口</dt><dd>{timings.windows}</dd></div><div><dt>事件</dt><dd>{timings.events}</dd></div>
+      {phases.map(([label, value]) => <div key={label}><dt>{label}</dt><dd>{formatTimingMilliseconds(value)}</dd></div>)}
+    </dl><small>累计时长；模型调用时间另计。</small>
+  </details>
+}
+
+
+function formatTimingMilliseconds(value: number) {
+  return value < 1_000 ? `${value} ms` : `${(value / 1_000).toFixed(1)} s`
+}

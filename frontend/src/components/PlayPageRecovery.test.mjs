@@ -16,7 +16,7 @@ const server = await createServer({
 after(() => server.close())
 
 const { ApiError } = await server.ssrLoadModule('/src/api/client.ts')
-const { canRestoreModelDraft, canEditFailedMessage, canRetryFailedMessageFromReceipt, conversationErrorCode, isBranchBusyConflict, MESSAGE_RECEIPT_AUTO_POLL_LIMIT, shouldContinueMessageReceiptPolling } = await server.ssrLoadModule('/src/components/messageRecovery.ts')
+const { canRestoreModelDraft, canEditFailedMessage, canRetryFailedMessageFromReceipt, conversationErrorCode, isBranchBusyConflict, MESSAGE_RECEIPT_AUTO_POLL_LIMIT, responseMessageId, shouldContinueMessageReceiptPolling, shouldAutoScrollConversation, upsertGameMessage } = await server.ssrLoadModule('/src/components/messageRecovery.ts')
 const { RuntimeProfileStatus } = await server.ssrLoadModule('/src/components/RuntimeProfileStatus.tsx')
 const { renderToStaticMarkup } = frontendRequire('react-dom/server')
 
@@ -71,4 +71,22 @@ test('model failure restores the draft without unlocking an uncertain or committ
   assert.equal(canRestoreModelDraft(new ApiError(502, { code: 'timeout' })), false)
   assert.equal(canRestoreModelDraft(new ApiError(409, { code: 'REQUEST_IN_PROGRESS' })), false)
   assert.equal(canRestoreModelDraft(new Error('disconnected')), false)
+})
+
+
+test('stream and command status receipts reconcile by request identity, not response text', () => {
+  const first = { id: responseMessageId('request-1'), role: 'gm', content: '同一句话', source: 'api' }
+  const reconciled = upsertGameMessage([first], { ...first, kind: 'query', worldEffect: false })
+  assert.equal(reconciled.length, 1)
+  assert.equal(reconciled[0].kind, 'query')
+  const separate = upsertGameMessage(reconciled, { ...first, id: responseMessageId('request-2') })
+  assert.equal(separate.length, 2)
+  assert.equal(responseMessageId('request-1'), 'response-request-1')
+})
+
+
+test('conversation stays at the top of its empty state until there is a message to follow', () => {
+  assert.equal(shouldAutoScrollConversation(0, true), false)
+  assert.equal(shouldAutoScrollConversation(1, false), false)
+  assert.equal(shouldAutoScrollConversation(1, true), true)
 })

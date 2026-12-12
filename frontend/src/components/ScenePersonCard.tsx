@@ -3,6 +3,7 @@ import { scenePersonLifeQuestionDraft, type SceneDraft } from '../sceneDraft'
 import { initials } from '../utils'
 import { formatWorldDuration } from '../worldTime'
 import { Icon } from './Icon'
+import { localizeKnownOccupationLabel, localizeKnownRelationshipLabel } from '../localization'
 import { innerMood, innerReputation } from './playSceneProjection'
 import { publicText } from './playSceneValues'
 
@@ -25,11 +26,12 @@ export function ScenePersonCard({ person, relation, state, formatDate, canTalk, 
   onPrepareDraft: (draft: SceneDraft) => void
 }) {
   const name = person.name?.trim()
-  const role = publicText(person.components?.public_role)
+  const role = localizeKnownOccupationLabel(publicText(person.components?.public_role))
   const mood = innerMood(person)
   const reputation = innerReputation(person)
   const dimensions = Object.entries(relation?.dimensions ?? {})
-  const relationType = publicText(relation?.label_display) || relationTypeLabels[relation?.label ?? '']
+  const relationDisplay = localizeKnownRelationshipLabel(publicText(relation?.label_display))
+  const relationType = relationDisplay || relationTypeLabels[relation?.label ?? '']
   const readback = state?.scene_npc_readback?.[person.id]
   const schedule = readback?.public_schedule ?? []
   const knownChanges = readback?.known_changes ?? []

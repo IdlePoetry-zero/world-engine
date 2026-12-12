@@ -9,6 +9,8 @@ from uuid import UUID, uuid5
 
 from .components import HealthComponent, GoalCondition, GoalRecord
 from .health_concerns import needs_health_response_choice
+from .relationship_policy import relationship_dimensions_for_holder
+from .social_contact_settlement import SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY
 
 if TYPE_CHECKING:
     from .models import WorldState
@@ -37,6 +39,7 @@ def build_npc_goal_ignition_candidates(
         return ()
     injury_goal = build_npc_injury_choice_goal(state, actor_id)
     from .npc_personal_initiative import (
+        NPC_NEED_SUPPLY_PRIORITY_POLICY,
         npc_need_supply_goals,
         npc_personal_initiative_goals,
         npc_work_application_goal,
@@ -49,15 +52,26 @@ def build_npc_goal_ignition_candidates(
     # If the short list is tight, keep an ordinary personal pursuit visible
     # alongside time-sensitive conditions. Supply routes (purchase and
     # voluntary inquiry) are combined in one stock-balance goal upstream.
-    urgent = [goal for goal in (injury_goal, *need_supply, pending_gift) if goal is not None]
-    urgent.sort(key=lambda goal: (
-        -goal.priority,
-        goal.deadline if goal.deadline is not None else 2**63 - 1,
-        str(goal.id),
-    ))
     ordinary = [*personal]
     if application is not None:
         ordinary.append(application)
+    if state.metadata.get(NPC_NEED_SUPPLY_PRIORITY_POLICY) is True:
+        urgent = [goal for goal in (injury_goal, pending_gift) if goal is not None]
+        ordinary.extend(need_supply)
+        ordinary.sort(key=lambda goal: (
+            -goal.priority,
+            goal.deadline if goal.deadline is not None else 2**63 - 1,
+            str(goal.id),
+        ))
+    else:
+        # Preserve the already-deployed ordering for saved worlds without the
+        # fresh-world priority policy.
+        urgent = [goal for goal in (injury_goal, *need_supply, pending_gift) if goal is not None]
+        urgent.sort(key=lambda goal: (
+            -goal.priority,
+            goal.deadline if goal.deadline is not None else 2**63 - 1,
+            str(goal.id),
+        ))
     choices = {}
     if urgent and ordinary and len(urgent) + len(ordinary) > limit:
         # Always leave one slot for a non-emergency pursuit when one exists;
@@ -287,8 +301,14 @@ def goal_condition_met(
                 and (row.visibility.policy in {"public", "private"} or (
                     row.visibility.policy == "subject_ids" and owner_id in row.visibility.subject_ids
                 ))
-                and condition.dimension in row.dimensions
-                and row.dimensions[condition.dimension] >= condition.threshold
+                and condition.dimension in relationship_dimensions_for_holder(
+                    row, owner_id,
+                    additive_private_dimensions=state.metadata.get(SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY) is True,
+                )
+                and relationship_dimensions_for_holder(
+                    row, owner_id,
+                    additive_private_dimensions=state.metadata.get(SOCIAL_CONTACT_PRIVATE_EXPERIENCE_ADDITIVE_POLICY) is True,
+                )[condition.dimension] >= condition.threshold
                 for row in state.relations
             )
         )

@@ -41,7 +41,7 @@ test('both new-world entry points show Living World v2 unchecked by default', ()
   assert.ok(importToggle)
   assert.doesNotMatch(createToggle, /\bchecked\b/)
   assert.doesNotMatch(importToggle, /\bchecked\b/)
-  assert.match(createMarkup, /默认关闭。启用后，本新世界会加入 NPC 自主行动与地区长期演化；推进时间时可能调用所选模型并产生费用。/)
+  assert.match(createMarkup, /默认关闭。启用后，本新世界会加入 Living World v2 的人物日程与地区长期演化策略。/)
   assert.match(importMarkup, /此选项只影响确认导入后的新世界，不参与兼容性预览。/)
 })
 
@@ -93,4 +93,19 @@ test('world-pack preview stays unchanged and final import sends the opt-in heade
   } finally {
     globalThis.fetch = originalFetch
   }
+})
+
+
+test('new-world defaults follow the catalog recommendation and show supplied mechanisms', () => {
+  const markup = renderToStaticMarkup(createElement(CreateWorldDialog, {
+    packs: [{ pack_id: 'sample', title: '示例世界', version: '1.0.0',
+      available_versions: ['1.2.0', '1.3.0'], recommended_version: '1.2.0',
+      simulation_profiles: { '1.2.0': { standing_reviews: true, ambient: false, organization_reviews: true } } }],
+    packStatus: 'ready', onRetryPacks() {}, onClose() {}, onSubmit: async () => {},
+  }))
+  const selector = markup.match(/<select id="pack-version"[\s\S]*?<\/select>/)?.[0] ?? ''
+  assert.match(selector, /<option value="1\.2\.0" selected="">推荐版本 · v1\.2\.0<\/option>/)
+  assert.match(markup, /包含角色目标定期复审/)
+  assert.match(markup, /不登记地区环境事件策略/)
+  assert.match(markup, /包含机构目标复审/)
 })

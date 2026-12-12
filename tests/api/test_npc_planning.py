@@ -1290,7 +1290,12 @@ def test_npc_market_budget_uses_only_the_actors_cash_and_visible_listings():
     assert actor_market["own_currency_balance"] == "8"
     assert not actor_market["offers"][0]["minimum_within_budget"]
     assert other_market["offers"][0]["minimum_within_budget"]
-    assert actor_market["offers"] == [view["market_offers"]["offers"][0] | {"minimum_within_budget": False}]
+    assert actor_market["offers"] == [view["market_offers"]["offers"][0] | {
+        "minimum_within_budget": False, "max_whole_units_by_cash": "1",
+    }]
+    assert other_market["offers"][0]["max_whole_units_by_cash"] == "16"
+    view["market_offers"]["offers"][0]["unit_price_minor"] = "0"
+    assert _planning_market_view(state, actor, view)["offers"][0]["max_whole_units_by_cash"] is None
     assert "minimum_within_budget" not in view["market_offers"]["offers"][0]
 
 
@@ -1774,6 +1779,43 @@ async def test_npc_planner_can_offer_and_accept_a_private_gift_through_registere
     assert not npc_planning_module._planning_private_gift_outcomes(
         outsider_projection, actor_id=state.player_id, limit=16,
     )
+
+
+@pytest.mark.asyncio
+async def test_whole_order_must_fit_known_balance_even_when_blocked_attempts_are_recorded(feudal_autonomy_states):
+    draft, initial, _ = feudal_autonomy_states
+    actor, goal = _scheduled_reserve_actor(initial)
+    state = initial.model_copy(update={"metadata": initial.metadata | {"npc_record_preflight_failures_v1": True}})
+    before = state_hash(state)
+    models = FakeModels({"kind": "defer", "reason": "Check the current quote."})
+    planner = NpcPlanningApplication(models)
+
+    async def consider():
+        return await planner.propose(
+            _scope(), _world_request(draft, actor), state, actor.id,
+            state_version=0, ruleset_version=draft.ruleset_version,
+        )
+
+    assert (await consider()).status == "defer"
+    known = json.loads(models.calls[-1][1].messages[1].content)["known_view"]
+    choice = next(c for c in known["preflighted_reserve_purchase_choices"] if c["goal_id"] == str(goal.id))
+    offer = next(o for o in known["market_offers"]["offers"] if o["listing_id"] == choice["arguments"]["listing_id"])
+    assert offer["minimum_within_budget"]
+    limit = int(offer["max_whole_units_by_cash"])
+    assert limit == Decimal(known["market_offers"]["own_currency_balance"]) // int(offer["unit_price_minor"])
+    for extra in (1, 3, 6):
+        models.output = {
+            "kind": "plan", "goal_ids": [str(goal.id)],
+            "steps": [{"capability_id": choice["capability_id"],
+                       "arguments": choice["arguments"] | {"quantity": str(limit + extra)}}],
+            "reason": "Try to cover the entire deficit.",
+        }
+        result = await consider()
+        assert result.status == "invalid" and result.error_code == "npc_plan_first_step_unavailable"
+        assert "total price" in result.message
+    models.output["steps"][0]["arguments"] = choice["arguments"]
+    assert (await consider()).status == "ready"
+    assert state_hash(state) == before
 
 
 @pytest.mark.asyncio

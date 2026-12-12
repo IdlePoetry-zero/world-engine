@@ -9,7 +9,7 @@ a candidate or defers; this module never schedules or performs the action.
 from __future__ import annotations
 
 from collections.abc import Callable
-from decimal import Decimal, localcontext
+from decimal import Decimal, ROUND_CEILING, localcontext
 from hashlib import sha256
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
@@ -32,6 +32,7 @@ from .components import (
 from .investigation import entity_visible_to_actor
 from .needs import need_rates_per_day, resource_matches_need
 from .npc_plans import NPC_SHARED_PRODUCTION_POLICY, NPC_SHARED_TRADE_POLICY
+from .npc_plan_review import NPC_GOAL_MILESTONE_POLICY
 from .occupations import (
     OccupationActorContext,
     OccupationError,
@@ -53,6 +54,7 @@ if TYPE_CHECKING:
 
 NPC_PERSONAL_INITIATIVE_POLICY = "npc_goal_choice_ignition_v1"
 NPC_NEED_SUPPLY_CHOICE_POLICY = "npc_need_supply_choice_v1"
+NPC_NEED_SUPPLY_PRIORITY_POLICY = "npc_need_supply_priority_v1"
 NPC_PERSONAL_INITIATIVE_NAMESPACE = "npc.personal_initiative.v1"
 NPC_PERSONAL_INITIATIVE_LIMIT = 3
 NPC_PERSONAL_INITIATIVE_MAX_LIMIT = 8
@@ -183,7 +185,7 @@ def npc_need_supply_goals(
             owner_id=actor_id,
             title=f"Consider securing {label} before the next allotment",
             description=description,
-            priority=64,
+            priority=_need_supply_goal_priority(state, shortage, forecast.required),
             deadline=deadline,
             auto_complete=True,
             conditions=[GoalCondition(
@@ -196,6 +198,19 @@ def npc_need_supply_goals(
             updated_tick=state.current_tick,
         ),)
     return ()
+
+
+def _need_supply_goal_priority(state: WorldState, shortage: Decimal, required: Decimal) -> int:
+    """Scale a projected supply goal by the share of its forecast it cannot cover."""
+    if state.metadata.get(NPC_NEED_SUPPLY_PRIORITY_POLICY) is not True:
+        return 64
+    if shortage <= 0 or required <= 0:
+        return 1
+    with localcontext() as context:
+        context.prec = 80
+        gap_fraction = min(Decimal("1"), shortage / required)
+        scaled = (gap_fraction * Decimal("64")).to_integral_value(rounding=ROUND_CEILING)
+    return min(64, max(1, int(scaled)))
 
 
 def npc_need_supply_forecasts(state: WorldState, actor_id: UUID) -> tuple[NpcNeedSupplyForecast, ...]:
@@ -888,6 +903,7 @@ def _has_current_goal(state: WorldState, actor_id: UUID) -> bool:
         goal.owner_id == actor_id and goal.status == "active"
         and goal.created_tick <= state.current_tick
         and (goal.deadline is None or goal.deadline >= state.current_tick)
+        and not (state.metadata.get(NPC_GOAL_MILESTONE_POLICY) is True and not goal.conditions)
         and not (goal.conditions and all(c.kind == "injury_resolved" for c in goal.conditions))
         and max(goal.created_tick, goal.updated_tick) >= recent_cutoff
         for goal in state.goals

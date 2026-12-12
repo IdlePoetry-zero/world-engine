@@ -48,6 +48,7 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
   const headingId = useId()
   const layerId = useId()
   const [activeLayer, setActiveLayer] = useState<'present' | 'action' | 'memory'>('present')
+  const [mobileExpanded, setMobileExpanded] = useState(false)
   const player = state?.player_id ? state.entities[state.player_id] : undefined
   const currentPlace = player?.location_id ? state?.entities[player.location_id] : undefined
   const traveling = Boolean(state?.own_active_travel?.status === 'in_transit')
@@ -139,31 +140,34 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
     : revisit?.observations.map((observation) => ({ id: observation.id, title: observation.title })) ?? []
   const returnObservationIds = new Set(revisitObservations.map((observation) => observation.id))
   const currentObservations = localObservations.filter((observation) => !returnObservationIds.has(observation.id))
+  const publicChanges = continuity?.comparison?.changes ?? []
   const continuingMatters = continuity?.continuingMatters.filter((matter) => (
     matter.kind !== 'public_opportunity' || !opportunities.some((opportunity) => opportunity.title === matter.title)
   )) ?? []
   const comparison = continuity?.comparison
   const hasComparisonChanges = Boolean(comparison && (
     comparison.newlyVisiblePeople.length || comparison.noLongerVisiblePeople.length
-    || comparison.newlyVisibleItems.length || comparison.noLongerVisibleItems.length
+    || comparison.newlyVisibleItems.length || comparison.noLongerVisibleItems.length || comparison.changes.length
   ))
+  const unreadLetters = privateLetters.filter((letter) => letter.recipient_id === player?.id
+    && (letter.delivery_status === 'available_for_pickup' || (letter.delivery_status === 'delivered' && letter.read_tick == null))).length
   const memoryCount = revisitObservations.length + (continuity?.previousVisit ? 1 : 0)
     + duringAbsence.length + recollections.length + playerUnreadNotes.length + privateLetters.length
-    + (hasComparisonChanges ? 1 : 0) + localTags.length + (macro ? 1 : 0)
+    + (hasComparisonChanges ? 1 : 0) + localTags.length + (macro ? 1 : 0) + privateLetters.length
   const hasMemory = memoryCount > 0 || Boolean(returnWindow)
   const actionCount = opportunities.length + continuingMatters.length + anchors.length + goals.length
   const currentTravel = traveling ? state?.own_active_travel : undefined
   const travelProgress = currentTravel ? sceneTravelProgress(currentTravel.departed_tick, currentTravel.arrival_tick, currentTick) : null
 
-  return <aside id="play-current-scene" tabIndex={-1} className="play-scene-card" aria-labelledby={headingId}>
+  return <aside id="play-current-scene" tabIndex={-1} className="play-scene-card" aria-labelledby={headingId} data-mobile-expanded={mobileExpanded}>
     <div className="play-scene-hero">
       <SceneStage stage={available ? stageWithPresentPeople : undefined} people={byId} />
       <div className="play-scene-hero-caption">
         {available && (place || traveling) && <span className="play-scene-location-label"><Icon name="pin" size={13} />{traveling ? '当前位置' : '当前场景'}</span>}
-        <h2 id={headingId}>{sceneName}</h2>
+        <div className="play-scene-caption-row"><h2 id={headingId}>{sceneName}</h2><button type="button" className="play-scene-mobile-expand" aria-expanded={mobileExpanded} aria-controls={`${layerId}-context`} onClick={() => setMobileExpanded((expanded) => !expanded)}>{mobileExpanded ? '收起现场' : '展开现场'}</button></div>
       </div>
     </div>
-    <div className="play-scene-context">
+    <div className="play-scene-context" id={`${layerId}-context`}>
       {loading && <p className="play-scene-empty" role="status">正在读取角色可见的场景…</p>}
       {!loading && viewError && <p className="play-scene-empty" role="status">当前分支的场景暂时无法读取。</p>}
       {available && !place && !traveling && <p className="play-scene-empty">当前位置尚未出现在角色视角中。</p>}
@@ -203,6 +207,12 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
           {returnWindow && <small>离开 {formatDate(returnWindow.departureTick)} · 返回 {formatDate(returnWindow.arrivalTick)}</small>}
           {revisitObservations.length > 0 && <small>{revisitObservations.length} 项回来后可见的记录</small>}
           <span>查看记忆 <Icon name="arrow-right" size={14} /></span>
+        </button>}
+        {privateLetters.length > 0 && <button type="button" className="play-scene-revisit-summary play-scene-letter-entry"
+          onClick={() => setActiveLayer('memory')} aria-controls={`${layerId}-memory`}>
+          <Icon name="message" size={15} /><strong>来信与字条</strong>
+          <small>{unreadLetters > 0 ? `${unreadLetters} 封来信待领取或阅读` : `${privateLetters.length} 条通信记录`}</small>
+          <span>打开信件 <Icon name="arrow-right" size={14} /></span>
         </button>}
       </section>}
       {available && playerStatus && <ScenePlayerStatus playerStatus={playerStatus} />}
@@ -260,6 +270,14 @@ export function PlaySceneCard({ state, loading, viewError, stage, viewKey, clock
           {continuity?.previousVisit && <p className="play-scene-memory-period">上次停留：{formatDate(continuity.previousVisit.arrivalTick)} – {formatDate(continuity.previousVisit.departureTick)}</p>}
           {hasComparisonChanges && comparison && <div className="play-scene-comparison" aria-label="角色视角中的现场差异">
             <div className="play-scene-comparison-heading"><strong>现场可见差异</strong><small>{formatDate(comparison.asOfTick)} → {formatDate(comparison.currentTick)}</small></div>
+            {publicChanges.length > 0 && <section className="play-scene-public-changes" aria-label="公开变化">
+              <strong>公开变化 · 尚未判断原因</strong>
+              {publicChanges.map((change) => <article key={change.id}>
+                <span><b>{change.name}</b> · {change.description}</span>
+                <button type="button" className="play-scene-observation-ask" disabled={!canPrepareQuery}
+                  onClick={() => onPrepareDraft({ mode: 'ask_gm', text: `我回到这里后注意到「${change.name}」：${change.description} 根据我目前知道的情况，这项变化何时发生、有什么来历？`, source: { kind: 'continuity', id: change.id } })}>询问来历</button>
+              </article>)}
+            </section>}
             <div className="play-scene-comparison-groups">
               {(comparison.newlyVisiblePeople.length > 0 || comparison.newlyVisibleItems.length > 0) && <section>
                 <strong>现在可见</strong>

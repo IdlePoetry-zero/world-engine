@@ -38,3 +38,25 @@ async def test_lost_lease_cancels_slow_decision_and_log_omits_payload():
     assert cancelled.is_set()
     trace = safe_failure_trace(exc.value)
     assert "renew:" in trace and "private model payload" not in trace
+
+
+async def test_parallel_decision_deadline_uses_completion_time_after_slow_renewal():
+    import time
+
+    from world_engine.application.worker_lease import resolve_many_under_lease
+
+    async def resolve(lease, decision):
+        await asyncio.sleep(1.05)
+        return decision
+
+    def renew(lease, *, lease_seconds):
+        time.sleep(0.2)
+        return lease + 1
+
+    lease, results = await resolve_many_under_lease(
+        1, ("late-result",), resolve, renew, concurrency=1, seconds=3, deadline_seconds=1,
+    )
+
+    assert lease == 2
+    assert len(results) == 1
+    assert isinstance(results[0], TimeoutError)

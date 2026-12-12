@@ -219,10 +219,23 @@ def include_explicit_edit_question(selection: dict, question: str) -> dict:
         return {**selection, "editing": True}
     return selection
 
+def asks_for_recent_example(question: str, speaker_name: str = "") -> bool:
+    """An unrestricted example of recent activity, without a named topic or person."""
+    prompt = question.strip().removeprefix(speaker_name).strip("，, ：:")
+    return bool(re.fullmatch(
+        r"(?:(?:你|您|自己|本人|最近|近来|这几天|这阵子|都|在|这周)\s*)+"
+        r"(?:忙|做|干|尝试)(?:了|过)?(?:点|些)?什么(?:事|事情)?(?:呢|吗|呀|啊)?[？?。！!，,\s]*"
+        r"(?:(?:有(?:什么|哪些))?(?:你|您)?(?:可以|方便|愿意|想)(?:说|讲|聊)(?:说|讲|聊|一说|一讲|一聊)?"
+        r"(?:的)?(?:吗|么|呢)?[？?。！!]?)?|"
+        r"what (?:have you been (?:up to|doing)|did you do)(?: lately| recently| this week)\??",
+        prompt, flags=re.I,
+    ))
+
+
 def asks_open_personal_history(question: str) -> bool:
     """A request for an example of the speaker's own activities, without naming an outcome."""
-    return bool(re.search(
-        r"忙(?:了)?些?(?:什么|哪些)|(?:最近|这几天|这阵子|近来).{0,24}(?:忙|尝试|试过|做过)|"
+    return asks_for_recent_example(question) or bool(re.search(
+        r"(?:你|您).{0,16}(?:做|干)(?:了|过)(?:些|点)?什么|忙(?:了)?些?(?:什么|哪些)|(?:最近|这几天|这阵子|近来).{0,24}(?:忙|尝试|试过|做过)|"
         r"(?:自己|本人|亲自|亲手).{0,12}(?:试过什么|做过什么|亲自做过的|亲手试过|做过的)|"
         r"哪些是已经.{0,5}做过的|你.{0,16}(?:做了什么|试过什么|干过什么)|"
         r"(?:你|您).{0,12}(?:尝试过什么|最近试了什么|这几天试了什么)|"

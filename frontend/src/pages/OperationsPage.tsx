@@ -7,15 +7,16 @@ import { InlineState } from '../components/States'
 import { TransportFailure, transportFailureCsvFields } from '../components/TransportFailure'
 import { useModalKeyboard } from '../components/useModalKeyboard'
 import type { Notice } from '../App'
+import type { PhysicalAttempt } from '../api/operations'
 
-type OpsTab = 'overview' | 'providers' | 'routes' | 'calls'
+type OpsTab = 'overview' | 'providers' | 'routes' | 'calls' | 'attempts'
 type SettingsMutation = (settings: Settings) => Settings
 type SettingsUpdateJob = { mutation: SettingsMutation; approvedDestinations: string[]; resolve: (saved: boolean) => void }
 type CloudChange = { mutation: SettingsMutation; destinations: Provider[]; resolve: (saved: boolean) => void }
 type CallsPageSnapshot = { items: CallRecord[]; nextCursor: string | null }
 
 function cloudDestinations(settings: Settings, providers: Provider[]): Provider[] {
-  if (settings.local_only) return []
+  if (settings.local_only || settings.cloud_allowed === false) return []
   const routedIds = new Set(Object.values(settings.routes).flatMap((route) => [route.provider_id, ...(route.fallbacks ?? []).map((target) => target.provider_id)]))
   return providers.filter((provider) => provider.enabled && !provider.is_local_endpoint && routedIds.has(provider.provider_id))
 }
@@ -265,7 +266,7 @@ export function OperationsPage({ onNotice }: { onNotice: (notice: Notice) => voi
     }
   }
 
-  const tabs: { value: OpsTab; label: string; icon: IconName }[] = [{ value: 'overview', label: '运行概览', icon: 'pulse' }, { value: 'providers', label: '模型连接', icon: 'plug' }, { value: 'routes', label: '职责路由', icon: 'route' }, { value: 'calls', label: '调用记录', icon: 'list' }]
+  const tabs: { value: OpsTab; label: string; icon: IconName }[] = [{ value: 'overview', label: '运行概览', icon: 'pulse' }, { value: 'providers', label: '模型连接', icon: 'plug' }, { value: 'routes', label: '职责路由', icon: 'route' }, { value: 'calls', label: '逻辑调用', icon: 'list' }, { value: 'attempts', label: '物理尝试', icon: 'activity' }]
 
   return <section className="operations-page page-enter">
     <div className="operations-heading"><div><div className="eyebrow"><span className="eyebrow-line" />系统运行 · 可观察与可恢复</div><h1>模型与运行</h1><p>模型连接、职责路由、调用记录与运行精度，保持可核查。</p></div><button className="button button-secondary" onClick={() => void reload()} disabled={loading}><Icon name="refresh" size={15} />刷新状态</button></div>
@@ -276,12 +277,151 @@ export function OperationsPage({ onNotice }: { onNotice: (notice: Notice) => voi
       <section className="profile-settings panel-card"><div className="panel-card-heading"><div><span className="panel-overline">EXECUTION PROFILE</span><h2>速度与深度</h2></div><span className={`save-indicator ${savingSettings ? 'saving' : ''}`}><i />{savingSettings ? '保存中…' : settings ? '自动保存' : '等待设置'}</span></div><p className="panel-description">两项设置分别影响调度节奏和模拟精度。无论选择哪一档，世界硬规则始终生效。</p>{settings ? <div className="profile-controls"><ProfileControl title="速度" subtitle="请求调度、并发与呈现策略" value={settings.speed} options={[['fast', '快速', '更快地调度独立请求'], ['balanced', '均衡', '保持交互与后台平衡'], ['patient', '耐心', '减少资源竞争，完整校验后呈现']]} onChange={(value) => void updateSetting((current) => ({ ...current, speed: value as Settings['speed'] }))} /><ProfileControl title="深度" subtitle="推演范围、记忆和复核层级" value={settings.depth} options={[['standard', '标准', '精简候选与回顾范围'], ['deep', '深入', '扩展因果与人物考虑'], ['exhaustive', '充分', '更完整的候选与冲突审视']]} onChange={(value) => void updateSetting((current) => ({ ...current, depth: value as Settings['depth'] }))} /></div> : <div className="settings-empty">{loading ? '正在读取运行设置…' : '服务端尚未返回运行设置。'}</div>}<div className="profile-separation"><span className="separation-icon"><Icon name="crosshair" size={15} /></span><span><strong>互相独立的两个维度</strong><small>快速 + 充分仍会执行充分推演；耐心 + 标准不会自动增加模拟深度。</small></span></div></section>
       <div className="ops-overview-bottom"><div className="mini-panel"><span className="panel-overline">LOCAL API</span><h3>连接检查</h3><p>设置状态来自服务端的运行配置响应。</p><button className="text-button" onClick={() => void reload()}>重新检测 <Icon name="arrow-right" size={14} /></button></div><div className="mini-panel"><span className="panel-overline">PRIVACY</span><h3>凭据只留在本机</h3><p>密钥由本机服务写入系统密钥库（Windows 原生凭据管理器、macOS Keychain 或 Linux Secret Service）；界面只接收状态和引用，不回读密钥。</p><span className="privacy-badge"><Icon name="shield" size={13} />本地凭据边界</span></div></div>
     </div>}
-    {tab === 'providers' && <div className="providers-page"><div className="subpage-header"><div><h2>模型连接</h2><p>目录发现只返回可见模型；生成能力需经过独立验证。</p></div><button className="button button-primary" onClick={() => setProviderModal('new')}><Icon name="plus" size={16} />添加供应商</button></div>{loading && providers.length === 0 ? <div className="provider-skeleton" /> : providers.length ? <div className="provider-list">{providers.map((provider) => <ProviderCard key={provider.provider_id} provider={provider} models={models[provider.provider_id]} cloudBlocked={!settings || settings.local_only} onEdit={() => setProviderModal(provider)} onProbe={() => void probeProvider(provider)} />)}</div> : <InlineState icon="plug" title="还没有模型连接" description="添加一个供应商端点后，可以发现模型目录。密钥由后端凭据库管理。" action={<button className="button button-primary" onClick={() => setProviderModal('new')}><Icon name="plus" size={15} />添加供应商</button>} />}</div>}
+    {tab === 'providers' && <div className="providers-page"><div className="subpage-header"><div><h2>模型连接</h2><p>目录发现只返回可见模型；生成能力需经过独立验证。</p></div><button className="button button-primary" onClick={() => setProviderModal('new')}><Icon name="plus" size={16} />添加供应商</button></div>{loading && providers.length === 0 ? <div className="provider-skeleton" /> : providers.length ? <div className="provider-list">{providers.map((provider) => <ProviderCard key={provider.provider_id} provider={provider} models={models[provider.provider_id]} cloudBlocked={!settings || settings.local_only || settings.cloud_allowed === false} onEdit={() => setProviderModal(provider)} onProbe={() => void probeProvider(provider)} />)}</div> : <InlineState icon="plug" title="还没有模型连接" description="添加一个供应商端点后，可以发现模型目录。密钥由后端凭据库管理。" action={<button className="button button-primary" onClick={() => setProviderModal('new')}><Icon name="plus" size={15} />添加供应商</button>} />}</div>}
     {tab === 'routes' && <RoutesPage settings={settings} providers={providers} models={models} loading={loading} saving={savingSettings} onChange={updateSetting} />}
-    {tab === 'calls' && <div className="calls-page"><div className="subpage-header"><div><h2>调用记录</h2><p>按开始时间分页核对用量与费用；未知值不会显示为零。导出当前页只含本页，全量导出会读取全部分页。</p></div><div className="call-export-actions"><button className="button button-secondary button-small" onClick={() => exportCsv(calls, '当前页')} disabled={!calls.length}><Icon name="download" size={14} />导出当前页 CSV</button><button className="button button-secondary button-small" onClick={() => void exportAllCallsCsv()} disabled={!calls.length || allCallsExporting}><Icon name="download" size={14} />{allCallsExporting ? '正在读取全部记录…' : '导出全部记录 CSV'}</button></div></div>{calls.length ? <><div className="calls-table-wrap"><table className="calls-table"><thead><tr><th>时间 / 调用</th><th>职责</th><th>供应商 / 模型</th><th>总耗时 / 阶段</th><th>Token 用量</th><th>费用</th><th>结果</th><th>追踪</th></tr></thead><tbody>{calls.map((call) => <tr key={call.request_id}><td><strong>{formatTime(call.started_at)}</strong><small>{call.request_id.slice(0, 12)}</small></td><td><strong>{roleLabel(call.role)}</strong><small>{call.role}</small></td><td><strong>{call.provider ?? '未知'}</strong><small>{call.model ?? '模型未知'}</small></td><td className="call-metrics-cell"><strong>{formatMilliseconds(call.duration_ms)}</strong><small>队列 {formatSeconds(traceNumber(call.trace, 'queue_seconds'))}</small><small>首 Token {formatSeconds(traceNumber(call.trace, 'first_token_seconds'))}</small></td><td className="call-metrics-cell"><strong>输入 {formatTokenCount(call.usage?.input_tokens)} · 输出 {formatTokenCount(call.usage?.output_tokens)}</strong><small>合计 {formatTokenCount(call.usage?.total_tokens)} tokens · {usageSourceLabel(call.usage?.source)}</small>{traceNumber(call.trace, 'max_output_tokens') != null && <small>本次输出上限 {formatTokenCount(traceNumber(call.trace, 'max_output_tokens'))} tokens</small>}{call.usage?.cached_input_tokens != null && <small>缓存输入 {formatTokenCount(call.usage.cached_input_tokens)} tokens</small>}{call.usage?.reasoning_tokens != null && <small>推理 {formatTokenCount(call.usage.reasoning_tokens)} tokens</small>}</td><td><CostCell cost={call.cost} /></td><td><span className={`call-status call-status-${callStatusTone(call.status)}`}>{callStatusLabel(call.status, call.trace?.error_code)}</span>{call.trace?.error_code === 'context_limit' && <small style={{ whiteSpace: 'normal', overflow: 'visible' }}>请在「模型与运行 → 模型连接」提高 Ollama 上下文容量；较大值会占用更多内存。</small>}<TransportFailure call={call} compact /></td><td><details className="trace-details"><summary>查看</summary><TransportFailure call={call} /><pre>{JSON.stringify(call.trace ?? { request_id: call.request_id, role: call.role, provider: call.provider, model: call.model, status: call.status }, null, 2)}</pre></details></td></tr>)}</tbody></table></div><div className="call-pagination">{callPageError && <span className="call-page-error" role="alert">下一页读取失败：{callPageError}</span>}<button className="button button-secondary button-small" onClick={() => { setCallPageIndex((index) => Math.max(0, index - 1)); setCallPageError('') }} disabled={callPageIndex === 0 || callPageLoading}>上一页</button><span>第 {callPageIndex + 1} 页 · {calls.length} 条</span><button className="button button-secondary button-small" onClick={() => void loadNextCallsPage()} disabled={!callPages[callPageIndex]?.nextCursor || callPageLoading}>{callPageLoading ? '正在读取…' : '下一页'}</button></div></> : <InlineState icon="activity" title="还没有调用记录" description="请求实际通过模型后台后，服务端会返回可核对的运行信息。" />}</div>}
+    {tab === 'calls' && <div className="calls-page"><div className="subpage-header"><div><h2>逻辑调用</h2><p>按玩家请求或后台决策查看归一后的用量。一个逻辑调用可能对应零次或多次供应商发送；未知值不会显示为零。</p></div><div className="call-export-actions"><button className="button button-secondary button-small" onClick={() => exportCsv(calls, '当前页')} disabled={!calls.length}><Icon name="download" size={14} />导出当前页 CSV</button><button className="button button-secondary button-small" onClick={() => void exportAllCallsCsv()} disabled={!calls.length || allCallsExporting}><Icon name="download" size={14} />{allCallsExporting ? '正在读取全部记录…' : '导出全部记录 CSV'}</button></div></div>{calls.length ? <><div className="calls-table-wrap"><table className="calls-table"><thead><tr><th>时间 / 调用</th><th>职责</th><th>供应商 / 模型</th><th>总耗时 / 阶段</th><th>Token 用量</th><th>费用</th><th>结果</th><th>追踪</th></tr></thead><tbody>{calls.map((call) => <tr key={call.request_id}><td><strong>{formatTime(call.started_at)}</strong><small>{call.request_id.slice(0, 12)}</small></td><td><strong>{roleLabel(call.role)}</strong><small>{call.role}</small></td><td><strong>{call.provider ?? '未知'}</strong><small>{call.model ?? '模型未知'}</small></td><td className="call-metrics-cell"><strong>{formatMilliseconds(call.duration_ms)}</strong><small>队列 {formatSeconds(traceNumber(call.trace, 'queue_seconds'))}</small><small>首 Token {formatSeconds(traceNumber(call.trace, 'first_token_seconds'))}</small></td><td className="call-metrics-cell"><strong>输入 {formatTokenCount(call.usage?.input_tokens)} · 输出 {formatTokenCount(call.usage?.output_tokens)}</strong><small>合计 {formatTokenCount(call.usage?.total_tokens)} tokens · {usageSourceLabel(call.usage?.source)}</small>{traceNumber(call.trace, 'max_output_tokens') != null && <small>本次输出上限 {formatTokenCount(traceNumber(call.trace, 'max_output_tokens'))} tokens</small>}{call.usage?.cached_input_tokens != null && <small>缓存输入 {formatTokenCount(call.usage.cached_input_tokens)} tokens</small>}{call.usage?.reasoning_tokens != null && <small>推理 {formatTokenCount(call.usage.reasoning_tokens)} tokens</small>}</td><td><CostCell cost={call.cost} /></td><td><span className={`call-status call-status-${callStatusTone(call.status)}`}>{callStatusLabel(call.status, call.trace?.error_code)}</span>{call.trace?.error_code === 'context_limit' && <small style={{ whiteSpace: 'normal', overflow: 'visible' }}>请在「模型与运行 → 模型连接」提高 Ollama 上下文容量；较大值会占用更多内存。</small>}<TransportFailure call={call} compact /></td><td><details className="trace-details"><summary>查看</summary><TransportFailure call={call} /><pre>{JSON.stringify(call.trace ?? { request_id: call.request_id, role: call.role, provider: call.provider, model: call.model, status: call.status }, null, 2)}</pre></details></td></tr>)}</tbody></table></div><div className="call-pagination">{callPageError && <span className="call-page-error" role="alert">下一页读取失败：{callPageError}</span>}<button className="button button-secondary button-small" onClick={() => { setCallPageIndex((index) => Math.max(0, index - 1)); setCallPageError('') }} disabled={callPageIndex === 0 || callPageLoading}>上一页</button><span>第 {callPageIndex + 1} 页 · {calls.length} 条</span><button className="button button-secondary button-small" onClick={() => void loadNextCallsPage()} disabled={!callPages[callPageIndex]?.nextCursor || callPageLoading}>{callPageLoading ? '正在读取…' : '下一页'}</button></div></> : <InlineState icon="activity" title="还没有调用记录" description="请求实际通过模型后台后，服务端会返回可核对的运行信息。" />}</div>}
+    {tab === 'attempts' && <PhysicalAttemptsPanel />}
     {cloudChange && <CloudChangeDialog destinations={cloudChange.destinations} onConfirm={() => completeCloudChange(true)} onClose={() => completeCloudChange(false)} />}
     {providerModal && <ProviderDialog key={providerModal === 'new' ? 'new' : providerModal.provider_id} provider={providerModal === 'new' ? undefined : providerModal} onClose={() => setProviderModal(null)} onSave={saveProvider} />}
   </section>
+}
+
+function BudgetSettings({ settings, saving, onChange }: { settings: Settings; saving: boolean; onChange: (mutation: SettingsMutation) => Promise<boolean> }) {
+  const saved = settings.budget ?? { mode: 'unlimited' as const, amount: null, currency: null }
+  const [draft, setDraft] = useState<{ mode: 'unlimited' | 'strict'; amount: string; currency: string } | null>(null)
+  const mode = draft?.mode ?? saved.mode
+  const amount = draft?.amount ?? saved.amount ?? ''
+  const currency = draft?.currency ?? saved.currency ?? ''
+  const dirty = draft !== null && (draft.mode !== saved.mode || draft.amount !== (saved.amount ?? '') || draft.currency !== (saved.currency ?? ''))
+  const amountValid = /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(amount) && /[1-9]/.test(amount)
+  const currencyValid = /^[A-Za-z]{3}$/.test(currency)
+  const valid = mode === 'unlimited' || (amountValid && currencyValid)
+  const save = async () => {
+    if (!draft || !valid || saving) return
+    const nextBudget = mode === 'strict'
+      ? { mode: 'strict' as const, amount: amount.trim(), currency: currency.trim().toUpperCase() }
+      : { mode: 'unlimited' as const, amount: null, currency: null }
+    const savedResult = await onChange((current) => ({ ...current, budget: nextBudget }))
+    if (savedResult) setDraft(null)
+  }
+  return <section className="budget-settings" aria-labelledby="budget-settings-title">
+    <div><strong id="budget-settings-title">费用预算</strong><small>严格模式在每次实际发送前预留预算。费用未知或可能已计费时，预留保持占用直到核销。</small></div>
+    <div className="budget-controls">
+      <label>预算模式<select value={mode} disabled={saving} onChange={(event) => setDraft({ mode: event.target.value as 'unlimited' | 'strict', amount, currency })}><option value="unlimited">不设固定上限</option><option value="strict">严格金额上限</option></select></label>
+      {mode === 'strict' && <>
+        <label>金额<input inputMode="decimal" value={amount} disabled={saving} aria-invalid={!amountValid} placeholder="例如 10.00" onChange={(event) => setDraft({ mode, amount: event.target.value, currency })} /></label>
+        <label>币种<input maxLength={3} value={currency} disabled={saving} aria-invalid={!currencyValid} placeholder="USD" onChange={(event) => setDraft({ mode, amount, currency: event.target.value.toUpperCase() })} /></label>
+      </>}
+      <button type="button" className="button button-secondary button-small" disabled={saving || !dirty || !valid} onClick={() => void save()}>{saving ? '保存中…' : dirty ? '保存预算' : '已保存'}</button>
+    </div>
+    {mode === 'strict' && !valid && <small className="budget-validation" role="alert">请输入大于零的十进制金额和三个字母的 ISO 币种代码。</small>}
+  </section>
+}
+
+function PhysicalAttemptsPanel() {
+  const [items, setItems] = useState<PhysicalAttempt[]>([])
+  const [nextCursor, setNextCursor] = useState<string | null>(null)
+  const [loading, setLoading] = useState(true)
+  const [error, setError] = useState('')
+  const [budget, setBudget] = useState<Awaited<ReturnType<typeof api.getBudget>> | null>(null)
+  const [budgetError, setBudgetError] = useState('')
+  const [attempt, setAttempt] = useState(0)
+  const [reconcileTarget, setReconcileTarget] = useState<PhysicalAttempt | null>(null)
+  useEffect(() => {
+    let active = true
+    void Promise.allSettled([api.listAttempts(), api.getBudget()]).then(([attemptsResult, budgetResult]) => {
+      if (!active) return
+      if (attemptsResult.status === 'fulfilled') {
+        setItems(attemptsResult.value.items); setNextCursor(attemptsResult.value.next_cursor); setError('')
+      } else setError(errorMessage(attemptsResult.reason))
+      if (budgetResult.status === 'fulfilled') { setBudget(budgetResult.value); setBudgetError('') }
+      else setBudgetError(errorMessage(budgetResult.reason))
+    }).finally(() => { if (active) setLoading(false) })
+    return () => { active = false }
+  }, [attempt])
+  const loadMore = async () => {
+    if (!nextCursor || loading) return
+    setLoading(true); setError('')
+    try {
+      const page = await api.listAttempts(nextCursor)
+      setItems((current) => [...current, ...page.items]); setNextCursor(page.next_cursor)
+    } catch (reason) { setError(errorMessage(reason)) } finally { setLoading(false) }
+  }
+  const refreshAttempts = () => { setLoading(true); setAttempt((value) => value + 1) }
+  const reconciliationSaved = () => { setReconcileTarget(null); refreshAttempts() }
+  return <div className="calls-page physical-attempts-page"><div className="subpage-header"><div><h2>供应商物理尝试</h2><p>每次真实发送独立列出；重试、后备、失败和未知费用均保留。这里的记录不等同于逻辑调用。</p></div><button className="button button-secondary button-small" onClick={refreshAttempts} disabled={loading}>刷新</button></div>
+    {budget ? <>
+      <section className="operations-budget-summary" aria-label="预算余额">
+      <div><small>{budget.mode === 'strict' ? '严格预算' : '费用预算'}</small><strong>{budget.mode === 'strict' ? `${budget.amount ?? '—'} ${budget.currency ?? ''}` : '不设固定上限'}</strong></div>
+      <div><small>已核销</small><strong>{budget.spent == null ? '—' : `${budget.spent} ${budget.currency ?? ''}`}</strong></div>
+      <div><small>预留中</small><strong>{budget.reserved == null ? '—' : `${budget.reserved} ${budget.currency ?? ''}`}</strong></div>
+      <div><small>剩余</small><strong>{budget.remaining == null ? budget.mode === 'unlimited' ? '不适用' : '—' : `${budget.remaining} ${budget.currency ?? ''}`}</strong></div>
+      <div><small>未知费用待核对</small><strong>{budget.unpriced_unknown_attempts ?? '—'}</strong></div>
+      </section>
+      {budget.mode === 'strict' && ((budget.unpriced_unknown_attempts ?? 0) > 0 || (budget.other_currency_unknown_attempts ?? 0) > 0) && <p className="budget-validation" role="status">存在未知或其他币种的发送预留；严格预算会暂停新的云端发送。请先在下方核对这些尝试。</p>}
+    </> : budgetError ? <div className="cloud-permission-legacy" role="status">预算摘要暂不可用：{budgetError}</div> : <p className="event-loading" role="status">正在读取预算摘要…</p>}
+    {loading && items.length === 0 ? <p className="event-loading" role="status">正在读取物理发送账本…</p> : error && items.length === 0 ? <InlineState icon="cloud-off" title="无法读取发送账本" description={error} action={<button className="button button-secondary button-small" onClick={() => setAttempt((value) => value + 1)}>重试</button>} /> : items.length === 0 ? <InlineState icon="activity" title="尚无供应商发送尝试" description="只有经过路由并实际预留发送名额的尝试会列在这里。" /> : <>
+      <div className="calls-table-wrap"><table className="calls-table physical-attempts-table"><thead><tr><th>发起时间 / 尝试</th><th>逻辑请求 / 范围</th><th>任务 / 路由</th><th>供应商 / 模型</th><th>状态 / 计费可能</th><th>预留 / 核实费用</th><th>Token 用量</th><th>核对</th></tr></thead><tbody>{items.map((item) => <tr key={item.attempt_id}>
+        <td><strong>{formatTime(item.started_at)}</strong><small>尝试 {item.attempt_number ?? '—'} · {item.attempt_id.slice(0, 12)}</small></td>
+        <td><strong>{item.request_id.slice(0, 12)}</strong><small>{item.world_id ? `世界 ${item.world_id.slice(0, 8)}` : '全局'}{item.branch_id ? ` · 分支 ${item.branch_id.slice(0, 8)}` : ''}</small></td>
+        <td><strong>{roleLabel(item.role_task)}</strong><small>{item.route_reason ?? '路由未知'}{item.job_id ? ` · 作业 ${item.job_id.slice(0, 8)}` : ''}</small></td>
+        <td><strong>{item.provider_kind ?? item.provider_id ?? '供应商未知'}</strong><small>{item.requested_model ?? '模型未知'}</small></td>
+        <td><span className={`call-status ${item.status === 'completed' ? 'call-status-success' : item.status === 'unknown' ? 'call-status-unknown' : item.status === 'not_sent' ? 'call-status-quiet' : 'call-status-error'}`}>{attemptStatusLabel(item.status)}</span><small>{item.possibly_billed === true ? '可能已计费' : item.possibly_billed === false ? '确认未计费' : '计费状态未知'}</small></td>
+        <td><strong>{item.cost?.amount != null ? `${item.cost.amount} ${item.cost.currency ?? ''} · ${item.cost.state ?? '费用'}` : item.reservation?.amount != null ? `预留 ${item.reservation.amount} ${item.reservation.currency ?? ''}` : '费用未知'}</strong><small>{item.reservation_state ?? '未返回预留状态'}</small></td>
+        <td className="call-metrics-cell"><strong>输入 {formatTokenCount(item.usage?.input_tokens == null ? undefined : Number(item.usage.input_tokens))} · 输出 {formatTokenCount(item.usage?.output_tokens == null ? undefined : Number(item.usage.output_tokens))}</strong><small>合计 {formatTokenCount(item.usage?.total_tokens == null ? undefined : Number(item.usage.total_tokens))} tokens</small><details className="trace-details"><summary>关联标识</summary><pre>{JSON.stringify({ correlation_id: item.correlation_id, parent_trace: item.parent_trace, ended_at: item.ended_at }, null, 2)}</pre></details></td>
+        <td>{item.status === 'unknown' ? <button type="button" className="button button-secondary button-small" onClick={() => setReconcileTarget(item)}>核对计费</button> : <span>—</span>}</td>
+      </tr>)}</tbody></table></div>
+      <div className="call-pagination">{error && <span className="call-page-error" role="alert">下一页读取失败：{error}</span>}<span>已读取 {items.length} 次尝试</span><button className="button button-secondary button-small" onClick={() => void loadMore()} disabled={!nextCursor || loading}>{loading ? '正在读取…' : '读取更多'}</button></div>
+    </>}
+    {error && items.length > 0 && <p className="call-page-error" role="alert">{error}</p>}
+    {reconcileTarget && <ReconcileAttemptDialog attempt={reconcileTarget} onClose={() => setReconcileTarget(null)} onSaved={reconciliationSaved} />}
+  </div>
+}
+
+function ReconcileAttemptDialog({ attempt, onClose, onSaved }: { attempt: PhysicalAttempt; onClose: () => void; onSaved: () => void }) {
+  const [status, setStatus] = useState<'billed' | 'not_billed'>('billed')
+  const [amount, setAmount] = useState('')
+  const [currency, setCurrency] = useState(attempt.reservation?.currency ?? attempt.cost?.currency ?? '')
+  const [confirmed, setConfirmed] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [error, setError] = useState('')
+  const amountValid = /^(?:0|[1-9]\d*)(?:\.\d+)?$/.test(amount) && /[1-9]/.test(amount)
+  const currencyValid = /^[A-Z]{3}$/.test(currency)
+  const canSubmit = !saving && (status === 'billed' ? amountValid && currencyValid : confirmed)
+  const submit = async (event: FormEvent) => {
+    event.preventDefault()
+    if (!canSubmit) return
+    setSaving(true); setError('')
+    try {
+      if (status === 'billed') await api.reconcileAttempt(attempt.attempt_id, { result: status, amount: amount.trim(), currency })
+      else await api.reconcileAttempt(attempt.attempt_id, { result: status })
+      onSaved()
+    } catch (reason) { setError(errorMessage(reason)) } finally { setSaving(false) }
+  }
+  return <div className="dialog-backdrop" role="presentation" onMouseDown={(event) => { if (event.target === event.currentTarget && !saving) onClose() }}>
+    <section className="dialog reconcile-attempt-dialog" role="dialog" aria-modal="true" aria-labelledby="reconcile-attempt-title">
+      <div className="dialog-topline"><span className="eyebrow">账单核对</span><button type="button" className="icon-button" aria-label="关闭" onClick={onClose} disabled={saving}><Icon name="close" /></button></div>
+      <h2 id="reconcile-attempt-title">核对物理发送尝试</h2>
+      <p>尝试 {attempt.attempt_id.slice(0, 12)} 的供应商结果未知。核对后会更新预留和严格预算余额。</p>
+      <form onSubmit={(event) => void submit(event)}>
+        <label>核对结果<select value={status} disabled={saving} onChange={(event) => { setStatus(event.target.value as typeof status); setConfirmed(false) }}>
+          <option value="billed">供应商已计费</option><option value="not_billed">确认未计费</option>
+        </select></label>
+        {status === 'billed' ? <div className="reconcile-cost-fields">
+          <label>核实金额<input inputMode="decimal" value={amount} aria-invalid={Boolean(amount) && !amountValid} placeholder="填写账单金额" onChange={(event) => setAmount(event.target.value)} /></label>
+          <label>币种<input maxLength={3} value={currency} aria-invalid={Boolean(currency) && !currencyValid} placeholder="USD" onChange={(event) => setCurrency(event.target.value.toUpperCase())} /></label>
+          <small>输入供应商账单显示的精确金额和三位大写币种代码。</small>
+        </div> : <label className="reconcile-attestation"><input type="checkbox" checked={confirmed} onChange={(event) => setConfirmed(event.target.checked)} />我已核对供应商账单或账户记录，并确认没有收费。</label>}
+        {error && <p role="alert">{error}</p>}
+        <div className="dialog-actions"><button type="button" className="button button-secondary" onClick={onClose} disabled={saving}>取消</button>
+          <button type="submit" className="button button-primary" disabled={!canSubmit}>{saving ? '正在保存…' : '保存核对结果'}</button></div>
+      </form>
+    </section>
+  </div>
+}
+
+function attemptStatusLabel(status: string) {
+  return ({ reserved: '预算已预留', completed: '已完成', failed: '发送失败', unknown: '结果未知', not_sent: '未发送' } as Record<string, string>)[status] ?? status
 }
 
 function SummaryCard({ label, icon, value, note, action, onClick }: { label: string; icon: IconName; value: number | string; note: string; action: string; onClick: () => void }) { return <div className="ops-summary-card"><div className="summary-card-label">{label}<Icon name={icon} size={16} /></div><strong>{value}</strong><span>{note}</span><div className="summary-card-bottom"><button className="text-button" onClick={onClick}>{action} <Icon name="arrow-right" size={14} /></button></div></div> }
@@ -310,6 +450,17 @@ function RoutesPage({ settings, providers, models, loading, saving, onChange }: 
       void onChange((current) => ({ ...current, local_only: localOnly }))
     }}><span /></button>
   </div>
+  {settings.cloud_allowed === undefined ? <div className="cloud-permission-legacy" role="status">当前服务未返回单独的联网授权字段。仅使用本地服务仍可关闭所有远端路由；升级服务后可在这里明确授权。</div> : <div className="local-only-row cloud-authorization-row">
+    <span className="local-only-copy"><span className="route-local-icon"><Icon name="cloud" size={16} /></span><span>
+      <strong id="cloud-allowed-label">允许联网模型请求</strong>
+      <small id="cloud-allowed-help">关闭后，世界包策略、首选路由和备用路由都不能向非本机地址发送内容。连接与目录探测也受此授权约束。</small>
+    </span></span>
+    <button type="button" className={`toggle-switch ${settings.cloud_allowed ? 'on' : ''}`} role="switch" aria-labelledby="cloud-allowed-label" aria-describedby="cloud-allowed-help" aria-checked={settings.cloud_allowed} disabled={saving || settings.local_only} onClick={() => {
+      const cloudAllowed = !settings.cloud_allowed
+      void onChange((current) => ({ ...current, cloud_allowed: cloudAllowed }))
+    }}><span /></button>
+  </div>}
+  <BudgetSettings settings={settings} saving={saving} onChange={onChange} />
   <CloudRouteDetails destinations={cloudDestinations(settings, providers)} /><div className="routes-list">{routeEntries.map(([role, route]) => {
     const isInheritedReviewer = role === 'npc_plan_review' && !Object.prototype.hasOwnProperty.call(settings.routes, role)
     const supportsOutputTokenLimit = role !== 'embedding' && (role !== 'npc_plan_review' || Boolean(route.provider_id))
@@ -942,7 +1093,7 @@ function ProviderDialog({ provider, onClose, onSave }: { provider?: Provider; on
 function roleLabel(role: string) { return ({ intent: '意图解释', intent_classification: '意图解释', gm_answer: 'GM 回答', npc_decision: '人物决策', npc_plan_review: '人物计划复审', social_adjudication: '社会裁定', narration: '叙述', memory_summary: '记忆摘要', author_assistance: '作者辅助', author_assist: '作者辅助', embedding: '嵌入' } as Record<string, string>)[role] ?? role }
 function roleIcon(role: string): IconName { return role.includes('narr') ? 'message' : role.includes('npc') ? 'user' : role.includes('author') ? 'edit' : role.includes('social') ? 'users' : 'spark' }
 function providerIcon(kind: string): IconName { return kind === 'ollama' ? 'server' : kind === 'anthropic' ? 'brain' : 'cloud' }
-function formatTime(value: string | undefined) { return value ? new Date(value).toLocaleString('zh-HK', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '时间未知' }
+function formatTime(value: string | null | undefined) { return value ? new Date(value).toLocaleString('zh-HK', { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false }) : '时间未知' }
 function csvCell(value: unknown) {
   const text = String(value ?? '')
   // Quoting alone does not stop spreadsheet apps from evaluating a formula.

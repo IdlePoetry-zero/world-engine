@@ -2,12 +2,70 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from decimal import Decimal
 
 from .contracts import CostRecord, CostState, PriceVersion, ProviderUsage, UsageSource
 
 
 _MILLION = Decimal("1000000")
+
+
+def estimate_reservation_cost(
+    input_token_ceiling: int, output_token_ceiling: int,
+    price: PriceVersion | Sequence[PriceVersion] | None,
+) -> CostRecord:
+    """Price a conservative per-send cap across known aliases in one currency.
+
+    The input ceiling is derived from the exact request text plus protocol
+    overhead. Cached input uses the greater published rate. Output is reserved
+    at the request's full output cap. Price cards with unmodelled billed items
+    cannot be used for a strict reservation.
+    """
+    prices = (price,) if isinstance(price, PriceVersion) else tuple(price or ())
+    if (
+        not prices
+        or input_token_ceiling < 0
+        or output_token_ceiling < 0
+        or len({item.currency for item in prices}) != 1
+        or any(
+            item.input_per_million is None
+            or item.output_per_million is None
+            or item.other_per_unit
+            or not item.input_per_million.is_finite() or item.input_per_million < 0
+            or not item.output_per_million.is_finite() or item.output_per_million < 0
+            or (
+                item.cached_input_per_million is not None
+                and (not item.cached_input_per_million.is_finite() or item.cached_input_per_million < 0)
+            )
+            for item in prices
+        )
+    ):
+        return CostRecord()
+    input_rate = max(
+        max(item.input_per_million, item.cached_input_per_million or item.input_per_million)
+        for item in prices
+    )
+    output_rate = max(item.output_per_million for item in prices)
+    input_cost = Decimal(input_token_ceiling) * input_rate / _MILLION
+    output_cost = Decimal(output_token_ceiling) * output_rate / _MILLION
+    source_urls = sorted({item.source_url for item in prices if item.source_url})
+    return CostRecord(
+        state=CostState.ESTIMATED,
+        amount=input_cost + output_cost,
+        currency=prices[0].currency,
+        source_url=source_urls[0] if len(source_urls) == 1 else None,
+        price_effective_from=max(item.effective_from for item in prices),
+        components={
+            "input_ceiling": input_cost,
+            "output_ceiling": output_cost,
+            "input_tokens_ceiling": Decimal(input_token_ceiling),
+            "output_tokens_ceiling": Decimal(output_token_ceiling),
+            "input_rate_ceiling": input_rate,
+            "output_rate_ceiling": output_rate,
+            "price_cards_considered": Decimal(len(prices)),
+        },
+    )
 
 
 def estimate_cost(usage: ProviderUsage, price: PriceVersion | None) -> CostRecord:

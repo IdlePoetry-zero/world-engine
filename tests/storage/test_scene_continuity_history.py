@@ -25,6 +25,7 @@ def test_travel_boundary_lookup_is_actor_scoped_and_reports_replay_distance(tmp_
         }),
     ))
     branch_id, world_id = created.branch.branch_id, created.world.world_id
+    side = repository.fork(scope, world_id, branch_id, 0, "Earlier")
     journey_id, command_id = uuid4(), uuid4()
     departure_event_id, arrival_event_id = uuid4(), uuid4()
     now = datetime.now(timezone.utc)
@@ -100,6 +101,17 @@ def test_travel_boundary_lookup_is_actor_scoped_and_reports_replay_distance(tmp_
     with pytest.raises(AccessDenied):
         repository.read_actor_travel_boundary_event(
             AccessScope(tenant_id=scope.tenant_id, user_id=observer_id),
+            world_id, branch_id, actor_id, journey_id, "depart", through_seq=3,
+        )
+    assert repository.read_actor_travel_boundary_event(
+        scope, world_id, side.branch_id, actor_id, journey_id, "depart", through_seq=0,
+    ) is None
+    with database.session_factory() as session:
+        session.delete(session.get(ActorControlRow, (world_id, reader_id, actor_id)))
+        session.commit()
+    with pytest.raises(AccessDenied):
+        repository.read_actor_travel_boundary_event(
+            AccessScope(tenant_id=scope.tenant_id, user_id=reader_id),
             world_id, branch_id, actor_id, journey_id, "depart", through_seq=3,
         )
     database.dispose()

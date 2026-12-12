@@ -20,10 +20,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from decimal import Decimal, ROUND_HALF_EVEN, localcontext
 from typing import Literal
+from uuid import UUID
 
 from pydantic import TypeAdapter, ValidationError
 
-from .components import SignedRelationValue
+from .components import RelationRecord, SignedRelationValue
 
 
 _SCORE_ADAPTER = TypeAdapter(SignedRelationValue)
@@ -37,6 +38,24 @@ _SOFT_CAP = _KEY_THRESHOLD - _SCORE_QUANTUM
 _MAX_ROUTINE_OCCURRENCE = 2**63 - 1
 
 INITIAL_RELATIONSHIP_SCORE = Decimal("0")
+
+
+def relationship_dimensions_for_holder(
+    relation: RelationRecord,
+    holder_id: UUID,
+    *,
+    additive_private_dimensions: bool = False,
+) -> dict[str, Decimal]:
+    """Return the public edge plus holder experience (override by default, additive when opted in)."""
+    if relation.from_id != holder_id or not relation.private_dimensions:
+        return relation.dimensions
+    if not additive_private_dimensions:
+        return {**relation.dimensions, **relation.private_dimensions}
+    combined = dict(relation.dimensions)
+    for dimension, modifier in relation.private_dimensions.items():
+        public_value = relation.dimensions.get(dimension, Decimal("0"))
+        combined[dimension] = min(_SCORE_LIMIT, max(-_SCORE_LIMIT, public_value + modifier))
+    return combined
 
 
 RelationshipOutcome = Literal[
@@ -68,6 +87,7 @@ def settle_relationship_change(
     *,
     verified_key_evidence: bool = False,
     routine_occurrence: int | None = None,
+    routine_decay_floor: Decimal | int | str = 0,
 ) -> RelationshipCurveResult:
     """Apply the default relationship curve to one directed score.
 
@@ -86,9 +106,10 @@ def settle_relationship_change(
 
     Pass ``routine_occurrence`` only for an action already classified as a
     routine action equivalent to prior events. Each occurrence halves the
-    proposal again (1, 1/2, 1/4, ...); quantization eventually makes its effect
-    exactly zero. The stable grouping and duplicate-event check belong to the
-    caller, which has access to the committed evidence ledger.
+    proposal again (1, 1/2, 1/4, ...). By default, quantization eventually
+    makes its effect zero. An opt-in ``routine_decay_floor`` preserves a small
+    lower bound for recurring experience without changing legacy callers.
+    The stable grouping and duplicate-event check belong to the caller.
     """
 
     current = _validate_score(current_score, "current_score")
@@ -96,6 +117,9 @@ def settle_relationship_change(
     if type(verified_key_evidence) is not bool:
         raise ValueError("verified_key_evidence must be a bool")
     occurrence = _validate_occurrence(routine_occurrence)
+    decay_floor = _validate_score(routine_decay_floor, "routine_decay_floor")
+    if not Decimal("0") <= decay_floor <= Decimal("1"):
+        raise ValueError("routine_decay_floor must be between zero and one")
 
     if proposed == 0:
         return _result(current, proposed, Decimal("0"), current, "no_change")
@@ -110,6 +134,7 @@ def settle_relationship_change(
         proposed,
         verified_key_evidence=verified_key_evidence,
         routine_occurrence=occurrence,
+        routine_decay_floor=decay_floor,
     )
     if adjusted == 0:
         return _result(current, proposed, adjusted, current, "rounded_to_zero")
@@ -140,17 +165,18 @@ def _adjusted_delta(
     *,
     verified_key_evidence: bool,
     routine_occurrence: int | None,
+    routine_decay_floor: Decimal,
 ) -> Decimal:
-    # Given the bounded proposal, all routine effects from occurrence 29 on
-    # are below half a micro-point, even before the soft-band multiplier.
-    if routine_occurrence is not None and routine_occurrence >= 29:
+    if routine_occurrence is not None and routine_occurrence >= 29 and routine_decay_floor == 0:
         return Decimal("0.000000")
-
     with localcontext() as context:
         context.prec = 50
         adjusted = proposed
         if routine_occurrence is not None:
-            adjusted *= _ROUTINE_DECAY_FACTOR ** (routine_occurrence - 1)
+            attenuation = _ROUTINE_DECAY_FACTOR ** (routine_occurrence - 1)
+            if routine_decay_floor:
+                attenuation = max(routine_decay_floor, attenuation)
+            adjusted *= attenuation
         if (
             not verified_key_evidence
             and _SOFT_THRESHOLD <= current.copy_abs() < _KEY_THRESHOLD

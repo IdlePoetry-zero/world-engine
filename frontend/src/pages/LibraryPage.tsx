@@ -75,14 +75,49 @@ export function LibraryPage({ worlds, packs, loading, error, onSelect, onCreate,
 }
 
 function WorldCard({ world, index, onClick }: { world: World; index: number; onClick: () => void }) {
-  return <button className={`world-card world-card-${index % 3}`} onClick={onClick}>
+  const [expanded, setExpanded] = useState(false)
+  const updatedLabel = world.last_updated_at ? new Date(world.last_updated_at).toLocaleString() : '更新时间未知'
+
+  return <article className={`world-card world-card-${index % 3}`}>
     <div className="world-card-art" aria-hidden="true">
       <div className="card-art-grid" /><div className="card-land" /><div className="card-moon" />
-      <span className="card-open"><Icon name="arrow-up-right" size={16} /></span>
     </div>
     <div className="world-card-body">
-      <div className="world-card-meta"><span className={`status-tag status-${world.status}`}>{worldStatusLabel(world.status)}</span></div>
-      <h3>{world.title}</h3>
+      <div className="world-card-meta"><span className={`status-tag status-${world.status}`}>{worldStatusLabel(world.status)}</span><time className="world-card-date" dateTime={world.last_updated_at ?? undefined}>{updatedLabel}</time></div>
+      <h3><button type="button" className="world-card-open-button" onClick={onClick}>{world.title}<Icon name="arrow-up-right" size={15} /></button></h3>
+      <div className="world-card-footer"><span>分支：{world.active_branch_label || '当前分支'}</span><span>世界时间 {world.current_tick}</span></div>
+      <button type="button" className="text-button world-card-expand" aria-expanded={expanded}
+        onClick={() => setExpanded((value) => !value)}>{expanded ? '收起角色与地点' : '查看本分支角色与地点'}</button>
+      {expanded && <div className="world-card-detail" aria-live="polite">
+        {world.active_branch_id
+          ? <BranchPreview key={`${world.world_id}:${world.active_branch_id}:${world.state_version}`}
+              worldId={world.world_id} branchId={world.active_branch_id} />
+          : <p>当前没有可读取的活动分支。</p>}
+      </div>}
     </div>
-  </button>
+  </article>
+}
+
+function BranchPreview({ worldId, branchId }: { worldId: string; branchId: string }) {
+  const [result, setResult] = useState<{ view: Awaited<ReturnType<typeof api.worldView>> } | { error: string } | null>(null)
+  useEffect(() => {
+    let active = true
+    void api.worldView(worldId, branchId, 'player').then((view) => {
+      if (active) setResult({ view })
+    }).catch((reason) => {
+      if (active) setResult({ error: errorMessage(reason) })
+    })
+    return () => { active = false }
+  }, [worldId, branchId])
+
+  if (!result) return <p role="status">正在读取当前分支的可见角色信息…</p>
+  if ('error' in result) return <p role="alert">{result.error}</p>
+  const state = result.view.state
+  const player = state.player_id ? state.entities[state.player_id] : undefined
+  const place = player?.location_id ? state.entities[player.location_id] : undefined
+  return <>
+    <p><strong>当前角色：</strong>{player?.name ?? '当前分支没有可见的玩家角色'}</p>
+    {player?.location_id && <p><strong>当前地点：</strong>{place?.name ?? '地点信息不可用'}</p>}
+    <small>仅显示本账户当前分支的玩家视角。</small>
+  </>
 }

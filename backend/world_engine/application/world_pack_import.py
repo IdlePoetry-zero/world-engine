@@ -86,6 +86,18 @@ def _setup_opening_player(state: WorldState, setup: OpeningPlayerSetup, profiles
     if profile is not None:
         components["public_role"] = profile["title"]
         descriptions.append(profile["description"])
+        if profile.get("skill_floors"):
+            from world_engine.domain.components import SkillsComponent
+
+            baseline = SkillsComponent.model_validate(components.get("skills", {}))
+            levels = dict(baseline.skills)
+            for key, floor in profile["skill_floors"].items():
+                if key not in levels or type(floor) is not int or not 0 <= floor <= 100:
+                    raise ApplicationFailure("INVALID_OPENING_SKILL", "身份引用了无效的开局技能。", status_code=422)
+                row = levels[key].model_dump()
+                row["level"] = max(levels[key].level, floor)
+                levels[key] = type(levels[key]).model_validate(row)
+            components["skills"] = baseline.model_copy(update={"skills": levels}).model_dump(mode="json")
         if profile.get("food_requirement") == "not_required" and "needs" in components:
             needs = dict(components["needs"])
             needs.pop("food", None)
@@ -319,6 +331,9 @@ class WorldPackApplication:
                 from world_engine.content.living_world_presets import attach_living_world_v2
 
                 state = attach_living_world_v2(state)
+            from world_engine.content.living_world_presets import cover_authored_residents
+
+            state = cover_authored_residents(state)
         except InvalidEvent as exc:
             raise ApplicationFailure("WORLD_PACK_INCOMPATIBLE", str(exc), status_code=422) from exc
         world = draft.model_copy(update={

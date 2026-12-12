@@ -10,10 +10,11 @@ export type ApiErrorBody = {
 }
 
 export type Session = { principal: { id: string; display_name: string }; permissions: string[] }
-export type World = { world_id: string; title: string; active_branch_id: string | null; current_tick: string; state_version: string; status: string; ruleset_version?: string; pack_version?: string; world_mode?: 'story' }
+export type World = { world_id: string; title: string; active_branch_id: string | null; active_branch_label?: string | null; current_tick: string; state_version: string; status: string; last_updated_at?: string | null; ruleset_version?: string; pack_version?: string; world_mode?: 'story' }
 export type Pack = {
   pack_id: string
   title: string
+  recommended_version?: string
   version: string
   available_versions?: string[]
   sustained_available_versions?: string[]
@@ -21,6 +22,7 @@ export type Pack = {
   summary?: string
   description?: string
   opening_choices?: { title: string; description: string; version?: string }[]
+  simulation_profiles?: Record<string, { standing_reviews?: boolean; ambient?: boolean; organization_reviews?: boolean }>
 }
 export type WorldPackPlayerProfile = {
   profile_id: string
@@ -669,7 +671,7 @@ export type SceneContinuity = {
   scene_comparison?: {
     as_of_tick: string
     current_tick: string
-    comparison_scope: ('visible_people' | 'visible_items')[]
+    comparison_scope: ('visible_people' | 'visible_items' | 'public_changes')[]
     previously_visible_people: { id: string; name: string }[]
     currently_visible_people: { id: string; name: string }[]
     newly_visible_people: { id: string; name: string }[]
@@ -678,11 +680,12 @@ export type SceneContinuity = {
     currently_visible_items: { id: string; name: string }[]
     newly_visible_items: { id: string; name: string }[]
     no_longer_visible_items: { id: string; name: string }[]
+    changes?: { id: string; name: string; description: string }[]
     evidence_ids: string[]
   } | null
   continuing_matters?: {
     id: string
-    kind: 'local_observation' | 'discovered_topic' | 'public_opportunity'
+    kind: 'local_observation' | 'discovered_topic' | 'public_opportunity' | 'public_change'
     title: string
     summary: string
     updated_tick?: string | null
@@ -897,10 +900,16 @@ export type MessageRequest = {
   scene_observation?: true | { focus_id: string }
   case_anchor_id?: string
   scene_action?: SceneCreditAction | SceneRecordAction
+  dialogue_target_id?: string
   profile: { speed: 'fast' | 'balanced' | 'patient'; depth: 'standard' | 'deep' | 'exhaustive' }
 }
-export type MessageResponse = { message_id: string; kind: string; content?: string; command_id?: string; job_id?: string; world_effect: boolean; committed_tick?: string; elapsed_ticks?: string; references?: string[]; state_version?: string; action_draft?: ActionDraft; closed_draft_id?: string }
-export type CommandStatus = { status: 'queued' | 'running' | 'waiting_input' | 'succeeded' | 'failed' | 'cancelled' | string; result?: string | { content?: string; kind?: string; world_effect?: boolean; elapsed_ticks?: string; references?: string[]; state_version?: string }; error?: ApiErrorBody; committed_through_tick?: string }
+export type NavigationGuidance =
+  | { kind: 'destination'; route_id: string; destination_id: string; destination_name: string }
+  | { kind: 'person'; person_id: string; person_name: string }
+  | { kind: 'rumor'; rumor_record_id: string; text: string; status: 'unverified' | string }
+  | { kind: 'unknown' }
+export type MessageResponse = { message_id: string; kind: string; content?: string; command_id?: string; job_id?: string; world_effect: boolean; committed_tick?: string; elapsed_ticks?: string; references?: string[]; state_version?: string; action_draft?: ActionDraft; closed_draft_id?: string; navigation_guidance?: NavigationGuidance }
+export type CommandStatus = { status: 'queued' | 'running' | 'waiting_input' | 'succeeded' | 'failed' | 'cancelled' | string; result?: string | { message_id?: string; content?: string; kind?: string; job_id?: string; world_effect?: boolean; elapsed_ticks?: string; references?: string[]; state_version?: string; navigation_guidance?: NavigationGuidance; error?: ApiErrorBody }; error?: ApiErrorBody; committed_through_tick?: string }
 export type LongActionWorkProgress = {
   shifts_paid: number
   wages_by_resource: Record<string, string>
@@ -1009,14 +1018,17 @@ export type JobStatusRecord = {
     expected_arrival_tick: string | number | null
   }[]
   itinerary_requires_replan?: boolean
+  travel_replan_required?: boolean
   study_stop_safety_at_or_below?: number
   routine_study_progress?: RoutineStudyProgress | null
   simulation_progress?: SimulationProgress | null
+  window_timings?: JobWindowTimings | null
   life_arrangement?: LifeArrangement | null
   life_arrangement_report?: LifeArrangementReport | null
   asset?: StoredMediaAsset
   media_request?: MediaRequestMetadata
 }
+export type JobWindowTimings = { windows: number; events: number; read_ms: number; prepare_ms: number; resolve_ms: number; commit_ms: number }
 export type SimulationProgress = {
   current_tick: string
   current_date: string
@@ -1068,6 +1080,8 @@ export type Settings = {
   depth: 'standard' | 'deep' | 'exhaustive'
   routes: Record<string, ModelRoute>
   local_only: boolean
+  cloud_allowed?: boolean
+  budget?: { mode: 'unlimited' | 'strict'; amount: string | null; currency: string | null }
   revision: number
 }
 export type TransportFailureKind = 'connect_timeout' | 'connect' | 'read_timeout' | 'write_timeout' | 'pool_timeout' | 'timeout' | 'remote_protocol' | 'network' | 'request'
@@ -1114,12 +1128,13 @@ export type GameMessage = {
   jobId?: string
   rewriteSource?: { requestId: string; rewrites?: NarrativeRewrites }
   errorCode?: string
+  navigationGuidance?: NavigationGuidance
 }
 export type ConversationItem = {
   request_id: string
   text: string
   status: 'running' | 'succeeded' | 'failed' | string
-  result?: { message_id?: string; kind?: string; content?: string; job_id?: string; world_effect?: boolean; elapsed_ticks?: string; references?: string[]; state_version?: string; message?: string; error?: string | Record<string, unknown>; rewrites?: NarrativeRewrites } | null
+  result?: { message_id?: string; kind?: string; content?: string; job_id?: string; world_effect?: boolean; elapsed_ticks?: string; references?: string[]; state_version?: string; navigation_guidance?: NavigationGuidance; message?: string; error?: string | Record<string, unknown>; rewrites?: NarrativeRewrites } | null
   created_at?: string
 }
 export type Conversation = { session_id: string; actor_id: string; items: ConversationItem[]; action_draft?: ActionDraft }

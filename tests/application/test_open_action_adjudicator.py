@@ -733,3 +733,62 @@ async def test_public_stance_without_rumor_is_scoped_to_registered_local_org():
         actor = WorldEntity(id=uuid4(),kind="character",name="观察者",location_id=region)
         resulting = resulting.model_copy(update={"entities":{**resulting.entities,actor.id:actor}})
     assert build_open_action_context(resulting,actor.id)["location"]["macro_atmosphere"]["org_stances"]
+
+
+@pytest.mark.asyncio
+async def test_group_scene_schema_keeps_full_effects_and_defer_is_valid_choice():
+    from world_engine.application.open_action_adjudicator import GROUP_SCENE_ADJUDICATION_SCHEMA
+
+    state, _player_id, host_id = _sample_state()
+    models = _StubModels({"decision": "defer", "reason": "发起人想休息。"})
+    result = await OpenActionAdjudicator(models).propose_group_scene_action(
+        AccessScope(tenant_id=uuid4(), user_id=uuid4()), state, host_id,
+    )
+
+    request = models.requests[0]
+    intent_schema = GROUP_SCENE_ADJUDICATION_SCHEMA["$defs"]["GroupSceneIntent"]
+    outcome_schema = GROUP_SCENE_ADJUDICATION_SCHEMA["$defs"]["OpenOutcomePrimitives"]
+    assert "action_summary" in intent_schema["properties"]
+    assert intent_schema["properties"]["category"]["default"] == "social_gathering"
+    assert "create_artifact" in outcome_schema["properties"]
+    assert "letter_action" in outcome_schema["properties"]
+    prompt = request.messages[0].content
+    assert "休息" in prompt and "暂缓" in prompt
+    assert "own_action" in prompt and "witnessed_action" in prompt and "heard_words" in prompt
+    assert "intent.basis_memory_ids" in prompt
+    assert "新证据" in prompt and "connected_places" in prompt
+    assert "同行者各自决定" in prompt
+    assert request.output_schema == GROUP_SCENE_ADJUDICATION_SCHEMA
+    assert result.decision == "defer" and result.intent is None
+
+
+@pytest.mark.asyncio
+async def test_group_scene_execute_normalizes_to_domain_intent_with_full_effects():
+    state, _player_id, host_id = _sample_state()
+    participant_id = next(entity_id for entity_id in state.entities if entity_id != host_id and entity_id != state.entities[host_id].location_id)
+    payload = {
+        "decision": "execute",
+        "reason": "主人愿意与熟人一起读书。",
+        "intent": {
+            "action_summary": "与熟人一起读书并交换看法",
+            "participant_ids": [str(participant_id)],
+            "on_success": {
+                "relation_shifts": [{"target_id": str(participant_id), "dimension": "familiarity", "delta": 1}],
+                "witness_memory": "两人认真交流了读书心得。",
+                "create_artifact": {"name": "读书摘记", "description": "双方共同写下的读书摘记。", "holder_id": str(host_id)},
+            },
+        },
+    }
+    models = _StubModels(payload)
+
+    result = await OpenActionAdjudicator(models).propose_group_scene_action(
+        AccessScope(tenant_id=uuid4(), user_id=uuid4()), state, host_id,
+    )
+
+    from world_engine.rules.contracts import OpenActionIntent
+    assert result.decision == "execute"
+    assert isinstance(result.intent, OpenActionIntent)
+    assert result.intent.duration_seconds == 1800
+    assert result.intent.category == "social_gathering"
+    assert result.intent.on_success.witness_memory == "两人认真交流了读书心得。"
+    assert result.intent.on_success.create_artifact.name == "读书摘记"

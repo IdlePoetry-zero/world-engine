@@ -843,3 +843,97 @@ def test_stationary_actions_push_arrival_past_the_old_due_tick(tmp_path):
         assert repo.replay(scope, world, branch, from_genesis=True).state_hash == arrived.state_hash
     finally:
         database.dispose()
+
+
+def test_travel_failure_after_commit_retries_receipt_without_second_departure():
+    from uuid import uuid4
+    from world_engine.application.simulation_jobs import SimulationJobs
+    from world_engine.domain.models import AccessScope, NewWorld, JobStatus
+    from world_engine.domain.errors import StorageBusy
+    from world_engine.simulation import LongActionPlan
+    from world_engine.storage.database import Database
+    from world_engine.storage.repository import WorldRepository
+
+    state,ids=_travel_world()
+    db=Database("sqlite:///:memory:")
+    db.create_schema()
+    repo=WorldRepository(db)
+    scope=AccessScope(tenant_id=uuid4(),user_id=uuid4())
+    world=repo.create_world(scope,NewWorld(title="In-memory travel",state=state))
+    w,b=world.world.world_id,world.branch.branch_id
+    jobs=SimulationJobs(repo)
+    job=jobs.enqueue(scope,w,b,LongActionPlan(actor_id=ids["actor"],started_tick=0,
+                    target_tick=20,activity="travel",route_id=ids["route"]),
+                    idempotency_key="retry-1",speed="balanced",depth="standard")
+    lease=repo.claim_job("worker")
+    seen=[]
+    finish=repo.finish_job
+    def flaky_finish(lease,status,**kwargs):
+        seen.append(status.value)
+        if status==JobStatus.SUCCEEDED and len(seen)==1:
+            raise StorageBusy("simulate lock conflict")
+        return finish(lease,status,**kwargs)
+    repo.finish_job=flaky_finish
+    for _ in range(14):
+        try: jobs.advance(scope,lease)
+        except StorageBusy:
+            before = repo.read_world(scope, w, b)
+            assert before.state.current_tick == 20
+            assert repo.read_job(scope, job.job_id).payload["pending_window_finish"]["status"] == "succeeded"
+            continue
+        if repo.read_job(scope,job.job_id).status!=JobStatus.RUNNING: break
+    end=repo.read_job(scope,job.job_id)
+    view=repo.read_world(scope,w,b)
+
+    assert seen == ["succeeded", "succeeded"]
+    assert end.status is JobStatus.SUCCEEDED
+    assert "pending_window_finish" not in end.payload
+    timings = end.payload["window_timings"]
+    assert timings["events"] > 0 and timings["windows"] > 0
+    assert all(timings[k] > 0 for k in ("read_ns", "prepare_ns", "resolve_ns", "commit_ns"))
+    assert view.state_hash == before.state_hash
+    assert view.state.entities[ids["actor"]].location_id == ids["destination"]
+    assert repo.replay(scope,w,b,from_genesis=True).state_hash == view.state_hash
+    db.dispose()
+
+
+def test_interrupted_single_leg_needs_new_consent_not_another_half_window():
+    from uuid import uuid4
+    from world_engine.application.simulation_jobs import SimulationJobs
+    from world_engine.domain.models import AccessScope, NewWorld, JobStatus
+    from world_engine.domain.errors import Conflict
+    from world_engine.simulation import LongActionPlan
+    from world_engine.storage.database import Database
+    from world_engine.storage.repository import WorldRepository
+
+    state, ids = _travel_world()
+    actor = ids["actor"]
+    origin = state.entities[actor].location_id
+    state.entities[origin].components["place"]["routes"][0]["risk"] = "1"
+    db = Database("sqlite:///:memory:")
+    db.create_schema()
+    try:
+        repo = WorldRepository(db)
+        scope = AccessScope(tenant_id=uuid4(), user_id=uuid4())
+        opening = repo.create_world(scope, NewWorld(title="Interrupted", state=state))
+        world, branch = opening.world.world_id, opening.branch.branch_id
+        worker = SimulationJobs(repo)
+        job = worker.enqueue(scope, world, branch, LongActionPlan(
+            actor_id=actor, activity="travel", started_tick=0, target_tick=20, route_id=ids["route"],
+        ), idempotency_key="hazard", speed="fast", depth="standard")
+        lease = repo.claim_job("worker")
+        for _ in range(15):
+            worker.advance(scope, lease)
+            job = repo.read_job(scope, job.job_id)
+            if job.status is not JobStatus.RUNNING:
+                break
+        assert job.status is JobStatus.PAUSED
+        assert job.result["interruption"]["reason_code"] == "route_hazard"
+        interrupted = repo.read_world(scope, world, branch)
+        assert interrupted.state.entities[actor].location_id == origin
+        with pytest.raises(Conflict):
+            repo.control_job(scope, job.job_id, "resume")
+        repo.control_job(scope, job.job_id, "cancel")
+        assert repo.read_world(scope, world, branch).state_hash == interrupted.state_hash
+    finally:
+        db.dispose()

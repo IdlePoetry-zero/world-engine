@@ -1,5 +1,6 @@
 import { type LocalWorkPosting, type OwnWorkAssignment, type WorkShiftOffer } from '../api/client'
 import { Icon } from './Icon'
+import { localizeKnownOccupationLabel } from '../localization'
 
 export function OccupationsPanel({
   postings: rawPostings, assignments: rawAssignments, projectionAvailable,
@@ -56,7 +57,7 @@ export function OccupationsPanel({
                 return <article className="shipment-card" key={posting.posting_id || `posting-${index}`}>
                   <header className="shipment-card-heading">
                     <span className="shipment-status">当前空缺</span>
-                    <small>{posting.title || '岗位名称未提供'}</small>
+                    <small>{posting.title ? localizeKnownOccupationLabel(posting.title) : '岗位名称未提供'}</small>
                   </header>
                   <p className="occupation-requirement">{requirement}</p>
                   {posting.posting_id && <p className="occupation-id">岗位 ID · {posting.posting_id}</p>}
@@ -65,7 +66,7 @@ export function OccupationsPanel({
                     className="button button-secondary button-small occupation-action"
                     onClick={() => onPrepareAction('申请入职', { kind: 'take_job', posting_id: posting.posting_id })}
                     disabled={!canPrepareAction || !posting.posting_id}
-                    aria-label={`预览申请岗位 ${posting.title || posting.posting_id}`}
+                    aria-label={`预览申请岗位 ${posting.title ? localizeKnownOccupationLabel(posting.title) : posting.posting_id}`}
                     title={canPrepareAction ? '核对岗位条件后预览申请' : '清空待处理草稿或等待当前请求完成后再操作'}
                   >准备入职</button>
                 </article>
@@ -86,7 +87,7 @@ export function OccupationsPanel({
                 return <article className="shipment-card" key={assignment.assignment_id || `assignment-${index}`}>
                   <header className="shipment-card-heading">
                     <span className={`shipment-status ${active ? '' : 'shipment-status-spoiled'}`}>{active ? '在任' : '已结束'}</span>
-                    <small>{assignment.title || '岗位名称未提供'}</small>
+                    <small>{assignment.title ? localizeKnownOccupationLabel(assignment.title) : '岗位名称未提供'}</small>
                   </header>
                   <dl className="shipment-parties occupation-ticks">
                     <div><dt>开始 tick</dt><dd>{formatTick(assignment.started_tick)}</dd></div>
@@ -103,7 +104,7 @@ export function OccupationsPanel({
                       className="button button-secondary button-small occupation-action"
                       onClick={() => onPrepareAction('完成一班工作', { kind: 'work_shift', assignment_id: assignment.assignment_id })}
                       disabled={!canPrepareAction || !assignment.work_shift.can_work_shift || !assignment.assignment_id}
-                      aria-label={`预览完成 ${assignment.title || '当前岗位'} 一班工作`}
+                      aria-label={`预览完成 ${assignment.title ? localizeKnownOccupationLabel(assignment.title) : '当前岗位'} 一班工作`}
                       title={!assignment.work_shift.can_work_shift
                         ? '当前条件未满足，不能准备开工'
                         : canPrepareAction
@@ -118,7 +119,7 @@ export function OccupationsPanel({
                     className="button button-secondary button-small occupation-action"
                     onClick={() => onPrepareAction('辞去岗位', { kind: 'resign_job', assignment_id: assignment.assignment_id })}
                     disabled={!canPrepareAction}
-                    aria-label={`预览从 ${assignment.title || '当前岗位'} 辞职`}
+                    aria-label={`预览从 ${assignment.title ? localizeKnownOccupationLabel(assignment.title) : '当前岗位'} 辞职`}
                     title={canPrepareAction ? '核对在任岗位后预览辞职' : '清空待处理草稿或等待当前请求完成后再操作'}
                   >准备辞职</button>}
                 </article>

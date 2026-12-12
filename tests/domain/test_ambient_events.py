@@ -216,3 +216,27 @@ def test_group_agenda_wakes_current_leader_without_committing_members_or_resourc
     invalid = proposal.model_copy(update={"initiator_id": member, "participant_ids": (leader,)})
     with pytest.raises(InvalidEvent, match="current officer or leader"):
         apply_event(state, event.model_copy(update={"proposal": invalid}))
+
+
+def test_opportunity_chance_preserves_author_boundaries_and_private_friction():
+    from world_engine.domain.ambient_events import ambient_chance
+    from world_engine.domain.components import RelationRecord, VisibilityScope
+
+    place, a, b = (uuid4() for _ in range(3))
+    bond = RelationRecord(id=uuid4(), from_id=a, to_id=b, dimensions={"trust": -25})
+    state = WorldState(
+        entities={
+            place: WorldEntity(id=place, kind="place", name="Hub"),
+            a: WorldEntity(id=a, kind="character", name="A", location_id=place),
+            b: WorldEntity(id=b, kind="character", name="B", location_id=place),
+        },
+        metadata={"ambient_opportunity_v1": True}, relations=[bond],
+    )
+    policy = AmbientEventPolicy(scope_kind="region", scope_id=place, check_every_days=2, chance_basis_points=1250)
+    assert ambient_chance(state, policy) == 1250
+    public = bond.model_copy(update={"visibility": VisibilityScope(policy="public")})
+    state = state.model_copy(update={"relations": [public]})
+    assert ambient_chance(state, policy) == 1500
+    for chance in (0, 10000):
+        assert ambient_chance(state, policy.model_copy(update={"chance_basis_points": chance})) == chance
+    assert ambient_chance(state.model_copy(update={"metadata": {}}), policy) == 1250

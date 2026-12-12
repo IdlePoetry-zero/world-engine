@@ -22,10 +22,13 @@ test('unloaded world never flashes the previous branch rules', () => {
 test('separate a report from a receipt, and proposed gifts from actual transfers', () => {
   const kind = (name, payload = {}) => classifyHistoryEvent({ type: `core.${name}.v1`, payload })
   assert.equal(kind('knowledge_acquired', { record: { kind: 'rumor' } }), 'inference')
+  assert.equal(kind('knowledge_acquired', { record: { kind: 'direct_observation' } }), 'observation')
   assert.equal(kind('scene_changed', { record: { kind: 'belief' } }), 'inference')
   assert.equal(kind('private_gift_changed', { operation: 'decline' }), 'fact')
   assert.equal(kind('private_gift_changed', { operation: 'accept' }), 'transfer')
   assert.equal(kind('async_letter_changed', { operation: 'pickup' }), 'transfer')
+  assert.equal(kind('async_letter_changed', { operation: 'send' }), 'communication')
+  assert.equal(kind('async_letter_changed', { operation: 'read' }), 'communication')
   assert.equal(kind('promise_created'), 'contract')
   assert.equal(kind('promise_item_returned'), 'transfer')
   assert.equal(kind('world_constraints_revised'), 'authoring')

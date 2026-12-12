@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from decimal import Decimal
 from uuid import UUID, uuid5
+from world_engine.domain.action_evidence import physical_outcomes, verified_motives
 from world_engine.domain.artifacts import ARTIFACT_TRACKING_VERSION, effective_artifact_location_id
 from world_engine.domain.components import (
     NeedsComponent,
@@ -635,8 +636,15 @@ class OpenActionsHandlers:
             })
 
         # Record scoped witness memories for actor + co-located participants only.
-        if chosen.witness_memory and not private_letter_action:
-            witness_ids = (actor.id, *intent.participant_ids)
+        receipts, physical_text = physical_outcomes(state, resolved_event)
+        basis = verified_motives(state, actor.id, intent.basis_memory_ids)
+        # The claimant may be wrong about the world. Persist only the selected
+        # outcome as experience and keep the actor's motivation private.
+        realized = (physical_text + (chosen.witness_memory or ""))[:4000]
+        if (realized or basis) and not private_letter_action:
+            witness_ids = (actor.id, *intent.participant_ids) if realized else (actor.id,)
+            if not realized:
+                realized = "我考虑过之前的经历并作了选择，具体后果尚无目击记录。"
             for idx, witness_id in enumerate(witness_ids):
                 events.append(
                     KnowledgeAcquiredEvent(
@@ -646,8 +654,10 @@ class OpenActionsHandlers:
                             "owner_id": str(witness_id),
                             "subject_id": str(actor.id),
                             "kind": "observation",
-                            "claim": chosen.witness_memory,
-                            "summary": intent.action_summary,
+                            "claim": realized,
+                            "summary": realized[:240],
+                            "material_receipts": receipts,
+                            "decision_basis_ids": [str(ref) for ref in basis] if witness_id == actor.id else [],
                             "action_outcome": outcome,
                             "confidence": "1",
                             "source_event_id": str(resolved_event_id),

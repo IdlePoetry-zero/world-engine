@@ -21,8 +21,12 @@ from world_engine.domain.occupations import OccupationSource, WorkAssignment, oc
 from world_engine.domain.organization_strategy import (
     OrganizationalStrategy,
     OrganizationalStrategyGoal,
+    ORGANIZATION_ACTION_NEED_POLICY,
+    OrganizationalStrategyGoal,
     StrategyCondition,
     StrategyTransferAction,
+    StrategyWorkPostingStatusAction,
+    _evaluate_strategy_condition,
     build_organization_strategy_schedule,
     evaluate_organizational_strategy_review,
     organization_strategy_schedule_id,
@@ -319,6 +323,59 @@ def test_reserve_gate_needs_an_actual_staffed_paid_shift_not_an_empty_open_posti
     assert evidence.observed_active_paid_assignment_count == 1
     assert evidence.observed_next_shift_wage_total == 3
     assert state_hash(apply_event(staffed, payroll_review)) == state_hash(updated)
+
+
+def test_218_strategy_action_need_recognizes_only_executable_funding_gaps():
+    state, organization_id, _ = _strategy_world()
+    strategy = state.organizational_strategies[organization_id]
+    source_id = next(account_id for account_id, account in state.resources.items() if account.balance == 20)
+    reserve_id = next(account_id for account_id, account in state.resources.items() if account.balance == 0)
+    posting = WorkPosting(
+        posting_id=uuid4(), employer_id=organization_id, location_id=uuid4(),
+        title="Repair mechanic", slots=1, valid_from_tick=0, status="closed",
+    )
+    state = WorldState.model_validate(state.model_dump(mode="python") | {
+        "metadata": {ORGANIZATION_ACTION_NEED_POLICY: True},
+        "work_postings": [posting],
+        "entities": {
+            **state.entities,
+            posting.location_id: WorldEntity(id=posting.location_id, kind="place", name="Harbor Workshop"),
+        },
+    })
+    strategy = state.organizational_strategies[organization_id]
+    # Reuse the registered transfer to this reserve as the concrete top-up path.
+    transfer = next(
+        goal for goal in strategy.goals
+        if isinstance(goal.action, StrategyTransferAction) and goal.action.to_account_id == reserve_id
+    )
+    action_goal = OrganizationalStrategyGoal(
+        goal_id="institution.posting_open",
+        title="Open the registered posting",
+        priority=90,
+        conditions=[
+            StrategyCondition(condition_id="closed", kind="work_posting_status_is",
+                              posting_id=posting.posting_id, expected_status="closed"),
+            StrategyCondition(condition_id="staffed", kind="active_member_count_at_least", threshold=1),
+            StrategyCondition(condition_id="reserve", kind="account_balance_at_least",
+                              account_id=reserve_id, threshold=1),
+        ],
+        action=StrategyWorkPostingStatusAction(
+            posting_id=posting.posting_id, status="open",
+            required_reserve_account_id=reserve_id, minimum_reserve=1,
+        ),
+    )
+    strategy = strategy.model_copy(update={"goals": (*strategy.goals, action_goal)})
+    need = StrategyCondition(condition_id="need", kind="strategy_action_need_exists", resource_id="core.credit")
+
+    assert _evaluate_strategy_condition(state, strategy, need).satisfied
+
+    source_empty = state.resources[source_id].model_copy(update={"balance": 0})
+    no_funds = state.model_copy(update={"resources": state.resources | {source_id: source_empty}})
+    assert not _evaluate_strategy_condition(no_funds, strategy, need).satisfied
+
+    funded_reserve = state.resources[reserve_id].model_copy(update={"balance": 1})
+    no_gap = state.model_copy(update={"resources": state.resources | {reserve_id: funded_reserve}})
+    assert not _evaluate_strategy_condition(no_gap, strategy, need).satisfied
 
 
 def test_service_provision_requires_a_co_present_distributor_and_balances_inventory():

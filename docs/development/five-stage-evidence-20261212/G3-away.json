@@ -1,0 +1,1473 @@
+{
+  "ticks": [
+    0,
+    172800
+  ],
+  "day_seconds": 86400,
+  "event_types": {
+    "travel_journey_changed": 58,
+    "time_advanced": 70,
+    "npc_plan_created": 21,
+    "npc_plan_review_resolved": 25,
+    "npc_plan_revised": 43,
+    "knowledge_acquired": 16,
+    "social_request_changed": 2,
+    "goal_created": 1,
+    "relation_dimension_changed": 8,
+    "story_milestone_resolved": 2,
+    "ambient_event_resolved": 6,
+    "social_contact_settled": 4,
+    "scheduled_event_completed": 4,
+    "open_action_resolved": 2,
+    "organization_strategy_review_resolved": 1
+  },
+  "people": 21,
+  "institutions": 4,
+  "inactive_reviews": {},
+  "residents_with_review_or_open_action": 20,
+  "residents_with_plan": 17,
+  "evidence_changed_location": 1,
+  "person_component_changes": {
+    "public_role": 0,
+    "open_state_tags": 0,
+    "appearance": 0,
+    "health": 0,
+    "skills": 0
+  },
+  "mood_changed": 1,
+  "private_modifier_changes": 0,
+  "active_organizations_reviewed": 1,
+  "relation_dimensions_changed": 26,
+  "new_relations": 16,
+  "goal_created_or_status_changed": 5,
+  "new_items": 0,
+  "changed_asset_accounts": 0,
+  "linked_recollections": [
+    {
+      "actor": "梅露兰·普莉兹姆利巴",
+      "recalled": 0,
+      "acted": 206,
+      "observed": 209,
+      "source_kind": "fact",
+      "result": "succeeded"
+    },
+    {
+      "actor": "梅露兰·普莉兹姆利巴",
+      "recalled": 0,
+      "acted": 206,
+      "observed": 209,
+      "source_kind": "fact",
+      "result": "succeeded"
+    },
+    {
+      "actor": "梅露兰·普莉兹姆利巴",
+      "recalled": 0,
+      "acted": 206,
+      "observed": 209,
+      "source_kind": "fact",
+      "result": "succeeded"
+    },
+    {
+      "actor": "雾雨魔理沙",
+      "recalled": 0,
+      "acted": 259,
+      "observed": 260,
+      "source_kind": "fact",
+      "result": "failed"
+    }
+  ],
+  "residents": [
+    {
+      "review": [
+        [
+          93,
+          15300,
+          "ready",
+          "npc_planning_ready"
+        ]
+      ],
+      "depart": [
+        94,
+        180,
+        221,
+        237
+      ],
+      "latest_revision": [
+        124,
+        18900,
+        "completed",
+        null
+      ],
+      "arrive": [
+        117,
+        186,
+        226,
+        245
+      ],
+      "social": [
+        [
+          150,
+          "exchanged_words"
+        ],
+        [
+          202,
+          "kept_to_self"
+        ],
+        [
+          202,
+          "kept_to_self"
+        ],
+        [
+          228,
+          "acknowledged"
+        ],
+        [
+          254,
+          "exchanged_words"
+        ],
+        [
+          254,
+          "exchanged_words"
+        ]
+      ],
+      "name": "蕾蒂·霍瓦特洛克",
+      "first_due_at_opening": 15300,
+      "next_tick": 1224900,
+      "planned": [
+        [
+          92,
+          "world.action.move.v1"
+        ]
+      ],
+      "longest_observed_gap_seconds": 157500,
+      "changed_directed_relations": [
+        "八云紫",
+        "莉莉白",
+        "露米娅"
+      ]
+    },
+    {
+      "review": [
+        [
+          51,
+          9000,
+          "ready",
+          "npc_planning_ready"
+        ]
+      ],
+      "latest_revision": [
+        54,
+        9000,
+        "completed",
+        null
+      ],
+      "said": [
+        53
+      ],
+      "heard": [
+        62
+      ],
+      "social": [
+        [
+          150,
+          "exchanged_words"
+        ],
+        [
+          202,
+          "acknowledged"
+        ],
+        [
+          228,
+          "exchanged_words"
+        ],
+        [
+          254,
+          "acknowledged"
+        ]
+      ],
+      "depart": [
+        232,
+        243
+      ],
+      "arrive": [
+        234,
+        248
+      ],
+      "name": "魂魄妖梦",
+      "first_due_at_opening": 9000,
+      "next_tick": 174600,
+      "planned": [
+        [
+          50,
+          "world.action.speak.v1"
+        ]
+      ],
+      "longest_observed_gap_seconds": 163800,
+      "changed_directed_relations": [
+        "西行寺幽幽子"
+      ]
+    },
+    {
+      "review": [
+        [
+          75,
+          12600,
+          "ready",
+          "npc_planning_ready"
+        ]
+      ],
+      "latest_revision": [
+        78,
+        13200,
+        "completed",
+        null
+      ],
+      "social": [
+        [
+          150,
+          "kept_to_self"
+        ],
+        [
+          150,
+          "acknowledged"
+        ],
+        [
+          202,
+          "kept_to_self"
+        ],
+        [
+          228,
+          "acknowledged"
+        ],
+        [
+          254,
+          "exchanged_words"
+        ]
+      ],
+      "name": "琪露诺",
+      "first_due_at_opening": 12600,
+      "next_tick": 604800,
+      "planned": [
+        [
+          74,
+          "world.action.explore.v1"
+        ]
+      ],
+      "longest_observed_gap_seconds": 160200,
+      "changed_directed_relations": [
+        "红美铃"
+      ]
+    },
+    {
+      "review": [
+        [
+          70,
+          11700,
+          "ready",
+          "npc_planning_ready"
+        ]
+      ],
+      "depart": [
+        71,
+        138
+      ],
+      "latest_revision": [
+        90,
+        15000,
+        "completed",
+        null
+      ],
+      "arrive": [
+        82,
+        140
+      ],
+      "social": [
+        [
+          150,
+          "kept_to_self"
+        ],
+        [
+          150,
+          "kept_to_self"
+        ],
+        [
+          202,
+          "kept_to_self"
+        ],
+        [
+          202,
+          "acknowledged"
+        ],
+        [
+          228,
+          "kept_to_self"
+        ],
+        [
+          228,
+          "kept_to_self"
+        ],
+        [
+          254,
+          "exchanged_words"
+        ],
+        [
+          254,
+          "exchanged_words"
+        ]
+      ],
+      "name": "露米娅",
+      "first_due_at_opening": 11700,
+      "next_tick": 777600,
+      "planned": [
+        [
+          69,
+          "world.action.move.v1",
+          "world.action.explore.v1"
+        ]
+      ],
+      "longest_observed_gap_seconds": 161100,
+      "changed_directed_relations": [
+        "蕾蒂·霍瓦特洛克",
+        "雾雨魔理沙"
+      ]
+    },
+    {
+      "review": [
+        [
+          46,
+          8100,
+          "ready",
+          "npc_planning_ready"
+        ]
+      ],
+      "depart": [
+        47,
+        194
+      ],
+      "latest_revision": [
+        57,
+        9300,
+        "completed",
+        null
+      ],
+      "arrive": [
+        56,
+        198
+      ],
+      "social": [
+        [
+          150,
+          "kept_to_self"
+        ],
+        [
+          202,
+          "kept_to_self"
+        ],
+        [
+          202,
+          "kept_to_self"
+        ],
+        [
+          202,
+          "exchanged_words"
+        ],
+        [
+          228,
+          "kept_to_self"
+        ],
+        [
+          228,
+          "kept_to_self"
+        ],
+        [
+          254,
+          "exchanged_words"
+        ],
+        [
+          254,
+          "kept_to_self"
+        ]
+      ],
+      "name": "爱丽丝·玛格特洛依德",
+      "first_due_at_opening": 8100,
+      "next_tick": 864000,
+      "planned": [
+        [
+          45,
+          "world.action.move.v1"
+        ]
+      ],
+      "longest_observed_gap_seconds": 164700,
+      "changed_directed_relations": [
+        "莉莉白",
+        "雾雨魔理沙"
+      ]
+    },
+    {
+      "heard": [
+        26,
+        161
+      ],
+      "request": [
+        [
+          27,
+          6300,
+          "addressee",
+          "propose"
+        ],
+        [
+          34,
+          6300,
+          "addressee",
+          "accept"
+        ]
+      ],
+      "review": [
+        [
+          31,
+          6300,
+          "ready",
+          "npc_planning_ready"
+        ],
+        [
+          40,
+          7200,
+          "ready",
+          "npc_planning_ready"
+        ],
+        [
+          157,
+          57602,
+          "ready",
+          "npc_planning_ready"
+        ],
+        [
+          173,
+          58322,
+          "ready",
+          "npc_planning_ready"
+        ]
+      ],
+      "latest_revision": [
+        178,
+        58322,
+        "completed",
+        null
+      ],
+      "said": [
+        33,
+        42,
+        175
+      ],
+      "social": [
+        [
+          150,
+          "exchanged_words"
+        ],
+        [
+          202,
+          "kept_to_self"
+        ],
+        [
+          228,
+          "exchanged_words"
+        ],
+        [
+          254,
+          "kept_to_self"
+        ]
+      ],
+      "name": "蕾米莉亚·斯卡蕾特",
+      "first_due_at_opening": 7200,
+      "next_tick": 345600,
+      "planned": [
+        [
+          30,
+          "world.action.speak.v1"
+        ],
+        [
+          39,
+          "world.action.speak.v1"
+        ],
+        [
+          156,
+          "world.action.explore.v1"
+        ],
+        [
+          172,
+          "world.action.speak.v1"
+        ]
+      ],
+      "longest_observed_gap_seconds": 114478,
+      "changed_directed_relations": [
+        "十六夜咲夜"
+      ],
+      "self_note": [
+        36,
+        170
+      ]
+    },
+    {
+      "review": [
+        [
+          67,
+          10800,
+          "defer",
+          "npc_planning_defer"
+        ]
+      ],
+      "social": [
+        [
+          150,
+          "kept_to_self"
+        ],
+        [
+          202,
+          "kept_to_self"
+        ],
+        [
+          228,
+          "kept_to_self"
+        ],
+        [
+          254,
+          "kept_to_self"
+        ]
+      ],
+      "name": "帕秋莉·诺蕾姬",
+      "first_due_at_opening": 10800,
+      "next_tick": 432000,
+      "longest_observed_gap_seconds": 162000
+    },
+    {
+      "review": [
+        [
+          120,
+          18900,
+          "ready",
+          "npc_planning_ready"
+        ]
+      ],
+      "depart": [
+        122,
+        192
+      ],
+      "latest_revision": [
+        133,
+        20700,
+        "completed",
+        null
+      ],
+      "arrive": [
+        131,
+        200
+      ],
+      "social": [
+        [
+          150,
+          "acknowledged"
+        ],
+        [
+          150,
+          "kept_to_self"
+        ],
+        [
+          150,
+          "acknowledged"
+        ],
+        [
+          202,
+          "acknowledged"
+        ],
+        [
+          202,
+          "exchanged_words"
+        ],
+        [
+          228,
+          "exchanged_words"
+        ],
+        [
+          228,
+          "acknowledged"
+        ],
+        [
+          254,
+          "acknowledged"
+        ],
+        [
+          254,
+          "acknowledged"
+        ]
+      ],
+      "name": "露娜萨·普莉兹姆利巴",
+      "first_due_at_opening": 18900,
+      "next_tick": 1228500,
+      "planned": [
+        [
+          119,
+          "world.action.move.v1"
+        ]
+      ],
+      "longest_observed_gap_seconds": 153900,
+      "changed_directed_relations": [
+        "梅露兰·普莉兹姆利巴",
+        "莉莉卡·普莉兹姆利巴"
+      ]
+    },
+    {
+      "review": [
+        [
+          80,
+          13500,
+          "invalid",
+          "npc_plan_semantic_rejected"
+        ]
+      ],
+      "social": [
+        [
+          150,
+          "acknowledged"
+        ],
+        [
+          150,
+          "acknowledged"
+        ],
+        [
+          202,
+          "kept_to_self"
+        ],
+        [
+          228,
+          "acknowledged"
+        ],
+        [
+          254,
+          "exchanged_words"
+        ]
+      ],
+      "name": "红美铃",
+      "first_due_at_opening": 13500,
+      "next_tick": 518400,
+      "longest_observed_gap_seconds": 159300,
+      "changed_directed_relations": [
+        "琪露诺"
+      ]
+    },
+    {
+      "social": [
+        [
+          150,
+          "exchanged_words"
+        ],
+        [
+          228,
+          "exchanged_words"
+        ]
+      ],
+      "name": "茶屋老板娘",
+      "first_due_at_opening": 259200,
+      "next_tick": 259200,
+      "no_observed_review_or_action": "not_yet_due",
+      "changed_directed_relations": [
+        "博丽灵梦"
+      ]
+    },
+    {
+      "review": [
+        [
+          11,
+          4500,
+          "ready",
+          "npc_planning_ready"
+        ]
+      ],
+      "depart": [
+        12,
+        195
+      ],
+      "latest_revision": [
+        20,
+        5700,
+        "completed",
+        null
+      ],
+      "arrive": [
+        19,
+        199
+      ],
+      "social": [
+        [
+          150,
+          "kept_to_self"
+        ],
+        [
+          202,
+          "acknowledged"
+        ],
+        [
+          202,
+          "kept_to_self"
+        ],
+        [
+          202,
+          "exchanged_words"
+        ],
+        [
+          228,
+          "kept_to_self"
+        ],
+        [
+          228,
+          "kept_to_self"
+        ],
+        [
+          254,
+          "kept_to_self"
+        ],
+        [
+          254,
+          "exchanged_words"
+        ]
+      ],
+      "action": [
+        [
+          259,
+          172800,
+          "social_gathering",
+          "failed"
+        ]
+      ],
+      "processed_initial_beat": [
+        [
+          262,
+          172800
+        ]
+      ],
+      "name": "雾雨魔理沙",
+      "first_due_at_opening": 4500,
+      "next_tick": 777600,
+      "planned": [
+        [
+          10,
+          "world.action.move.v1"
+        ]
+      ],
+      "longest_observed_gap_seconds": 168300,
+      "changed_directed_relations": [
+        "爱丽丝·玛格特洛依德",
+        "露米娅"
+      ]
+    },
+    {
+      "review": [
+        [
+          84,
+          14400,
+          "ready",
+          "npc_planning_ready"
+        ]
+      ],
+      "depart": [
+        87
+      ],
+      "latest_revision": [
+        98,
+        15600,
+        "completed",
+        null
+      ],
+      "arrive": [
+        97
+      ],
+      "social": [
+        [
+          150,
+          "kept_to_self"
+        ],
+        [
+          202,
+          "kept_to_self"
+        ],
+        [
+          228,
+          "kept_to_self"
+        ],
+        [
+          254,
+          "kept_to_self"
+        ]
+      ],
+      "name": "芙兰朵露·斯卡蕾特",
+      "first_due_at_opening": 14400,
+      "next_tick": 691200,
+      "planned": [
+        [
+          83,
+          "world.action.move.v1"
+        ]
+      ],
+      "locations": [
+        "红魔馆",
+        "红魔馆地下图书馆"
+      ],
+      "longest_observed_gap_seconds": 158400
+    },
+    {
+      "review": [
+        [
+          24,
+          6300,
+          "ready",
+          "npc_planning_ready"
+        ],
+        [
+          159,
+          57602,
+          "ready",
+          "npc_planning_ready"
+        ]
+      ],
+      "latest_revision": [
+        164,
+        57602,
+        "completed",
+        null
+      ],
+      "said": [
+        26,
+        161
+      ],
+      "request": [
+        [
+          27,
+          6300,
+          "asker",
+          "propose"
+        ],
+        [
+          34,
+          6300,
+          "asker",
+          "accept"
+        ]
+      ],
+      "heard": [
+        33,
+        42,
+        175
+      ],
+      "social": [
+        [
+          150,
+          "exchanged_words"
+        ],
+        [
+          202,
+          "kept_to_self"
+        ],
+        [
+          228,
+          "exchanged_words"
+        ],
+        [
+          254,
+          "kept_to_self"
+        ]
+      ],
+      "name": "十六夜咲夜",
+      "first_due_at_opening": 6300,
+      "next_tick": 259200,
+      "planned": [
+        [
+          23,
+          "world.action.speak.v1"
+        ],
+        [
+          158,
+          "world.action.speak.v1"
+        ]
+      ],
+      "longest_observed_gap_seconds": 115198,
+      "changed_directed_relations": [
+        "蕾米莉亚·斯卡蕾特"
+      ],
+      "self_note": [
+        165
+      ]
+    },
+    {
+      "review": [
+        [
+          6,
+          3600,
+          "ready",
+          "npc_planning_ready"
+        ]
+      ],
+      "depart": [
+        7,
+        182,
+        223,
+        239
+      ],
+      "latest_revision": [
+        37,
+        6300,
+        "completed",
+        null
+      ],
+      "arrive": [
+        22,
+        187,
+        225,
+        246
+      ],
+      "social": [
+        [
+          150,
+          "exchanged_words"
+        ],
+        [
+          202,
+          "acknowledged"
+        ],
+        [
+          228,
+          "exchanged_words"
+        ],
+        [
+          254,
+          "acknowledged"
+        ]
+      ],
+      "processed_initial_beat": [
+        [
+          204,
+          86400
+        ]
+      ],
+      "name": "博丽灵梦",
+      "first_due_at_opening": 3600,
+      "next_tick": 691200,
+      "planned": [
+        [
+          5,
+          "world.action.move.v1"
+        ]
+      ],
+      "longest_observed_gap_seconds": 169200,
+      "changed_directed_relations": [
+        "茶屋老板娘"
+      ]
+    },
+    {
+      "heard": [
+        53
+      ],
+      "review": [
+        [
+          60,
+          9900,
+          "ready",
+          "npc_planning_ready"
+        ]
+      ],
+      "latest_revision": [
+        65,
+        9900,
+        "completed",
+        null
+      ],
+      "said": [
+        62
+      ],
+      "social": [
+        [
+          150,
+          "exchanged_words"
+        ],
+        [
+          202,
+          "acknowledged"
+        ],
+        [
+          228,
+          "exchanged_words"
+        ],
+        [
+          254,
+          "acknowledged"
+        ]
+      ],
+      "name": "西行寺幽幽子",
+      "first_due_at_opening": 9900,
+      "next_tick": 1219500,
+      "planned": [
+        [
+          59,
+          "world.action.speak.v1"
+        ]
+      ],
+      "longest_observed_gap_seconds": 162900,
+      "changed_directed_relations": [
+        "魂魄妖梦"
+      ]
+    },
+    {
+      "review": [
+        [
+          106,
+          17100,
+          "ready",
+          "npc_planning_ready"
+        ]
+      ],
+      "latest_revision": [
+        109,
+        17700,
+        "completed",
+        null
+      ],
+      "social": [
+        [
+          150,
+          "exchanged_words"
+        ],
+        [
+          150,
+          "kept_to_self"
+        ],
+        [
+          202,
+          "kept_to_self"
+        ],
+        [
+          202,
+          "kept_to_self"
+        ],
+        [
+          228,
+          "kept_to_self"
+        ],
+        [
+          228,
+          "kept_to_self"
+        ],
+        [
+          254,
+          "exchanged_words"
+        ],
+        [
+          254,
+          "exchanged_words"
+        ]
+      ],
+      "name": "莉莉白",
+      "first_due_at_opening": 17100,
+      "next_tick": 1226700,
+      "planned": [
+        [
+          105,
+          "world.action.explore.v1"
+        ]
+      ],
+      "longest_observed_gap_seconds": 155700,
+      "changed_directed_relations": [
+        "橙",
+        "爱丽丝·玛格特洛依德",
+        "蕾蒂·霍瓦特洛克"
+      ]
+    },
+    {
+      "review": [
+        [
+          16,
+          5400,
+          "ready",
+          "npc_planning_ready"
+        ],
+        [
+          218,
+          91800,
+          "defer",
+          "npc_planning_defer"
+        ]
+      ],
+      "latest_revision": [
+        17,
+        5400,
+        "blocked",
+        "npc_reference_not_known: That route is not available from the actor's current place."
+      ],
+      "social": [
+        [
+          150,
+          "exchanged_words"
+        ],
+        [
+          202,
+          "acknowledged"
+        ],
+        [
+          228,
+          "acknowledged"
+        ],
+        [
+          254,
+          "acknowledged"
+        ]
+      ],
+      "name": "八云紫",
+      "first_due_at_opening": 5400,
+      "next_tick": 950400,
+      "planned": [
+        [
+          15,
+          "world.action.move.v1"
+        ]
+      ],
+      "longest_observed_gap_seconds": 86400,
+      "changed_directed_relations": [
+        "蕾蒂·霍瓦特洛克"
+      ]
+    },
+    {
+      "review": [
+        [
+          101,
+          16200,
+          "ready",
+          "npc_planning_ready"
+        ]
+      ],
+      "depart": [
+        102,
+        190,
+        213,
+        250
+      ],
+      "latest_revision": [
+        121,
+        18900,
+        "completed",
+        null
+      ],
+      "arrive": [
+        118,
+        197,
+        216,
+        252
+      ],
+      "social": [
+        [
+          150,
+          "exchanged_words"
+        ],
+        [
+          150,
+          "kept_to_self"
+        ],
+        [
+          228,
+          "kept_to_self"
+        ],
+        [
+          228,
+          "kept_to_self"
+        ]
+      ],
+      "processed_initial_beat": [
+        [
+          214,
+          88200
+        ]
+      ],
+      "name": "橙",
+      "first_due_at_opening": 16200,
+      "next_tick": 1125000,
+      "planned": [
+        [
+          100,
+          "world.action.move.v1"
+        ]
+      ],
+      "longest_observed_gap_seconds": 156600,
+      "changed_directed_relations": [
+        "莉莉白"
+      ]
+    },
+    {
+      "review": [
+        [
+          112,
+          18000,
+          "ready",
+          "npc_planning_ready"
+        ]
+      ],
+      "latest_revision": [
+        115,
+        18600,
+        "completed",
+        null
+      ],
+      "name": "八云蓝",
+      "first_due_at_opening": 18000,
+      "next_tick": 1036800,
+      "planned": [
+        [
+          111,
+          "world.action.explore.v1"
+        ]
+      ],
+      "longest_observed_gap_seconds": 154800
+    },
+    {
+      "review": [
+        [
+          127,
+          19800,
+          "ready",
+          "npc_planning_ready"
+        ]
+      ],
+      "depart": [
+        128,
+        184,
+        230,
+        241
+      ],
+      "latest_revision": [
+        136,
+        21600,
+        "completed",
+        null
+      ],
+      "arrive": [
+        135,
+        188,
+        235,
+        247
+      ],
+      "social": [
+        [
+          150,
+          "acknowledged"
+        ],
+        [
+          150,
+          "acknowledged"
+        ],
+        [
+          150,
+          "acknowledged"
+        ],
+        [
+          202,
+          "acknowledged"
+        ],
+        [
+          202,
+          "acknowledged"
+        ],
+        [
+          228,
+          "acknowledged"
+        ],
+        [
+          228,
+          "acknowledged"
+        ],
+        [
+          254,
+          "acknowledged"
+        ],
+        [
+          254,
+          "acknowledged"
+        ]
+      ],
+      "action": [
+        [
+          206,
+          88200,
+          "social_gathering",
+          "succeeded"
+        ]
+      ],
+      "processed_initial_beat": [
+        [
+          212,
+          88200
+        ]
+      ],
+      "name": "梅露兰·普莉兹姆利巴",
+      "first_due_at_opening": 19800,
+      "next_tick": 1229400,
+      "planned": [
+        [
+          126,
+          "world.action.move.v1"
+        ]
+      ],
+      "longest_observed_gap_seconds": 84600
+    },
+    {
+      "review": [
+        [
+          132,
+          20700,
+          "defer",
+          "npc_planning_defer"
+        ]
+      ],
+      "social": [
+        [
+          202,
+          "acknowledged"
+        ],
+        [
+          202,
+          "exchanged_words"
+        ],
+        [
+          228,
+          "exchanged_words"
+        ],
+        [
+          228,
+          "acknowledged"
+        ],
+        [
+          254,
+          "acknowledged"
+        ],
+        [
+          254,
+          "acknowledged"
+        ]
+      ],
+      "name": "莉莉卡·普莉兹姆利巴",
+      "first_due_at_opening": 20700,
+      "next_tick": 174600,
+      "longest_observed_gap_seconds": 152100,
+      "changed_directed_relations": [
+        "梅露兰·普莉兹姆利巴",
+        "露娜萨·普莉兹姆利巴"
+      ]
+    }
+  ],
+  "organizations": [
+    {
+      "name": "人里粮摊",
+      "next_tick": null,
+      "first_due_at_opening": null,
+      "reviews": [],
+      "no_review": "no_governance"
+    },
+    {
+      "name": "香霖堂寄售柜",
+      "next_tick": null,
+      "first_due_at_opening": null,
+      "reviews": [],
+      "no_review": "no_governance"
+    },
+    {
+      "name": "普莉兹姆利巴三姐妹演奏队",
+      "next_tick": 345600,
+      "first_due_at_opening": 345600,
+      "reviews": [],
+      "no_review": "not_yet_due"
+    },
+    {
+      "name": "红魔馆馆务",
+      "next_tick": 2764800,
+      "first_due_at_opening": 172800,
+      "reviews": [
+        {
+          "offer": null,
+          "event": 258,
+          "tick": 172800,
+          "reason": "no_conditions_met",
+          "selected": null,
+          "transfer": false,
+          "unmet": [
+            "strategy_action_need_exists"
+          ]
+        }
+      ]
+    }
+  ],
+  "initial_hash": "bdca930312a3e6fab781c15f9ffb9d26383dda6b4bf8b2a4d193d459b906f593",
+  "replayed_hash": "92669cc99e17f778ee58bf068d593b53484b3498925d276b6e8bbd0910f5c948",
+  "steps": [
+    {
+      "name": "out",
+      "seconds": 1.865,
+      "tick": 2700,
+      "status": "succeeded",
+      "head": 3
+    },
+    {
+      "name": "daily_life",
+      "seconds": 291.139,
+      "tick": 170100,
+      "status": "succeeded",
+      "head": 255
+    },
+    {
+      "name": "return",
+      "seconds": 8.204,
+      "tick": 172800,
+      "status": "succeeded",
+      "head": 263
+    }
+  ],
+  "phase": "interview_complete",
+  "place_at_stop": "人间之里",
+  "theme": "gensokyo",
+  "line": "away",
+  "version": "2.2.1",
+  "before_questions": 263,
+  "visible_changes": [],
+  "interviews": [
+    "dialogue",
+    "dialogue"
+  ],
+  "model_calls": 78,
+  "attempts": 80,
+  "elapsed_seconds_per_call": {
+    "p50": 1.514,
+    "p95": 4.243
+  },
+  "first_token_seconds": null,
+  "attempt_status": {
+    "completed": 80
+  },
+  "total_attempt_seconds": 147.287,
+  "calls_by_role": {
+    "npc_decision": 35,
+    "npc_plan_review": 25,
+    "memory_summary": 3,
+    "social_adjudication": 13,
+    "intent": 2
+  },
+  "providers": {
+    "deepseek-flash": 78
+  },
+  "errors": {},
+  "timing": {
+    "windows": 196,
+    "events": 260,
+    "read_ns": 2141215100,
+    "prepare_ns": 2582894900,
+    "resolve_ns": 30631854400,
+    "commit_ns": 91821258200
+  },
+  "tokens": {
+    "input_tokens": 448308,
+    "output_tokens": 9693,
+    "cached_input_tokens": 343158
+  }
+}

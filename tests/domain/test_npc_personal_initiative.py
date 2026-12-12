@@ -42,6 +42,7 @@ from world_engine.domain.npc_personal_initiative import (
     NPC_PERSONAL_INITIATIVE_COOLDOWN_DAYS,
     NPC_PERSONAL_INITIATIVE_POLICY,
     NPC_NEED_SUPPLY_CHOICE_POLICY,
+    NPC_NEED_SUPPLY_PRIORITY_POLICY,
     _projected_background_care_units,
     npc_need_supply_goals,
     npc_need_supply_review_interval,
@@ -282,6 +283,7 @@ def test_need_supply_choice_uses_personal_consumption_real_ration_and_a_known_co
     forecast_goal, = npc_need_supply_goals(state, actor_id)
     condition, = forecast_goal.conditions
     assert forecast_goal.title == "Consider securing drinking water before the next allotment"
+    assert forecast_goal.priority == 64
     assert condition.kind == "resource_balance_minimum"
     assert condition.resource_id == "item.water"
     assert condition.quantity == Decimal("99")
@@ -342,6 +344,23 @@ def test_need_supply_choice_uses_personal_consumption_real_ration_and_a_known_co
     }
     after_question = state.model_copy(update={"npc_plans": [question_plan]})
     assert not npc_goal_conditions_met(after_question, forecast_goal)
+
+
+def test_fresh_supply_priority_scales_with_projected_gap_and_competes_with_pursuits():
+    state, ids = _state_with_water_shortage()
+    actor_id = ids["actor"]
+    state = state.model_copy(update={
+        "metadata": {**state.metadata, NPC_NEED_SUPPLY_PRIORITY_POLICY: True},
+    })
+
+    supply_goal, = npc_need_supply_goals(state, actor_id)
+    ordinary_goal, = npc_personal_initiative_goals(state, actor_id, limit=8)
+    choices = build_npc_goal_ignition_candidates(state, actor_id, allow_goal_less=True)
+
+    assert supply_goal.priority == 6  # 9 of 99 forecast units remain uncovered.
+    assert ordinary_goal.priority == 42
+    assert choices[0].id == ordinary_goal.id
+    assert supply_goal.id in {goal.id for goal in choices}
 
 
 def test_need_supply_choice_requires_a_real_route_and_new_opt_in_flag():

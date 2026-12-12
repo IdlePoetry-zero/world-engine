@@ -13,6 +13,7 @@ export type SceneContinuityView = {
     noLongerVisiblePeople: { id: string; name: string }[]
     newlyVisibleItems: { id: string; name: string }[]
     noLongerVisibleItems: { id: string; name: string }[]
+    changes: { id: string; name: string; description: string }[]
   }
   continuingMatters: NonNullable<SceneContinuity['continuing_matters']>
 }
@@ -92,7 +93,7 @@ export function sceneContinuityView(value: unknown, locationId: string): SceneCo
     if (typeof record.id !== 'string' || !record.id.trim()
       || typeof record.title !== 'string' || !record.title.trim()
       || typeof record.summary !== 'string' || !record.summary.trim()
-      || (kind !== 'local_observation' && kind !== 'discovered_topic' && kind !== 'public_opportunity')) return []
+      || (kind !== 'local_observation' && kind !== 'discovered_topic' && kind !== 'public_opportunity' && kind !== 'public_change')) return []
     const people = Array.isArray(record.people) ? record.people.flatMap((person) => {
       if (!person || typeof person !== 'object' || Array.isArray(person)) return []
       const entry = person as Record<string, unknown>
@@ -138,7 +139,15 @@ export function sceneContinuityView(value: unknown, locationId: string): SceneCo
     const currentlyVisiblePeople = readVisible(record.currently_visible_people)
     const previouslyVisibleItems = readVisible(record.previously_visible_items)
     const currentlyVisibleItems = readVisible(record.currently_visible_items)
-    if (asOfTick && currentTick && scope.some((entry) => entry === 'visible_people' || entry === 'visible_items')) {
+    const changes = Array.isArray(record.changes) ? record.changes.flatMap((candidate) => {
+      if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) return []
+      const change = candidate as Record<string, unknown>
+      if (typeof change.id !== 'string' || !change.id.trim()
+        || typeof change.name !== 'string' || !change.name.trim()
+        || typeof change.description !== 'string' || !change.description.trim()) return []
+      return [{ id: change.id, name: change.name.trim(), description: change.description.trim() }]
+    }) : []
+    if (asOfTick && currentTick && scope.some((entry) => entry === 'visible_people' || entry === 'visible_items' || entry === 'public_changes')) {
       const currentPersonIds = new Set(currentlyVisiblePeople.map((person) => person.id))
       const previousPersonIds = new Set(previouslyVisiblePeople.map((person) => person.id))
       const currentItemIds = new Set(currentlyVisibleItems.map((item) => item.id))
@@ -158,6 +167,7 @@ export function sceneContinuityView(value: unknown, locationId: string): SceneCo
         noLongerVisibleItems: scope.includes('visible_items')
           ? readVisible(record.no_longer_visible_items).filter((item) => previousItemIds.has(item.id))
           : [],
+        changes,
       }
     }
   }

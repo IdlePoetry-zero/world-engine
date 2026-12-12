@@ -141,3 +141,39 @@ def attach_living_world_v2(
             existing_schedule_ids.add(macro_beat.id)
 
     return state.model_copy(update={"entities": entities, "scheduled_events": scheduled, "metadata": metadata})
+
+
+def cover_authored_residents(state: WorldState) -> WorldState:
+    """Optional safety net for active residents with a pursuit but no decision clock.
+
+    It is applied only when constructing an opted-in new world. A package may
+    intentionally keep extras passive. An existing clock, even one that the
+    author has disabled, is never forced back on.
+    """
+    from world_engine.domain.npc_plan_review import NPC_PLAN_REVIEW_HANDLER_ID
+    from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER
+
+    interval = state.metadata.get("resident_opportunity_days")
+    if type(interval) is not int or not 1 <= interval <= 360:
+        return state
+    scheduled = list(state.scheduled_events)
+    covered = {str(row.payload.get("actor_id")) for row in scheduled
+               if row.handler_id in {NPC_PLAN_REVIEW_HANDLER_ID, LIVING_NPC_BEAT_HANDLER}}
+    for actor in sorted(state.entities.values(), key=lambda actor: actor.id):
+        if (actor.kind not in {"person", "character"} or actor.status != "active"
+                or actor.id == state.player_id or str(actor.id) in covered or not actor.name
+                or actor.location_id is None):
+            continue
+        inner = actor.components.get("inner_state")
+        if not isinstance(inner, dict) or not (inner.get("life_pursuit") or "").strip():
+            continue
+        # Spread the first opportunity out. A review permits doing nothing.
+        first_day = 1 + actor.id.int % min(7, interval)
+        first_tick = state.current_tick + first_day * state.calendar.day_seconds
+        if first_tick <= 2**63 - 1:
+            scheduled.append(build_living_npc_beat_schedule(
+                state, actor.id, first_tick=first_tick, check_every_days=interval,
+            ))
+    if len(scheduled) == len(state.scheduled_events):
+        return state
+    return state.model_copy(update={"scheduled_events": scheduled})

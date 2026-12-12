@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
+
 from typing import Annotated, Literal
 from uuid import UUID
 
@@ -67,10 +69,13 @@ class MessageRequest(RequestModel):
     draft: DraftControl | None = Field(default=None, exclude_if=lambda value: value is None)
     scene_observation: Literal[True] | SceneObservationFocus | None = Field(default=None, exclude_if=lambda value: value is None)
     case_anchor_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
+    dialogue_target_id: UUID | None = Field(default=None, exclude_if=lambda value: value is None)
     scene_action: CreditResolutionSelection | SceneActionSelection | None = Field(default=None, exclude_if=lambda value: value is None)
 
     @model_validator(mode="after")
     def validate_structured_message(self) -> MessageRequest:
+        if self.dialogue_target_id is not None and (self.mode != "roleplay" or self.draft is not None):
+            raise ValueError("A dialogue recipient belongs to a roleplay message only.")
         if self.scene_observation and (self.mode != "ask_gm" or self.draft is not None or self.case_anchor_id is not None):
             raise ValueError("Scene observation requires its own GM query.")
         if self.case_anchor_id is not None and (self.mode != "action" or self.draft is not None):
@@ -233,7 +238,47 @@ class RoleRoute(RequestModel):
         return self
 
 
+class ModelBudgetRequest(RequestModel):
+    mode: Literal["unlimited", "strict"] = "unlimited"
+    amount: str | None = Field(default=None, min_length=1, max_length=32, pattern=r"^\d+(?:\.\d{1,8})?$")
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+
+    @model_validator(mode="after")
+    def validate_budget(self) -> ModelBudgetRequest:
+        if self.mode == "unlimited" and (self.amount is not None or self.currency is not None):
+            raise ValueError("An unlimited budget cannot set an amount or currency.")
+        if self.mode == "strict" and (self.amount is None or self.currency is None):
+            raise ValueError("A strict budget requires an amount and currency.")
+        if self.amount is not None and Decimal(self.amount) < 0:
+            raise ValueError("Budget amount cannot be negative.")
+        return self
+
+
 class SettingsRequest(QualityProfile):
     routes: dict[str, RoleRoute] = Field(default_factory=dict)
-    local_only: bool = False
+    local_only: StrictBool | None = None
+    cloud_allowed: StrictBool | None = None
+    budget: ModelBudgetRequest | None = None
     revision: Annotated[int, Field(strict=True, ge=0)] | None = None
+
+    @model_validator(mode="after")
+    def cloud_settings_are_consistent(self) -> SettingsRequest:
+        if self.cloud_allowed is not None and self.local_only is not None:
+            if self.cloud_allowed and self.local_only:
+                raise ValueError("Cloud access and local-only mode cannot both be enabled.")
+        return self
+
+
+class AttemptReconciliationRequest(RequestModel):
+    result: Literal["billed", "not_billed"]
+    amount: str | None = Field(default=None, min_length=1, max_length=32, pattern=r"^\d+(?:\.\d{1,8})?$")
+    currency: str | None = Field(default=None, pattern=r"^[A-Z]{3}$")
+
+    @model_validator(mode="after")
+    def validate_reconciliation(self) -> AttemptReconciliationRequest:
+        if self.result == "billed":
+            if self.amount is None or self.currency is None or Decimal(self.amount) < 0:
+                raise ValueError("A billed reconciliation requires a nonnegative amount and currency.")
+        elif self.amount is not None or self.currency is not None:
+            raise ValueError("A not-billed reconciliation cannot set an amount or currency.")
+        return self

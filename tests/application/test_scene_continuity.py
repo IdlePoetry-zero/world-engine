@@ -208,3 +208,36 @@ def test_continuity_uses_no_inferred_witnesses_when_no_visible_contact_exists():
     assert observation["followup"]["mode"] == "ask_gm"
     assert "Unseen" not in str(continuity)
     assert "discovered_topic" not in str(continuity)
+
+
+def test_return_notices_public_edits_and_changed_offers_but_no_hidden_attribution():
+    from world_engine.application.scene_changes import public_snapshot, visible_changes
+
+    me, place, contact, item, listing = [str(uuid4()) for _ in range(5)]
+    def projection(description, mood, secret, price):
+        return {"entities": {
+            place: {"name": "Wharf", "kind": "place", "status": "active"},
+            item: {"name": "Board", "kind": "item", "location_id": place, "status": "active",
+                   "components": {"public_description": description, "private": secret}},
+            contact: {"name": "A", "kind": "character", "location_id": place, "status": "active",
+                      "components": {"inner_state": {"mood": mood, "life_pursuit": secret}}},
+        }, "market_offers": {"offers": [{"listing_id": listing, "resource_id": "wood", "unit_price_minor": price}]}}
+    old = public_snapshot(projection("blank", "happy", "secret", "9"), me, place)
+    assert "secret" not in str(old)
+    assert not visible_changes(old, projection("blank", "happy", "hidden", "9"), me, place)
+    changes = visible_changes(old, projection("written", "sad", "hidden", "10"), me, place)
+    assert {row["id"] for row in changes} == {item, contact, listing}
+    assert "written" in str(changes) and "hidden" not in str(changes)
+
+
+def test_changed_person_followup_opens_recent_history_without_implying_an_event():
+    from world_engine.application.scene_changes import change_matters
+    from world_engine.application.testimony_context import asks_for_recent_example, asks_open_personal_history
+
+    key = str(uuid4())
+    changes = [{"id": key, "name": "Jo", "description": "神情发生了变化。"}]
+    matter, = change_matters(changes, {key: {"kind": "character"}})
+    prompt = matter["followup"]["text"]
+    assert matter["followup"]["mode"] == "roleplay" and matter["people"][0]["id"] == key
+    assert asks_for_recent_example(prompt, "Jo") and asks_open_personal_history(prompt)
+    assert "神情" not in prompt

@@ -1,4 +1,5 @@
 import assert from 'node:assert/strict'
+import { readFile } from 'node:fs/promises'
 import { fileURLToPath } from 'node:url'
 import { after, test } from 'node:test'
 import { createElement } from 'react'
@@ -15,6 +16,7 @@ const server = await createServer({
 after(() => server.close())
 const { sceneContinuityDraft, sceneFollowupDraft, sceneObservationDraft, sceneObservationFocusId, scenePersonLifeQuestionDraft } = await server.ssrLoadModule('/src/sceneDraft.ts')
 const { PlaySceneCard } = await server.ssrLoadModule('/src/components/PlaySceneCard.tsx')
+const { OccupationsPanel } = await server.ssrLoadModule('/src/components/OccupationsPanel.tsx')
 
 const projection = {
   player_id: 'player',
@@ -415,4 +417,82 @@ test('scene displays org stances, carried rumor provenance, atmosphere lead, and
   for (const text of ['此刻印象', '本地组织动向', '老街互助会', '贴出告示征集旧站牌目击者', '外地传来', '留给你的字条与捎信', '邵文', '我先去修理棚核对门牌']) {
     assert.ok(html.includes(text), `expected ${text}`)
   }
+})
+
+
+test('public changes are shown as observations and offer a non-leading provenance question', () => {
+  const state = { ...projection, scene_continuity: {
+    location_id: 'market',
+    scene_comparison: {
+      as_of_tick: '72000', current_tick: '72300', comparison_scope: ['public_changes'],
+      previously_visible_people: [], currently_visible_people: [], newly_visible_people: [], no_longer_visible_people: [],
+      previously_visible_items: [], currently_visible_items: [], newly_visible_items: [], no_longer_visible_items: [],
+      changes: [{ id: 'bridge-change', name: '桥边多了路牌', description: '新牌子指向山路。' }],
+      evidence_ids: ['public-sign-record'],
+    },
+    continuing_matters: [{ id: 'bridge-change', kind: 'public_change', title: '桥边多了路牌', summary: '新牌子指向山路。' }],
+  } }
+  const html = render(state)
+  assert.match(html, /现场可见差异/)
+  assert.match(html, /公开变化 · 尚未判断原因/)
+  assert.match(html, /桥边多了路牌/)
+  assert.match(html, /询问来历/)
+})
+
+test('letter access is surfaced from the scene and the phone scene can expand or collapse', async () => {
+  const letter = {
+    letter_id: 'letter-1', sender_id: 'clerk', sender_name: '店员', recipient_id: 'player', recipient_name: '行者',
+    text: '天黑前请来桥边见我。', sent_tick: '72100', delivery_status: 'delivered', can_read: true,
+    can_reply: true, read_tick: null,
+  }
+  const html = render({ ...projection, own_private_letters: [letter] })
+  assert.match(html, /来信与字条/)
+  assert.match(html, /1 封来信待领取或阅读/)
+  assert.match(html, /阅读并标记已读/)
+  assert.match(html, /天黑前请来桥边见我。/)
+  assert.match(html, /class="play-scene-mobile-expand" aria-expanded="false"/)
+  const css = await readFile(new URL('./PlaySceneCard.css', import.meta.url), 'utf8')
+  assert.match(css, /@media \(max-width: 760px\)/)
+  assert.match(css, /\.play-scene-card\[data-mobile-expanded='false'\]/)
+  assert.match(css, /\.play-scene-mobile-expand \{ display: none;/)
+  assert.match(css, /\.play-scene-mobile-expand \{ display: inline-flex;/)
+  assert.match(css, /background: var\(--scene-paper-dim\); border: 1px solid var\(--scene-paper-line\)/)
+  assert.match(css, /\.play-scene-caption-row \{ display: flex; align-items: end; justify-content: space-between;/)
+  assert.match(css, /\.scene-play \.play-scene-card \.play-scene-hero-caption h2 \{ text-shadow:/)
+  assert.match(css, /\.app-shell\[data-theme\] \.play-scene-card\[data-mobile-expanded='false'\] \.play-scene-hero-caption h2 \{ font-size: clamp\(16px, 4.6cqw, 20px\)/)
+  assert.match(css, /\.scene-play \.scene-story \.composer-wrap \{ position: sticky/)
+  assert.match(css, /height: calc\(100svh - 220px\); min-height: 0/)
+  assert.match(css, /align-items: stretch; flex: 1; gap: 8px; height: calc\(100svh - 220px\)/)
+  assert.match(css, /\.scene-play \.scene-story \.conversation-blank \{ flex: 1 1 auto; min-height: 0;/)
+  assert.match(css, /\.scene-play-grid > \.play-scene-card \{ width: 100%;/ )
+  assert.match(css, /\.play-scene-card\[data-mobile-expanded='false'\] \.play-scene-stage \{ display: none;/)
+  assert.match(css, /\.play-scene-card\[data-mobile-expanded='false'\] \.play-scene-context \{ display: none;/)
+})
+
+
+test('known English role tags are localized while custom titles and names stay intact', () => {
+  const copy = structuredClone(projection)
+  copy.entities.clerk.components.public_role = 'repair technician'
+  copy.relations[0].label_display = 'close_friend'
+  const html = render(copy)
+  assert.match(html, /维修技师/)
+  assert.match(html, /关系 · 挚友/)
+  assert.doesNotMatch(html, /关系 · close_friend/)
+
+  copy.entities.clerk.components.public_role = 'Alice’s late-night repair shop'
+  const custom = render(copy)
+  assert.match(custom, /Alice’s late-night repair shop/)
+})
+
+test('known occupation card titles are localized without rewriting custom job titles', () => {
+  const html = renderToStaticMarkup(createElement(OccupationsPanel, {
+    postings: [{ posting_id: 'p1', title: 'bus driver', revision: 1 }], assignments: [],
+    projectionAvailable: true, loading: false, viewError: null, canPrepareAction: true, onPrepareAction() {},
+  }))
+  assert.match(html, /公交司机/)
+  const custom = renderToStaticMarkup(createElement(OccupationsPanel, {
+    postings: [{ posting_id: 'p2', title: 'Alice’s tea room keeper', revision: 1 }], assignments: [],
+    projectionAvailable: true, loading: false, viewError: null, canPrepareAction: true, onPrepareAction() {},
+  }))
+  assert.match(custom, /Alice’s tea room keeper/)
 })

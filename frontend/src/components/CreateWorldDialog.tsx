@@ -1,6 +1,6 @@
-import { useRef, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import type { FormEvent } from 'react'
-import type { Pack } from '../api/client'
+import { api, type Pack, type Settings } from '../api/client'
 import { Icon } from './Icon'
 import { useModalKeyboard } from './useModalKeyboard'
 
@@ -15,28 +15,26 @@ export type CreateWorldDraft = {
   enable_living_world_v2?: true
 }
 
-const packVersionDescriptions: Record<string, string> = {
-  '2.2.0': '市场报价与逾期补还',
-  '2.3.0': '家庭与职业',
-  '2.4.0': '具名居民扩充',
-  '2.5.0': '地区职业与技能',
-  '2.8.0': '途中机会',
-  '2.9.0': '地区组织驻地与职业供给',
-  '2.10.0': '地区组织招募',
-  '2.11.0': '地区职业与招募候选',
-  '2.12.0': 'NPC 作息与出行',
-  '2.13.0': '机构自治与储备策略',
-  '2.14.0': '自主社会与地区事件',
-  '2.15.0': '自主目标、机构评估与议题后续',
-  '2.16.0': '人物差异、机构职责与议题延续',
-  '2.18.0': '个人志趣、互助与机构响应',
-  '2.17.0': '目标凭据、共同事项与机构行动',
+function packVersionLabel(version: string, recommended: string) {
+  return version === recommended ? `推荐版本 · v${version}` : `v${version}`
 }
 
-function packVersionLabel(version: string, defaultVersion: string) {
-  if (version === defaultVersion) return `默认版本 · v${version}`
-  const description = packVersionDescriptions[version]
-  return description ? `v${version} · ${description}` : `v${version}`
+function recommendedVersion(pack: Pack, populationMode: 'natural' | 'sustained') {
+  const versions = packVersions(pack, populationMode)
+  if (pack.recommended_version && versions.includes(pack.recommended_version)) return pack.recommended_version
+  const comparable = versions.filter((version) => /^\d+(?:\.\d+){1,3}$/.test(version))
+    .sort((left, right) => compareVersions(left, right))
+  return comparable.at(-1) ?? pack.version
+}
+
+function compareVersions(left: string, right: string) {
+  const a = left.split('.').map(Number)
+  const b = right.split('.').map(Number)
+  for (let index = 0; index < Math.max(a.length, b.length); index += 1) {
+    const difference = (a[index] ?? 0) - (b[index] ?? 0)
+    if (difference) return difference
+  }
+  return 0
 }
 
 function packVersions(pack: Pack, populationMode: 'natural' | 'sustained') {
@@ -58,22 +56,35 @@ export function CreateWorldDialog({ packs, initialPackId, packStatus, onRetryPac
 }) {
   const initialPack = packs.find(pack => pack.pack_id === initialPackId) ?? packs[0]
   const [packId, setPackId] = useState(initialPack?.pack_id ?? '')
-  const [packVersion, setPackVersion] = useState(initialPack?.version ?? '')
+  const [packVersion, setPackVersion] = useState(initialPack ? recommendedVersion(initialPack, 'natural') : '')
   const [title, setTitle] = useState('')
   const [playerName, setPlayerName] = useState('')
   const [seed, setSeed] = useState('')
   const [populationMode, setPopulationMode] = useState<'natural' | 'sustained'>('natural')
   const [npcAutonomyMode, setNpcAutonomyMode] = useState<'off' | 'limited_v1' | 'diverse_v1'>('off')
   const [livingWorldV2Enabled, setLivingWorldV2Enabled] = useState(false)
+  const [runtimeSettings, setRuntimeSettings] = useState<Settings | null>(null)
+  const [runtimeSettingsError, setRuntimeSettingsError] = useState('')
+  const [runtimeSettingsAttempt, setRuntimeSettingsAttempt] = useState(0)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState('')
   const key = useRef(crypto.randomUUID())
   const dialogRef = useRef<HTMLElement>(null)
   useModalKeyboard(dialogRef, { onClose, busy: submitting })
   const updateDraft = (update: () => void) => { key.current = crypto.randomUUID(); update() }
+  useEffect(() => {
+    let active = true
+    void api.getSettings().then((settings) => { if (active) { setRuntimeSettings(settings); setRuntimeSettingsError('') } })
+      .catch((reason) => { if (active) setRuntimeSettingsError(reason instanceof Error ? reason.message : '运行设置暂时无法读取。') })
+    return () => { active = false }
+  }, [runtimeSettingsAttempt])
   const selectedPack = packs.find((pack) => pack.pack_id === packId) ?? packs[0]
   const availableVersions = selectedPack ? packVersions(selectedPack, populationMode) : []
-  const selectedVersion = selectedPack && availableVersions.includes(packVersion) ? packVersion : selectedPack?.version ?? ''
+  const recommended = selectedPack ? recommendedVersion(selectedPack, populationMode) : ''
+  const selectedVersion = selectedPack && availableVersions.includes(packVersion) ? packVersion : recommended
+  const selectedSimulation = selectedPack?.simulation_profiles?.[selectedVersion]
+  const networkAvailable = runtimeSettings?.cloud_allowed === true && runtimeSettings.local_only !== true
+  const strictBudget = runtimeSettings?.budget?.mode === 'strict' ? runtimeSettings.budget : null
   const submit = async (event: FormEvent) => {
     event.preventDefault()
     if (submitting || packStatus !== 'ready' || !selectedPack || !title.trim() || !playerName.trim()) return
@@ -110,7 +121,7 @@ export function CreateWorldDialog({ packs, initialPackId, packStatus, onRetryPac
           <label className="field-label" htmlFor="pack-choice">世界设定包</label><select id="pack-choice" value={selectedPack.pack_id} onChange={(event) => updateDraft(() => {
             const nextPackId = event.target.value
             setPackId(nextPackId)
-            setPackVersion(packs.find((pack) => pack.pack_id === nextPackId)?.version ?? '')
+            setPackVersion(packs.find((pack) => pack.pack_id === nextPackId) ? recommendedVersion(packs.find((pack) => pack.pack_id === nextPackId)!, populationMode) : '')
           })}>{packs.map((pack) => <option key={pack.pack_id} value={pack.pack_id}>{pack.title} · v{pack.version}</option>)}</select>
           {selectedPack && <div className="pack-description" aria-live="polite">
             {selectedPack.subtitle && <strong>{selectedPack.subtitle}</strong>}
@@ -133,32 +144,44 @@ export function CreateWorldDialog({ packs, initialPackId, packStatus, onRetryPac
             <input id="living-world-v2-create" type="checkbox" checked={livingWorldV2Enabled} disabled={submitting}
               onChange={(event) => updateDraft(() => setLivingWorldV2Enabled(event.target.checked))} />
           </label>
-          <p className="living-world-v2-help">默认关闭。启用后，本新世界会加入 NPC 自主行动与地区长期演化；推进时间时可能调用所选模型并产生费用。</p>
+          <p className="living-world-v2-help">默认关闭。启用后，本新世界会加入 Living World v2 的人物日程与地区长期演化策略。世界创建本身不会调用模型；只有在达到获准决策节点并且配置了相应路由时才可能发生调用。</p>
+          <section className="effective-mode-summary" aria-labelledby="effective-mode-title">
+            <h3 id="effective-mode-title">此开局实际会运行</h3>
+            <p><strong>{selectedPack ? packVersionLabel(selectedVersion, recommended) : '尚未选择设定包'}</strong></p>
+            {selectedSimulation ? <ul>
+              <li>{selectedSimulation.standing_reviews === true ? '包含角色目标定期复审' : selectedSimulation.standing_reviews === false ? '不登记角色目标定期复审' : '角色目标复审状态未提供'}</li>
+              <li>{selectedSimulation.ambient === true ? '包含地区环境事件候选' : selectedSimulation.ambient === false ? '不登记地区环境事件策略' : '地区环境策略状态未提供'}</li>
+              <li>{selectedSimulation.organization_reviews === true ? '包含机构目标复审' : selectedSimulation.organization_reviews === false ? '不登记机构复审策略' : '机构复审状态未提供'}</li>
+            </ul> : <p>当前设定包尚未返回此版本的模拟机制清单；不根据版本名称推断具体排程。</p>}
+            <p>{npcAutonomyMode === 'off' ? '额外 NPC 自治：关闭。' : npcAutonomyMode === 'limited_v1' ? '额外 NPC 自治：少量角色复审。' : '额外 NPC 自治：旅行与储备复审。'}{livingWorldV2Enabled ? ' Living World v2 已启用。' : ' Living World v2 已关闭。'}</p>
+            <p>{runtimeSettings ? runtimeSettings.cloud_allowed === undefined ? '联网模型：服务未报告独立授权状态，暂无法判断远端发送是否获准。' : networkAvailable ? `联网模型：已授权；${strictBudget ? `严格费用上限为 ${strictBudget.amount} ${strictBudget.currency}` : '未设置严格费用上限'}。` : '联网模型：当前未授权或被本地限定；可继续使用本地路由。' : runtimeSettingsError ? `无法读取联网授权和费用上限：${runtimeSettingsError}` : '正在读取联网授权和费用上限…'}</p>
+            {runtimeSettingsError && <button type="button" className="text-button" onClick={() => setRuntimeSettingsAttempt((attempt) => attempt + 1)}>重试运行设置读取</button>}
+          </section>
           <details className="world-creation-options">
-            <summary>{selectedPack && selectedVersion !== selectedPack.version ? '高级设定 · 历史开局' : '高级设定 · 人口、自治与种子'}</summary>
+            <summary>{selectedPack && selectedVersion !== recommended ? '高级设定 · 历史开局' : '高级设定 · 人口、自治与种子'}</summary>
             {selectedPack && availableVersions.length > 1 && <>
               <label className="field-label" htmlFor="pack-version">设定包版本</label>
               <select id="pack-version" value={selectedVersion} aria-describedby="pack-version-help" onChange={(event) => updateDraft(() => setPackVersion(event.target.value))}>
                 {availableVersions.map((version) => <option key={version} value={version}>
-                  {packVersionLabel(version, selectedPack.version)}
+                  {packVersionLabel(version, recommended)}
                 </option>)}
               </select>
               <div className="pack-description" id="pack-version-help">
-                {packVersionDescriptions[selectedVersion] ?? '采用此设定包的基础开局。'}
+                {selectedSimulation ? '模拟机制清单见上方。' : '采用所选设定包版本；服务尚未提供额外版本说明。'}
               </div>
             </>}
             <label className="field-label" htmlFor="population-mode">人口补充方式</label>
             <select id="population-mode" value={populationMode} aria-describedby="population-mode-help" onChange={(event) => updateDraft(() => {
               const nextMode = event.target.value as 'natural' | 'sustained'
               const nextAvailableVersions = selectedPack ? packVersions(selectedPack, nextMode) : []
-              if (selectedPack && !nextAvailableVersions.includes(packVersion)) setPackVersion(selectedPack.version)
+              if (selectedPack && !nextAvailableVersions.includes(packVersion)) setPackVersion(recommendedVersion(selectedPack, nextMode))
               setPopulationMode(nextMode)
             })}>
               <option value="natural">自然演化</option>
               <option value="sustained">有限补充</option>
             </select>
             <div className="pack-description" id="population-mode-help">自然模式不设置固定席位回补。有限补充会按地区配额和总量上限回补具名角色。</div>
-            <label className="field-label" htmlFor="npc-autonomy-mode">NPC 自主性</label>
+            <label className="field-label" htmlFor="npc-autonomy-mode">额外 NPC 自治</label>
             <select id="npc-autonomy-mode" value={npcAutonomyMode} aria-describedby="npc-autonomy-mode-help" onChange={(event) => updateDraft(() => setNpcAutonomyMode(event.target.value as 'off' | 'limited_v1' | 'diverse_v1'))}>
               <option value="off">关闭</option>
               <option value="limited_v1">有限自主（旧版 v1）</option>
@@ -166,7 +189,7 @@ export function CreateWorldDialog({ packs, initialPackId, packStatus, onRetryPac
             </select>
             <div className="pack-description" id="npc-autonomy-mode-help">
               {npcAutonomyMode === 'off'
-                ? '默认关闭。'
+                ? '默认关闭额外复审。设定包自带的日程和复审仍按上方清单运行。'
                 : npcAutonomyMode === 'limited_v1'
                   ? '旧版有限自主：为少量具名 NPC 安排复审。到达节点时调用已配置的规划模型。服务不可用时记录暂缓，世界可以继续推进。'
                   : '为 1 位关键 NPC 和 2 位居民安排首轮复审，分别检查旅行和储备。到达节点时才调用规划模型，由他们依据当前条件决定。服务不可用时暂缓。'}

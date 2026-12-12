@@ -68,7 +68,13 @@ class WorldApplication:
         self._player_projection_cache_lock = Lock()
 
     def list_packs(self) -> dict[str, Any]:
-        return {"items": self.catalog.list_packs()}
+        packs = []
+        for item in self.catalog.list_packs():
+            versions = item.get("available_versions", ())
+            if item.get("simulation_profiles") and versions and not item.get("recommended_version"):
+                item = {**item, "recommended_version": versions[-1]}
+            packs.append(item)
+        return {"items": packs}
 
     def list_worlds(self, scope: AccessScope) -> dict[str, Any]:
         return {"items": [
@@ -76,7 +82,10 @@ class WorldApplication:
                 head.world,
                 current_tick=head.current_tick,
                 state_version=head.state_version,
-            )
+            ) | {
+                "active_branch_label": head.active_branch_label,
+                "last_updated_at": head.last_updated_at.isoformat(),
+            }
             for head in self.repository.list_world_heads(scope)
         ]}
 
@@ -134,6 +143,13 @@ class WorldApplication:
                 ) from error
             raise
         initial_state = draft.state
+        if (pack_version is None and initial_state.metadata.get("content_index")
+                and any(item.handler_id == "environmental.harvest" for item in initial_state.scheduled_events)):
+            # Only implicit new openings use the latest delivery default.
+            # Explicit legacy versions and loaded saves retain their original terms.
+            initial_state = initial_state.model_copy(update={"metadata": {
+                "harvest_delivery_policy": "local_pickup_v1", **initial_state.metadata,
+            }})
         if npc_autonomy_mode == "limited_v1":
             # The deterministic opening is keyed to the same authoritative world
             # identity used by persistence. It runs only for explicit opt-in.
@@ -299,6 +315,14 @@ class WorldApplication:
         )
         if continuity is not None:
             projected["scene_continuity"] = continuity
+            revisit = projected.get("scene_revisit")
+            changes = continuity.get("scene_comparison", {}).get("changes", ())
+            if revisit is not None and changes:
+                # Comparison is against the current view, never an assertion
+                # about what happened during the player's absence.
+                revisit["observations"] = [*revisit.get("observations", ()), *(
+                    {"id": row["id"], "title": row["name"] + " · " + row["description"]} for row in changes
+                )][:24]
         enrich_modern_opening_goal(self.repository, scope, view, actor_id, state, projected)
         if view.state.challenges:
             choices = open_challenges(view.state, actor_id)
@@ -433,14 +457,10 @@ class WorldApplication:
             if (historical.get("own_active_travel")
                     or visible.get(str(actor_id), {}).get("location_id") != location_id):
                 return None
-            previous_scene = {
-                "tick": previous_view.state.current_tick,
-                "entities": {
-                    ident: {k: row.get(k) for k in ("kind", "name", "location_id", "status")}
-                    for ident, row in visible.items()
-                    if row.get("kind") in {"person", "character", "item"} and row.get("location_id") == location_id
-                },
-            }
+            from .scene_changes import public_snapshot
+
+            previous_scene = public_snapshot(historical, str(actor_id), location_id)
+            previous_scene["tick"] = previous_view.state.current_tick
             self._store_player_projection(cache_key, previous_scene)
         return previous_scene, previous_scene["tick"], boundary["event_id"]
 

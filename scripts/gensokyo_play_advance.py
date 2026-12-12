@@ -369,13 +369,16 @@ def _result(repo, scope, job, *, requested_kind: str, worker_windows: int,
     elif boundary is None and status == JobStatus.FAILED.value:
         reason = (job.result or {}).get("reason_code") or (job.result or {}).get("error")
         boundary = {"kind": "failed", "reason_code": reason} if reason else {"kind": "failed"}
+    from world_engine.domain.travel_journeys import needs_fresh_departure
+
+    replan = needs_fresh_departure(raw_plan, (boundary or {}).get("reason_code"))
     requested_ticks = target_tick - start_tick
     progressed_ticks = current_tick - start_tick
     return {
         "status": status,
         "job_id": str(job.job_id),
         "resume_token": str(job.job_id),
-        "can_resume": status in {"paused", "queued", "running"},
+        "can_resume": status in {"paused", "queued", "running"} and not replan,
         "world": {"world_id": str(job.world_id), "title": view.world.title},
         "branch_id": str(job.branch_id),
         "requested_kind": requested_kind,

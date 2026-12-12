@@ -169,3 +169,58 @@ def test_gensokyo_opening_letters_follow_the_chosen_chapter_and_start_place():
             (keeper := state.entities.get(actor_id(key))) is not None and keeper.status == "active"
             for key in ("keine", "kosuzu")
         )
+
+
+def test_pending_cast_is_enriched_without_early_registration_or_extra_echoes():
+    first = build_living_v4_opening(CHAPTERS[0])
+    again = build_living_v4_opening(CHAPTERS[0])
+    assert first["player_profiles"] == again["player_profiles"]
+    state = WorldState.model_validate(first["scenario"])
+    assert state.story_arrivals
+    for arrival in state.story_arrivals:
+        assert arrival.actor.id not in state.entities
+        assert arrival.living_interval_days
+        assert arrival.actor.components["inner_state"]["simulation_tier"] == "core"
+        assert not arrival.actor.components["inner_state"].get("pending_echoes")
+        assert all(q.payload.get("actor_id") != str(arrival.actor.id)
+                   for q in state.scheduled_events if q.handler_id == LIVING_NPC_BEAT_HANDLER)
+
+
+def test_choosing_profile_applies_only_registered_starting_skills():
+    from world_engine.application.world_pack_import import _setup_opening_player
+    from world_engine.application.world_packs import OpeningPlayerSetup
+    opening = build_living_v4_opening(CHAPTERS[0])
+    state = WorldState.model_validate(opening["scenario"])
+    levels = []
+    for profile in opening["player_profiles"]:
+        started = _setup_opening_player(state, OpeningPlayerSetup(profile_id=profile["profile_id"]),
+                                       opening["player_profiles"])
+        skills = started.entities[started.player_id].components["skills"]["skills"]
+        assert all(int(skills[name]["level"]) >= floor for name, floor in profile["skill_floors"].items())
+        levels.append(skills)
+    assert levels[0] != levels[1]
+
+
+def test_authored_life_goals_with_no_planner_get_one_clock_only_when_opted_in():
+    from uuid import uuid4
+    from world_engine.content.living_world_presets import cover_authored_residents
+    from world_engine.domain.models import WorldEntity, WorldState
+
+    hall, player, resident, extra = (uuid4() for _ in range(4))
+    entities = {
+        hall: WorldEntity(id=hall, kind="place", name="Square"),
+        extra: WorldEntity(id=extra, kind="character", name="Visitor", location_id=hall),
+    }
+    for person in [resident, player]:
+        entities[person] = WorldEntity(
+            id=person, kind="character", name="Artist", location_id=hall,
+            components={"inner_state": {"life_pursuit": "Compose a new song"}},
+        )
+    old = WorldState(player_id=player, entities=entities)
+    assert cover_authored_residents(old) is old
+    fresh = old.model_copy(update={"metadata": {"resident_opportunity_days": 14}})
+    after = cover_authored_residents(fresh)
+    clock, = after.scheduled_events
+    assert clock.payload["actor_id"] == str(resident)
+    assert clock.repeat_ticks == after.calendar.day_seconds * 14
+    assert cover_authored_residents(after) is after

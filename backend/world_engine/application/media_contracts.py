@@ -206,6 +206,28 @@ class MediaRegistry:
             raise ValueError("Media plugin ID is already registered")
         self._plugins[manifest.id] = manifest, plugin, artifact_transport
 
+    def with_replacement(
+        self,
+        manifest: MediaManifest,
+        plugin: MediaPlugin,
+        *,
+        artifact_transport: MediaArtifactTransport | None = None,
+    ) -> MediaRegistry:
+        """Build a new host registry, leaving in-flight workers on their pinned version.
+
+        A host can drain old workers independently. Swapping a plugin must not
+        transfer its old transport or reuse a prior version's delivery receipt.
+        """
+        prior = self._plugins.get(manifest.id)
+        if prior is None:
+            raise LookupError("Only a registered plugin may be replaced")
+        if prior[0].version == manifest.version:
+            raise ValueError("Replacing a media plugin requires a new manifest version")
+        updated = MediaRegistry()
+        updated._plugins = {key: row for key, row in self._plugins.items() if key != manifest.id}
+        updated.register(manifest, plugin, artifact_transport=artifact_transport)
+        return updated
+
     def manifests(self) -> list[MediaManifest]:
         return [entry[0] for _, entry in sorted(self._plugins.items())]
 

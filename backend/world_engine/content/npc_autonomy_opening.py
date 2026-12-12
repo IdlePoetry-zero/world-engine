@@ -12,6 +12,7 @@ from world_engine.domain.npc_goal_completion import NPC_GOAL_COMPLETION_POLICY
 from world_engine.domain.npc_plan_review import (
     NPC_PLAN_REVIEW_HANDLER_ID,
     NPC_STANDING_REVIEW_POLICY,
+    NPC_GOAL_MILESTONE_POLICY,
     build_npc_plan_review_schedule,
 )
 from world_engine.domain.npc_plans import (
@@ -73,14 +74,15 @@ def add_standing_npc_reviews(state: WorldState, *, world_id: UUID) -> WorldState
     }
     new_reviews = []
     day = state.calendar.day_seconds
-    shorten_ordinary_cadence = (
+    milestone_policy = state.metadata.get(NPC_GOAL_MILESTONE_POLICY) is True
+    shorten_ordinary_cadence = milestone_policy or (
         state.metadata.get("pack_id") == "modern_city"
         and state.metadata.get("pack_version") in _MODERN_FREQUENT_REVIEW_PACK_VERSIONS
     )
     candidates = {
         goal.owner_id for goal in state.goals if goal.status == "active" and goal.owner_id != state.player_id
     }
-    goal_less_reviews = (
+    goal_less_reviews = milestone_policy or (
         state.metadata.get("pack_id") == "modern_city"
         and state.metadata.get("pack_version") in _MODERN_GOALLESS_REVIEW_PACK_VERSIONS
     )

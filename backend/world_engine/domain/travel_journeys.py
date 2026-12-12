@@ -342,3 +342,12 @@ def _state_parts(state):
 def _require_uuid(value: object, label: str) -> None:
     if not isinstance(value, UUID):
         raise InvalidEvent(f"Travel {label} ID is invalid.")
+
+
+def needs_fresh_departure(plan: object, reason: str | None) -> bool:
+    """A concluded single leg cannot restart within the original time grant."""
+    return (
+        isinstance(plan, Mapping) and plan.get("activity") == "travel"
+        and plan.get("travel_itinerary") is None
+        and reason in ("travel_interrupted", "route_hazard", "travel_exceeds_requested_window")
+    )

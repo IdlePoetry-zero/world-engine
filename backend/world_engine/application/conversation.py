@@ -1038,6 +1038,11 @@ class ConversationApplication:
                 if rows:
                     names = "、".join(row["name"] for row in rows[:8])
                     paragraphs.append(f"{names}，{suffix}。")
+            # Reuse the same observer-filtered diff as the scene card. Never
+            # look up the actor's private reason for a visible change.
+            for change in comparison.get("changes", ())[:6]:
+                paragraphs.append(f"{change['name']} · {change['description']}")
+                references.append(change["id"])
             references.extend(comparison.get("evidence_ids", []))
         for notice in continuity.get("since_return", ())[-3:]:
             paragraphs.append(notice["description"])

@@ -286,6 +286,8 @@ class SkillValue(ComponentModel):
     level: ExactDecimal = Field(default=Decimal("0"), ge=Decimal("0"), le=MAX_SKILL_LEVEL)
     experience: int = Field(default=0, ge=0)
     trained_ticks: int = Field(default=0, ge=0)
+    # A completed first lesson may advance a single point before minute five.
+    first_point_advanced: bool = Field(default=False, exclude_if=lambda value: not value)
     last_practiced_tick: Tick | None = None
 
 
@@ -492,6 +494,9 @@ class RenewableHarvestPolicy(ComponentModel):
         with localcontext() as context:
             context.prec = 80
             recipient_total = sum((recipient.per_period for recipient in self.recipients), Decimal("0"))
+            held = sum((recipient.awaiting_pickup for recipient in self.recipients), Decimal("0"))
+            if self.issued_total + held > self.maximum_total:
+                raise ValueError("harvest cannot reserve more than its remaining production")
         if recipient_total != self.per_period:
             raise ValueError("renewable policy per_period must equal the sum of named recipient rations")
         return self
@@ -503,6 +508,7 @@ class RenewableHarvestRecipient(ComponentModel):
     entity_id: UUID
     account_id: UUID
     per_period: ExactDecimal = Field(gt=Decimal("0"))
+    awaiting_pickup: ExactDecimal = Field(default=Decimal("0"), ge=0, exclude_if=lambda value: not value)
 
 
 class PlaceComponent(ComponentModel):
@@ -906,6 +912,11 @@ class RelationRecord(ComponentModel):
     label: str = Field(default="", max_length=240)
     obligations: list[RelationObligation] = Field(default_factory=list, max_length=1024)
     evidence_refs: list[UUID] = Field(default_factory=list, max_length=10_000)
+    private_dimensions: dict[ResourceName, SignedRelationValue] = Field(
+        default_factory=dict, max_length=64, exclude_if=lambda value: not value,
+        description="Holder-private additive modifiers layered over public directed dimensions",
+    )
+    private_evidence_refs: list[UUID] = Field(default_factory=list, max_length=10_000, exclude_if=lambda value: not value)
     open_routine_counts: dict[ResourceName, Annotated[StrictInt, Field(ge=1, le=29)]] = Field(default_factory=dict, max_length=64, exclude_if=lambda value: not value)
     routine_social_contacts: StrictInt = Field(default=0, ge=0, le=29, exclude_if=lambda value: value == 0)
     updated_tick: Tick = 0
@@ -995,6 +1006,14 @@ class RelationshipDisclosureReceipt(BaseModel):
         return self
 
 
+class MaterialReceipt(ComponentModel):
+    """A witnessed change of custody at a specific time, not current possession."""
+
+    item_id: UUID
+    holder_id: UUID
+    operation: Literal["create", "transfer"]
+
+
 class KnowledgeRecord(ComponentModel):
     id: UUID
     owner_id: UUID | None = None
@@ -1024,6 +1043,11 @@ class KnowledgeRecord(ComponentModel):
         default=None, exclude_if=lambda value: value is None,
         description="A private conversational marker; it does not assert that a question was answered or a task was accepted.",
     )
+    material_receipts: tuple[MaterialReceipt, ...] = Field(
+        default=(), max_length=2, exclude_if=lambda rows: not rows,
+    )
+    decision_basis_ids: tuple[UUID, ...] = Field(default=(), max_length=4, exclude_if=lambda rows: not rows)
+    search_focus: str | None = Field(default=None, max_length=160, exclude_if=lambda value: value is None)
     topic_inspection: Literal["discovered", "search_failed", "nothing_hidden_found"] | None = Field(
         default=None, exclude_if=lambda value: value is None,
     )
@@ -1033,6 +1057,12 @@ class KnowledgeRecord(ComponentModel):
     def has_knowledge_owner(self) -> KnowledgeRecord:
         if self.owner_id is None and self.holder_id is None:
             raise ValueError("knowledge requires an owner_id or holder_id")
+        if self.material_receipts or self.decision_basis_ids:
+            if (not self.action_outcome or self.source_event_id not in self.source_refs
+                    or self.subject_id is None):
+                raise ValueError("execution evidence requires an attributed action receipt")
+            if self.decision_basis_ids and self.owner_id != self.subject_id:
+                raise ValueError("only a decision maker may hold a private motive")
         if self.action_outcome is not None and (
             self.kind != "observation"
             or self.owner_id is None

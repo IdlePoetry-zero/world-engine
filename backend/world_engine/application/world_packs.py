@@ -20,6 +20,7 @@ from pydantic import ConfigDict, Field, ValidationError, model_validator
 from world_engine import __version__
 from world_engine.application.media_assets import MediaAssetStore
 from world_engine.domain.json_types import JsonObject
+from world_engine.domain.components import ResourceName
 from world_engine.domain.living_world_profiles import LivingWorldProfile
 from world_engine.domain.models import ContractModel
 
@@ -101,6 +102,11 @@ class OpeningPlayerProfile(ContractModel):
     title: str = Field(min_length=1, max_length=80)
     description: str = Field(min_length=1, max_length=240)
     food_requirement: Literal["opening", "not_required"] = "opening"
+    # Authored, bounded starting proficiency. Only skills defined in the opening
+    # can be used. No arbitrary component injection or unearned permission.
+    skill_floors: dict[ResourceName, Annotated[int, Field(strict=True, ge=0, le=100)]] = Field(
+        default_factory=dict, max_length=16, exclude_if=lambda value: not value,
+    )
 
 
 class OpeningPlayerSetup(ContractModel):

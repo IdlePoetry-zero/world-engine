@@ -801,7 +801,7 @@ def test_staged_population_appears_in_measured_waves_and_can_enter_npc_context(t
                         components={"public_role": "visiting researcher"})
             for number in range(40)
         ]
-        arrivals.extend(StoryArrival(trigger_id=trigger, actor=actor) for actor in actors)
+        arrivals.extend(StoryArrival(trigger_id=trigger, actor=actor, living_interval_days=5) for actor in actors)
         schedules.append(ScheduledEventRecord(
             id=trigger, due_tick=(wave + 1) * 60, phase="observation", handler_id=STORY_NODE_HANDLER,
             handler_version=STORY_NODE_VERSION, payload=StoryNode.model_validate({
@@ -836,6 +836,12 @@ def test_staged_population_appears_in_measured_waves_and_can_enter_npc_context(t
             researchers = {UUID(ident) for ident, entity in projection["entities"].items()
                            if entity["components"].get("public_role") == "visiting researcher" and entity.get("status") == "active"}
             assert researchers == {entry.actor.id for entry in arrivals[:expected]}
+            from world_engine.domain.open_actions import LIVING_NPC_BEAT_HANDLER
+
+            beats = [s for s in repository.read_world(scope, world, branch).state.scheduled_events
+                     if s.handler_id == LIVING_NPC_BEAT_HANDLER]
+            assert len(beats) == expected
+            assert {UUID(s.payload["actor_id"]) for s in beats} == researchers
             assert "story_arrivals" not in projection
         view = repository.read_world(scope, world, branch)
         assert [len(receipt.arrival_actor_ids) for receipt in view.state.story_milestones] == [40, 40, 40]

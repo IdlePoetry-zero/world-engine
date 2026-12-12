@@ -1,0 +1,342 @@
+{
+  "date": "2026-12-12",
+  "commit": "8fa27d818739aa98ddafab4cc37e0d7a1aa605dc",
+  "live_model_calls_this_audit": 0,
+  "scope": "项目审计。所有模型历史来自旧档。未进行新云端或本地大模型试玩。",
+  "tests": {
+    "backend_pytest_groups": [
+      503,
+      649,
+      615,
+      533,
+      498,
+      548
+    ],
+    "skips": 1,
+    "skip_reason": "Windows Credential Manager is available",
+    "warnings_per_group": 1,
+    "frontend_node": 73,
+    "checks_passed": [
+      "frontend lint",
+      "tsc -b",
+      "vite build",
+      "generate-client-contracts.py --check"
+    ]
+  },
+  "ui": {
+    "source": "生产构建，本机 API 临时副本，伪造写请求、作业和回执答复",
+    "abort": {
+      "after_ms": 1800,
+      "disabled": true,
+      "receipt_buttons": 0,
+      "retry_buttons": 0
+    },
+    "duplicate": {
+      "display_count_at_700ms": 1,
+      "display_count_at_2800ms": 2,
+      "success_receipts": 1
+    },
+    "running": {
+      "sample_seconds": 2.1,
+      "delay_ms": 45,
+      "status_gets": 31,
+      "first_to_last_seconds": 2.05
+    },
+    "layout": [
+      {
+        "viewport": "390x844",
+        "input_top_px": 1120.3125,
+        "page_height_px": 1383
+      },
+      {
+        "viewport": "1280x720",
+        "input_top_px": 644,
+        "page_height_px": 1774
+      },
+      {
+        "viewport": "1440x940",
+        "input_top_px": 649,
+        "page_height_px": 1748
+      }
+    ]
+  },
+  "recovery": {
+    "travel": {
+      "fault": "one StorageBusy on finish_job",
+      "arrived": true,
+      "replay_hash_matches": true,
+      "tick": 20,
+      "job_status": "paused",
+      "reason": "travel_not_started_before_target"
+    },
+    "mock_stream": {
+      "attempts": [
+        "error",
+        "stream_completed"
+      ],
+      "tokens": 7,
+      "end_reason": "stream_failed",
+      "error": "network"
+    },
+    "lost_lease_same_request_id": {
+      "first_mock_tokens": 6,
+      "retry_mock_tokens": 7,
+      "persisted_tokens": 7
+    }
+  },
+  "training": {
+    "source": "ordinary independent TrainIntent, modern_city 2.0.0, skill.local_knowledge",
+    "initial_xp": 31,
+    "total_seconds": 300,
+    "result_by_commands": {
+      "1": 32,
+      "5": 36,
+      "10": 41
+    }
+  },
+  "chapter_notes": "Living v4 开局。active_strategy 限于活动机构，live_beats 与 due_7d 是已排程项，structural_reach 忽略通行资格。",
+  "chapters": [
+    {
+      "chapter": "scarlet-mist",
+      "npc": 10,
+      "live_beats": 9,
+      "due_7d": 7,
+      "routine": 9,
+      "mobility": 7,
+      "places": 8,
+      "structural_reach": 8,
+      "npc_in_reach": 10,
+      "org": 3,
+      "strategies": 10,
+      "active_strategy": 1,
+      "staged": 107,
+      "staged_with_inner_state": 0,
+      "book": 342
+    },
+    {
+      "chapter": "late-spring",
+      "npc": 21,
+      "live_beats": 20,
+      "due_7d": 11,
+      "routine": 20,
+      "mobility": 17,
+      "places": 16,
+      "structural_reach": 16,
+      "npc_in_reach": 21,
+      "org": 4,
+      "strategies": 10,
+      "active_strategy": 2,
+      "staged": 96,
+      "staged_with_inner_state": 0,
+      "book": 342
+    },
+    {
+      "chapter": "false-moon",
+      "npc": 29,
+      "live_beats": 28,
+      "due_7d": 15,
+      "routine": 28,
+      "mobility": 21,
+      "places": 17,
+      "structural_reach": 17,
+      "npc_in_reach": 29,
+      "org": 4,
+      "strategies": 10,
+      "active_strategy": 2,
+      "staged": 88,
+      "staged_with_inner_state": 0,
+      "book": 342
+    },
+    {
+      "chapter": "mountain-shrine",
+      "npc": 42,
+      "live_beats": 41,
+      "due_7d": 20,
+      "routine": 41,
+      "mobility": 28,
+      "places": 22,
+      "structural_reach": 22,
+      "npc_in_reach": 42,
+      "org": 7,
+      "strategies": 10,
+      "active_strategy": 5,
+      "staged": 75,
+      "staged_with_inner_state": 0,
+      "book": 342
+    },
+    {
+      "chapter": "geyser-spirits",
+      "npc": 51,
+      "live_beats": 50,
+      "due_7d": 22,
+      "routine": 50,
+      "mobility": 36,
+      "places": 27,
+      "structural_reach": 27,
+      "npc_in_reach": 51,
+      "org": 7,
+      "strategies": 10,
+      "active_strategy": 5,
+      "staged": 66,
+      "staged_with_inner_state": 0,
+      "book": 342
+    },
+    {
+      "chapter": "treasure-ship",
+      "npc": 59,
+      "live_beats": 58,
+      "due_7d": 27,
+      "routine": 58,
+      "mobility": 43,
+      "places": 29,
+      "structural_reach": 29,
+      "npc_in_reach": 59,
+      "org": 7,
+      "strategies": 10,
+      "active_strategy": 5,
+      "staged": 58,
+      "staged_with_inner_state": 0,
+      "book": 342
+    },
+    {
+      "chapter": "lunar-envoys",
+      "npc": 83,
+      "live_beats": 82,
+      "due_7d": 35,
+      "routine": 82,
+      "mobility": 57,
+      "places": 36,
+      "structural_reach": 36,
+      "npc_in_reach": 83,
+      "org": 9,
+      "strategies": 10,
+      "active_strategy": 7,
+      "staged": 34,
+      "staged_with_inner_state": 0,
+      "book": 342
+    },
+    {
+      "chapter": "animal-spirits",
+      "npc": 97,
+      "live_beats": 96,
+      "due_7d": 41,
+      "routine": 96,
+      "mobility": 64,
+      "places": 39,
+      "structural_reach": 39,
+      "npc_in_reach": 97,
+      "org": 12,
+      "strategies": 10,
+      "active_strategy": 9,
+      "staged": 20,
+      "staged_with_inner_state": 0,
+      "book": 342
+    },
+    {
+      "chapter": "ability-card-trade",
+      "npc": 105,
+      "live_beats": 104,
+      "due_7d": 41,
+      "routine": 104,
+      "mobility": 70,
+      "places": 40,
+      "structural_reach": 40,
+      "npc_in_reach": 105,
+      "org": 13,
+      "strategies": 10,
+      "active_strategy": 10,
+      "staged": 12,
+      "staged_with_inner_state": 0,
+      "book": 342
+    },
+    {
+      "chapter": "unclaimed-land",
+      "npc": 110,
+      "live_beats": 109,
+      "due_7d": 42,
+      "routine": 109,
+      "mobility": 76,
+      "places": 41,
+      "structural_reach": 41,
+      "npc_in_reach": 110,
+      "org": 13,
+      "strategies": 10,
+      "active_strategy": 10,
+      "staged": 7,
+      "staged_with_inner_state": 0,
+      "book": 342
+    },
+    {
+      "chapter": "sanctuary-disturbance",
+      "npc": 117,
+      "live_beats": 116,
+      "due_7d": 47,
+      "routine": 116,
+      "mobility": 82,
+      "places": 43,
+      "structural_reach": 43,
+      "npc_in_reach": 117,
+      "org": 13,
+      "strategies": 10,
+      "active_strategy": 10,
+      "staged": 0,
+      "staged_with_inner_state": 0,
+      "book": 342
+    }
+  ],
+  "generic_and_isolated_org_probe": [
+    "modern_city 272 Counter({'needs': 272, 'need_pressure': 272, 'daily_routine': 272})",
+    "windows Counter({('work', 28800, True): 256, ('study', 28800, True): 16})",
+    "postings 12 Counter({'transfer_resource': 96, 'offer_skill_development': 43, 'set_work_posting_status': 24, 'offer_work_application': 12, 'provide_existing_supply': 1})",
+    "first reviews Counter({None: 21, 'institution.offer_work_application': 12, 'institution.skill_development.mediation': 7, 'institution.skill_development.navigation': 5, 'institution.skill_development.research': 2, 'institution.skill_development.investigation': 1})",
+    "key goals Counter({(False, False): 32}) reviews Counter({True: 272})",
+    "day,allow,candidates 41 True 3",
+    "day,allow,candidates 41 True 3",
+    "exchanges 591 Counter({1: 386, 0: 172, 2: 33}) changed 0 new 167",
+    "low_magic_feudal 272 Counter({'needs': 272})",
+    "windows Counter()",
+    "postings 12 Counter({'transfer_resource': 96, 'offer_skill_development': 40, 'set_work_posting_status': 24, 'offer_work_application': 12})",
+    "first reviews Counter({None: 40, 'institution.skill_development.repair': 3, 'institution.skill_development.investigation': 2, 'institution.skill_development.agriculture': 2, 'institution.skill_development.research': 1})",
+    "key goals Counter({(False, False): 32}) reviews Counter({None: 272})",
+    "day,allow,candidates 90 False 0",
+    "day,allow,candidates 90 True 3",
+    "exchanges 550 Counter({1: 375, 0: 175}) changed 0 new 137",
+    "long_life_cultivation 272 Counter({'needs': 272})",
+    "windows Counter()",
+    "postings 12 Counter({'transfer_resource': 96, 'offer_skill_development': 41, 'set_work_posting_status': 24, 'offer_work_application': 12})",
+    "first reviews Counter({None: 38, 'institution.skill_development.investigation': 3, 'institution.skill_development.agriculture': 2, 'institution.skill_development.navigation': 2, 'institution.skill_development.research': 2, 'institution.skill_development.care': 1})",
+    "key goals Counter({(False, False): 32}) reviews Counter({None: 272})",
+    "day,allow,candidates 69 False 0",
+    "day,allow,candidates 69 True 3",
+    "exchanges 534 Counter({1: 378, 0: 156}) changed 0 new 141",
+    "scarlet-mist Counter({'organization_inactive': 108, 'no_conditions_met': 12}) Counter()",
+    "mountain-shrine Counter({'organization_inactive': 60, 'no_conditions_met': 36, 'action_unavailable': 22, 'action_executed': 2}) Counter({'institution.skill_development.declaration': 1, 'institution.skill_development.technology': 1})"
+  ],
+  "archived_branches_notes": "既有 DeepSeek 七天试玩，选 report.source.branch，从追问所在命令前截断事件计数。new items 比较终态与初态，scene 为 finish 现场三项计数，留下线没有重访数据。",
+  "archived_branches": [
+    "modern stay cutoff 167 tick 604800 initial-sha 6e14cc08",
+    "open 15 8 Counter({'social_gathering': 11, 'persuasion': 2, 'daily_life': 1, 'craft_repair': 1}) Counter({'succeeded': 13, 'partial': 2})",
+    "dim Counter({'familiarity': 18, 'trust': 9}) obs Counter({'observation': 38, 'memory': 1}) strategy Counter()",
+    "plans Counter({'trade': 2, 'move': 1}) reviews Counter({'ready': 3}) ambient Counter()",
+    "new items 1 changes Counter() local open [(10, 'Caleb Wilson'), (19, 'Camila Davis'), (86, 'Beatriz Davis'), (99, 'Caleb Wilson'), (110, 'Camila Davis')]",
+    "scene 0 0 0",
+    "modern away cutoff 183 tick 604800 initial-sha 6e14cc08",
+    "open 16 8 Counter({'daily_life': 8, 'social_gathering': 8}) Counter({'succeeded': 14, 'failed': 1, 'partial': 1})",
+    "dim Counter({'familiarity': 15, 'trust': 11, 'affinity': 1, 'respect': 1}) obs Counter({'observation': 39, 'memory': 1}) strategy Counter()",
+    "plans Counter({'move': 1, 'trade': 1}) reviews Counter({'ready': 2}) ambient Counter()",
+    "new items 0 changes Counter() local open [(8, 'Beatriz Davis'), (20, 'Caleb Wilson'), (32, 'Camila Davis'), (94, 'Beatriz Davis'), (104, 'Caleb Wilson'), (110, 'Camila Davis'), (174, 'Beatriz Davis')]",
+    "scene 0 0 0",
+    "gensokyo stay cutoff 505 tick 604800 initial-sha 758bd0b1",
+    "open 8 8 Counter({'improvisation': 2, 'daily_life': 2, 'exploration': 1, 'persuasion': 1, 'craft_repair': 1, 'social_gathering': 1}) Counter({'succeeded': 7, 'partial': 1})",
+    "dim Counter({'familiarity': 9, 'affinity': 4, 'trust': 3}) obs Counter({'observation': 19, 'memory': 13}) strategy Counter({'organization_inactive': 4, 'no_conditions_met': 2})",
+    "plans Counter({'move': 12, 'speak': 9, 'explore': 3, 'train': 1}) reviews Counter({'ready': 23, 'defer': 3, 'invalid': 1}) ambient Counter({'missed': 9, 'accepted': 6, 'unavailable': 2})",
+    "new items 0 changes Counter() local open []",
+    "scene 0 0 0",
+    "gensokyo away cutoff 499 tick 604800 initial-sha 758bd0b1",
+    "open 8 8 Counter({'social_gathering': 3, 'daily_life': 2, 'craft_repair': 2, 'improvisation': 1}) Counter({'succeeded': 7, 'failed': 1})",
+    "dim Counter({'familiarity': 7, 'affinity': 3, 'trust': 1, 'resentment': 1}) obs Counter({'observation': 19, 'memory': 12}) strategy Counter({'organization_inactive': 4, 'no_conditions_met': 2})",
+    "plans Counter({'move': 11, 'speak': 7, 'explore': 6}) reviews Counter({'ready': 23, 'defer': 2, 'invalid': 1}) ambient Counter({'missed': 9, 'accepted': 5, 'unavailable': 3})",
+    "new items 0 changes Counter() local open []",
+    "scene 0 0 0"
+  ]
+}

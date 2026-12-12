@@ -38,7 +38,7 @@ def _gensokyo_collector_summary() -> dict:
     from world_engine.content.gensokyo_chronology import CHAPTERS, HISTORY_WORKS
     from world_engine.content.gensokyo_reference import build_reference_entries
     from world_engine.content.gensokyo_world import _PLAYER_PROFILES
-    from world_engine.content.gensokyo_living_v4 import LIVING_V4_PACK_TITLE, LIVING_V4_PACK_VERSION
+    from world_engine.content.gensokyo_living_v4 import LIVING_V4_PACK_TITLE, LIVING_V4_PACK_VERSION, living_player_profiles
 
     entries = {entry.source_key: entry for entry in build_reference_entries()}
     openings = []
@@ -51,7 +51,7 @@ def _gensokyo_collector_summary() -> dict:
             "position": chapter.position,
             "known_history": [*past[-10:], chapter.position],
             "opening_state": {"player_name": "旅人", "place_name": entries[chapter.start].title},
-            "player_profiles": deepcopy(_PLAYER_PROFILES),
+            "player_profiles": living_player_profiles(_PLAYER_PROFILES),
         })
     return {
         "recommendation_id": GENSOKYO_COLLECTOR_ID,

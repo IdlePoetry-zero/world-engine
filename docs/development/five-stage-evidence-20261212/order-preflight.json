@@ -1,0 +1,35 @@
+[
+  {
+    "plan_seq": 626,
+    "original_tick": 388800,
+    "start_head": 624,
+    "balance": "27",
+    "unit_price": "10",
+    "quantity": 3,
+    "max_whole_units": "2",
+    "preflight": "npc_plan_first_step_unavailable",
+    "alternative_2_units": "ready"
+  },
+  {
+    "plan_seq": 764,
+    "original_tick": 475200,
+    "start_head": 762,
+    "balance": "27",
+    "unit_price": "10",
+    "quantity": 5,
+    "max_whole_units": "2",
+    "preflight": "npc_plan_first_step_unavailable",
+    "alternative_2_units": "ready"
+  },
+  {
+    "plan_seq": 854,
+    "original_tick": 561600,
+    "start_head": 852,
+    "balance": "27",
+    "unit_price": "10",
+    "quantity": 8,
+    "max_whole_units": "2",
+    "preflight": "npc_plan_first_step_unavailable",
+    "alternative_2_units": "ready"
+  }
+]

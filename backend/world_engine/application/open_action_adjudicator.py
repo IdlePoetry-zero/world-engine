@@ -22,7 +22,7 @@ import json
 from typing import Any, Literal, Protocol
 from uuid import UUID
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from world_engine.adapters.models import (
     ChatMessage,
@@ -67,6 +67,7 @@ from world_engine.domain.world_constraints import (
     collect_upcoming_commitments,
 )
 from world_engine.rules.contracts import OpenActionIntent
+from world_engine.domain.open_actions import OpenActionCategory
 
 
 class OpenActionModels(Protocol):
@@ -93,6 +94,36 @@ class OpenActionAdjudicationEnvelope(BaseModel):
 
 
 OPEN_ACTION_ADJUDICATION_SCHEMA = OpenActionAdjudicationEnvelope.model_json_schema()
+
+
+class GroupSceneIntent(OpenActionIntent):
+    """Full domain intent with a social-scene appropriate default category."""
+
+    category: OpenActionCategory = "social_gathering"
+
+
+class GroupSceneAdjudicationEnvelope(BaseModel):
+    """Group-specific decision envelope retaining the full open-action intent."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True, str_strip_whitespace=True)
+
+    decision: Literal["execute", "travel", "interrupt", "impossible", "defer"]
+    reason: str = Field(min_length=1, max_length=600)
+    intent: GroupSceneIntent | None = None
+    travel_destination_id: UUID | None = None
+    carried_rumor: str | None = Field(default=None, min_length=1, max_length=240)
+    carried_rumor_source_id: UUID | None = None
+    interrupt_at_tick: int | None = None
+    conflict_resolution: Literal["interrupt_before_completion", "proceed_and_settle_consequences"] | None = None
+
+    @model_validator(mode="after")
+    def require_intent_for_execution(self) -> GroupSceneAdjudicationEnvelope:
+        if (self.decision == "execute") != (self.intent is not None):
+            raise ValueError("execute requires an intent; other decisions omit it")
+        return self
+
+
+GROUP_SCENE_ADJUDICATION_SCHEMA = GroupSceneAdjudicationEnvelope.model_json_schema()
 
 _OPEN_ACTION_NPC_TIMEOUT = TimeoutPolicy(
     connect_seconds=10.0,
@@ -128,6 +159,10 @@ _EFFECT_GUIDANCE = (
     "制成可辨认实物时，在实际制成的结果分支用 create_artifact；当面交接既有实物用 transfer_artifact。"
     "inventory 是账面持有量；若另列 consumable_inventory，resource_costs 只能使用其中实际可消耗的数量。"
     "先看 recent_memories 中哪些结论已经办结，也看其他人在你面前完成了什么。"
+    "若一条已有经历实际影响这次选择，在 intent.basis_memory_ids 中原样引用其 memory_id，至多四条；无关就省略。"
+    "旧记录 summary_role=proposal_only 时 summary 只用于辨认曾经的意图，不能当作做成的证据。结果以 claim、action_outcome 及凭据为准。"
+    "material_receipts 只证明那时的物件去向，当前以眼前已核对的持有者为准。"
+    "未使用实物原语时不能叙述已交接唯一物件；行动摘要只写打算，witness_memory 只写所选结果实际见到的事。"
     "可基于这些结论办下一件事、离开现场或转向别的兴趣。把同一件材料重新摆开、换措辞或换人追问，不能算新证据。"
     "单次问答、确认分工、递交前的准备，只写 witness_memory 或留下待办。"
     "阶段回忆录 inscribe_chapter_memory 用来压缩已经结束的一段经历：先查旧章和有日期的不同经历，"
@@ -189,6 +224,7 @@ _KEY_NPC_DECISION_SYSTEM_PROMPT = (
 
 _GROUP_SCENE_DIRECTOR_SYSTEM_PROMPT = (
     "你是世界引擎的群体生活场景导演（Shared Social Scene Director）。\n"
+    "输出必须包含 decision 与非空简短 reason；decision='execute' 时必须包含 intent，其他决策省略 intent。省略未发生的可选效果，不输出空占位字段。\n"
     "请让互动带着真实的人间烟火与性格棱角，避免机械寒暄或官方播报语气。\n"
     "【最高优先级】若上下文存在 world_constraints（世界铁律），必须严格遵守，严禁违背。\n"
     "当前有多名角色身处同一地点。请基于世界背景、区域氛围（含当下脉动 active_pulses 与本地流言 local_rumors）、"
@@ -199,11 +235,11 @@ _GROUP_SCENE_DIRECTOR_SYSTEM_PROMPT = (
     "若输入包含 continuation_context，它只属于发起人本人；它与其他在场者的私人目标、计划或关系无关。可让发起人结合已核验进度和自身关系/组织处境选择继续、换话题、做别的事或暂缓，不得要求其他参与者按发起人的计划行动。"
     "若同一对象和问题已有明确相同答案，除非有新证据、新来源、关键情况变化或有实际后果的核实目的，不要重问，也不要只换另一个人套问。"
     "确需复核时，action_summary 要说清新理由和待核差异；若出现 routine_rut_hint 或近几次互动已围绕同一话题/搭档打转，先核对已有结论，若这次无新依据或不同目标，可切换新话题、换位搭档、议论当地 active_pulses/local_rumors 或暂缓。\n"
-    "同地仅代表有机会：若自己的追求或处境更适合独自行动，可返回没有参加者的个人行动，或 decision='defer'。"
-    "若要亲自前往别处，选择 decision='travel' 并原样复制 connected_places 中的目的地 ID。"
+    "同地仅代表有机会：发起人也可以拒绝聚会、休息、做自己的事或暂缓；这时返回 decision='defer' 和简短 reason，不要生成 intent。若自己的追求或处境更适合独自行动，可返回没有参加者的个人行动。"
+    "若要亲自前往别处，选择 decision='travel' 并原样复制 connected_places 中的目的地 ID；若行动确实不可能才选择 impossible。"
     "说要出门只是一项邀约，execute 的描述不能把任何人直接移到异地；同行者各自决定。"
     "若上次已经约好去现场且条件仍然具备，可考虑这次实际动身，不必反复提出同一邀约。"
-    "确实想发起互动时，返回 decision='execute' 的 OpenActionIntent，"
+    "确实想发起互动时，返回 decision='execute' 的 OpenActionIntent；群体活动默认 category='social_gathering'，仅在其他类别更贴切时调整，"
     "把真实参与互动的同地人物填入 participant_ids，需要、关系、称呼或心境确有变化时才提出相应后果；只向实际目击者留下记忆。"
     "当场有人谈及本地 local_rumors 或留意到他人的 public_reputation 时，可自然据此重估关系（relation_shifts/relation_labels）或通过 rumor_seed 留下带着个人口吻的转述新传闻。"
     "若互动留下未完的约定、悬念、人情或待办，顺手填写 echo_seed 让故事在日后接力；确有鲜明印象或刻骨转折时可填写 reputation_tag / inscribe_core_memory。\n"
@@ -518,29 +554,18 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
                     entry["holder_name"] = holder_entity.name or holder_id
             local_items.append(entry)
 
-    def _known_to_actor(rec: Any) -> bool:
-        if (
-            not (
-                rec.holder_id == actor.id
-                or (rec.owner_id == actor.id and rec.holder_id is None)
-            )
-            or rec.received_tick > state.current_tick
-            or (rec.valid_from_tick is not None and rec.valid_from_tick > state.current_tick)
-            or rec.visibility.policy == "author_only"
-        ):
-            return False
-        if rec.visibility.policy == "subject_ids" and actor.id not in rec.visibility.subject_ids:
-            return False
-        return True
+    from world_engine.domain.action_evidence import can_recall
 
     recent_memories: list[dict[str, Any]] = []
     visible_memories = sorted(
-        (rec for rec in state.knowledge if _known_to_actor(rec)),
+        (rec for rec in state.knowledge if can_recall(rec, actor.id, state.current_tick)),
         key=lambda rec: (rec.received_tick, str(rec.id)),
     )[-8:]
     for rec in visible_memories:
         memory: dict[str, Any] = {
+            "memory_id": str(rec.id),
             "summary": rec.summary or rec.claim[:120],
+            **({"summary_role": "proposal_only"} if rec.action_outcome and rec.summary != rec.claim[:240] else {}),
             "claim": rec.claim,
             "kind": rec.kind,
             "tick": rec.received_tick,
@@ -548,6 +573,7 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
         }
         if rec.action_outcome is not None:
             memory["action_outcome"] = rec.action_outcome
+            memory["material_receipts"] = [row.model_dump(mode="json") for row in rec.material_receipts]
         recent_memories.append(memory)
 
     day_seconds = max(1, state.calendar.day_seconds)
@@ -701,16 +727,27 @@ def build_open_action_context(state: WorldState, actor_id: UUID) -> dict[str, An
     return context
 
 
-def _parse_adjudication_response(response: Any) -> OpenActionAdjudicationEnvelope:
+def _response_value(response: Any) -> Any:
     normalized = getattr(response, "normalized_output", None)
     if normalized is not None:
-        return OpenActionAdjudicationEnvelope.model_validate(normalized)
+        return normalized
     text = str(getattr(response, "text", "") or "").strip()
     if text.startswith("```"):
         lines = text.splitlines()
         if len(lines) >= 3 and lines[-1].strip() == "```":
             text = "\n".join(lines[1:-1]).strip()
-    return OpenActionAdjudicationEnvelope.model_validate_json(text)
+    return json.loads(text)
+
+
+def _parse_adjudication_response(response: Any) -> OpenActionAdjudicationEnvelope:
+    return OpenActionAdjudicationEnvelope.model_validate(_response_value(response))
+
+
+def _parse_group_scene_response(response: Any) -> OpenActionAdjudicationEnvelope:
+    value = _response_value(response)
+    parsed = value if isinstance(value, GroupSceneAdjudicationEnvelope) else GroupSceneAdjudicationEnvelope.model_validate(value)
+    return OpenActionAdjudicationEnvelope.model_validate(parsed.model_dump(mode="python", exclude_none=True))
+
 
 
 class OpenActionAdjudicator:
@@ -813,11 +850,11 @@ class OpenActionAdjudicator:
                     ),
                 ),
             ],
-            output_schema=OPEN_ACTION_ADJUDICATION_SCHEMA,
-            validate_structure=OpenActionAdjudicationEnvelope.model_validate,
+            output_schema=GROUP_SCENE_ADJUDICATION_SCHEMA,
+            validate_structure=GroupSceneAdjudicationEnvelope.model_validate,
             profile=GenerationProfile(speed=SpeedProfile.FAST),
             timeout_policy=_OPEN_ACTION_GROUP_TIMEOUT,
             trace_context=trace or TraceContext(),
         )
         response = await self.models.generate(scope, request)
-        return _parse_adjudication_response(response)
+        return _parse_group_scene_response(response)

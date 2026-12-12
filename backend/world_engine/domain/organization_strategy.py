@@ -33,6 +33,9 @@ from .components import (
 if TYPE_CHECKING:
     from .models import WorldState
 
+ORGANIZATION_STRATEGY_DIAGNOSTICS_POLICY = "organization_strategy_diagnostics_v1"
+ORGANIZATION_ACTION_NEED_POLICY = "organization_action_need_solvent_v1"
+
 
 ORGANIZATION_STRATEGY_REVIEW_HANDLER_ID = "organization.strategy_review"
 ORGANIZATION_STRATEGY_REVIEW_HANDLER_VERSION = "1.0.0"
@@ -514,6 +517,30 @@ class StrategyWorkApplicationOfferReceipt(StrategyModel):
         ):
             raise ValueError("work-application offer must bind the recipient's choice to this exact posting")
         return self
+
+
+def diagnose_strategy_goal_evaluation(evaluation: StrategyGoalEvaluation) -> dict[str, object]:
+    """Explain the recorded business blockers without proposing or performing an action."""
+    if not isinstance(evaluation, StrategyGoalEvaluation):
+        raise TypeError("strategy diagnostics require a typed goal evaluation")
+    unmet_conditions = [row.condition_id for row in evaluation.conditions if not row.satisfied]
+    if unmet_conditions or not evaluation.conditions_satisfied:
+        blocker = "conditions_unmet"
+    elif evaluation.action_fundable:
+        blocker = "ready"
+    elif evaluation.action_kind in {"offer_skill_development", "offer_work_application"}:
+        blocker = "eligible_candidate_unavailable"
+    elif evaluation.observed_source_balance is None or evaluation.required_source_balance is None:
+        blocker = "reserve_account_unavailable"
+    elif evaluation.observed_source_balance < evaluation.required_source_balance:
+        blocker = "reserve_below_required"
+    else:
+        blocker = "action_unavailable"
+    return {
+        "blocker": blocker,
+        "unmet_condition_ids": unmet_conditions,
+        "action_reachable": blocker == "ready",
+    }
 
 
 class OrganizationalStrategyReviewRecord(StrategyModel):
@@ -1430,14 +1457,22 @@ def _evaluate_strategy_condition(
             strategy.organization_id,
             condition.resource_id,
         )
+        solvent_need_policy = state.metadata.get(ORGANIZATION_ACTION_NEED_POLICY) is True
+        action_need_exists = (
+            _strategy_action_funding_need_exists(state, strategy, resource_id=condition.resource_id)
+            if solvent_need_policy
+            else _strategy_action_need_exists(state, strategy, resource_id=condition.resource_id)
+        )
+        paid_work_need_exists = (
+            _organization_paid_work_shortfall_exists(state, strategy, condition.resource_id, wage_total)
+            if solvent_need_policy
+            else paid_assignment_count > 0
+        )
         return StrategyConditionEvaluation(
             **common,
             observed_active_paid_assignment_count=paid_assignment_count,
             observed_next_shift_wage_total=wage_total if paid_assignment_count else None,
-            satisfied=(
-                _strategy_action_need_exists(state, strategy, resource_id=condition.resource_id)
-                or paid_assignment_count > 0
-            ),
+            satisfied=action_need_exists or paid_work_need_exists,
         )
     count = 0
     if governance is not None:
@@ -1635,6 +1670,148 @@ def _strategy_action_need_exists(
         ):
             return True
     return False
+
+
+def _strategy_action_funding_need_exists(
+    state: WorldState,
+    strategy: OrganizationalStrategy,
+    *,
+    resource_id: str | None = None,
+) -> bool:
+    """Find an underfunded, otherwise executable paid action with a real top-up path."""
+
+    organization = state.entities.get(strategy.organization_id)
+    try:
+        governance = GovernanceComponent.model_validate(organization.components.get("governance")) if organization else None
+    except Exception:
+        return False
+    authorized_actor_id = _strategy_authorized_actor(state, strategy, governance) if governance is not None else None
+    for goal in strategy.goals:
+        action = goal.action
+        if isinstance(action, StrategyOfficeAppointmentAction):
+            account_id, required = action.required_reserve_account_id, action.minimum_reserve
+        elif isinstance(action, StrategyWorkPostingStatusAction):
+            account_id, required = action.required_reserve_account_id, action.minimum_reserve
+        elif isinstance(action, StrategyServiceProvisionAction):
+            account_id = action.from_account_id
+            required = action.quantity + action.source_reserve_floor
+        else:
+            # Work application, skill offers, reserve moves and other free actions
+            # are not a reason to transfer funds.
+            continue
+        account = state.resources.get(account_id)
+        if (
+            account is None
+            or account.owner_id != strategy.organization_id
+            or account.account_type != "holder"
+            or account.resource_id != getattr(action, "resource_id", account.resource_id)
+            or (resource_id is not None and account.resource_id != resource_id)
+            or account.balance >= required
+            or required <= 0
+            or not _strategy_transfer_can_fund_account(
+                state, strategy, account_id=account_id, resource_id=account.resource_id,
+            )
+        ):
+            continue
+        if not all(
+            condition.kind == "account_balance_at_least"
+            and condition.account_id == account_id
+            and condition.threshold is not None
+            and condition.threshold <= required
+            or _evaluate_strategy_condition(state, strategy, condition).satisfied
+            for condition in goal.conditions
+        ):
+            continue
+        funded_account = account.model_copy(update={"balance": required})
+        funded_state = state.model_copy(update={
+            "resources": state.resources | {account_id: funded_account},
+        })
+        if isinstance(action, StrategyOfficeAppointmentAction):
+            available = _office_appointment_is_available(funded_state, action, governance)
+        elif isinstance(action, StrategyWorkPostingStatusAction):
+            available = _work_posting_status_action_is_available(
+                funded_state, strategy.organization_id, action,
+            )
+        else:
+            available = _service_action_is_fundable(
+                funded_state, strategy.organization_id, action,
+                authorized_actor_id=authorized_actor_id,
+            )
+        if available:
+            return True
+    return False
+
+
+def _strategy_transfer_can_fund_account(
+    state: WorldState,
+    strategy: OrganizationalStrategy,
+    *,
+    account_id: UUID,
+    resource_id: str,
+) -> bool:
+    """Require a currently executable, resource-matched transfer to the short account."""
+
+    for goal in strategy.goals:
+        action = goal.action
+        if not isinstance(action, StrategyTransferAction) or action.to_account_id != account_id:
+            continue
+        source = state.resources.get(action.from_account_id)
+        target = state.resources.get(action.to_account_id)
+        if (
+            action.resource_id != resource_id
+            or source is None
+            or target is None
+            or source.owner_id != strategy.organization_id
+            or source.account_type != "holder"
+            or source.resource_id != resource_id
+            or source.balance < action.quantity + action.source_reserve_floor
+            or not _strategy_transfer_inventory_is_available(state, strategy.organization_id, action)
+        ):
+            continue
+        transfer_conditions = (
+            condition for condition in goal.conditions
+            if condition.kind != "strategy_action_need_exists"
+        )
+        if not all(_evaluate_strategy_condition(state, strategy, condition).satisfied for condition in transfer_conditions):
+            continue
+        try:
+            _exact_decimal(source.balance - action.quantity)
+            _exact_decimal(target.balance + action.quantity)
+        except ValueError:
+            continue
+        return True
+    return False
+
+
+def _organization_paid_work_shortfall_exists(
+    state: WorldState,
+    strategy: OrganizationalStrategy,
+    resource_id: str | None,
+    wage_total: Decimal,
+) -> bool:
+    if resource_id is None or wage_total <= 0:
+        return False
+    organization_id = strategy.organization_id
+    organization = state.entities.get(organization_id)
+    if organization is None:
+        return False
+    try:
+        from .components import TreasuryComponent
+        treasury = TreasuryComponent.model_validate(organization.components.get("treasury"))
+    except Exception:
+        return False
+    account_id = treasury.accounts.get(resource_id)
+    account = state.resources.get(account_id) if account_id is not None else None
+    return bool(
+        account is not None
+        and account.owner_id == organization_id
+        and account.account_type == "holder"
+        and account.resource_id == resource_id
+        and account.balance < wage_total
+        and _strategy_transfer_can_fund_account(
+            state, strategy, account_id=account_id, resource_id=resource_id,
+        )
+    )
 
 
 def _organization_paid_work_need(

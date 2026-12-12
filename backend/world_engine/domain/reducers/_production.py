@@ -203,20 +203,9 @@ def _apply_renewable_resource_harvest(
             ):
                 raise InvalidEvent("Renewable source is stale or unauthorized for the registered region policy.")
 
-            active_recipients = [
-                recipient for recipient in policy.recipients
-                if (target := state.entities.get(recipient.entity_id)) is not None
-                and target.kind in {"character", "person"}
-                and target.status not in {"dead", "retired"}
-            ]
-            active_recipients.sort(key=lambda item: str(item.entity_id))
-            remaining = policy.maximum_total - policy.issued_total
-            expected_allocations: list[tuple[object, Decimal]] = []
-            for recipient in active_recipients:
-                quantity = min(recipient.per_period, remaining)
-                remaining -= quantity
-                if quantity > 0:
-                    expected_allocations.append((recipient, quantity))
+            from ..harvest_delivery import allocate_harvest
+
+            expected_allocations, next_recipients = allocate_harvest(state, region.id, policy)
             if [item.entity_id for item in expected.recipients] != [item.entity_id for item, _ in expected_allocations]:
                 raise InvalidEvent("Renewable event must include every positive active named ration exactly once.")
 
@@ -283,6 +272,7 @@ def _apply_renewable_resource_harvest(
             policies[policy_index] = policy.model_copy(
                 update={
                     "issued_total": issued_total,
+                    "recipients": next_recipients,
                     "last_issued_period": event.period_index,
                     "revision": policy.revision + 1,
                 }

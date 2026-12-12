@@ -197,6 +197,15 @@ class ModelRequest:
     repair_managed_externally: bool = False
     validate_structure: Callable[[Any], Any] | None = field(default=None, repr=False, compare=False)
     reserve_repair: Callable[[ModelRequest], bool] | None = field(default=None, repr=False, compare=False)
+    # Internal operational hooks. These are called at the physical provider
+    # boundary and never serialized or retained with prompts.
+    reserve_attempt: Callable[[str, "ProviderConfig", "ModelRequest", int], None] | None = field(
+        default=None, repr=False, compare=False,
+    )
+    record_attempt: Callable[["ProviderConfig", "ModelRequest", "AttemptRecord"], None] | None = field(
+        default=None, repr=False, compare=False,
+    )
+    route_reason: str = field(default="primary", repr=False, compare=False)
 
     def current_data_policy(self) -> DataPolicy:
         if self.data_policy is DataPolicy.LOCAL_ONLY or self.refresh_data_policy is None:
@@ -428,6 +437,10 @@ class AttemptRecord:
     usage: ProviderUsage = field(default_factory=ProviderUsage)
     error_code: str | None = None
     transport_failure_kind: TransportFailureKind | None = None
+    attempt_id: str = field(default_factory=lambda: str(uuid4()))
+    reported_model: str | None = None
+    cost: CostRecord = field(default_factory=CostRecord)
+    route_reason: str = "primary"
 
 
 @dataclass(frozen=True, slots=True)
@@ -460,6 +473,9 @@ class CallTrace:
     end_reason: str | None = None
     max_output_tokens: int | None = None
     transport_failure_kind: TransportFailureKind | None = None
+    preparation_seconds: float | None = None
+    retry_wait_seconds: float = 0.0
+    correlation_id: str | None = None
 
     def to_public_dict(self) -> dict[str, Any]:
         return to_jsonable(self)

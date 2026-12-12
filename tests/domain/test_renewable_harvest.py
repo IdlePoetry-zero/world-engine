@@ -239,3 +239,49 @@ def test_world_advance_harvest_survives_sqlite_backup_and_continues(tmp_path):
     finally:
         restored_db.dispose()
         database.dispose()
+
+
+def test_local_harvest_waits_for_return_and_never_credits_a_remote_inventory():
+    state, ctx, region, actor, source, holder = _state()
+    away = uuid4()
+    state = state.model_copy(update={
+        "entities": {**state.entities, away: WorldEntity(id=away, kind="place"),
+                     actor: state.entities[actor].model_copy(update={"location_id": away})},
+        "metadata": {"harvest_delivery_policy": "local_pickup_v1"},
+    })
+    after = _apply_resolution(state, _due_harvest(state, ctx))
+    assert after.resources[source].balance == after.resources[holder].balance == 0
+    policy = PlaceComponent.model_validate(after.entities[region].components["place"]).renewable_harvests[0]
+    assert policy.recipients[0].awaiting_pickup == 2
+    home = after.model_copy(update={
+        "entities": {**after.entities, actor: after.entities[actor].model_copy(update={"location_id": region})},
+        "current_tick": PERIOD_TICKS * 2,
+    })
+    collected = _apply_resolution(home, _due_harvest(home, ctx.model_copy(update={"command_id": uuid4()})))
+    assert collected.resources[source].balance == -4
+    assert collected.resources[holder].balance == 4
+    policy = PlaceComponent.model_validate(collected.entities[region].components["place"]).renewable_harvests[0]
+    assert policy.recipients[0].awaiting_pickup == 0
+
+
+def test_an_earlier_recipient_cannot_consume_reserved_last_units():
+    from world_engine.domain.harvest_delivery import allocate_harvest
+
+    region = uuid4()
+    first, second = sorted([uuid4(), uuid4()], key=str)
+    state = WorldState(entities={
+        region: WorldEntity(id=region, kind="place", name="Port"),
+        first: WorldEntity(id=first, kind="person", name="A", location_id=region),
+        second: WorldEntity(id=second, kind="person", name="B", location_id=region),
+    }, metadata={"harvest_delivery_policy": "local_pickup_v1"})
+    policy = RenewableHarvestPolicy(
+        policy_id="monthly.food", resource_id="core.food", period_ticks=PERIOD_TICKS,
+        source_account_id=uuid4(), maximum_total=4, issued_total=2, per_period=4,
+        recipients=[
+            RenewableHarvestRecipient(entity_id=first, account_id=uuid4(), per_period=2),
+            RenewableHarvestRecipient(entity_id=second, account_id=uuid4(), per_period=2, awaiting_pickup=2),
+        ],
+    )
+    delivery, accounts = allocate_harvest(state, region, policy)
+    assert [(r.entity_id, q) for r, q in delivery] == [(second, 2)]
+    assert all(not ticket.awaiting_pickup for ticket in accounts)

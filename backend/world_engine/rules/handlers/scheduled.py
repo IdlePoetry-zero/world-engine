@@ -561,20 +561,11 @@ class ScheduledHandlers:
                     "harvest_source_invalid",
                     "The finite environmental source no longer matches its registered region policy.",
                 )
-            active = [
-                recipient for recipient in policy.recipients
-                if (target := harvest_state.entities.get(recipient.entity_id)) is not None
-                and target.kind in {"character", "person"}
-                and target.status not in {"dead", "retired"}
-            ]
-            active.sort(key=lambda item: str(item.entity_id))
-            remaining = policy.maximum_total - policy.issued_total
+            from world_engine.domain.harvest_delivery import allocate_harvest
+
+            deliveries, _ = allocate_harvest(harvest_state, region.id, policy)
             recipient_expectations: list[RenewableHarvestRecipientExpectation] = []
-            for recipient in active:
-                quantity = min(recipient.per_period, remaining)
-                remaining -= quantity
-                if quantity <= 0:
-                    continue
+            for recipient, quantity in deliveries:
                 target = harvest_state.entities[recipient.entity_id]
                 account = harvest_state.resources.get(recipient.account_id)
                 if (

@@ -17,7 +17,7 @@ const modeHints: Record<ComposerMode, string> = {
 
 export function PlayComposer({
   mode, input, composer, sending, characterCanAct, composerReady, sceneDraftStale,
-  showDraftStale,
+  showDraftStale, selectedRecipient, onClearRecipient,
   pendingActionDraft, failedRequest, conversationLoading, conversationError, playerDead,
   profile, profileLoading, profileError, onRetryProfile, onModeChange, onInputChange, onInputKey,
   onSend, onPrepare, onUpdateDraft, onConfirmDraft, onCancelDraft, onClearDraft,
@@ -30,6 +30,8 @@ export function PlayComposer({
   composerReady: boolean
   sceneDraftStale: boolean
   showDraftStale: boolean
+  selectedRecipient: string | null
+  onClearRecipient: () => void
   pendingActionDraft?: ActionDraft
   failedRequest: unknown
   conversationLoading: boolean
@@ -67,6 +69,7 @@ export function PlayComposer({
           aria-pressed={mode === value} disabled={!characterCanAct && value !== 'ask_gm'}>{modeLabels[value]}</button>
       ))}
     </div>
+    {selectedRecipient && <div className="composer-recipient" role="status"><Icon name="user" size={13} /><span>这段对白将发送给 <strong>{selectedRecipient}</strong></span><button type="button" className="text-button" onClick={onClearRecipient} disabled={sending}>清除对象</button></div>}
     <div className="composer">
       <textarea ref={composer} value={input} onChange={(event) => onInputChange(event.target.value)} onKeyDown={onInputKey}
         aria-label="发送给 GM"
