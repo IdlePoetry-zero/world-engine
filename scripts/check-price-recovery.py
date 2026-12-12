@@ -6,18 +6,15 @@ import os
 import shutil
 import socket
 import subprocess
-import sys
 import tempfile
 import time
 from decimal import Decimal
 from pathlib import Path
 from urllib.parse import urlparse
 
-ROOT = Path(__file__).resolve().parents[1]
-BROWSER_TOOLS = ROOT / ".runtime" / "round31" / "browser"
-sys.path.insert(0, str(BROWSER_TOOLS))
+from playwright.sync_api import Route, sync_playwright
 
-from playwright.sync_api import Route, sync_playwright  # noqa: E402
+ROOT = Path(__file__).resolve().parents[1]
 
 WORLD_ID = "offline-world"
 BRANCH_ID = "offline-branch"
@@ -209,7 +206,9 @@ def main() -> int:
         },
     }
     vite_process = None
-    with tempfile.TemporaryDirectory(prefix="ops-browser-", dir=BROWSER_TOOLS) as tmp_raw:
+    scratch = ROOT / ".runtime"
+    scratch.mkdir(exist_ok=True)
+    with tempfile.TemporaryDirectory(prefix="ops-browser-", dir=scratch) as tmp_raw:
         temp_root = Path(tmp_raw)
         env_dir = temp_root / "empty-env"
         cache_dir = temp_root / "vite-cache"
@@ -263,14 +262,8 @@ def main() -> int:
                 raise RuntimeError("Local Vite server did not become ready")
 
             with sync_playwright() as p:
-                browser_binary = next((candidate for candidate in (
-                    Path(r"C:\Program Files\Google\Chrome\Application\chrome.exe"),
-                    Path(r"C:\Program Files (x86)\Microsoft\Edge\Application\msedge.exe"),
-                ) if candidate.is_file()), None)
-                if browser_binary is None:
-                    raise RuntimeError("No installed local Chromium browser found; refusing browser download")
                 context = p.chromium.launch_persistent_context(
-                    str(profile_dir), executable_path=str(browser_binary), headless=True,
+                    str(profile_dir), channel="msedge", headless=True,
                     viewport={"width": 1440, "height": 1100}, locale="zh-HK",
                     args=["--disable-background-networking", "--disable-sync", "--no-first-run", "--no-default-browser-check"],
                 )
