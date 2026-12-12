@@ -169,6 +169,10 @@ def browse(url):
                 text.fill("你还记得桥边的地图吗？")
                 with page.expect_request(lambda req: "/messages" in req.url and req.method == "POST"):
                     text.press("Enter")
+                # A POST is not a receipt. Reloading before the UI commits its
+                # reply can restore the pending request on slower machines.
+                expect(page.get_by_text(content, exact=False)).to_have_count(1)
+                expect(text).to_be_enabled()
                 cleared = message_payloads[-1]
                 assert cleared.get("dialogue_target_cleared") is True, cleared
                 assert "dialogue_target_id" not in cleared and "dialogue_context_id" not in cleared, cleared
@@ -190,6 +194,8 @@ def browse(url):
                 expect(recipient).to_contain_text("本地见证人")
                 with page.expect_request(lambda req: "/messages" in req.url and req.method == "POST"):
                     text.press("Enter")
+                expect(text).to_be_enabled()
+                assert len(message_payloads) == 2
                 bound = message_payloads[-1]
                 assert bound.get("dialogue_target_id") == "00000000-0000-4000-a000-000000000099", bound
                 assert bound.get("dialogue_context_kind") == "continuity", bound
